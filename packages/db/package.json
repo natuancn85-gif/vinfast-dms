@@ -11,7 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "test": "echo 'db: chưa có test riêng'",
-    "seed": "node dist/seed.js"
+    "seed": "node dist/seed.js",
+    "migrate": "node dist/migrate.js"
   },
   "dependencies": {
     "@vin/shared": "workspace:*",

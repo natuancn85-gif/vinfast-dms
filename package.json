@@ -11,7 +11,8 @@
     "db:up": "docker compose up -d",
     "db:migrate": "pnpm --filter @vin/db db:migrate",
     "test:int": "pnpm --filter @vin/api test",
-    "dev:api": "pnpm --filter \"./packages/**\" build && pnpm --filter @vin/api build && pnpm --filter @vin/api start"
+    "dev:api": "pnpm --filter \"./packages/**\" build && pnpm --filter @vin/api build && pnpm --filter @vin/api start",
+    "db:migrate:prod": "pnpm --filter @vin/db migrate"
   },
   "engines": {
     "node": ">=22"

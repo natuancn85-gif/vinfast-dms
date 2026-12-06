@@ -1,0 +1,38 @@
+# Hướng dẫn triển khai máy chủ cửa hàng (T17)
+
+Mặc định theo Q6: **Mac mini tại cửa hàng** chạy Docker, sao lưu mỗi đêm ra ổ ngoài và ra một nơi ngoài cửa hàng.
+
+## 1. Cài lần đầu (người kỹ thuật làm, khoảng 1 giờ)
+1. Cài Docker Desktop (hoặc OrbStack) trên Mac mini, bật "Start at login". Mac mini: tắt chế độ ngủ, bật "Khởi động lại sau mất điện".
+2. Lấy mã: `git clone` kho `vinfast-dms` (riêng tư) về máy chủ.
+3. `cd deploy && cp .env.prod.example .env`, điền `POSTGRES_PASSWORD`, `AUTH_SECRET` (chuỗi ngẫu nhiên, **không** dùng lại mật khẩu khác). File `.env` chỉ nằm trên máy chủ.
+4. `docker compose -f docker-compose.prod.yml up -d --build`. Kiểm: `curl localhost:3100/api/v1/health` trả `"ok":true`.
+5. Tạo công ty, chi nhánh, kho (seed thật — dùng mã đại lý thật, không dùng dữ liệu giả).
+6. Tạo tài khoản: `docker compose exec api node apps/api/dist/cli/nguoi-dung.js` — **người dùng tự gõ mật khẩu tạm**, lần đầu đăng nhập phải đổi. Không ai gửi mật khẩu qua tin nhắn.
+7. Đặt lịch sao lưu (mục 2) và thử phục hồi một lần.
+
+## 2. Sao lưu
+- `deploy/scripts/sao-luu.sh`: mỗi đêm 23:30 (cron hoặc launchd). Giữ 14 bản ngày + 8 bản Chủ nhật, kiểm bản vừa sao không hỏng, có mã kiểm tra (sha256).
+  Trên máy chủ Docker: đặt `PG_CONTAINER=<tên container postgres>` để chạy pg_dump trong container.
+- Ra ngoài cửa hàng: cấu hình `rclone` (Google Drive / ổ mạng của anh), đặt `BACKUP_REMOTE`. Bản sao có dữ liệu khách: chỉ để nơi chỉ anh có quyền.
+- `deploy/scripts/kiem-tra-sao-luu.sh`: mỗi tuần thử phục hồi bản mới nhất vào CSDL tạm, in số chứng từ và giờ chứng từ cuối. Không đụng CSDL thật.
+- Phục hồi thật (mất máy, hỏng ổ): cài lại theo mục 1 tới bước 4 (dừng `api`), rồi `pg_restore --clean --no-owner -d <CSDL> <file.dump>`, bật lại `api`.
+
+## 3. Cập nhật phiên bản
+`git pull && docker compose -f docker-compose.prod.yml up -d --build`. Ảnh tự chạy migration khi bật (chỉ thêm, chạy lại không sao). Cập nhật sau giờ đóng cửa, sau khi sao lưu.
+
+## 4. Chạy song song với KiotViet (1–2 tuần) rồi chuyển hẳn
+1. **Đầu kỳ** (T07, màn `GET /api/v1/opening`): khóa sổ KiotViet cuối ngày, xuất file Hàng hóa và Khách hàng (để ngoài repo), nhập phụ tùng → khách → xe (file Kho Xe máy điện DMS) → tiền mặt, ngân hàng. Đặt **ngày bắt đầu dùng**.
+2. Kiểm kê nhanh các mã bán chạy (T04) ngay hôm sau.
+3. Mỗi ngày chạy song song: làm trên PM, vẫn ghi KiotViet; cuối ngày so `GET /api/v1/reports/daily` với báo cáo cuối ngày KiotViet: doanh thu bán quầy, xưởng, xe, tiền mặt thu/chi, chuyển khoản. Lệch thì ghi lại nguyên nhân.
+4. Đủ 5 ngày liền không lệch (hoặc lệch đã rõ lý do) → anh quyết định ngày bỏ KiotViet. Giữ KiotViet chỉ để tra cứu 3 tháng.
+
+## 5. Đào tạo theo vai trò (mỗi nhóm khoảng 30 phút, làm trên dữ liệu giả)
+| Vai trò | Nội dung |
+|---|---|
+| Thu ngân | mở ca, bán quầy, thu nợ, chi, kết ca, thu tiền xưởng và tiền xe |
+| Tư vấn bán hàng | quét CCCD, chốt đơn, bảng chép sang DMS, ghép số khung, giao xe |
+| Cố vấn dịch vụ, KTV | tiếp nhận, lập lệnh, báo giá, 2 lần ngồi DMS, bấm bắt đầu/kết thúc |
+| Thủ kho | nhận DO một chạm, nhận xe quét số khung, xuất/trả theo lệnh, chuyển kho, kiểm kê |
+| Người khai DMS | 3 file sáng, file thứ Hai, xem cảnh báo lệch |
+| Quản lý, kế toán | duyệt giảm giá, duyệt lệch quỹ, hủy chứng từ, tiền VinFast còn nợ, báo cuối ngày |
