@@ -1,0 +1,114 @@
+import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import { z } from 'zod';
+import type { Db } from '@vin/db';
+import { countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission } from '@vin/shared';
+import { Can } from '../../../common/can.decorator.js';
+import { DomainError } from '../../../common/domain-error.js';
+import { idempotencyKey } from '../../../common/idempotency.js';
+import { parseBody } from '../../../common/parse-body.js';
+import { DB } from '../../../db.provider.js';
+import { companyOf } from '../../catalog/index.js';
+import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
+import { AuthService, type CurrentUser } from '../../platform/index.js';
+import { countDetail, countsDue, decideCount, openCount, recordCount, submitCount } from '../services/count.service.js';
+import { serialCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
+import { createTransfer, listTransfers, receiveTransfer } from '../services/transfer.service.js';
+
+type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
+const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]) });
+
+/** Kho (T04): tồn, thẻ xe/pin, chuyển kho, kiểm kê. Ghi sổ qua bộ ghi sổ. */
+@Controller('inventory')
+export class InventoryController {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(POSTING_ENGINE) private readonly engine: PostingEngine,
+    @Inject(AuthService) private readonly auth: AuthService,
+  ) {}
+
+  private async canSeeCost(req: Req) {
+    const bs = await this.auth.branchesOf(req.user.id);
+    const b = bs.find((x) => x.branchId === req.branchId);
+    return !!b && hasPermission(b.permissions, 'cost.view');
+  }
+
+  /** GET /api/v1/inventory/stock?warehouseId=&q= — tồn theo mã, kèm số khung/serial; giá trị chỉ khi có quyền xem giá vốn. */
+  @Get('stock')
+  @Can('stock.view')
+  async stock(@Req() req: Req, @Query('warehouseId', ParseUUIDPipe) warehouseId: string, @Query('q') q?: string) {
+    const wh = await warehouseOf(this.db, warehouseId);
+    if (wh.companyId !== (await companyOf(this.db, req.branchId))) throw new DomainError('WAREHOUSE_UNKNOWN', 'Không tìm thấy kho.', 404);
+    return warehouseStock(this.db, warehouseId, { text: q, withValue: await this.canSeeCost(req) });
+  }
+
+  /** GET /api/v1/inventory/serials/:serial — thẻ xe/pin: thông tin DMS, đang ở kho nào, lịch sử. */
+  @Get('serials/:serial')
+  @Can('stock.view')
+  async serial(@Req() req: Req, @Param('serial') serial: string) {
+    return serialCard(this.db, await companyOf(this.db, req.branchId), serial.trim().toUpperCase());
+  }
+
+  /** GET /api/v1/inventory/transfers?status= */
+  @Get('transfers')
+  @Can('stock.view')
+  transfers(@Req() req: Req, @Query('status') status?: string) {
+    return listTransfers(this.db, req.branchId, status === 'in_transit' || status === 'received' ? status : undefined);
+  }
+
+  /** POST /api/v1/inventory/transfers (Idempotency-Key) — tạo phiếu chuyển và xuất kho. */
+  @Post('transfers')
+  @Can('stock.transfer')
+  createTransfer(@Req() req: Req, @Body() body: unknown) {
+    return createTransfer(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createTransferDto, body), userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/inventory/transfers/:id/receive (Idempotency-Key) — bên nhận quét nhận. */
+  @Post('transfers/:id/receive')
+  @Can('stock.transfer')
+  receive(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const b = parseBody(receiveDto, body ?? {});
+    return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /** GET /api/v1/inventory/counts/due?warehouseId= — hôm nay đếm kệ nào, mã nào. */
+  @Get('counts/due')
+  @Can('stock.count')
+  due(@Req() req: Req, @Query('warehouseId', ParseUUIDPipe) warehouseId: string) {
+    return countsDue(this.db, req.branchId, warehouseId, new Date());
+  }
+
+  /** POST /api/v1/inventory/counts (Idempotency-Key) — mở phiên kiểm kê. */
+  @Post('counts')
+  @Can('stock.count')
+  open(@Req() req: Req, @Body() body: unknown) {
+    return openCount(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createCountDto, body), userId: req.user.id, now: new Date() });
+  }
+
+  @Get('counts/:id')
+  @Can('stock.count')
+  detail(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return countDetail(this.db, id, req.branchId);
+  }
+
+  /** PUT /api/v1/inventory/counts/:id/entries — ghi số đếm / danh sách xe đã quét. */
+  @Put('counts/:id/entries')
+  @Can('stock.count')
+  record(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return recordCount(this.db, { id, branchId: req.branchId, entry: parseBody(countEntryDto, body) });
+  }
+
+  /** POST /api/v1/inventory/counts/:id/submit — gửi; lệch thì chờ quản lý duyệt. */
+  @Post('counts/:id/submit')
+  @Can('stock.count')
+  submit(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return submitCount(this.db, { id, branchId: req.branchId, now: new Date(), actor: req.user.username });
+  }
+
+  /** POST /api/v1/inventory/counts/:id/decision — quản lý duyệt (ghi Điều chỉnh kho) hoặc không duyệt. */
+  @Post('counts/:id/decision')
+  @Can('approve.manager')
+  decide(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const b = parseBody(decideCountDto, body);
+    return decideCount(this.db, this.engine, { id, branchId: req.branchId, approve: b.approve, note: b.note, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+}

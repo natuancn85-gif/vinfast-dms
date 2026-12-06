@@ -125,6 +125,12 @@ export const DMS_FIELDS = {
   avgMonthlySales: F('avgMonthlySales', 'TB bán/tháng', 'text', 'pull', ['TB bán / tháng']),
   reorderPoint: F('reorderPoint', 'Điểm đặt lại', 'qty', 'pull'),
   suggestedOrderQty: F('suggestedOrderQty', 'Cần đặt bổ sung', 'qty', 'pull'),
+
+  // QC-02, QC-10: Kho Xe máy điện (thứ Hai, khi có xe về; T04 thẻ xe, so tồn xe)
+  engineNo: F('engineNo', 'Số máy', 'code', 'match', ['Số động cơ']),
+  batterySerial: F('batterySerial', 'Số pin', 'code', 'match', ['Serial pin', 'Mã pin']),
+  dmsWarehouse: F('dmsWarehouse', 'Kho', 'text', 'pull', ['Kho, Vị trí lưu trữ', 'Vị trí lưu trữ']),
+  stockInAt: F('stockInAt', 'Ngày nhập kho', 'date', 'pull'),
 } as const satisfies Record<string, DmsField>;
 
 export type DmsFieldKey = keyof typeof DMS_FIELDS;

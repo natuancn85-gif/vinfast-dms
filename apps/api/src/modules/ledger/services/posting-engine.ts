@@ -4,8 +4,8 @@
  * - Hủy = chứng từ đảo tại thời điểm hủy, có lý do; chứng từ gốc chuyển `cancelled`. Không xóa.
  * - Một số khung/serial chỉ ở kho tối đa một lần (khóa theo serial trong giao dịch).
  */
-import { and, eq, sql } from 'drizzle-orm';
-import { branches, docCounters, documents, moneyLedger, stockLedger, type Db, type Tx } from '@vin/db';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { branches, docCounters, documents, moneyLedger, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, REVERSAL_SUFFIX, vnDay } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
@@ -99,6 +99,9 @@ export class PostingEngine {
       money: money.map((l) => ({ account: l.account, partner: l.partner, amount: new Decimal(l.amount), dmsRef: l.dmsRef, memo: l.memo })),
     });
 
+    // Xuất trước, nhập sau: đảo một phiếu chuyển xe không làm cùng số khung có 2 lần trong kho giữa chừng.
+    plan.stock.sort((a, b) => Number(a.qty.isNeg() ? 0 : 1) - Number(b.qty.isNeg() ? 0 : 1));
+
     const now = this.clock();
     const [rev] = await tx
       .insert(documents)
@@ -111,14 +114,20 @@ export class PostingEngine {
   }
 
   private async writeLines(tx: Tx, doc: Doc, plan: PostingPlan) {
+    // Dòng sổ kho mang chi nhánh của KHO (chuyển kho khác chi nhánh: một chứng từ, hai chi nhánh).
+    const whIds = [...new Set(plan.stock.map((l) => l.warehouseId))];
+    const whs = whIds.length ? await tx.select({ id: warehouses.id, branchId: warehouses.branchId }).from(warehouses).where(inArray(warehouses.id, whIds)) : [];
+    const whBranch = new Map(whs.map((w) => [w.id, w.branchId]));
     let i = 0;
     for (const l of plan.stock) {
       i++;
+      const branchId = whBranch.get(l.warehouseId);
+      if (!branchId) throw new DomainError('WAREHOUSE_UNKNOWN', `Dòng kho ${i}: không tìm thấy kho`);
       if (l.serial) await this.checkSerial(tx, l.serial, l.qty);
       await tx.insert(stockLedger).values({
         docId: doc.id,
         lineNo: i,
-        branchId: doc.branchId,
+        branchId,
         warehouseId: l.warehouseId,
         locationId: l.locationId ?? null,
         itemKind: l.itemKind,

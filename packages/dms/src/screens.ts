@@ -267,6 +267,28 @@ export const SCREENS: ScreenDef[] = [
       f('retailPrice'),
     ],
   },
+
+  // ---------- Thứ Hai + khi có xe về: Kho Xe máy điện (T04 thẻ xe, so tồn xe; T05 nhận xe) ----------
+  {
+    code: 'warehouse_scooters',
+    dmsScreen: 'Kho Xe máy điện',
+    schedule: ['monday', 'on_arrival'],
+    signature: ['vin', 'engineNo', 'productCode'],
+    verified: false,
+    fields: [
+      f('dealerCode'),
+      f('vin', { required: true }),
+      f('engineNo'),
+      f('batterySerial'),
+      f('productCode', { required: true }),
+      f('productName'),
+      f('model'),
+      f('exteriorColor'),
+      f('dmsStatus'),
+      f('dmsWarehouse'),
+      f('stockInAt'),
+    ],
+  },
 ];
 
 export function screenByCode(code: string): ScreenDef | undefined {

@@ -34,7 +34,8 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    đang có: platform (đăng nhập, quyền @Can + header X-Branch-Id, lỗi {code,message}, nhật ký), ledger (bộ ghi sổ),
                    alerts (trung tâm cảnh báo), dms-gateway (POST /api/v1/dms-imports), workshop (bộ ghép LSC),
                    claims (GET /api/v1/vf-receivables: bảng tiền VinFast còn nợ),
-                   catalog (danh mục hàng, bảng giá; tự lấy mã từ file DMS; pricesAt cho bán hàng, xưởng)
+                   catalog (danh mục hàng, bảng giá; tự lấy mã từ file DMS; pricesAt cho bán hàng, xưởng),
+                   inventory (thẻ xe/pin, chuyển kho, kiểm kê, so tồn với DMS; header Idempotency-Key)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
 packages/db        Drizzle schema + migrations + seed giả
