@@ -159,3 +159,15 @@ textarea.input { min-height: 120px; }
 .pick-list .btn{width:100%;text-align:left}
 .total{font-size:1.1rem;text-align:right}
 .signature{width:100%;max-width:480px;height:160px;border:1px dashed #999;border-radius:8px;background:#fff;touch-action:none}
+
+/* W5 ảnh, xưởng */
+.thumbs{display:flex;flex-wrap:wrap;gap:8px}
+.thumb-wrap{position:relative}
+.thumb{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid #ddd;display:inline-flex;align-items:center;justify-content:center;background:#f3f4f6;font-size:.8rem;color:#888}
+.thumb-x{position:absolute;top:-6px;right:-6px;width:24px;height:24px;border-radius:50%;border:0;background:#333;color:#fff;cursor:pointer}
+.is-busy{opacity:.6}
+.ro-line{display:grid;grid-template-columns:90px 1fr 70px 110px 110px 110px 40px;gap:6px;align-items:center;border-bottom:1px solid #eee;padding:4px 0}
+@media (max-width:700px){.ro-line{grid-template-columns:1fr 1fr;}}
+.status-steps{display:flex;gap:4px;flex-wrap:wrap}
+.status-steps span{padding:2px 8px;border-radius:12px;background:#eef;font-size:.85rem}
+.status-steps span.on{background:#1f3a68;color:#fff}

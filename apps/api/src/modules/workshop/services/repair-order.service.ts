@@ -472,6 +472,28 @@ export async function roView(q: Q, branchId: string, id: string) {
   return { ...ro, lines, moves, tech, partsMismatch: mismatch, canClose: !mismatch.length && (ro.status === 'in_progress' || ro.status === 'done') };
 }
 
+/** Lệnh đang làm (KTV, thủ kho xem việc): kèm dòng lệnh, lần bấm gần nhất của người hỏi. */
+export async function activeJobs(q: Q, branchId: string, userId: string) {
+  const ros = await q.select().from(repairOrders).where(and(eq(repairOrders.branchId, branchId), eq(repairOrders.status, 'in_progress'))).orderBy(asc(repairOrders.promisedAt), asc(repairOrders.openedAt)).limit(100);
+  if (!ros.length) return [];
+  const ids = ros.map((r) => r.id);
+  const lines = await q.select().from(repairOrderLines).where(inArray(repairOrderLines.roId, ids)).orderBy(asc(repairOrderLines.lineNo));
+  const logs = await q.select().from(roTechLogs).where(and(inArray(roTechLogs.roId, ids), eq(roTechLogs.userId, userId))).orderBy(desc(roTechLogs.at));
+  return ros.map((r) => ({
+    id: r.id,
+    roNo: r.roNo,
+    vin: r.vin,
+    plateNo: r.plateNo,
+    serviceType: r.serviceType,
+    promisedAt: r.promisedAt,
+    note: r.note,
+    myLast: logs.find((l) => l.roId === r.id)?.action ?? null,
+    lines: lines
+      .filter((l) => l.roId === r.id)
+      .map((l) => ({ id: l.id, lineType: l.lineType, productCode: l.productCode, name: l.name, payType: l.payType, qty: l.qty, qtyIssued: l.qtyIssued, qtyReturned: l.qtyReturned })),
+  }));
+}
+
 export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string }) {
   const conds = [eq(repairOrders.branchId, branchId)];
   if (o.status) conds.push(sql`${repairOrders.status} = ${o.status}`);

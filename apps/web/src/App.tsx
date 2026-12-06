@@ -19,6 +19,8 @@ import { Cash } from './screens/Cash';
 import { OnlineLeads } from './screens/OnlineLeads';
 import { Pos } from './screens/Pos';
 import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
+import { NewRepairOrder, RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
+import { Warranty, WarrantyClaim } from './screens/Warranty';
 import { Home } from './screens/Home';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
@@ -45,6 +47,13 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/pos', perm: 'sales.manage', render: () => <Pos /> },
   { pattern: '/cash', perm: 'cash.collect', render: () => <Cash /> },
   { pattern: '/online-leads', perm: 'sales.manage', render: () => <OnlineLeads /> },
+  { pattern: '/workshop', perm: 'workshop.ro.manage', render: () => <Workshop /> },
+  { pattern: '/workshop/new', perm: 'workshop.ro.manage', render: () => <NewRepairOrder /> },
+  { pattern: '/workshop/tech', perm: 'workshop.tech', render: () => <WorkshopJobs mode="tech" /> },
+  { pattern: '/workshop/parts', perm: 'workshop.parts.issue', render: () => <WorkshopJobs mode="parts" /> },
+  { pattern: '/workshop/:id', perm: 'docs.view', render: (p) => <RepairOrder id={p.id!} /> },
+  { pattern: '/warranty', perm: 'workshop.ro.manage', render: () => <Warranty /> },
+  { pattern: '/warranty/:roId', perm: 'workshop.ro.manage', render: (p) => <WarrantyClaim roId={p.roId!} /> },
 ];
 
 function useOnline() {
