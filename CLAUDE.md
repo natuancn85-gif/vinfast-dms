@@ -18,18 +18,21 @@ Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `d
 - Bảng, cột `snake_case` tiếng Anh; cột mã DMS có tiền tố `dms_` (riêng số khung là `vin`). `dms_status` là text nguyên chữ DMS.
 - Tiền: `numeric(18,0)`; trong code **decimal.js** (`@vin/shared` money), không bao giờ `number`.
 - Ngày giờ `timestamptz`, hiển thị giờ Việt Nam dd/mm/yyyy (`vnDay`, `formatDate`).
-- Không xóa chứng từ, hủy = đảo; lệnh tạo chứng từ có `Idempotency-Key`. Chỉ bộ ghi sổ ghi sổ kho/tiền (T01, chưa làm).
+- Không xóa chứng từ, hủy = đảo; lệnh tạo chứng từ có `Idempotency-Key`. Chỉ bộ ghi sổ (`modules/ledger`, inject `POSTING_ENGINE`) ghi `documents`, `stock_ledger`, `money_ledger`.
 - Không gõ mã DMS vào PM: bộ ghép ở thư mục `dms/` của module nghe sự kiện `dms.<màn hình>.upserted`.
 - Cảnh báo dùng mã trong `04-danh-muc-canh-bao.md`, đăng ký qua `syncAlerts` (module `alerts`): không mở trùng, tự đóng khi hết lệch.
 - File Excel tải lên: `assertXlsxSafe` trước khi đọc.
 - Migration chỉ thêm, tương thích ngược; không sửa migration đã gộp.
 - Module A chỉ import module B qua `modules/B/index.ts`.
+- Lỗi người dùng gây ra: `throw new DomainError(code, 'câu tiếng Việt')`. Quyền mới: thêm vào `PERMISSIONS` (`@vin/shared`).
+- Không lưu, không nhập mật khẩu của anh hay nhân viên: người dùng tạo bằng `pnpm --filter @vin/api nguoi-dung`, người chạy tự gõ mật khẩu tạm.
 
 ## 3. Cấu trúc
 
 ```
 apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,services,posting,alerts,dms,dto,__tests__}
-                   đang có: dms-gateway (POST /api/v1/dms-imports), workshop (bộ ghép LSC), alerts (trung tâm cảnh báo)
+                   đang có: platform (đăng nhập, quyền @Can + header X-Branch-Id, lỗi {code,message}, nhật ký), ledger (bộ ghi sổ),
+                   alerts (trung tâm cảnh báo), dms-gateway (POST /api/v1/dms-imports), workshop (bộ ghép LSC)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
 packages/db        Drizzle schema + migrations + seed giả

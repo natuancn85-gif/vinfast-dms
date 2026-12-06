@@ -1,0 +1,38 @@
+/**
+ * Sổ (T01). Chỉ bộ ghi sổ ghi. Sổ tiền/công nợ ghi kép: mỗi chứng từ tổng `amount` = 0 (dương = Nợ, âm = Có).
+ * Tài khoản BẢN TẠM theo 00 (điểm 16: một sổ chung `money_ledger`, tài khoản ap_vf, ar_vf_*) — đối chiếu khi có file 01.
+ */
+export const MONEY_ACCOUNTS = {
+  cash: 'Tiền mặt',
+  bank: 'Tiền gửi ngân hàng',
+  ar_customer: 'Khách hàng nợ',
+  customer_deposit: 'Tiền cọc của khách',
+  ap_vf: 'Phải trả VinFast',
+  ar_vf_warranty: 'VinFast nợ: bảo hành',
+  ar_vf_dc: 'VinFast nợ: hỗ trợ bán xe (DC)',
+  ar_vf_gsm: 'VinFast nợ: hỗ trợ GSM',
+  ar_vf_other: 'VinFast nợ: khoản khác',
+  inventory: 'Giá trị hàng tồn',
+  revenue_vehicle: 'Doanh thu bán xe',
+  revenue_retail: 'Doanh thu bán quầy',
+  revenue_service: 'Doanh thu xưởng',
+  cogs: 'Giá vốn hàng bán',
+  vat_output: 'Thuế GTGT đầu ra',
+  dealer_expense: 'Chi phí đại lý chịu',
+} as const;
+export type MoneyAccount = keyof typeof MONEY_ACCOUNTS;
+
+/** Loại hàng trong sổ kho. Xe theo số khung, pin theo serial, phụ tùng theo mã. */
+export const STOCK_ITEM_KINDS = ['vehicle', 'battery', 'part'] as const;
+export type StockItemKind = (typeof STOCK_ITEM_KINDS)[number];
+
+/**
+ * Loại chứng từ (mã ngắn dùng trong số chứng từ `<mã>-<Mã đại lý>-<YYMM>-<số>`).
+ * Mỗi việc sau thêm loại của mình ở đây (và ở file 01).
+ */
+export const DOC_TYPES = {
+  OB: 'Số dư đầu kỳ',
+  ADJ: 'Điều chỉnh kho',
+} as const;
+export type DocType = keyof typeof DOC_TYPES | (string & {});
+export const REVERSAL_SUFFIX = '-HUY';

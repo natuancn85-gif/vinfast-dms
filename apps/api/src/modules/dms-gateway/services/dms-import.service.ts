@@ -37,7 +37,7 @@ export interface ImportSummary {
 
 export class DmsImportError extends Error {
   constructor(
-    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN',
+    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH',
     message: string,
   ) {
     super(message);
@@ -54,7 +54,7 @@ export class DmsImportService {
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
-  async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string } = {}): Promise<ImportSummary> {
+  async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string } = {}): Promise<ImportSummary> {
     const sha = createHash('sha256').update(buf).digest('hex');
     const existing = await this.db.query.dmsImportBatches.findFirst({ where: eq(dmsImportBatches.fileSha256, sha) });
     if (existing) {
@@ -89,9 +89,16 @@ export class DmsImportService {
     }
 
     return this.db.transaction(async (tx) => {
-      const branch = parsed.dealerCode ? await tx.query.branches.findFirst({ where: eq(branches.dmsDealerCode, parsed.dealerCode) }) : undefined;
+      const branch = parsed.dealerCode
+        ? await tx.query.branches.findFirst({ where: eq(branches.dmsDealerCode, parsed.dealerCode) })
+        : opts.branchId
+          ? await tx.query.branches.findFirst({ where: eq(branches.id, opts.branchId) })
+          : undefined;
       if (parsed.dealerCode && !branch) {
         throw new DmsImportError('DMS_BRANCH_UNKNOWN', `Mã đại lý ${parsed.dealerCode} chưa gắn với chi nhánh nào trong phần mềm.`);
+      }
+      if (opts.branchId && branch && branch.id !== opts.branchId) {
+        throw new DmsImportError('DMS_BRANCH_MISMATCH', `File này của Mã đại lý ${branch.dmsDealerCode}, khác chi nhánh đang chọn. Đổi chi nhánh rồi thả lại.`);
       }
       const errorRows = parsed.rows.filter((r) => r.errors.length).map((r) => ({ rowNo: r.rowNo, errors: r.errors }));
       const [batch] = await tx
