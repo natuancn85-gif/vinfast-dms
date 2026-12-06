@@ -5,7 +5,12 @@ import { Link, match, usePath } from './lib/router';
 import { useSession } from './lib/session';
 import { BranchPicker } from './screens/BranchPicker';
 import { ChangePassword } from './screens/ChangePassword';
+import { Agent } from './screens/Agent';
+import { AlertDetail } from './screens/AlertDetail';
+import { Alerts } from './screens/Alerts';
+import { Approvals, MyWork } from './screens/Approvals';
 import { DmsToday } from './screens/DmsToday';
+import { MorningReport } from './screens/Morning';
 import { Home } from './screens/Home';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
@@ -15,6 +20,12 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/', render: () => <Home /> },
   { pattern: '/password', render: () => <ChangePassword /> },
   { pattern: '/dms', perm: 'dms.import', render: () => <DmsToday /> },
+  { pattern: '/alerts', perm: 'alerts.view', render: () => <Alerts /> },
+  { pattern: '/alerts/:id', perm: 'alerts.view', render: (p) => <AlertDetail id={p.id!} /> },
+  { pattern: '/my-work', perm: 'docs.view', render: () => <MyWork /> },
+  { pattern: '/approvals', perm: 'approve.manager', render: () => <Approvals /> },
+  { pattern: '/morning', perm: 'money.view', render: () => <MorningReport /> },
+  { pattern: '/agent', perm: 'agent.use', render: () => <Agent /> },
 ];
 
 function useOnline() {

@@ -6,7 +6,7 @@ import { Can } from '../../../common/can.decorator.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { alertView, approvalsInbox, assignAlert, board, myWork, noteAlert, resolveAlert, snoozeAlert } from '../services/board.service.js';
+import { alertView, approvalsInbox, assignAlert, board, branchUsers, myWork, noteAlert, resolveAlert, snoozeAlert } from '../services/board.service.js';
 
 type Req = { user: CurrentUser; branchId: string };
 const text = z.string().trim().min(3, 'Ghi rõ lý do / nội dung').max(500);
@@ -28,6 +28,13 @@ export class AlertsController {
   @Can('alerts.view')
   catalog() {
     return { areas: ALERT_AREAS, codes: ALERT_CATALOG };
+  }
+
+  /** GET /alerts/assignees — người ở chi nhánh để giao cảnh báo. */
+  @Get('alerts/assignees')
+  @Can('alerts.resolve')
+  assignees(@Req() req: Req) {
+    return branchUsers(this.db, req.branchId);
   }
 
   @Get('alerts/:id')

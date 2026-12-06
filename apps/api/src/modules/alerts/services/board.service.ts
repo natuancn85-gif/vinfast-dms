@@ -4,6 +4,7 @@
  * Cảnh báo vẫn do từng module mở / đóng qua `syncAlerts`; ở đây chỉ đọc và thêm thao tác của người.
  */
 import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { ALERT_AREAS, alertDef, APPROVAL_LEVELS, Decimal, vnDay, type AlertArea, type ApprovalKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -69,13 +70,16 @@ async function openAlert(tx: Tx, branchId: string, id: string) {
 export async function alertView(q: Q, branchId: string, id: string, now: Date) {
   const [a] = await q.select().from(alerts).where(eq(alerts.id, id));
   if (!a || a.branchId !== branchId) throw new DomainError('ALERT_NOT_FOUND', 'Không tìm thấy cảnh báo.', 404);
+  const to = alias(users, 'assignee');
   const notes = await q
-    .select({ n: alertNotes, by: users.username })
+    .select({ n: alertNotes, by: users.username, to: to.username })
     .from(alertNotes)
     .leftJoin(users, eq(users.id, alertNotes.createdBy))
+    .leftJoin(to, eq(to.id, alertNotes.assignedTo))
     .where(eq(alertNotes.alertId, id))
     .orderBy(asc(alertNotes.createdAt));
-  return { alert: decorate(a, now), notes: notes.map((x) => ({ ...x.n, by: x.by })) };
+  const [who] = a.assignedTo ? await q.select({ u: users.username }).from(users).where(eq(users.id, a.assignedTo)) : [];
+  return { alert: { ...decorate(a, now), assignee: who?.u ?? null }, notes: notes.map((x) => ({ ...x.n, by: x.by, assignee: x.to })) };
 }
 
 export async function noteAlert(db: Db, p: { branchId: string; id: string; userId: string; text: string; now: Date }) {
@@ -149,6 +153,24 @@ export async function approvalsInbox(q: Q, branchId: string, now: Date) {
     ...counts.map(({ c, diffLines }) => ({ kind: 'count_diff' as const, id: c.id, title: `Kiểm kê lệch ${diffLines} dòng`, amount: null, level: 'manager' as const, since: c.submittedAt ?? c.createdAt, action: `POST /inventory/counts/${c.id}/decision` })),
   ];
   return items.map((i) => ({ ...i, ageDays: days(i.since, now) })).sort((a, b) => b.ageDays - a.ageDays);
+}
+
+/** Người làm ở chi nhánh (để giao cảnh báo). Chỉ tên đăng nhập, họ tên, vai trò. */
+export async function branchUsers(q: Q, branchId: string) {
+  const r = await q
+    .select({ id: users.id, username: users.username, fullName: users.fullName, role: roles.name })
+    .from(userBranchRoles)
+    .innerJoin(users, eq(users.id, userBranchRoles.userId))
+    .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+    .where(and(eq(userBranchRoles.branchId, branchId), eq(users.active, true)))
+    .orderBy(asc(users.username));
+  const m = new Map<string, { id: string; username: string; fullName: string; roles: string[] }>();
+  for (const x of r) {
+    const cur = m.get(x.id) ?? { id: x.id, username: x.username, fullName: x.fullName, roles: [] };
+    cur.roles.push(x.role);
+    m.set(x.id, cur);
+  }
+  return [...m.values()];
 }
 
 export async function rolesOf(q: Q, userId: string, branchId: string) {
