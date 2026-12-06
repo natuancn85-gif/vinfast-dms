@@ -1,0 +1,532 @@
+/**
+ * T10 / QT-06 — xưởng W1: tiếp nhận, lệnh, báo giá, xuất/trả phụ tùng theo lệnh (chặn ngoài lệnh), KTV bấm giờ,
+ * đóng lệnh thu tiền vào ca, bảng chép sang DMS (2 lần ngồi). Số LSC DMS tự gắn khi file về (`lsc.matcher.ts`).
+ * Chứng từ: XL (Nợ phụ tùng ở lệnh / Có hàng tồn), TL (ngược lại), DV (thu tiền, doanh thu xưởng, giá vốn theo Phân loại TT).
+ */
+import { randomUUID } from 'node:crypto';
+import { and, asc, desc, eq, inArray, like, sql } from 'drizzle-orm';
+import { customers, dmsWorkOrders, items, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, type Db, type Tx } from '@vin/db';
+import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+import { syncAlerts } from '../../alerts/index.js';
+import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, priceSale, recordPayments } from '../../cash/index.js';
+import { pricesAt } from '../../catalog/index.js';
+import { issueLines, warehouseOf } from '../../inventory/index.js';
+import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
+import { audit } from '../../platform/index.js';
+import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP_THRESHOLDS, workshopAlerts, type PartLine } from './workshop-rules.js';
+
+type Q = Db | Tx;
+type Ro = typeof repairOrders.$inferSelect;
+type Line = typeof repairOrderLines.$inferSelect;
+type Pay = { method: 'cash' | 'bank'; amount: string };
+
+export interface RoLineIn {
+  lineType: 'labor' | 'part';
+  productCode: string;
+  qty: string;
+  payType: PayType;
+  unitPrice?: string;
+  discount?: string;
+}
+
+const OPEN = ['draft', 'quoted', 'in_progress', 'done'] as const;
+const D = (v: string | null | undefined) => new Decimal(v ?? '0');
+const partLine = (l: Line): PartLine => ({ id: l.id, productCode: l.productCode, qty: D(l.qty), qtyIssued: D(l.qtyIssued), qtyReturned: D(l.qtyReturned) });
+const netQty = (l: Line) => D(l.qtyIssued).minus(D(l.qtyReturned));
+
+async function lockRo(tx: Tx, branchId: string, id: string): Promise<Ro> {
+  const [r] = await tx.select().from(repairOrders).where(eq(repairOrders.id, id)).for('update');
+  if (!r || r.branchId !== branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
+  return r;
+}
+const linesOf = (q: Q, roId: string) => q.select().from(repairOrderLines).where(eq(repairOrderLines.roId, roId)).orderBy(asc(repairOrderLines.lineNo));
+
+/** Giá từng dòng: phụ tùng theo bảng giá; công việc theo bảng giá hoặc giá gõ. Giảm quá ngưỡng cần quản lý. */
+async function priceLines(tx: Tx, p: { branchId: string; lines: RoLineIn[]; canApprove: boolean; now: Date }) {
+  const companyId = await companyOfBranch(tx, p.branchId);
+  const codes = [...new Set(p.lines.map((l) => l.productCode))];
+  const found = codes.length ? await tx.select().from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes))) : [];
+  const byCode = new Map(found.map((i) => [i.productCode, i]));
+  const prices = await pricesAt(tx, found.map((i) => i.id), { branchId: p.branchId, at: p.now });
+  const rows = p.lines.map((l) => {
+    const qty = new Decimal(l.qty);
+    if (qty.lte(0)) throw new DomainError('VALIDATION_FAILED', `Mã ${l.productCode}: số lượng phải lớn hơn 0.`);
+    const it = byCode.get(l.productCode);
+    if (l.lineType === 'part') {
+      if (!it) throw new DomainError('ITEM_NOT_FOUND', `Không có mã ${l.productCode} trong danh mục.`, 404);
+      if (!['part', 'accessory', 'external', 'battery'].includes(it.kind)) throw new DomainError('RO_ITEM_INVALID', `Mã ${l.productCode} không phải phụ tùng.`);
+    } else if (it && it.kind !== 'labor') throw new DomainError('RO_ITEM_INVALID', `Mã ${l.productCode} không phải công việc.`);
+    const listed = it ? prices.get(it.id) : undefined;
+    const price = l.unitPrice !== undefined && (l.lineType === 'labor' || !listed) ? money(l.unitPrice) : listed;
+    if (!price) throw new DomainError('PRICE_MISSING', `Mã ${l.productCode} chưa có giá: gõ đơn giá.`);
+    return { l, qty, name: it?.name ?? l.productCode, price, vatRate: it?.vatRate ?? WORKSHOP_THRESHOLDS.defaultVat };
+  });
+  let priced;
+  try {
+    priced = priceSale(rows.map((r) => ({ productCode: r.l.productCode, qty: r.qty, listPrice: r.price, discount: money(r.l.discount ?? '0'), vatRate: r.vatRate })));
+  } catch (e) {
+    if (e instanceof RangeError) throw new DomainError('DISCOUNT_INVALID', e.message);
+    throw e;
+  }
+  const over = priced.lines.filter((l, i) => l.needsApproval && rows[i]!.l.payType === 'customer');
+  if (over.length && !p.canApprove) throw new DomainError('DISCOUNT_NEEDS_APPROVAL', `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${over.map((l) => l.productCode).join(', ')}): cần quản lý.`, 403);
+  return rows.map((r, i) => ({ ...r, priced: priced.lines[i]! }));
+}
+
+const customerTotalOf = (lines: readonly { payType: string; amount: string }[]) => lines.filter((l) => l.payType === 'customer').reduce((s, l) => s.plus(l.amount), new Decimal(0));
+
+async function writeLines(tx: Tx, ro: Ro, priced: Awaited<ReturnType<typeof priceLines>>, keep: Map<string, Line[]>, approvedBy: string | null) {
+  await tx.delete(repairOrderLines).where(eq(repairOrderLines.roId, ro.id));
+  const rows = priced.map((r, i) => {
+    // phụ tùng đã xuất giữ lại số xuất/trả/giá vốn cho dòng cùng mã + Phân loại TT
+    const k = `${r.l.lineType}|${r.l.productCode}|${r.l.payType}`;
+    const prev = keep.get(k)?.shift();
+    return {
+      roId: ro.id,
+      lineNo: i + 1,
+      lineType: r.l.lineType,
+      productCode: r.l.productCode,
+      name: r.name,
+      payType: r.l.payType,
+      qty: r.qty.toString(),
+      unitPrice: r.price.toFixed(0),
+      discount: r.priced.discount.toFixed(0),
+      amount: r.priced.amount.toFixed(0),
+      vatRate: r.vatRate,
+      qtyIssued: prev?.qtyIssued ?? '0',
+      qtyReturned: prev?.qtyReturned ?? '0',
+      cost: prev?.cost ?? '0',
+      approvedBy: prev?.approvedBy ?? approvedBy,
+    };
+  });
+  for (const [, rest] of keep) {
+    const stuck = rest.find((l) => netQty(l).gt(0));
+    if (stuck) throw new DomainError('RO_LINE_HAS_PARTS', `Dòng ${stuck.productCode} đã xuất ${netQty(stuck).toString()}: trả phụ tùng về kho trước khi bỏ dòng.`);
+  }
+  for (const r of rows) if (r.lineType === 'part' && new Decimal(r.qty).lt(D(r.qtyIssued).minus(D(r.qtyReturned)))) throw new DomainError('RO_LINE_HAS_PARTS', `Dòng ${r.productCode}: số dùng nhỏ hơn số đã xuất, trả phần thừa trước.`);
+  if (rows.length) await tx.insert(repairOrderLines).values(rows);
+  const total = customerTotalOf(rows);
+  await tx.update(repairOrders).set({ customerTotal: total.toFixed(0), totalAmount: total.toFixed(0) }).where(eq(repairOrders.id, ro.id));
+}
+
+async function nextRoNo(tx: Tx, branchId: string, dealerCode: string | null, now: Date) {
+  const ym = formatDate(now).split('/');
+  const prefix = `RO-${dealerCode ?? 'PM'}-${ym[2]!.slice(2)}${ym[1]}-`;
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'ro:' + branchId + prefix}))`);
+  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(repairOrders).where(like(repairOrders.roNo, `${prefix}%`));
+  return `${prefix}${String(r!.n + 1).padStart(4, '0')}`;
+}
+
+// ---------------------------------------------------------------- tiếp nhận
+
+/** Quét số khung / biển số: khách cũ, lịch sử sửa trên PM và DMS, xe mình bán. Hạn bảo hành DMS: chưa có file (T11). */
+export async function reception(q: Q, branchId: string, text: string) {
+  const t = text.trim().toUpperCase();
+  const companyId = await companyOfBranch(q, branchId);
+  const ros = await q
+    .select()
+    .from(repairOrders)
+    .where(sql`(${repairOrders.vin} = ${t} or upper(${repairOrders.plateNo}) = ${t})`)
+    .orderBy(desc(repairOrders.openedAt))
+    .limit(30);
+  const vin = ros[0]?.vin ?? t;
+  const [sale] = await q
+    .select({ customerId: vehicleSales.customerId, deliveredAt: vehicleSales.deliveredAt, branchId: vehicleSales.branchId })
+    .from(vehicleSales)
+    .where(and(eq(vehicleSales.vin, vin), eq(vehicleSales.status, 'delivered')));
+  const customerId = ros.find((r) => r.customerId)?.customerId ?? sale?.customerId ?? null;
+  const [cust] = customerId ? await q.select().from(customers).where(and(eq(customers.id, customerId), eq(customers.companyId, companyId))) : [];
+  const dms = await q.select().from(dmsWorkOrders).where(eq(dmsWorkOrders.vin, vin)).orderBy(desc(dmsWorkOrders.openedAt)).limit(30);
+  return {
+    vin,
+    plateNo: ros.find((r) => r.plateNo)?.plateNo ?? null,
+    customer: cust ?? null,
+    soldByUs: sale ? { deliveredAt: sale.deliveredAt } : null,
+    history: ros.map((r) => ({ id: r.id, roNo: r.roNo, openedAt: r.openedAt, status: r.status, odometer: r.odometer, serviceType: r.serviceType, dmsRoNo: r.dmsRoNo })),
+    dmsHistory: dms.map((d) => ({ dmsRoNo: d.dmsRoNo, openedAt: d.openedAt, dmsStatus: d.dmsStatus, serviceType: d.serviceType })),
+    lastOdometer: ros.find((r) => r.odometer !== null)?.odometer ?? null,
+    warranty: null,
+  };
+}
+
+// ---------------------------------------------------------------- lệnh
+
+export async function createRo(
+  db: Db,
+  p: {
+    id: string;
+    branchId: string;
+    userId: string;
+    actor: string;
+    canApprove: boolean;
+    dto: { vin: string; plateNo?: string; customerId: string; odometer?: number; serviceType?: string; templateCode?: string; promisedAt?: string; note?: string; lines: RoLineIn[] };
+    now: Date;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const old = await tx.query.repairOrders.findFirst({ where: eq(repairOrders.idempotencyKey, p.id) });
+    if (old) return { ro: old, duplicate: true };
+    await customerCard(tx, p.branchId, p.dto.customerId);
+    const companyId = await companyOfBranch(tx, p.branchId);
+    let lines = p.dto.lines;
+    if (p.dto.templateCode) {
+      const [t] = await tx.select().from(serviceTemplates).where(and(eq(serviceTemplates.companyId, companyId), eq(serviceTemplates.code, p.dto.templateCode)));
+      if (!t) throw new DomainError('TEMPLATE_NOT_FOUND', `Không có gói mẫu ${p.dto.templateCode}.`, 404);
+      lines = [...(t.lines as RoLineIn[]), ...lines];
+    }
+    const priced = await priceLines(tx, { branchId: p.branchId, lines, canApprove: p.canApprove, now: p.now });
+    const [b] = await tx.execute<{ dms_dealer_code: string | null }>(sql`select dms_dealer_code from branches where id = ${p.branchId}`).then((r) => r.rows);
+    const [ro] = await tx
+      .insert(repairOrders)
+      .values({
+        id: p.id,
+        roNo: await nextRoNo(tx, p.branchId, b?.dms_dealer_code ?? null, p.now),
+        branchId: p.branchId,
+        vin: p.dto.vin.trim().toUpperCase(),
+        plateNo: p.dto.plateNo?.toUpperCase() ?? null,
+        openedAt: p.now,
+        status: 'draft',
+        templateCode: p.dto.templateCode ?? null,
+        idempotencyKey: p.id,
+        customerId: p.dto.customerId,
+        advisorId: p.userId,
+        odometer: p.dto.odometer ?? null,
+        serviceType: p.dto.serviceType ?? null,
+        promisedAt: p.dto.promisedAt ? new Date(p.dto.promisedAt) : null,
+        note: p.dto.note ?? null,
+      })
+      .returning();
+    await writeLines(tx, ro!, priced, new Map(), null);
+    await audit(tx, { actor: p.actor, action: 'create', entity: 'repair_orders', entityId: ro!.id });
+    await syncWorkshopAlerts(tx, p.branchId, p.now);
+    return { ro: (await tx.query.repairOrders.findFirst({ where: eq(repairOrders.id, ro!.id) }))!, duplicate: false };
+  });
+}
+
+/** Sửa dòng lệnh (trước khi đóng). Dòng phụ tùng đã xuất không bỏ được, không giảm dưới số đã xuất. */
+export async function setRoLines(db: Db, p: { roId: string; branchId: string; actor: string; canApprove: boolean; lines: RoLineIn[]; now: Date }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    if (!OPEN.includes(ro.status as (typeof OPEN)[number])) throw new DomainError('RO_CLOSED', 'Lệnh đã đóng hoặc đã hủy.');
+    const old = await linesOf(tx, ro.id);
+    const keep = new Map<string, Line[]>();
+    for (const l of old) keep.set(`${l.lineType}|${l.productCode}|${l.payType}`, [...(keep.get(`${l.lineType}|${l.productCode}|${l.payType}`) ?? []), l]);
+    const priced = await priceLines(tx, { branchId: p.branchId, lines: p.lines, canApprove: p.canApprove, now: p.now });
+    await writeLines(tx, ro, priced, keep, null);
+    await audit(tx, { actor: p.actor, action: 'set_lines', entity: 'repair_orders', entityId: ro.id, before: { lines: old.length }, after: { lines: p.lines.length } });
+    return roView(tx, p.branchId, ro.id);
+  });
+}
+
+async function setStatus(db: Db, p: { roId: string; branchId: string; actor: string; from: readonly string[]; to: 'quoted' | 'in_progress' | 'done'; now: Date }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    if (!p.from.includes(ro.status)) throw new DomainError('RO_BAD_STATUS', `Lệnh đang "${ro.status}", không chuyển sang "${p.to}" được.`);
+    const at = { quoted: { quotedAt: p.now }, in_progress: { releasedAt: p.now }, done: { doneAt: p.now } }[p.to];
+    await tx.update(repairOrders).set({ status: p.to, ...at }).where(eq(repairOrders.id, ro.id));
+    await audit(tx, { actor: p.actor, action: p.to, entity: 'repair_orders', entityId: ro.id });
+    return roView(tx, p.branchId, ro.id);
+  });
+}
+export const quoteRo = (db: Db, p: { roId: string; branchId: string; actor: string; now: Date }) => setStatus(db, { ...p, from: ['draft', 'quoted'], to: 'quoted' });
+/** Khách đồng ý báo giá → làm (và lần ngồi DMS 1: tạo LSC, Phát hành theo bảng chép). */
+export const releaseRo = (db: Db, p: { roId: string; branchId: string; actor: string; now: Date }) => setStatus(db, { ...p, from: ['draft', 'quoted'], to: 'in_progress' });
+export const finishRo = (db: Db, p: { roId: string; branchId: string; actor: string; now: Date }) => setStatus(db, { ...p, from: ['in_progress'], to: 'done' });
+
+/** Thủ kho xuất phụ tùng theo lệnh. Mã không có trong lệnh hoặc vượt số lượng: chỉ quản lý (thêm/tăng dòng, ghi người duyệt). */
+export async function issueParts(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; warehouseId: string; lines: { productCode: string; qty: string }[]; now: Date }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    const [dup] = await tx.select().from(roPartMoves).where(eq(roPartMoves.id, p.key));
+    if (dup) return { duplicate: true, docId: dup.docId };
+    if (ro.status !== 'in_progress') throw new DomainError('RO_NOT_RELEASED', 'Chỉ xuất phụ tùng cho lệnh đang làm (khách đã đồng ý báo giá).');
+    const wh = await warehouseOf(tx, p.warehouseId);
+    if (wh.branchId !== p.branchId) throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Chỉ xuất từ kho của chi nhánh đang chọn.', 403);
+    if (wh.kind === 'in_transit' || wh.kind === 'scrap') throw new DomainError('WAREHOUSE_NOT_FOR_SALE', `Không xuất từ ${wh.name}.`);
+
+    let lines = await linesOf(tx, ro.id);
+    let approved = false;
+    const stock: StockLine[] = [];
+    let total = new Decimal(0);
+    const saved: { productCode: string; qty: string; value: string }[] = [];
+    for (const want of p.lines) {
+      const qty = new Decimal(want.qty);
+      if (qty.lte(0)) throw new DomainError('VALIDATION_FAILED', `Mã ${want.productCode}: số lượng phải lớn hơn 0.`);
+      const same = lines.filter((l) => l.lineType === 'part' && l.productCode === want.productCode);
+      const a = allocateIssue(same.map(partLine), qty);
+      if (a.over.gt(0)) {
+        if (!p.canApprove)
+          throw new DomainError(same.length ? 'RO_ISSUE_OVER_QTY' : 'RO_ISSUE_NOT_ON_RO', same.length ? `Mã ${want.productCode}: xuất quá số trên lệnh, cần quản lý duyệt.` : `Mã ${want.productCode} không có trong lệnh: cần quản lý duyệt.`, 403);
+        approved = true;
+        if (same.length) {
+          const last = same.at(-1)!;
+          const nq = D(last.qty).plus(a.over);
+          const amount = D(last.unitPrice).mul(nq).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).minus(D(last.discount));
+          await tx.update(repairOrderLines).set({ qty: nq.toString(), amount: amount.toFixed(0), approvedBy: p.userId }).where(eq(repairOrderLines.id, last.id));
+        } else {
+          const [pr] = await priceLines(tx, { branchId: p.branchId, lines: [{ lineType: 'part', productCode: want.productCode, qty: a.over.toString(), payType: 'customer' }], canApprove: true, now: p.now });
+          await tx.insert(repairOrderLines).values({
+            roId: ro.id,
+            lineNo: (lines.at(-1)?.lineNo ?? 0) + 1,
+            lineType: 'part',
+            productCode: want.productCode,
+            name: pr!.name,
+            payType: 'customer',
+            qty: a.over.toString(),
+            unitPrice: pr!.price.toFixed(0),
+            discount: '0',
+            amount: pr!.priced.amount.toFixed(0),
+            vatRate: pr!.vatRate,
+            approvedBy: p.userId,
+          });
+        }
+        lines = await linesOf(tx, ro.id);
+      }
+      const r = await issueLines(tx, wh.id, want.productCode, qty);
+      stock.push(...r.lines);
+      total = total.plus(r.value);
+      saved.push({ productCode: want.productCode, qty: qty.toString(), value: r.value.toFixed(0) });
+      // ghi số xuất, giá vốn vào từng dòng (chia giá trị theo số lượng)
+      const parts = allocateIssue(lines.filter((l) => l.lineType === 'part' && l.productCode === want.productCode).map(partLine), qty).parts;
+      let valLeft = r.value;
+      for (const [i, part] of parts.entries()) {
+        const l = lines.find((x) => x.id === part.lineId)!;
+        const v = i === parts.length - 1 ? valLeft : r.value.mul(part.qty).div(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        valLeft = valLeft.minus(v);
+        await tx
+          .update(repairOrderLines)
+          .set({ qtyIssued: D(l.qtyIssued).plus(part.qty).toString(), cost: D(l.cost).plus(v).toFixed(0) })
+          .where(eq(repairOrderLines.id, l.id));
+      }
+      lines = await linesOf(tx, ro.id);
+    }
+    const moneyLines: MoneyLine[] = total.gt(0)
+      ? [
+          { account: 'wip_service', amount: total, memo: `Xuất phụ tùng lệnh ${ro.roNo}` },
+          { account: 'inventory', amount: total.neg(), memo: `Xuất phụ tùng lệnh ${ro.roNo}` },
+        ]
+      : [];
+    const doc = await engine.post({ id: p.key, docType: 'XL', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines, payload: { roId: ro.id } }, tx);
+    await tx.insert(roPartMoves).values({ id: p.key, roId: ro.id, kind: 'issue', warehouseId: wh.id, docId: doc.doc.id, lines: saved, approvedBy: approved ? p.userId : null, createdBy: p.userId });
+    await updateTotals(tx, ro.id);
+    if (approved) await audit(tx, { actor: p.actor, action: 'issue_over_ro', entity: 'repair_orders', entityId: ro.id, after: saved });
+    return { duplicate: false, docNo: doc.doc.docNo, lines: saved };
+  });
+}
+
+async function updateTotals(tx: Tx, roId: string) {
+  const total = customerTotalOf(await linesOf(tx, roId));
+  await tx.update(repairOrders).set({ customerTotal: total.toFixed(0), totalAmount: total.toFixed(0) }).where(eq(repairOrders.id, roId));
+}
+
+/** Trả phụ tùng thừa về kho theo giá vốn lúc xuất. */
+export async function returnParts(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; warehouseId: string; lines: { productCode: string; qty: string }[] }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    const [dup] = await tx.select().from(roPartMoves).where(eq(roPartMoves.id, p.key));
+    if (dup) return { duplicate: true, docId: dup.docId };
+    if (!OPEN.includes(ro.status as (typeof OPEN)[number])) throw new DomainError('RO_CLOSED', 'Lệnh đã đóng hoặc đã hủy.');
+    const wh = await warehouseOf(tx, p.warehouseId);
+    if (wh.branchId !== p.branchId || wh.kind === 'in_transit') throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Trả về kho của chi nhánh đang chọn.', 403);
+    let lines = await linesOf(tx, ro.id);
+    const stock: StockLine[] = [];
+    let total = new Decimal(0);
+    const saved: { productCode: string; qty: string; value: string }[] = [];
+    for (const want of p.lines) {
+      const qty = new Decimal(want.qty);
+      const same = lines.filter((l) => l.lineType === 'part' && l.productCode === want.productCode);
+      const parts = qty.gt(0) ? allocateReturn(same.map(partLine), qty) : null;
+      if (!parts) throw new DomainError('RO_RETURN_TOO_MUCH', `Mã ${want.productCode}: trả nhiều hơn số đã xuất cho lệnh.`);
+      let value = new Decimal(0);
+      for (const part of parts) {
+        const l = lines.find((x) => x.id === part.lineId)!;
+        const n = netQty(l);
+        const v = part.qty.eq(n) ? D(l.cost) : D(l.cost).mul(part.qty).div(n).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        value = value.plus(v);
+        await tx
+          .update(repairOrderLines)
+          .set({ qtyReturned: D(l.qtyReturned).plus(part.qty).toString(), cost: D(l.cost).minus(v).toFixed(0) })
+          .where(eq(repairOrderLines.id, l.id));
+      }
+      const kind = (await tx.select({ k: items.kind }).from(items).where(eq(items.productCode, want.productCode)).limit(1))[0]?.k ?? 'part';
+      stock.push({ warehouseId: wh.id, itemKind: kind === 'labor' || kind === 'vehicle' ? 'part' : kind, productCode: want.productCode, qty, value });
+      total = total.plus(value);
+      saved.push({ productCode: want.productCode, qty: qty.toString(), value: value.toFixed(0) });
+      lines = await linesOf(tx, ro.id);
+    }
+    const moneyLines: MoneyLine[] = total.gt(0)
+      ? [
+          { account: 'inventory', amount: total, memo: `Trả phụ tùng lệnh ${ro.roNo}` },
+          { account: 'wip_service', amount: total.neg(), memo: `Trả phụ tùng lệnh ${ro.roNo}` },
+        ]
+      : [];
+    const doc = await engine.post({ id: p.key, docType: 'TL', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines, payload: { roId: ro.id } }, tx);
+    await tx.insert(roPartMoves).values({ id: p.key, roId: ro.id, kind: 'return', warehouseId: wh.id, docId: doc.doc.id, lines: saved, createdBy: p.userId });
+    return { duplicate: false, docNo: doc.doc.docNo, lines: saved };
+  });
+}
+
+/** KTV bấm bắt đầu / kết thúc, ảnh. */
+export async function techLog(db: Db, p: { roId: string; branchId: string; userId: string; action: 'start' | 'stop'; photos: string[]; now: Date }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    if (ro.status !== 'in_progress') throw new DomainError('RO_NOT_RELEASED', 'Lệnh chưa được làm hoặc đã xong.');
+    const [r] = await tx.insert(roTechLogs).values({ roId: ro.id, userId: p.userId, action: p.action, photos: p.photos, at: p.now }).returning();
+    return r!;
+  });
+}
+
+/**
+ * Đóng lệnh: số xuất − trả phải bằng số dùng từng dòng phụ tùng; thu phần khách vào ca; ghi doanh thu, giá vốn
+ * (khách: giá vốn; bảo hành: chờ VinFast; nội bộ: chi phí đại lý). Khách trả thiếu → khách nợ.
+ */
+export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; payments: Pay[]; now: Date }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    if (ro.status === 'closed' && ro.closeDocId === p.key) return { ro, duplicate: true };
+    if (ro.status !== 'in_progress' && ro.status !== 'done') throw new DomainError('RO_BAD_STATUS', `Lệnh đang "${ro.status}": không đóng được.`);
+    const lines = await linesOf(tx, ro.id);
+    const bad = partsMismatch(lines.filter((l) => l.lineType === 'part').map(partLine));
+    if (bad.length) throw new DomainError('RO_PARTS_MISMATCH', `Số xuất − trả khác số dùng: ${bad.map((b) => `${b.productCode} dùng ${b.used.toString()}, xuất ${b.net.toString()}`).join('; ')}.`);
+    const total = customerTotalOf(lines);
+    const paid = p.payments.reduce((s, x) => s.plus(money(x.amount)), new Decimal(0));
+    if (paid.gt(total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn phần khách trả ${total.toFixed(0)}đ.`);
+    const debt = total.minus(paid);
+
+    const m: MoneyLine[] = [];
+    for (const x of p.payments) if (money(x.amount).gt(0)) m.push({ account: x.method, amount: money(x.amount), memo: `Lệnh ${ro.roNo}` });
+    if (debt.gt(0)) m.push({ account: 'ar_customer', partner: ro.customerId ?? undefined, amount: debt, memo: `Lệnh ${ro.roNo} khách nợ` });
+    let net = new Decimal(0);
+    let vat = new Decimal(0);
+    for (const l of lines.filter((x) => x.payType === 'customer')) {
+      const n = D(l.amount).mul(100).div(100 + l.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+      net = net.plus(n);
+      vat = vat.plus(D(l.amount).minus(n));
+    }
+    if (net.gt(0)) m.push({ account: 'revenue_service', amount: net.neg(), memo: `Lệnh ${ro.roNo}` });
+    if (vat.gt(0)) m.push({ account: 'vat_output', amount: vat.neg(), memo: `Lệnh ${ro.roNo}` });
+    const costTo = { customer: 'cogs', warranty: 'wty_pending', internal: 'dealer_expense' } as const;
+    let wip = new Decimal(0);
+    for (const t of ['customer', 'warranty', 'internal'] as const) {
+      const c = lines.filter((l) => l.payType === t).reduce((s, l) => s.plus(l.cost), new Decimal(0));
+      if (c.gt(0)) m.push({ account: costTo[t], amount: c, memo: `Giá vốn lệnh ${ro.roNo}` });
+      wip = wip.plus(c);
+    }
+    if (wip.gt(0)) m.push({ account: 'wip_service', amount: wip.neg(), memo: `Đóng lệnh ${ro.roNo}` });
+    const doc = await engine.post({ id: p.key, docType: 'DV', branchId: p.branchId, createdBy: p.userId, stock: [], money: m, payload: { roId: ro.id } }, tx);
+    await recordPayments(tx, {
+      branchId: p.branchId,
+      userId: p.userId,
+      docId: doc.doc.id,
+      rows: p.payments.map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId })),
+    });
+    const [r] = await tx
+      .update(repairOrders)
+      .set({ status: 'closed', closedAt: p.now, doneAt: ro.doneAt ?? p.now, paid: paid.toFixed(0), debt: debt.toFixed(0), customerTotal: total.toFixed(0), totalAmount: total.toFixed(0), closeDocId: doc.doc.id })
+      .where(eq(repairOrders.id, ro.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: 'close', entity: 'repair_orders', entityId: ro.id, after: { total: total.toFixed(0), paid: paid.toFixed(0), docNo: doc.doc.docNo } });
+    await syncWorkshopAlerts(tx, p.branchId, p.now);
+    return { ro: r!, duplicate: false, docNo: doc.doc.docNo };
+  });
+}
+
+/** Hủy lệnh chưa đóng: phụ tùng đã xuất phải trả về kho trước. */
+export async function cancelRo(db: Db, p: { roId: string; branchId: string; actor: string; reason: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    if (!OPEN.includes(ro.status as (typeof OPEN)[number])) throw new DomainError('RO_CLOSED', 'Lệnh đã đóng hoặc đã hủy.');
+    const stuck = (await linesOf(tx, ro.id)).filter((l) => netQty(l).gt(0));
+    if (stuck.length) throw new DomainError('RO_HAS_PARTS', `Còn phụ tùng đã xuất (${stuck.map((l) => l.productCode).join(', ')}): trả về kho trước khi hủy.`);
+    const [r] = await tx.update(repairOrders).set({ status: 'cancelled', cancelReason: p.reason }).where(eq(repairOrders.id, ro.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'repair_orders', entityId: ro.id, after: { reason: p.reason } });
+    await syncWorkshopAlerts(tx, p.branchId, p.now);
+    return r!;
+  });
+}
+
+export async function roView(q: Q, branchId: string, id: string) {
+  const [ro] = await q.select().from(repairOrders).where(eq(repairOrders.id, id));
+  if (!ro || ro.branchId !== branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
+  const lines = await linesOf(q, id);
+  const moves = await q.select().from(roPartMoves).where(eq(roPartMoves.roId, id)).orderBy(asc(roPartMoves.createdAt));
+  const tech = await q.select().from(roTechLogs).where(eq(roTechLogs.roId, id)).orderBy(asc(roTechLogs.at));
+  const mismatch = partsMismatch(lines.filter((l) => l.lineType === 'part').map(partLine)).map((m) => ({ productCode: m.productCode, used: m.used.toString(), issued: m.net.toString() }));
+  return { ...ro, lines, moves, tech, partsMismatch: mismatch, canClose: !mismatch.length && (ro.status === 'in_progress' || ro.status === 'done') };
+}
+
+export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string }) {
+  const conds = [eq(repairOrders.branchId, branchId)];
+  if (o.status) conds.push(sql`${repairOrders.status} = ${o.status}`);
+  else conds.push(sql`(${repairOrders.status} in ('draft','quoted','in_progress','done') or ${repairOrders.openedAt} > now() - interval '30 days')`);
+  if (o.vin) conds.push(eq(repairOrders.vin, o.vin.toUpperCase()));
+  return q.select().from(repairOrders).where(and(...conds)).orderBy(desc(repairOrders.openedAt)).limit(200);
+}
+
+/** Bảng chép sang DMS: `open` = lần ngồi 1 (tạo LSC, Phát hành) · `return` = lần ngồi 2 (Xuất phụ tùng theo LSC, Hoàn thành, Xuất phiếu thu). */
+export async function roDmsCopy(q: Q, branchId: string, id: string, stage: 'open' | 'return') {
+  const ro = await roView(q, branchId, id);
+  const [c] = ro.customerId ? await q.select().from(customers).where(eq(customers.id, ro.customerId)) : [];
+  const f = (key: DmsFieldKey, value: string | number | null | undefined) => ({ key, label: dmsLabel(key), value: value === null || value === undefined ? '' : String(value) });
+  const head = [f('vin', ro.vin), f('plateNo', ro.plateNo), f('serviceType', ro.serviceType), f('odometer', ro.odometer), f('driverName', c?.name), f('driverPhone', c?.phone)];
+  const lineRows = ro.lines.map((l) => [
+    f('lineType', l.lineType === 'labor' ? 'Công việc' : 'Phụ tùng'),
+    f('itemCode', l.productCode),
+    f('itemName', l.name),
+    f('payType', PAY_TYPE_LABEL[l.payType]),
+    f('qty', D(l.qty).toString()),
+    f('unitPrice', D(l.unitPrice).toFixed(0)),
+    f('discount', D(l.discount).toFixed(0)),
+    ...(stage === 'return' && l.lineType === 'part' ? [f('qtyIssued', D(l.qtyIssued).toString()), f('qtyReturned', D(l.qtyReturned).toString())] : []),
+  ]);
+  if (stage === 'open') return { roId: ro.id, roNo: ro.roNo, stage, title: 'Lần ngồi 1: Tạo LSC theo bảng này, rồi Phát hành', head, lines: lineRows };
+  if (ro.status !== 'closed' && ro.status !== 'done') throw new DomainError('RO_BAD_STATUS', 'Bảng chép trả xe có khi lệnh đã xong hoặc đã đóng.');
+  return {
+    roId: ro.id,
+    roNo: ro.roNo,
+    dmsRoNo: ro.dmsRoNo,
+    stage,
+    title: 'Lần ngồi 2: Xuất phụ tùng theo LSC (xuất − trả từng dòng), Hoàn thành, Xuất phiếu thu',
+    head,
+    lines: lineRows,
+    totals: [f('totalAmount', D(ro.customerTotal).toFixed(0))],
+    hasWarranty: ro.lines.some((l) => l.payType === 'warranty'),
+  };
+}
+
+// ---------------------------------------------------------------- gói mẫu
+
+export async function createTemplate(db: Db, branchId: string, dto: { code: string; name: string; lines: { lineType: string; productCode: string; qty: string; payType: string }[] }, actor: string) {
+  const companyId = await companyOfBranch(db, branchId);
+  return db.transaction(async (tx) => {
+    const [t] = await tx
+      .insert(serviceTemplates)
+      .values({ companyId, code: dto.code, name: dto.name, lines: dto.lines })
+      .onConflictDoUpdate({ target: [serviceTemplates.companyId, serviceTemplates.code], set: { name: dto.name, lines: dto.lines } })
+      .returning();
+    await audit(tx, { actor, action: 'upsert', entity: 'service_templates', entityId: t!.id });
+    return t!;
+  });
+}
+export async function listTemplates(q: Q, branchId: string) {
+  return q.select().from(serviceTemplates).where(eq(serviceTemplates.companyId, await companyOfBranch(q, branchId))).orderBy(asc(serviceTemplates.code));
+}
+
+// ---------------------------------------------------------------- cảnh báo
+
+export async function syncWorkshopAlerts(tx: Tx, branchId: string, now: Date) {
+  const ros = await tx
+    .select()
+    .from(repairOrders)
+    .where(and(eq(repairOrders.branchId, branchId), sql`(${repairOrders.status} in ('draft','quoted','in_progress','done') or (${repairOrders.status} = 'closed' and ${repairOrders.debt} > 0))`));
+  const debts = new Map<string, Decimal>();
+  for (const r of ros) if (r.customerId && r.status === 'closed' && !debts.has(r.customerId)) debts.set(r.customerId, await customerDebt(tx, r.customerId));
+  const current = workshopAlerts(
+    ros.map((r) => ({ id: r.id, roNo: r.roNo, vin: r.vin, status: r.status, promisedAt: r.promisedAt, closedAt: r.closedAt, debt: D(r.debt), customerDebt: r.customerId ? (debts.get(r.customerId) ?? new Decimal(0)) : new Decimal(0) })),
+    now,
+  );
+  await syncAlerts(tx, { branchId, codes: WORKSHOP_ALERTS, current, now, resolvedBy: 'tự động (xưởng)' });
+}
+
+export const newKey = () => randomUUID();

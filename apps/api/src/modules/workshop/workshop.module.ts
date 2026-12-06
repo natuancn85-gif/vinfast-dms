@@ -1,10 +1,11 @@
 import { Inject, Module, type OnModuleInit } from '@nestjs/common';
 import { DMS_EVENTS } from '../../common/dms-events.provider.js';
 import { dmsEventName, type DmsEventBus } from '../../common/dms-events.js';
+import { WorkshopController } from './controllers/workshop.controller.js';
 import { matchLsc } from './dms/lsc.matcher.js';
 
-/** Xưởng (QT-06). Bản đầu: chỉ bộ ghép LSC. Lệnh sửa chữa đầy đủ làm ở T10. */
-@Module({})
+/** Xưởng W1 (QT-06, T10): lệnh, báo giá, xuất/trả phụ tùng theo lệnh, đóng lệnh thu tiền, bảng chép DMS; bộ ghép LSC. */
+@Module({ controllers: [WorkshopController] })
 export class WorkshopModule implements OnModuleInit {
   constructor(@Inject(DMS_EVENTS) private readonly bus: DmsEventBus) {}
   onModuleInit() {

@@ -76,6 +76,8 @@ export const DMS_FIELDS = {
   roOpenedAt: F('roOpenedAt', 'Ngày mở LSC', 'date', 'push', ['Ngày tạo', 'Ngày tiếp nhận', 'Ngày vào xưởng']),
   settledAt: F('settledAt', 'Ngày quyết toán', 'date', 'pull'),
   roCompletedAt: F('roCompletedAt', 'Ngày hoàn thành LSC', 'date', 'pull', ['Ngày hoàn thành']),
+  odometer: F('odometer', 'Số km', 'qty', 'push', ['Km', 'Số Km hiện tại']),
+  driverName: F('driverName', 'Tên lái xe', 'text', 'push', ['Người mang xe đến']),
   driverPhone: F('driverPhone', 'SĐT lái xe', 'phone', 'push', ['Số điện thoại']),
   technician: F('technician', 'KTV', 'text', 'push', ['Kỹ thuật viên']),
   lineType: F('lineType', 'Loại dòng', 'status', 'match', ['Loại']),

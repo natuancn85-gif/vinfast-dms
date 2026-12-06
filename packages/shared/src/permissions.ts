@@ -24,6 +24,7 @@ export const PERMISSIONS = {
   'stock.transfer': 'Chuyển kho, nhận hàng chuyển đến',
   'stock.count': 'Kiểm kê (đếm, quét)',
   'purchase.manage': 'Gợi ý đặt, tạo file đặt phụ tùng',
+  'workshop.tech': 'KTV bấm bắt đầu / kết thúc công việc, chụp ảnh',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -41,8 +42,8 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: (Permissi
   { code: 'warehouse', name: 'Thủ kho', permissions: ['stock.view', 'workshop.parts.issue', 'docs.view', 'alerts.view', 'catalog.manage', 'stock.transfer', 'stock.count', 'purchase.manage'] },
   { code: 'sales', name: 'Tư vấn bán hàng', permissions: ['sales.manage', 'stock.view', 'docs.view'] },
   { code: 'cashier', name: 'Thu ngân', permissions: ['cash.collect', 'sales.manage', 'docs.view'] },
-  { code: 'service_advisor', name: 'Cố vấn dịch vụ', permissions: ['workshop.ro.manage', 'stock.view', 'docs.view', 'alerts.view', 'purchase.manage'] },
-  { code: 'technician', name: 'Kỹ thuật viên', permissions: ['docs.view'] },
+  { code: 'service_advisor', name: 'Cố vấn dịch vụ', permissions: ['workshop.ro.manage', 'workshop.tech', 'stock.view', 'docs.view', 'alerts.view', 'purchase.manage'] },
+  { code: 'technician', name: 'Kỹ thuật viên', permissions: ['docs.view', 'workshop.tech'] },
   { code: 'accountant', name: 'Kế toán', permissions: ['money.view', 'cost.view', 'docs.view', 'alerts.view', 'dms.import'] },
 ];
 

@@ -18,6 +18,8 @@ export const MONEY_ACCOUNTS = {
   revenue_retail: 'Doanh thu bán quầy',
   revenue_service: 'Doanh thu xưởng',
   cogs: 'Giá vốn hàng bán',
+  wip_service: 'Phụ tùng đã xuất cho lệnh sửa chữa chưa đóng',
+  wty_pending: 'Phụ tùng bảo hành chờ VinFast duyệt (giá vốn)',
   vat_output: 'Thuế GTGT đầu ra',
   dealer_expense: 'Chi phí đại lý chịu',
 } as const;
@@ -44,6 +46,9 @@ export const DOC_TYPES = {
   TX: 'Thu cọc / tiền xe',
   HX: 'Hoàn cọc xe',
   BX: 'Bán xe (giao xe)',
+  XL: 'Xuất phụ tùng theo lệnh sửa chữa',
+  TL: 'Trả phụ tùng thừa từ lệnh về kho',
+  DV: 'Đóng lệnh sửa chữa: thu tiền, doanh thu xưởng',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';
