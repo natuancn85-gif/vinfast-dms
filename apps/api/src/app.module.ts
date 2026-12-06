@@ -18,7 +18,8 @@ import { AlertsModule } from './modules/alerts/index.js';
 import { VfLedgerModule } from './modules/vf-ledger/index.js';
 import { PurchasingModule } from './modules/purchasing/index.js';
 import { ReceivingModule } from './modules/receiving/index.js';
+import { PhotosModule } from './modules/photos/index.js';
 import { WorkshopModule } from './modules/workshop/index.js';
 
-@Module({ imports: [DbModule, PlatformModule, AlertsModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule, ReceivingModule, PurchasingModule, CashModule, PosModule, VehicleSalesModule, OpeningModule, ReportsModule, VfLedgerModule, AgentModule, ShopModule] })
+@Module({ imports: [DbModule, PlatformModule, AlertsModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule, ReceivingModule, PurchasingModule, CashModule, PosModule, VehicleSalesModule, OpeningModule, ReportsModule, VfLedgerModule, AgentModule, ShopModule, PhotosModule] })
 export class AppModule {}

@@ -149,6 +149,10 @@ describe.skipIf(!TEST_DB_URL)('T10: xưởng W1', () => {
     const set = await call('covngia', 'PUT', ro('/lines'), { lines: lines('1') });
     expect([set.status, set.body.customerTotal, set.body.canClose]).toEqual([200, '430000', true]);
     expect((await call('covngia', 'POST', ro('/tech'), { action: 'start', photos: ['anh-gia.jpg'] })).status).toBe(201);
+    const jobs = (await call('covngia', 'GET', '/workshop/tech/jobs')).body;
+    expect(jobs.find((j: any) => j.id === roId)?.myLast).toBe('start');
+    expect((await call('thukhogia', 'GET', '/workshop/parts/jobs')).body.map((j: any) => j.id)).toContain(roId);
+    expect((await call('thungangia', 'GET', '/workshop/tech/jobs')).status).toBe(403);
     expect((await call('thungangia', 'POST', ro('/close'), { payments: [] }, randomUUID())).body.code).toBe('RO_WTY_SCRAP_MISSING');
     const wl = set.body.lines.find((l: any) => l.payType === 'warranty');
     expect((await call('covngia', 'POST', ro('/warranty-parts'), { lineId: wl.id, oldSerial: 'loc-cu-01', newSerial: 'LOC-MOI-01', faultCode: 'HH01', photos: ['loc-cu.jpg'] }, randomUUID())).status).toBe(201);

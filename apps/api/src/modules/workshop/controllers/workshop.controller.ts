@@ -16,6 +16,7 @@ import {
   createTemplate,
   finishRo,
   issueParts,
+  activeJobs,
   listRos,
   listTemplates,
   quoteRo,
@@ -53,6 +54,20 @@ export class WorkshopController {
   reception(@Req() req: Req, @Query('q') q = '') {
     if (q.trim().length < 4) throw new DomainError('VALIDATION_FAILED', 'Quét số khung hoặc gõ biển số.');
     return reception(this.db, req.branchId, q);
+  }
+
+  /** GET /api/v1/workshop/tech/jobs — KTV: lệnh đang làm. */
+  @Get('tech/jobs')
+  @Can('workshop.tech')
+  techJobs(@Req() req: Req) {
+    return activeJobs(this.db, req.branchId, req.user.id);
+  }
+
+  /** GET /api/v1/workshop/parts/jobs — thủ kho: lệnh đang làm cần xuất / nhận trả phụ tùng. */
+  @Get('parts/jobs')
+  @Can('workshop.parts.issue')
+  partsJobs(@Req() req: Req) {
+    return activeJobs(this.db, req.branchId, req.user.id);
   }
 
   @Get('templates')

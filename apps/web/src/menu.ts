@@ -45,9 +45,10 @@ export const MENU: MenuGroup[] = [
   {
     label: 'Xưởng',
     items: [
-      { path: '/workshop', label: 'Lệnh sửa chữa', perm: 'workshop.ro.manage' },
-      { path: '/workshop/tech', label: 'KTV: việc của tôi', perm: 'workshop.tech', mobile: true },
-      { path: '/warranty', label: 'Bảo hành', perm: 'workshop.ro.manage' },
+      { path: '/workshop', label: 'Lệnh sửa chữa', perm: 'workshop.ro.manage', ready: true },
+      { path: '/workshop/tech', label: 'KTV: việc của tôi', perm: 'workshop.tech', mobile: true, ready: true },
+      { path: '/workshop/parts', label: 'Phụ tùng cho xưởng', perm: 'workshop.parts.issue', mobile: true, ready: true },
+      { path: '/warranty', label: 'Bảo hành', perm: 'workshop.ro.manage', ready: true },
     ],
   },
   {

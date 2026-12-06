@@ -6,6 +6,7 @@ import type { DmsFieldKey } from '@vin/shared';
 import { useEffect, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
+import { PhotoInput } from '../components/Photos';
 import { MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
@@ -256,6 +257,7 @@ export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void
 function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
   const [checked, setChecked] = useState<string[]>([]);
   const [sign, setSign] = useState('');
+  const [photos, setPhotos] = useState<string[]>([]);
   const [key] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -264,7 +266,7 @@ function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
     setBusy(true);
     setErr(null);
     try {
-      await api(`/vehicle-sales/${sale.id}/deliver`, { body: { checklist: checked, photos: [], signature: sign }, idempotencyKey: key });
+      await api(`/vehicle-sales/${sale.id}/deliver`, { body: { checklist: checked, photos, signature: sign }, idempotencyKey: key });
       onDone();
     } catch (e) {
       setErr(e as Error);
@@ -281,6 +283,7 @@ function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
           <input type="checkbox" checked={checked.includes(c)} onChange={(e) => setChecked((xs) => (e.target.checked ? [...xs, c] : xs.filter((x) => x !== c)))} /> {c}
         </label>
       ))}
+      <PhotoInput value={photos} onChange={setPhotos} max={6} label="Ảnh giao xe" />
       {/* Không bọc trong <label>: bấm vào ô ký sẽ bị chuyển thành bấm nút "Ký lại". */}
       <div className="field">
         <span className="field-label">Khách ký nhận xe</span>
