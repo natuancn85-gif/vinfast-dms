@@ -13,3 +13,4 @@ export * from './claims.js';
 export * from './vf-ledger.js';
 export * from './alerts-board.js';
 export * from './agent.js';
+export * from './shop.js';

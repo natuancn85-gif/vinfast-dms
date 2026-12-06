@@ -1,0 +1,83 @@
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import type { Db } from '@vin/db';
+import { leadUpdateDto, SHOP_CONSENT_TEXT, shopLeadDto, shopListingDto } from '@vin/shared';
+import { Can, Public } from '../../../common/can.decorator.js';
+import { parseBody } from '../../../common/parse-body.js';
+import { DB } from '../../../db.provider.js';
+import type { CurrentUser } from '../../platform/index.js';
+import { claimLead, convertLead, listLeads, listListings, publicBranches, publicVehicles, setListing, submitLead, syncLeadAlerts, updateLead } from '../services/shop.service.js';
+
+type Req = { user: CurrentUser; branchId: string; ip?: string };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** T16 (bản đầu) — web bán hàng: phần công khai `/shop/*`, phần nội bộ danh sách đăng web và khách online. */
+@Controller()
+export class ShopController {
+  constructor(@Inject(DB) private readonly db: Db) {}
+
+  // ---- công khai (không đăng nhập)
+  @Public()
+  @Get('shop/branches')
+  branches() {
+    return publicBranches(this.db);
+  }
+
+  @Public()
+  @Get('shop/vehicles')
+  vehicles(@Query('branchId') branchId?: string) {
+    if (!branchId || !UUID.test(branchId)) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chọn cửa hàng' });
+    return publicVehicles(this.db, branchId, new Date());
+  }
+
+  @Public()
+  @Get('shop/consent')
+  consent() {
+    return { text: SHOP_CONSENT_TEXT };
+  }
+
+  /** POST /shop/leads — khách để lại thông tin (tư vấn / lái thử / giữ xe). */
+  @Public()
+  @Post('shop/leads')
+  @HttpCode(201)
+  lead(@Req() req: { ip?: string }, @Body() body: unknown) {
+    return submitLead(this.db, { dto: parseBody(shopLeadDto, body), source: req.ip ?? 'unknown', now: new Date() });
+  }
+
+  // ---- nội bộ
+  @Get('shop/listings')
+  @Can('catalog.manage')
+  listings(@Req() req: Req) {
+    return listListings(this.db, req.branchId);
+  }
+
+  @Put('shop/listings')
+  @Can('catalog.manage')
+  setListing(@Req() req: Req, @Body() body: unknown) {
+    return setListing(this.db, { branchId: req.branchId, userId: req.user.id, actor: req.user.username, dto: parseBody(shopListingDto, body) });
+  }
+
+  @Get('online-leads')
+  @Can('sales.manage')
+  async leads(@Req() req: Req, @Query('status') status?: string) {
+    await this.db.transaction((tx) => syncLeadAlerts(tx, req.branchId, new Date()));
+    return listLeads(this.db, req.branchId, status);
+  }
+
+  @Post('online-leads/:id/claim')
+  @Can('sales.manage')
+  claim(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return claimLead(this.db, { branchId: req.branchId, id, userId: req.user.id, now: new Date() });
+  }
+
+  @Post('online-leads/:id/status')
+  @Can('sales.manage')
+  status(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return updateLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, dto: parseBody(leadUpdateDto, body), now: new Date() });
+  }
+
+  @Post('online-leads/:id/convert')
+  @Can('sales.manage')
+  convert(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return convertLead(this.db, { branchId: req.branchId, id, actor: req.user.username });
+  }
+}
