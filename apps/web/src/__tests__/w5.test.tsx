@@ -33,3 +33,32 @@ describe('Chụp ảnh', () => {
     expect(last).toEqual([]);
   });
 });
+
+describe('Báo cuối ngày', () => {
+  it('hiện số theo ngày chọn, gọi đúng đường dẫn', async () => {
+    const urls: string[] = [];
+    v.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return new Response(
+        JSON.stringify({
+          day: '2026-12-05',
+          documents: [{ docType: 'BL', name: 'Bán lẻ tại quầy', count: 2 }],
+          revenue: { retail: '1090910', service: '0', vehicle: '0', vat: '109090' },
+          cogs: '800000',
+          cashIn: '1200000',
+          cashOut: '0',
+          bankIn: '0',
+          bankOut: '0',
+          newCustomerDebt: '0',
+          partsStockValueEndOfDay: '1320000',
+        }),
+        { status: 200 },
+      );
+    });
+    const { DailyReport } = await import('../screens/Money');
+    render(<DailyReport />);
+    await screen.findByText('1.090.910 ₫');
+    expect(screen.getByText('BL · Bán lẻ tại quầy')).toBeTruthy();
+    expect(urls[0]).toMatch(/^\/api\/v1\/reports\/daily\?day=\d{4}-\d{2}-\d{2}$/);
+  });
+});

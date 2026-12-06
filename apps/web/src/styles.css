@@ -171,3 +171,5 @@ textarea.input { min-height: 120px; }
 .status-steps{display:flex;gap:4px;flex-wrap:wrap}
 .status-steps span{padding:2px 8px;border-radius:12px;background:#eef;font-size:.85rem}
 .status-steps span.on{background:#1f3a68;color:#fff}
+.tabs{flex-wrap:wrap}
+pre.answer{white-space:pre-wrap;background:#f6f7f9;padding:10px;border-radius:8px;font-family:inherit}

@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { approveShift, cashBook, closeShift, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { approveShift, cashBook, closeShift, customerDebts, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -94,6 +94,13 @@ export class CashController {
   voucher(@Req() req: Req, @Body() body: unknown) {
     const b = parseBody(voucherDto, body);
     return postVoucher(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, ...b });
+  }
+
+  /** GET /api/v1/cash/customer-debts — khách còn nợ chi nhánh. */
+  @Get('cash/customer-debts')
+  @Can('money.view')
+  debts(@Req() req: Req) {
+    return customerDebts(this.db, req.branchId);
   }
 
   /** GET /api/v1/cash/book?account=cash|bank&from=&to= — sổ quỹ / sổ ngân hàng. */

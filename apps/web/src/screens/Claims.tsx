@@ -1,0 +1,412 @@
+/**
+ * Claim VinFast (T12B): chính sách hỗ trợ bán xe, đợt claim DC hằng tuần (tick xe, gắn hóa đơn + tri ân, tạo bộ hồ sơ,
+ * đánh dấu đã Gửi đến VF trên DMS), hồ sơ GSM (bước cần làm, ghi sổ VinFast nợ).
+ */
+import { vnDay } from '@vin/shared';
+import { useState } from 'react';
+import { MoneyInput } from '../components/Payments';
+import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Textarea } from '../components/ui';
+import { api, download } from '../lib/api';
+import { fmtDate, fmtMoney } from '../lib/format';
+import { Link, navigate } from '../lib/router';
+import { useApi } from '../lib/use-api';
+
+type BatchStatus = 'draft' | 'built' | 'sent' | 'rejected' | 'approved' | 'cancelled';
+export const BATCH_STATUS: Record<BatchStatus, string> = { draft: 'Đang soạn', built: 'Đã tạo hồ sơ', sent: 'Đã gửi VF', rejected: 'VF từ chối', approved: 'VF duyệt', cancelled: 'Đã hủy' };
+interface Batch {
+  id: string;
+  batchNo: string;
+  status: BatchStatus;
+  upTo: string;
+  total: string;
+  note: string | null;
+  dossier: string | null;
+  sentAt: string | null;
+  dmsDcNo: string | null;
+  dmsStatus: string | null;
+  dmsReason: string | null;
+  createdAt: string;
+}
+interface BatchLine {
+  id: string;
+  vehicleSaleId: string;
+  included: boolean;
+  vin: string;
+  dmsSoCode: string | null;
+  invoiceNo: string | null;
+  invoicedAt: string | null;
+  amount: string;
+  problems: string[];
+  policyCode: string | null;
+  policyName: string | null;
+  model: string;
+  dmsClaimStatus: string | null;
+}
+interface BatchView {
+  batch: Batch;
+  ready: boolean;
+  lines: BatchLine[];
+}
+interface Policy {
+  id: string;
+  code: string;
+  name: string;
+  modelPrefix: string | null;
+  amount: string;
+  validFrom: string;
+  validTo: string | null;
+  needsThanks: boolean;
+}
+interface Gsm {
+  dmsGsmNo: string;
+  dmsStatus: string;
+  dmsRoNo: string | null;
+  amount: string;
+  invoiceNoToVf: string | null;
+  approved: boolean;
+  booked: boolean;
+  step: string;
+}
+interface Upload {
+  files: { fileName: string; status: 'linked' | 'unmatched' | 'duplicate' | 'not_pdf'; vin?: string; invoiceNo?: string; fileId?: string }[];
+}
+const UPLOAD_STATUS = { linked: 'Đã gắn', unmatched: 'Chưa nhận ra xe', duplicate: 'Trùng file đã có', not_pdf: 'Không phải PDF' } as const;
+
+function Policies() {
+  const r = useApi<Policy[]>('/claim-policies');
+  const [f, setF] = useState({ code: '', name: '', modelPrefix: '', amount: '', validFrom: vnDay(new Date()), validTo: '', needsThanks: true });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('/claim-policies', { method: 'PUT', body: { ...f, modelPrefix: f.modelPrefix || undefined, validTo: f.validTo || undefined } });
+      setF({ ...f, code: '', name: '', amount: '' });
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="card">
+      <summary>Chính sách hỗ trợ bán xe ({r.data?.length ?? 0})</summary>
+      <div className="stack">
+        {r.data && (
+          <DataTable
+            rows={r.data}
+            rowKey={(p) => p.id}
+            columns={[
+              { key: 'c', label: 'Mã', render: (p) => p.code },
+              { key: 'n', label: 'Tên', render: (p) => p.name },
+              { key: 'm', label: 'Mẫu xe', render: (p) => p.modelPrefix ?? 'Mọi mẫu' },
+              { key: 'a', label: 'Mỗi xe', align: 'right', render: (p) => fmtMoney(p.amount) },
+              { key: 'd', label: 'Hiệu lực', render: (p) => `${fmtDate(p.validFrom)} – ${p.validTo ? fmtDate(p.validTo) : '…'}` },
+            ]}
+          />
+        )}
+        <h3>Thêm / sửa theo thông báo VinFast</h3>
+        <div className="row">
+          <Input placeholder="Mã" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} style={{ width: 120 }} />
+          <Input placeholder="Tên chính sách" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} style={{ flex: 1 }} />
+        </div>
+        <div className="row">
+          <Input placeholder="Đầu mã xe (trống = mọi mẫu)" value={f.modelPrefix} onChange={(e) => setF({ ...f, modelPrefix: e.target.value })} style={{ flex: 1 }} />
+          <div style={{ width: 160 }}>
+            <MoneyInput label="Số tiền mỗi xe" value={f.amount} onChange={(v) => setF({ ...f, amount: v })} />
+          </div>
+        </div>
+        <div className="row">
+          <Input type="date" aria-label="Từ ngày" value={f.validFrom} onChange={(e) => setF({ ...f, validFrom: e.target.value })} style={{ width: 'auto' }} />
+          <Input type="date" aria-label="Đến ngày" value={f.validTo} onChange={(e) => setF({ ...f, validTo: e.target.value })} style={{ width: 'auto' }} />
+          <label className="row">
+            <input type="checkbox" checked={f.needsThanks} onChange={(e) => setF({ ...f, needsThanks: e.target.checked })} /> Cần tri ân khách
+          </label>
+        </div>
+        <ErrorBox error={err} />
+        <Button busy={busy} disabled={!f.code || !f.name || !f.amount} onClick={save}>
+          Lưu chính sách
+        </Button>
+      </div>
+    </details>
+  );
+}
+
+function GsmList() {
+  const r = useApi<Gsm[]>('/gsm-claims');
+  const [err, setErr] = useState<Error | null>(null);
+  const book = async (no: string) => {
+    setErr(null);
+    try {
+      await api(`/gsm-claims/${encodeURIComponent(no)}/book`, { method: 'POST', idempotencyKey: crypto.randomUUID() });
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  return (
+    <>
+      <h2>Hồ sơ GSM</h2>
+      <ErrorBox error={r.error ?? err} />
+      {r.data && (
+        <DataTable
+          rows={r.data}
+          rowKey={(g) => g.dmsGsmNo}
+          columns={[
+            { key: 'n', label: 'Mã GSM', render: (g) => g.dmsGsmNo },
+            { key: 'a', label: 'Số tiền', align: 'right', render: (g) => fmtMoney(g.amount) },
+            { key: 's', label: 'Trạng thái DMS', render: (g) => g.dmsStatus },
+            { key: 'b', label: 'Việc cần làm', render: (g) => (g.approved && g.invoiceNoToVf && !g.booked ? <Button onClick={() => book(g.dmsGsmNo)}>Ghi sổ VinFast nợ</Button> : g.step) },
+          ]}
+        />
+      )}
+    </>
+  );
+}
+
+export function Claims() {
+  const r = useApi<Batch[]>('/claim-batches');
+  const [upTo, setUpTo] = useState(() => vnDay(new Date()));
+  const elig = useApi<{ vehicleSaleId: string }[]>('/claim-batches/eligible', { upTo });
+  const [key] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const create = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const v = await api<BatchView>('/claim-batches', { body: { upTo }, idempotencyKey: key });
+      navigate(`/claims/${v.batch.id}`);
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Page title="Claim VinFast, GSM">
+      <Policies />
+      <div className="card stack">
+        <h2>Mở đợt claim hỗ trợ bán xe (DC)</h2>
+        <Field label="Xe đã xuất hóa đơn tới hết ngày">
+          <Input type="date" value={upTo} onChange={(e) => setUpTo(e.target.value)} style={{ width: 'auto' }} />
+        </Field>
+        <p>{elig.data ? `${elig.data.length} xe đủ điều kiện, sẽ được tick sẵn.` : ''}</p>
+        <ErrorBox error={err ?? elig.error} />
+        <Button busy={busy} disabled={!elig.data?.length} onClick={create}>
+          Mở đợt
+        </Button>
+      </div>
+      <h2>Các đợt</h2>
+      <ErrorBox error={r.error} onRetry={r.reload} />
+      {r.loading && !r.data && <Loading />}
+      {r.data && (
+        <DataTable
+          rows={r.data}
+          rowKey={(b) => b.id}
+          onRow={(b) => navigate(`/claims/${b.id}`)}
+          columns={[
+            { key: 'n', label: 'Đợt', render: (b) => <Link to={`/claims/${b.id}`}>{b.batchNo}</Link> },
+            { key: 'u', label: 'Tới ngày', render: (b) => fmtDate(b.upTo) },
+            { key: 't', label: 'Tổng', align: 'right', render: (b) => fmtMoney(b.total) },
+            { key: 's', label: 'Trạng thái', render: (b) => BATCH_STATUS[b.status] + (b.dmsStatus ? ` · DMS: ${b.dmsStatus}` : '') },
+            { key: 'd', label: 'Mã đề nghị DMS', render: (b) => b.dmsDcNo ?? '' },
+          ]}
+        />
+      )}
+      <GsmList />
+    </Page>
+  );
+}
+
+export function ClaimBatch({ id }: { id: string }) {
+  const r = useApi<BatchView>(`/claim-batches/${id}`);
+  const [files, setFiles] = useState<{ name: string; bytes: number }[] | null>(null);
+  const [upload, setUpload] = useState<Upload | null>(null);
+  const [dcNo, setDcNo] = useState('');
+  const [reason, setReason] = useState('');
+  const [sentKey] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const run = async (msg: string, f: () => Promise<unknown>) => {
+    setBusy(true);
+    setErr(null);
+    setOk(null);
+    try {
+      await f();
+      setOk(msg);
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const v = r.data;
+  if (!v) return <Page title="Đợt claim">{r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading />}</Page>;
+  const b = v.batch;
+  const editable = b.status === 'draft' || b.status === 'built';
+  const savedFiles = files ?? (b.dossier ? (JSON.parse(b.dossier) as { name: string; bytes: number }[]) : null);
+  const setLine = (l: BatchLine, patch: { included?: boolean; invoiceNo?: string }) => run('Đã lưu.', () => api(`/claim-batches/${b.id}/lines`, { body: { lines: [{ vehicleSaleId: l.vehicleSaleId, ...patch }] } }));
+  const sendFiles = (kind: 'invoice' | 'thanks', list: FileList | null) =>
+    list?.length &&
+    run('Đã tải file.', async () => {
+      const fd = new FormData();
+      for (const f of Array.from(list)) fd.append('files', f);
+      setUpload(await api<Upload>('/claim-files', { method: 'POST', body: fd, query: { kind } }));
+    });
+
+  return (
+    <Page title={`Đợt claim ${b.batchNo}`} actions={<Link to="/claims">← Các đợt</Link>}>
+      {ok && <Notice tone="ok">{ok}</Notice>}
+      <ErrorBox error={err} />
+      <div className="card kv">
+        <span>Trạng thái</span>
+        <strong>{BATCH_STATUS[b.status]}</strong>
+        <span>Xe xuất hóa đơn tới</span>
+        <span>{fmtDate(b.upTo)}</span>
+        <span>Tổng đề nghị</span>
+        <strong>{fmtMoney(b.total)}</strong>
+        {b.dmsDcNo && (
+          <>
+            <span>Mã đề nghị DMS</span>
+            <span>
+              {b.dmsDcNo} · {b.dmsStatus ?? ''}
+            </span>
+          </>
+        )}
+        {b.dmsReason && (
+          <>
+            <span>Lý do VF</span>
+            <span>{b.dmsReason}</span>
+          </>
+        )}
+      </div>
+      {editable && (v.ready ? <Notice tone="ok">Đủ hồ sơ: tạo bộ hồ sơ rồi tải về.</Notice> : <Notice tone="warn">Còn xe thiếu giấy tờ (xem cột Thiếu), hoặc chưa tick xe nào.</Notice>)}
+
+      <DataTable
+        rows={v.lines}
+        rowKey={(l) => l.id}
+        columns={[
+          {
+            key: 'i',
+            label: 'Claim',
+            render: (l) => <input type="checkbox" aria-label={`Claim ${l.vin}`} disabled={!editable || busy} checked={l.included} onChange={(e) => setLine(l, { included: e.target.checked })} />,
+          },
+          { key: 'v', label: 'Số khung', render: (l) => l.vin },
+          { key: 'm', label: 'Xe', render: (l) => l.model },
+          { key: 'p', label: 'Chính sách', render: (l) => l.policyCode ?? <span className="error">chưa có</span> },
+          {
+            key: 'h',
+            label: 'Số HĐ',
+            render: (l) =>
+              editable ? (
+                <Input aria-label={`Số hóa đơn ${l.vin}`} defaultValue={l.invoiceNo ?? ''} onBlur={(e) => e.target.value.trim() && e.target.value !== (l.invoiceNo ?? '') && setLine(l, { invoiceNo: e.target.value.trim() })} style={{ width: 120 }} />
+              ) : (
+                (l.invoiceNo ?? '')
+              ),
+          },
+          { key: 'a', label: 'Số tiền', align: 'right', render: (l) => fmtMoney(l.amount) },
+          { key: 'x', label: 'Thiếu', render: (l) => (l.problems.length ? <span className="error">{l.problems.join(', ')}</span> : '') },
+        ]}
+      />
+
+      {editable && (
+        <div className="card stack">
+          <h2>File PDF hóa đơn, tri ân</h2>
+          <p className="muted">Tên file có số hóa đơn hoặc số khung thì tự gắn vào đúng xe.</p>
+          <div className="row">
+            <label className="btn btn-secondary">
+              Tải hóa đơn (PDF)
+              <input type="file" accept="application/pdf" multiple hidden aria-label="Tải hóa đơn" onChange={(e) => (void sendFiles('invoice', e.target.files), (e.target.value = ''))} />
+            </label>
+            <label className="btn btn-secondary">
+              Tải tri ân (PDF)
+              <input type="file" accept="application/pdf" multiple hidden aria-label="Tải tri ân" onChange={(e) => (void sendFiles('thanks', e.target.files), (e.target.value = ''))} />
+            </label>
+          </div>
+          {upload && (
+            <ul>
+              {upload.files.map((f) => (
+                <li key={f.fileName}>
+                  {f.fileName}: {UPLOAD_STATUS[f.status]}
+                  {f.vin ? ` (${f.vin})` : ''}
+                  {f.status === 'unmatched' && f.fileId && (
+                    <select
+                      className="input"
+                      aria-label={`Gắn ${f.fileName}`}
+                      defaultValue=""
+                      onChange={(e) => e.target.value && run(`Đã gắn ${f.fileName}.`, () => api(`/claim-files/${f.fileId}/link`, { body: { batchId: b.id, vehicleSaleId: e.target.value } }))}
+                    >
+                      <option value="">Gắn vào xe…</option>
+                      {v.lines.map((l) => (
+                        <option key={l.id} value={l.vehicleSaleId}>
+                          {l.vin}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <Button
+            busy={busy}
+            disabled={!v.ready}
+            onClick={() =>
+              run('Đã tạo bộ hồ sơ.', async () => {
+                setFiles((await api<{ files: { name: string; bytes: number }[] }>(`/claim-batches/${b.id}/dossier`, { method: 'POST' })).files);
+              })
+            }
+          >
+            Tạo bộ hồ sơ
+          </Button>
+        </div>
+      )}
+
+      {savedFiles && b.status !== 'draft' && (
+        <div className="card stack">
+          <h2>Bộ hồ sơ</h2>
+          {savedFiles.map((f) => (
+            <Button key={f.name} kind="ghost" onClick={() => download(`/claim-batches/${b.id}/dossier/${encodeURIComponent(f.name)}`, f.name)}>
+              ⬇ {f.name} ({Math.ceil(f.bytes / 1024)} KB)
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {b.status === 'built' && (
+        <div className="card stack">
+          <h2>Đã Gửi đến VF trên DMS?</h2>
+          <p className="muted">Bấm sau khi đã tạo đề nghị và bấm Gửi đến VF trên DMS. PM ghi khoản VinFast nợ.</p>
+          <Input placeholder="Mã đề nghị trên DMS (nếu đã thấy)" value={dcNo} onChange={(e) => setDcNo(e.target.value)} />
+          <Button busy={busy} onClick={() => run('Đã ghi VinFast nợ cho đợt này.', () => api(`/claim-batches/${b.id}/sent`, { body: { dmsDcNo: dcNo || undefined }, idempotencyKey: sentKey }))}>
+            Đã gửi VF
+          </Button>
+        </div>
+      )}
+
+      {b.status !== 'cancelled' && b.status !== 'approved' && (
+        <details className="card">
+          <summary>{b.status === 'sent' || b.status === 'rejected' ? 'Mở lại đợt (VF trả về) / hủy đợt' : 'Hủy đợt'}</summary>
+          <div className="stack">
+            <Textarea placeholder="Lý do (ít nhất 3 chữ)" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <div className="row">
+              {(b.status === 'sent' || b.status === 'rejected') && (
+                <Button kind="secondary" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã mở lại đợt.', () => api(`/claim-batches/${b.id}/reopen`, { body: { reason }, idempotencyKey: crypto.randomUUID() }))}>
+                  Mở lại đợt
+                </Button>
+              )}
+              <Button kind="danger" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã hủy đợt.', () => api(`/claim-batches/${b.id}/cancel`, { body: { reason }, idempotencyKey: crypto.randomUUID() }))}>
+                Hủy đợt
+              </Button>
+            </div>
+          </div>
+        </details>
+      )}
+    </Page>
+  );
+}

@@ -312,6 +312,26 @@ export async function postVoucher(
   });
 }
 
+/** Khách còn nợ chi nhánh (số dư phải thu khách khác 0), nợ lâu nhất trước. */
+export async function customerDebts(q: Q, branchId: string) {
+  const rows = await q
+    .select({
+      customerId: moneyLedger.partner,
+      balance: sql<string>`sum(${moneyLedger.amount})`,
+      since: sql<string>`min(${moneyLedger.txnTime})`,
+      last: sql<string>`max(${moneyLedger.txnTime})`,
+      name: customers.name,
+      phone: customers.phone,
+    })
+    .from(moneyLedger)
+    .innerJoin(customers, sql`${customers.id}::text = ${moneyLedger.partner}`)
+    .where(and(eq(moneyLedger.branchId, branchId), eq(moneyLedger.account, 'ar_customer')))
+    .groupBy(moneyLedger.partner, customers.name, customers.phone)
+    .having(sql`sum(${moneyLedger.amount}) <> 0`)
+    .orderBy(sql`min(${moneyLedger.txnTime})`);
+  return rows.map((r) => ({ ...r, balance: new Decimal(r.balance).toFixed(0) }));
+}
+
 /** Sổ quỹ (tiền mặt) / sổ ngân hàng của chi nhánh: số đầu, từng dòng, số cuối. */
 export async function cashBook(q: Q, branchId: string, account: 'cash' | 'bank', fromDay: string, toDay: string) {
   const [fy, fm, fd] = fromDay.split('-').map(Number);
