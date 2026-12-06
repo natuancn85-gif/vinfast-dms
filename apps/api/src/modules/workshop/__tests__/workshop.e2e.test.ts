@@ -148,6 +148,10 @@ describe.skipIf(!TEST_DB_URL)('T10: xưởng W1', () => {
     expect((await call('thungangia', 'POST', ro('/close'), { payments: [] }, randomUUID())).body.code).toBe('RO_PARTS_MISMATCH');
     const set = await call('covngia', 'PUT', ro('/lines'), { lines: lines('1') });
     expect([set.status, set.body.customerTotal, set.body.canClose]).toEqual([200, '430000', true]);
+    // Sửa dòng lệnh phải để lại vết chi tiết: dòng nào, giá bao nhiêu, trước và sau.
+    const au = (await pool.query(`select before, after from audit_log where action = 'set_lines' and entity_id = $1 order by at desc limit 1`, [roId])).rows[0];
+    expect(Number(au.after.lines.find((l: any) => l.code === 'PT-MA-PHANH').qty)).toBe(1);
+    expect(au.before.lines.find((l: any) => l.code === 'PT-MA-PHANH')).toBeTruthy();
     expect((await call('covngia', 'POST', ro('/tech'), { action: 'start', photos: ['anh-gia.jpg'] })).status).toBe(201);
     const jobs = (await call('covngia', 'GET', '/workshop/tech/jobs')).body;
     expect(jobs.find((j: any) => j.id === roId)?.myLast).toBe('start');

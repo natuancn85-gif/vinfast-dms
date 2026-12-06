@@ -11,8 +11,9 @@ Lần đầu phần mềm bắt **đổi mật khẩu tạm**: tự đặt mật
 
 **Ô quét mã**: bấm "Quét bằng camera" để quét bằng điện thoại, hoặc dùng máy quét, hoặc gõ rồi bấm Enter.
 
-**Mất mạng**: lệnh nhận xe, bán hàng… được **lưu trên máy** ("1 lệnh chờ gửi") và tự gửi khi có mạng lại. Đừng bấm lại nhiều lần,
-đừng tắt trình duyệt cho tới khi số lệnh chờ gửi về 0.
+**Mất mạng**: chỉ **nhận hàng, kiểm kê, nhận chuyển kho** được **lưu trên máy** ("1 lệnh chờ gửi") và tự gửi khi có mạng lại.
+Đừng bấm lại nhiều lần, đừng tắt trình duyệt cho tới khi số lệnh chờ gửi về 0.
+**Bán hàng, thu tiền, chi tiền cần có mạng**: mất mạng thì phần mềm báo lỗi, không ghi gì; có mạng lại thì làm lại.
 
 **Bấm nhầm, ghi sai**: không xóa được chứng từ. Báo quản lý **Hủy** (phần mềm ghi một chứng từ đảo lại) rồi làm lại.
 

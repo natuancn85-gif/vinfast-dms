@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { branches, cashShifts, customers, documents, moneyLedger, payments, users, type Db, type Tx } from '@vin/db';
 import { phone as phoneDigits } from '@vin/dms';
-import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnToUtc, type CccdInfo } from '@vin/shared';
+import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnDay, vnToUtc, type CccdInfo } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
@@ -270,7 +270,7 @@ export async function shiftsOfDay(q: Q, branchId: string, day: string) {
 export async function postVoucher(
   db: Db,
   engine: PostingEngine,
-  p: { id: string; branchId: string; userId: string; actor: string; kind: 'debt' | 'expense' | 'deposit_bank'; method: 'cash' | 'bank'; amount: string; customerId?: string; note?: string },
+  p: { id: string; branchId: string; userId: string; actor: string; canApprove?: boolean; now?: Date; kind: 'debt' | 'expense' | 'deposit_bank'; method: 'cash' | 'bank'; amount: string; customerId?: string; note?: string },
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.id) });
@@ -292,6 +292,19 @@ export async function postVoucher(
       ];
       pay = [{ direction: 'in', method: p.method, amount: amt, source: 'debt', customerId: p.customerId, note: p.note }];
     } else if (p.kind === 'expense') {
+      // Phiếu chi: phải ghi lý do; một người tự chi trong ngày quá ngưỡng thì cần quản lý (chống chi khống cho khớp két).
+      if (!p.note || p.note.trim().length < 3) throw new DomainError('EXPENSE_NEEDS_NOTE', 'Ghi lý do chi (chi cho việc gì, ai nhận).');
+      if (!p.canApprove) {
+        const now = p.now ?? new Date();
+        const [y, m, d] = vnDay(now).split('-').map(Number) as [number, number, number];
+        const [r] = await tx
+          .select({ s: sql<string>`coalesce(sum(${payments.amount}), 0)` })
+          .from(payments)
+          .where(and(eq(payments.branchId, p.branchId), eq(payments.createdBy, p.userId), eq(payments.source, 'expense'), eq(payments.direction, 'out'), gte(payments.createdAt, vnToUtc(y, m, d))));
+        const today = new Decimal(r!.s).plus(amt);
+        if (today.gt(CASH_THRESHOLDS.expensePerDay))
+          throw new DomainError('EXPENSE_NEEDS_APPROVAL', `Phiếu chi trong ngày của bạn sẽ thành ${today.toFixed(0)}đ, quá ${CASH_THRESHOLDS.expensePerDay.toFixed(0)}đ: nhờ quản lý lập phiếu chi này.`, 403);
+      }
       docType = 'PC';
       lines = [
         { account: 'dealer_expense', amount: amt, memo: p.note ?? 'Chi phí' },
@@ -308,6 +321,7 @@ export async function postVoucher(
     }
     const r = await engine.post({ id: p.id, docType, branchId: p.branchId, createdBy: p.userId, stock: [], money: lines, payload: { kind: p.kind, note: p.note ?? null } }, tx);
     await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: r.doc.id, rows: pay });
+    if (p.kind === 'expense') await audit(tx, { actor: p.actor, action: 'expense', entity: 'documents', entityId: r.doc.id, after: { amount: amt.toFixed(0), method: p.method, note: p.note } });
     return { docNo: r.doc.docNo, duplicate: false };
   });
 }

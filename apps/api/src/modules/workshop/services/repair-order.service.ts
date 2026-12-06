@@ -223,7 +223,11 @@ export async function setRoLines(db: Db, p: { roId: string; branchId: string; us
     const wty = await checkWarrantyLines(tx, { branchId: p.branchId, vin: ro.vin, odometer: ro.odometer, codes: newWty, canApprove: p.canApprove, userId: p.userId, now: p.now });
     await writeLines(tx, ro, priced, keep, null, wty);
     if (wty) await audit(tx, { actor: p.actor, action: 'APV_WTY_EXPIRED', entity: 'repair_orders', entityId: ro.id, after: { reason: wty.reason, codes: newWty } });
-    await audit(tx, { actor: p.actor, action: 'set_lines', entity: 'repair_orders', entityId: ro.id, before: { lines: old.length }, after: { lines: p.lines.length } });
+    // Ghi đủ từng dòng trước / sau (mã, loại trả, số lượng, đơn giá, giảm): xem lại được ai bớt dòng nào, lúc nào.
+    const snap = (ls: { lineType: string; productCode: string; payType: string; qty: unknown; unitPrice?: unknown; discount?: unknown }[]) =>
+      ls.map((l) => ({ type: l.lineType, code: l.productCode, pay: l.payType, qty: String(l.qty), price: l.unitPrice === undefined ? null : String(l.unitPrice), discount: l.discount === undefined ? null : String(l.discount) }));
+    const after = await linesOf(tx, ro.id);
+    await audit(tx, { actor: p.actor, action: 'set_lines', entity: 'repair_orders', entityId: ro.id, before: { status: ro.status, lines: snap(old) }, after: { lines: snap(after) } });
     return roView(tx, p.branchId, ro.id);
   });
 }

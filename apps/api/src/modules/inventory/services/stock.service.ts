@@ -52,7 +52,13 @@ export async function stockByLocation(q: Q, warehouseId: string, productCode: st
  * Dòng xuất kho (âm) cho một mã hàng theo số lượng: chia theo kệ, giá trị bình quân.
  * Trả thêm tổng giá trị xuất (dương) để ghi dòng nhập tương ứng.
  */
+/** Khóa một mã ở một kho tới hết giao dịch: hai người cùng xuất món cuối thì người sau chờ rồi thấy hết hàng. */
+export async function lockStock(q: Q, warehouseId: string, productCode: string) {
+  await q.execute(sql`select pg_advisory_xact_lock(hashtext(${'stock:' + warehouseId + ':' + productCode}))`);
+}
+
 export async function issueLines(q: Q, warehouseId: string, productCode: string, qty: Decimal): Promise<{ lines: StockLine[]; value: Decimal; itemKind: StockItemKind }> {
+  await lockStock(q, warehouseId, productCode);
   const s = await stockByLocation(q, warehouseId, productCode);
   const parts = s.itemKind ? allocate(qty, s.locs) : null;
   if (!parts || !s.itemKind) throw new DomainError('STOCK_NOT_ENOUGH', `Mã ${productCode}: trong kho còn ${s.qty.toString()}, không đủ ${qty.toString()}.`);
