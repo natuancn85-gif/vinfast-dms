@@ -15,6 +15,10 @@ import { Counts, CountSession } from './screens/Counts';
 import { QueueScreen, useQueue } from './screens/Queue';
 import { Receiving } from './screens/Receiving';
 import { Transfers } from './screens/Transfers';
+import { Cash } from './screens/Cash';
+import { OnlineLeads } from './screens/OnlineLeads';
+import { Pos } from './screens/Pos';
+import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
 import { Home } from './screens/Home';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
@@ -35,6 +39,12 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/counts', perm: 'stock.count', render: () => <Counts /> },
   { pattern: '/counts/:id', perm: 'stock.count', render: (p) => <CountSession id={p.id!} /> },
   { pattern: '/queue', render: () => <QueueScreen /> },
+  { pattern: '/sales/vehicles', perm: 'sales.manage', render: () => <VehicleSales /> },
+  { pattern: '/sales/vehicles/new', perm: 'sales.manage', render: () => <NewVehicleSale /> },
+  { pattern: '/sales/vehicles/:id', perm: 'sales.manage', render: (p) => <VehicleSaleDetail id={p.id!} /> },
+  { pattern: '/pos', perm: 'sales.manage', render: () => <Pos /> },
+  { pattern: '/cash', perm: 'cash.collect', render: () => <Cash /> },
+  { pattern: '/online-leads', perm: 'sales.manage', render: () => <OnlineLeads /> },
 ];
 
 function useOnline() {

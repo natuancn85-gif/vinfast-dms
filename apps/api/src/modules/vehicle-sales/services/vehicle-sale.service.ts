@@ -335,6 +335,18 @@ export async function listVehicleSales(q: Q, branchId: string, o: { status?: str
   return rows.map(({ s, ...c }) => ({ ...s, ...c, due: new Decimal(s.total).minus(s.paid).toFixed(0), pendingApproval: pendingApproval(s) }));
 }
 
+/** Một đơn (màn hình chi tiết): như dòng danh sách. */
+export async function getVehicleSale(q: Q, branchId: string, id: string) {
+  const [r] = await q
+    .select({ s: vehicleSales, customerName: customers.name, customerPhone: customers.phone })
+    .from(vehicleSales)
+    .innerJoin(customers, eq(customers.id, vehicleSales.customerId))
+    .where(and(eq(vehicleSales.branchId, branchId), eq(vehicleSales.id, id)));
+  if (!r) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
+  const { s, ...c } = r;
+  return { ...s, ...c, due: new Decimal(s.total).minus(s.paid).toFixed(0), pendingApproval: pendingApproval(s) };
+}
+
 // ---------------------------------------------------------------- file DMS, cảnh báo
 
 /** File Đơn hàng XMĐ & Pin về: ghép đơn (số khung, rồi SĐT + Mẫu xe + ngày), điền Mã đơn hàng, trạng thái, ngày hóa đơn, ngày giao. */

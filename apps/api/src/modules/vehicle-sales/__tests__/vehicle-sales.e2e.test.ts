@@ -132,6 +132,8 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
       'Tỉnh Bốn',
     ]);
     expect([get('totalAmount').value, get('deposit').value, get('batterySaleAmount').value]).toEqual(['35500000', '5000000', '6000000']);
+    const one = (await call('tvbhgia', 'GET', `/vehicle-sales/${sale1}`)).body;
+    expect([one.id, one.customerPhone, one.due]).toEqual([sale1, '0900000001', '30500000']);
   });
 
   it('ghép số khung: đúng mã xe, không ghép 1 xe cho 2 đơn', async () => {

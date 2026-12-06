@@ -49,7 +49,7 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    reports (báo cuối ngày để chạy song song với KiotViet; báo sáng GET /reports/morning); GET /api/v1/health
 apps/web           React + Vite + PWA (W1). Định tuyến #/..., ROUTES trong App.tsx, menu theo quyền ở menu.ts; gọi API qua lib/api.ts
                    (tự gắn token, X-Branch-Id, Idempotency-Key), useApi / useCommand; thành phần dùng chung ở src/components
-                   (ScanInput, CopySheet, PasteTable, DmsStatusBadge, AlertList, DataTable). Chữ giao diện ở @vin/shared i18n/vi.ts.
+                   (ScanInput, CopySheet, PasteTable, DmsStatusBadge, AlertList, DataTable, CustomerPicker, Payments). Chữ giao diện ở @vin/shared i18n/vi.ts.
 deploy/            Dockerfile, Dockerfile.web + Caddyfile (web + /api, HTTPS), docker-compose.prod.yml, scripts/sao-luu.sh, kiem-tra-sao-luu.sh (xem docs/huong-dan/trien-khai.md)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả

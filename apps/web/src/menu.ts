@@ -26,10 +26,10 @@ export const MENU: MenuGroup[] = [
   {
     label: 'Bán hàng',
     items: [
-      { path: '/sales/vehicles', label: 'Bán xe', perm: 'sales.manage' },
-      { path: '/pos', label: 'Bán quầy', perm: 'sales.manage' },
-      { path: '/cash', label: 'Thu ngân, ca', perm: 'cash.collect' },
-      { path: '/online-leads', label: 'Khách để lại thông tin trên web', perm: 'sales.manage' },
+      { path: '/sales/vehicles', label: 'Bán xe', perm: 'sales.manage', ready: true },
+      { path: '/pos', label: 'Bán quầy', perm: 'sales.manage', ready: true },
+      { path: '/cash', label: 'Thu ngân, ca', perm: 'cash.collect', mobile: true, ready: true },
+      { path: '/online-leads', label: 'Khách để lại thông tin trên web', perm: 'sales.manage', mobile: true, ready: true },
     ],
   },
   {
