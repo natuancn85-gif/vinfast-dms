@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import ExcelJS from 'exceljs';
 import { SCREENS } from '../src/screens.js';
 
-const PARTS_SCREENS = ['as_parts_stock', 'report_minmax'];
+const PARTS_SCREENS = ['as_parts_stock', 'report_minmax', 'poso'];
 const VINS = ['RPXV6AAA000000001', 'RPXV6AAA000000002', 'RNMV6BBB000000003'];
 const sample: Record<string, (i: number, screen: string) => unknown> = {
   dealerCode: () => 'N64703',
@@ -93,6 +93,10 @@ const sample: Record<string, (i: number, screen: string) => unknown> = {
   invoiceNoToVf: () => '',
   dmsSapFiDoc: () => '',
   stockQty: (i) => [5, 0, 2][i],
+  qtyOrdered: (i) => [6, 4, 2][i],
+  qtyConfirmed: (i) => [6, 3, 2][i],
+  orderType: () => 'Dự trữ',
+  desiredDate: () => '10/12/2026',
   engineNo: (i) => `ENGGIA0000${i + 1}`,
   batterySerial: (i) => `PINGIA0000${i + 1}`,
   dmsWarehouse: () => 'Kho chính',

@@ -131,6 +131,12 @@ export const DMS_FIELDS = {
   batterySerial: F('batterySerial', 'Số pin', 'code', 'match', ['Serial pin', 'Mã pin']),
   dmsWarehouse: F('dmsWarehouse', 'Kho', 'text', 'pull', ['Kho, Vị trí lưu trữ', 'Vị trí lưu trữ']),
   stockInAt: F('stockInAt', 'Ngày nhập kho', 'date', 'pull'),
+
+  // QC-01: Quản lý đơn POSO (thứ Hai, khi có xe về; T06 theo dõi PO → POSO → DO)
+  qtyOrdered: F('qtyOrdered', 'Số lượng đặt', 'qty', 'match', ['SL đặt']),
+  qtyConfirmed: F('qtyConfirmed', 'Số lượng xác nhận', 'qty', 'pull', ['SL xác nhận', 'Số lượng SAP xác nhận']),
+  orderType: F('orderType', 'Phân loại đơn', 'status', 'push', ['Loại đơn']),
+  desiredDate: F('desiredDate', 'Ngày mong muốn nhận hàng', 'date', 'push'),
 } as const satisfies Record<string, DmsField>;
 
 export type DmsFieldKey = keyof typeof DMS_FIELDS;

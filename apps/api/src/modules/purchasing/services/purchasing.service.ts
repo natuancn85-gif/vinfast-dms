@@ -1,0 +1,206 @@
+/**
+ * T06 / QT-01 — đặt hàng. Phụ tùng: Gợi ý đặt → phiếu → **Tạo file đặt** (Nhập dữ liệu Excel của DMS) → PO tự ghép khi file POSO/DO về.
+ * Xe: đặt thẳng trên DMS; PM chỉ có báo cáo Gợi ý đặt xe và theo dõi PO → POSO → DO → nhận.
+ */
+import { and, asc, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import ExcelJS from 'exceljs';
+import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrderLines, purchaseOrders, receiptLines, stockLedger, type Db, type Tx } from '@vin/db';
+import { Decimal, dmsLabel, vnToUtc, type CreatePurchase } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+import { syncAlerts } from '../../alerts/index.js';
+import { companyOf, itemKindsOf } from '../../catalog/index.js';
+import { partsOnHand } from '../../inventory/index.js';
+import { audit } from '../../platform/index.js';
+import { matchPurchaseOrders, PURCHASING_ALERTS, purchasingAlerts, suggest, type PoTrack } from './purchasing-rules.js';
+
+type Q = Db | Tx;
+
+/** Gợi ý đặt phụ tùng: số Min/Max của DMS + tồn thật PM (+ phụ tùng chờ cho LSC: T10). */
+export async function suggestions(q: Q, branchId: string) {
+  const rows = await q.select().from(dmsMinmax).where(eq(dmsMinmax.branchId, branchId)).orderBy(asc(dmsMinmax.productCode));
+  return suggest(rows, await partsOnHand(q, branchId), new Map());
+}
+
+export async function createOrder(db: Db, p: { id: string; branchId: string; dto: CreatePurchase; userId: string; actor: string }) {
+  return db.transaction(async (tx) => {
+    const old = await tx.query.purchaseOrders.findFirst({ where: eq(purchaseOrders.id, p.id) });
+    if (old) return { order: old, duplicate: true };
+    const codes = [...new Set(p.dto.lines.map((l) => l.productCode))];
+    if (codes.length !== p.dto.lines.length) throw new DomainError('PURCHASE_DUP_CODE', 'Một mã chỉ ghi một dòng trên phiếu đặt.');
+    const kinds = await itemKindsOf(tx, await companyOf(tx, p.branchId), codes);
+    const unknown = codes.filter((c) => !kinds.has(c));
+    if (unknown.length) throw new DomainError('ITEM_NOT_FOUND', `Mã chưa có trong danh mục: ${unknown.join(', ')}.`);
+    const vehicles = codes.filter((c) => kinds.get(c) === 'vehicle');
+    if (vehicles.length) throw new DomainError('PURCHASE_VEHICLE', `Xe đặt thẳng trên DMS (Đơn mua XMĐ, Pin), không qua file: ${vehicles.join(', ')}.`);
+    const notVf = codes.filter((c) => kinds.get(c) === 'external' || kinds.get(c) === 'labor');
+    if (notVf.length) throw new DomainError('PURCHASE_NOT_VF', `Mã không phải hàng VinFast: ${notVf.join(', ')}.`);
+    const [d] = p.dto.desiredDate ? [p.dto.desiredDate.split('-').map(Number)] : [];
+    const [o] = await tx
+      .insert(purchaseOrders)
+      .values({
+        id: p.id,
+        branchId: p.branchId,
+        orderType: p.dto.orderType,
+        dmsRoNo: p.dto.dmsRoNo ?? null,
+        desiredDate: d ? vnToUtc(d[0]!, d[1]!, d[2]!) : null,
+        note: p.dto.note ?? null,
+        createdBy: p.userId,
+      })
+      .returning();
+    await tx.insert(purchaseOrderLines).values(p.dto.lines.map((l) => ({ orderId: p.id, productCode: l.productCode, qty: l.qty, suggestedQty: l.suggestedQty ?? null })));
+    await audit(tx, { actor: p.actor, action: 'create', entity: 'purchase_orders', entityId: p.id, after: { lines: p.dto.lines.length, orderType: p.dto.orderType } });
+    return { order: o!, duplicate: false };
+  });
+}
+
+async function getOrder(q: Q, id: string, branchId: string) {
+  const [o] = await q.select().from(purchaseOrders).where(eq(purchaseOrders.id, id));
+  if (!o || o.branchId !== branchId) throw new DomainError('PURCHASE_NOT_FOUND', 'Không tìm thấy phiếu đặt.', 404);
+  return o;
+}
+
+/** **Tạo file đặt**: đúng mẫu Nhập dữ liệu Excel của DMS (Mã sản phẩm, Số lượng). Lần đầu ra file → phiếu chờ ghép PO. */
+export async function exportOrderFile(db: Db, p: { id: string; branchId: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const o = await getOrder(tx, p.id, p.branchId);
+    if (o.status === 'cancelled') throw new DomainError('PURCHASE_CANCELLED', 'Phiếu đã hủy.');
+    const lines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.orderId, o.id)).orderBy(asc(purchaseOrderLines.productCode));
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Sheet1');
+    // Mẫu Nhập dữ liệu Excel của DMS: CHƯA so với file mẫu thật (K: tải mẫu trên DMS rồi so cột).
+    ws.addRow([dmsLabel('productCode'), dmsLabel('qty')]);
+    for (const l of lines) ws.addRow([l.productCode, l.qty]);
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    if (o.status === 'draft') {
+      await tx.update(purchaseOrders).set({ status: 'exported', exportedAt: p.now }).where(eq(purchaseOrders.id, o.id));
+      await audit(tx, { actor: p.actor, action: 'export', entity: 'purchase_orders', entityId: o.id });
+    }
+    return { fileName: `dat-phu-tung-${o.id.slice(0, 8)}.xlsx`, buffer: buf };
+  });
+}
+
+export async function cancelOrder(db: Db, p: { id: string; branchId: string; reason: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const o = await getOrder(tx, p.id, p.branchId);
+    if (o.status === 'matched') throw new DomainError('PURCHASE_MATCHED', `Phiếu đã có PO ${o.dmsPoNo} trên DMS: hủy trên DMS.`);
+    if (o.status === 'cancelled') return o;
+    const [r] = await tx.update(purchaseOrders).set({ status: 'cancelled', note: [o.note, `Hủy: ${p.reason}`].filter(Boolean).join(' · ') }).where(eq(purchaseOrders.id, o.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'purchase_orders', entityId: o.id, after: { reason: p.reason } });
+    await syncPurchasingAlerts(tx, p.branchId, p.now);
+    return r!;
+  });
+}
+
+/** Theo dõi các PO của chi nhánh: đặt → SAP xác nhận → giao (DO) → nhận (PM). */
+async function poTracks(q: Q, branchId: string, since: Date): Promise<PoTrack[]> {
+  const lines = await q.select().from(dmsPosoLines).where(and(eq(dmsPosoLines.branchId, branchId), gte(dmsPosoLines.updatedAt, since)));
+  if (!lines.length) return [];
+  const poNos = [...new Set(lines.map((l) => l.dmsPoNo))];
+  const delivered = await q
+    .select({ po: dmsDeliveryOrderLines.dmsPoNo, code: dmsDeliveryOrderLines.productCode, qty: sql<string>`sum(${dmsDeliveryOrderLines.qtyDelivered})` })
+    .from(dmsDeliveryOrderLines)
+    .where(inArray(dmsDeliveryOrderLines.dmsPoNo, poNos))
+    .groupBy(dmsDeliveryOrderLines.dmsPoNo, dmsDeliveryOrderLines.productCode);
+  const received = await q
+    .select({ po: dmsDeliveryOrderLines.dmsPoNo, code: dmsDeliveryOrderLines.productCode, qty: sql<string>`sum(${receiptLines.qtyReceived})` })
+    .from(receiptLines)
+    .innerJoin(dmsDeliveryOrderLines, and(eq(dmsDeliveryOrderLines.dmsDoNo, receiptLines.dmsDoNo), eq(dmsDeliveryOrderLines.lineKey, receiptLines.doLineKey)))
+    .where(inArray(dmsDeliveryOrderLines.dmsPoNo, poNos))
+    .groupBy(dmsDeliveryOrderLines.dmsPoNo, dmsDeliveryOrderLines.productCode);
+  const key = (po: string | null, c: string) => `${po}|${c}`;
+  const dMap = new Map(delivered.map((d) => [key(d.po, d.code), Number(d.qty)]));
+  const rMap = new Map(received.map((r) => [key(r.po, r.code), new Decimal(r.qty)]));
+  const by = new Map<string, PoTrack>();
+  for (const l of lines) {
+    const t = by.get(l.dmsPoNo) ?? { dmsPoNo: l.dmsPoNo, createdAt: l.dmsCreatedAt, desiredDate: l.desiredDate, lines: [] };
+    const ex = t.lines.find((x) => x.productCode === l.productCode);
+    if (ex) {
+      ex.ordered += l.qtyOrdered;
+      ex.confirmed = ex.confirmed === null && l.qtyConfirmed === null ? null : (ex.confirmed ?? 0) + (l.qtyConfirmed ?? 0);
+    } else {
+      t.lines.push({ productCode: l.productCode, ordered: l.qtyOrdered, confirmed: l.qtyConfirmed, delivered: dMap.get(key(l.dmsPoNo, l.productCode)) ?? 0, received: rMap.get(key(l.dmsPoNo, l.productCode)) ?? new Decimal(0) });
+    }
+    by.set(l.dmsPoNo, t);
+  }
+  return [...by.values()];
+}
+
+/** Ghép phiếu đặt đã ra file với PO của DMS, rồi cập nhật cảnh báo đặt hàng. */
+export async function syncPurchasing(tx: Tx, branchId: string, now: Date) {
+  const exported = await tx.select().from(purchaseOrders).where(and(eq(purchaseOrders.branchId, branchId), eq(purchaseOrders.status, 'exported')));
+  let linked = 0;
+  if (exported.length) {
+    const lines = await tx.select().from(purchaseOrderLines).where(inArray(purchaseOrderLines.orderId, exported.map((o) => o.id)));
+    const posoRows = await tx.select().from(dmsPosoLines).where(eq(dmsPosoLines.branchId, branchId));
+    const pos = new Map<string, { dmsPoNo: string; createdAt: Date | null; lines: { productCode: string; qtyOrdered: number }[] }>();
+    for (const r of posoRows) {
+      const p = pos.get(r.dmsPoNo) ?? { dmsPoNo: r.dmsPoNo, createdAt: r.dmsCreatedAt, lines: [] };
+      p.lines.push({ productCode: r.productCode, qtyOrdered: r.qtyOrdered });
+      pos.set(r.dmsPoNo, p);
+    }
+    const taken = await tx.select({ po: purchaseOrders.dmsPoNo }).from(purchaseOrders).where(isNotNull(purchaseOrders.dmsPoNo));
+    const m = matchPurchaseOrders(
+      exported.map((o) => ({ id: o.id, exportedAt: o.exportedAt!, lines: lines.filter((l) => l.orderId === o.id) })),
+      [...pos.values()],
+      new Set(taken.map((t) => t.po!)),
+    );
+    for (const x of m) {
+      await tx.update(purchaseOrders).set({ status: 'matched', dmsPoNo: x.dmsPoNo, matchedAt: now }).where(eq(purchaseOrders.id, x.orderId));
+      linked++;
+    }
+  }
+  await syncPurchasingAlerts(tx, branchId, now);
+  return linked;
+}
+
+async function syncPurchasingAlerts(tx: Tx, branchId: string, now: Date) {
+  const unmatched = await tx.select({ id: purchaseOrders.id, exportedAt: purchaseOrders.exportedAt }).from(purchaseOrders).where(and(eq(purchaseOrders.branchId, branchId), eq(purchaseOrders.status, 'exported')));
+  const pos = await poTracks(tx, branchId, new Date(now.getTime() - 120 * 86_400_000));
+  const alerts = purchasingAlerts({ unmatched: unmatched.map((u) => ({ id: u.id, exportedAt: u.exportedAt! })), pos, now });
+  await syncAlerts(tx, { branchId, codes: PURCHASING_ALERTS, current: alerts, now, resolvedBy: 'tự động (file POSO / DO)' });
+}
+
+/** Phiếu đặt của chi nhánh kèm theo dõi PO. */
+export async function listOrders(q: Db, branchId: string, now: Date) {
+  const orders = await q.select().from(purchaseOrders).where(and(eq(purchaseOrders.branchId, branchId), ne(purchaseOrders.status, 'cancelled'))).orderBy(desc(purchaseOrders.createdAt)).limit(100);
+  const tracks = new Map((await poTracks(q, branchId, new Date(now.getTime() - 120 * 86_400_000))).map((t) => [t.dmsPoNo, t]));
+  const lines = orders.length ? await q.select().from(purchaseOrderLines).where(inArray(purchaseOrderLines.orderId, orders.map((o) => o.id))) : [];
+  return orders.map((o) => ({
+    ...o,
+    lines: lines.filter((l) => l.orderId === o.id).map((l) => ({ productCode: l.productCode, qty: l.qty, suggestedQty: l.suggestedQty })),
+    tracking: o.dmsPoNo ? (tracks.get(o.dmsPoNo)?.lines.map((l) => ({ ...l, received: l.received.toString() })) ?? null) : null,
+  }));
+}
+
+/** Báo cáo Gợi ý đặt xe (QT-01): bán 4 và 8 tuần, tồn, đang về — để chốt với quản lý vùng. Đặt thẳng trên DMS. */
+export async function vehicleSuggestions(q: Db, branchId: string, now: Date) {
+  const w8 = new Date(now.getTime() - 56 * 86_400_000);
+  const w4 = new Date(now.getTime() - 28 * 86_400_000);
+  const sold = await q
+    .select({
+      code: stockLedger.productCode,
+      s8: sql<string>`-sum(${stockLedger.qty})`,
+      s4: sql<string>`-coalesce(sum(${stockLedger.qty}) filter (where ${stockLedger.txnTime} > ${w4}), 0)`,
+    })
+    .from(stockLedger)
+    .innerJoin(documents, eq(documents.id, stockLedger.docId))
+    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${stockLedger.qty} < 0`, gte(stockLedger.txnTime, w8), sql`${documents.docType} not in ('TRF', 'ADJ', 'GRV')`))
+    .groupBy(stockLedger.productCode);
+  const stock = await q
+    .select({ code: stockLedger.productCode, qty: sql<string>`sum(${stockLedger.qty})` })
+    .from(stockLedger)
+    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle')))
+    .groupBy(stockLedger.productCode);
+  const incoming = await q
+    .select({ code: dmsDeliveryOrderLines.productCode, qty: sql<string>`count(*)` })
+    .from(dmsDeliveryOrderLines)
+    .leftJoin(receiptLines, eq(receiptLines.serial, dmsDeliveryOrderLines.vin))
+    .where(and(eq(dmsDeliveryOrderLines.branchId, branchId), isNotNull(dmsDeliveryOrderLines.vin), sql`${receiptLines.id} is null`))
+    .groupBy(dmsDeliveryOrderLines.productCode);
+  const codes = new Set([...sold, ...stock, ...incoming].map((r) => r.code));
+  const f = (rows: { code: string }[], c: string, k: string) => Number((rows.find((r) => r.code === c) as Record<string, string> | undefined)?.[k] ?? 0);
+  return [...codes]
+    .sort()
+    .map((c) => ({ productCode: c, sold4w: f(sold, c, 's4'), sold8w: f(sold, c, 's8'), inStock: f(stock, c, 'qty'), incoming: f(incoming, c, 'qty') }))
+    .filter((r) => r.sold8w || r.inStock || r.incoming);
+}
