@@ -8,6 +8,7 @@ export const MONEY_ACCOUNTS = {
   ar_customer: 'Khách hàng nợ',
   customer_deposit: 'Tiền cọc của khách',
   ap_vf: 'Phải trả VinFast',
+  ap_supplier: 'Phải trả nhà cung cấp khác',
   ar_vf_warranty: 'VinFast nợ: bảo hành',
   ar_vf_dc: 'VinFast nợ: hỗ trợ bán xe (DC)',
   ar_vf_gsm: 'VinFast nợ: hỗ trợ GSM',
@@ -34,6 +35,8 @@ export const DOC_TYPES = {
   OB: 'Số dư đầu kỳ',
   ADJ: 'Điều chỉnh kho',
   TRF: 'Chuyển kho',
+  GRN: 'Nhập kho',
+  GRV: 'Bổ sung giá vốn xe nhận tạm',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';
