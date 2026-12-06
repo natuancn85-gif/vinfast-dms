@@ -229,7 +229,8 @@ export async function receiveDo(
       .from(dmsDeliveryOrderLines)
       .where(and(eq(dmsDeliveryOrderLines.dmsDoNo, p.dmsDoNo), eq(dmsDeliveryOrderLines.branchId, p.branchId), isNull(dmsDeliveryOrderLines.vin)));
     if (!doLines.length) throw new DomainError('DO_NOT_FOUND', `Chưa có đơn giao hàng ${p.dmsDoNo} của chi nhánh này trong file DMS sáng nay.`, 404);
-    const already = await tx.select({ id: receiptLines.id }).from(receiptLines).where(eq(receiptLines.dmsDoNo, p.dmsDoNo)).limit(1);
+    // Chỉ tính dòng phụ tùng: DO có cả xe thì nhận xe (quét số khung) không chặn nhận phần phụ tùng.
+    const already = await tx.select({ id: receiptLines.id }).from(receiptLines).where(and(eq(receiptLines.dmsDoNo, p.dmsDoNo), isNull(receiptLines.serial))).limit(1);
     if (already.length) throw new DomainError('DO_ALREADY_RECEIVED', `Đơn giao hàng ${p.dmsDoNo} đã nhận rồi.`, 409);
 
     const asDo: DoLine[] = doLines.map((d) => ({ dmsDoNo: d.dmsDoNo, lineKey: d.lineKey, productCode: d.productCode, vin: null, qtyDelivered: d.qtyDelivered, pgiAt: d.pgiAt, receivedAt: d.receivedAt }));

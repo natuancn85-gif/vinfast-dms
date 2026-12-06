@@ -19,7 +19,7 @@ const [V1, V2, V3] = E2E_VINS.split(',');
   const p = await ctx.newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
-  const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true });
+  const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true, style: '.topbar{position:static!important}' });
   const scan = async (label, v) => {
     const box = p.getByPlaceholder(/Gõ hoặc dán mã/).first();
     await box.fill(v);

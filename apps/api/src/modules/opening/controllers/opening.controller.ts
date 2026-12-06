@@ -1,14 +1,14 @@
 import { BadRequestException, Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Db } from '@vin/db';
-import { goLiveDto, openingCashDto, openingVehiclesDto } from '@vin/shared';
+import { goLiveDto, openingCancelDto, openingCashDto, openingVehiclesDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { discardOpening, goLive, openingStatus, openingView, postOpening, previewCash, previewFile, previewVehicles } from '../services/opening.service.js';
+import { cancelOpening, discardOpening, goLive, openingStatus, openingView, postOpening, previewCash, previewFile, previewVehicles } from '../services/opening.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const MAX = 20 * 1024 * 1024;
@@ -78,6 +78,13 @@ export class OpeningController {
   @Can('org.manage')
   discard(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return discardOpening(this.db, { id, branchId: req.branchId });
+  }
+
+  /** POST /api/v1/opening/:id/cancel (Idempotency-Key) — hủy phần đầu kỳ đã ghi (đảo chứng từ OB) để nhập lại. */
+  @Post(':id/cancel')
+  @Can('org.manage')
+  cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return cancelOpening(this.db, this.engine, { id, key: idempotencyKey(req.headers), branchId: req.branchId, reason: parseBody(openingCancelDto, body).reason, userId: req.user.id, actor: req.user.username });
   }
 
   /** POST /api/v1/opening/go-live — ngày bắt đầu dùng PM (bật cảnh báo "chỉ có trên DMS" từ ngày này). */

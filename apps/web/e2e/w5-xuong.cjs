@@ -19,7 +19,7 @@ if (!E2E_USER || !E2E_PASS || !E2E_VIN || !E2E_LABOR || !E2E_PART || !E2E_PHOTO)
   const p = await ctx.newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
-  const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true });
+  const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true, style: '.topbar{position:static!important}' });
   const scan = async (v) => {
     const box = p.getByPlaceholder(/Gõ hoặc dán mã/).first();
     await box.fill(v);
@@ -108,7 +108,7 @@ if (!E2E_USER || !E2E_PASS || !E2E_VIN || !E2E_LABOR || !E2E_PART || !E2E_PHOTO)
     if (errs.length) throw new Error('Lỗi trang: ' + errs.join('; '));
     console.log('W5 OK');
   } catch (e) {
-    await p.screenshot({ path: '/tmp/w5-loi.png', fullPage: true });
+    await p.screenshot({ path: '/tmp/w5-loi.png', fullPage: true, style: '.topbar{position:static!important}' });
     console.error('W5 LỖI:', e.message, errs);
     process.exitCode = 1;
   } finally {

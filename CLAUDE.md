@@ -42,20 +42,20 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    cash (khách hàng, ca thu ngân, phiếu thu/chi, sổ quỹ; chứng từ PT, PC, KC),
                    pos (bán quầy phụ tùng, phụ kiện, hàng ngoài; chứng từ BL),
                    vehicle-sales (bán xe: quét CCCD, cọc, bảng chép DMS, ghép số khung, giao xe; chứng từ TX, HX, BX),
-                   opening (dữ liệu đầu kỳ từ KiotViet + file DMS: xem trước rồi ghi chứng từ OB; ngày bắt đầu dùng),
+                   opening (dữ liệu đầu kỳ từ KiotViet + file DMS: xem trước rồi ghi chứng từ OB, hủy để làm lại; ngày bắt đầu dùng),
                    vf-ledger (sổ công nợ VinFast: khoản còn mở, ghi nhận bảo hành duyệt, tiền VinFast trả/bù trừ, đối soát dán bảng; chứng từ BV, TV),
                    agent (trợ lý: sổ lệnh nội bộ, lệnh ghi chờ người khác duyệt; POST /agent/ask hỏi Claude, dữ liệu khách che bằng pii-mask.ts, bật bằng ANTHROPIC_API_KEY),
                    shop (web bán hàng bản đầu: /shop/* công khai — xe đăng web, khách để lại thông tin; nội bộ /online-leads),
                    photos (ảnh chụp tại cửa hàng: POST /photos → photo:<id>, lưu bytea),
                    reports (báo cuối ngày để chạy song song với KiotViet; báo sáng GET /reports/morning); GET /api/v1/health
-apps/web           React + Vite + PWA (W1); trang khách shop.html (W6, /shop). Định tuyến #/..., ROUTES trong App.tsx, menu theo quyền ở menu.ts; gọi API qua lib/api.ts
+apps/web           React + Vite + PWA (W1); trang khách shop.html (W6, /shop); kịch bản trình duyệt e2e/*.cjs, chạy hết: e2e/chay-het.cjs (W7). Định tuyến #/..., ROUTES trong App.tsx, menu theo quyền ở menu.ts; gọi API qua lib/api.ts
                    (tự gắn token, X-Branch-Id, Idempotency-Key), useApi / useCommand; thành phần dùng chung ở src/components
                    (ScanInput, CopySheet, PasteTable, DmsStatusBadge, AlertList, DataTable, CustomerPicker, Payments, Photos). Chữ giao diện ở @vin/shared i18n/vi.ts.
 deploy/            Dockerfile, Dockerfile.web + Caddyfile (web + /api, HTTPS), docker-compose.prod.yml, scripts/sao-luu.sh, kiem-tra-sao-luu.sh (xem docs/huong-dan/trien-khai.md)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
 packages/db        Drizzle schema + migrations + seed giả
-docs/              adr/, viec/ (bàn giao), huong-dan/
+docs/              adr/, viec/ (bàn giao), huong-dan/ (hướng dẫn 1 trang cho nhân viên + ảnh, triển khai)
 ```
 
 ## 4. Lệnh
@@ -71,6 +71,8 @@ docs/              adr/, viec/ (bàn giao), huong-dan/
 | `pnpm dev:api` | chạy API (cổng 3100) |
 | `pnpm dev:web` | chạy web (cổng 5173, /api chuyển sang 3100) |
 | `pnpm db:migrate:prod` | migration trên máy chủ (bộ migrator drizzle-orm) |
+| `pnpm --filter @vin/api cua-hang ...` · `nguoi-dung ...` | tạo công ty / chi nhánh / kho thật · tạo tài khoản (máy chủ thật) |
+| `E2E_USER=.. E2E_PASS=.. node apps/web/e2e/chay-het.cjs` | chạy hết kịch bản trình duyệt trên dữ liệu giả (cần API + web chạy) |
 
 ## 5. Git
 

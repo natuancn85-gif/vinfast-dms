@@ -19,7 +19,7 @@ const tail = String(Date.now()).slice(-5);
   const p = await ctx.newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
-  const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true });
+  const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true, style: '.topbar{position:static!important}' });
   const noError = async () => {
     if (await p.locator('.box-error').count()) throw new Error('Hộp lỗi: ' + (await p.locator('.box-error').first().textContent()));
   };
@@ -96,7 +96,7 @@ const tail = String(Date.now()).slice(-5);
     if (errs.length) throw new Error('Lỗi trang: ' + errs.join('; '));
     console.log('W5b OK');
   } catch (e) {
-    await p.screenshot({ path: '/tmp/w5b-loi.png', fullPage: true });
+    await p.screenshot({ path: '/tmp/w5b-loi.png', fullPage: true, style: '.topbar{position:static!important}' });
     console.error('W5b LỖI:', e.message, errs);
     process.exitCode = 1;
   } finally {

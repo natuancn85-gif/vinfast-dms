@@ -2,11 +2,11 @@
  * Nhận hàng trên điện thoại (T05): quét số khung liên tục rồi bấm Nhận; DO phụ tùng nhận đủ một chạm hoặc sửa dòng lệch.
  * Mất mạng: lệnh nằm ở hàng đợi, tự gửi lại (cùng Idempotency-Key, không ra hai phiếu).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
-import { Button, Empty, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
-import { api, ApiError } from '../lib/api';
+import { Button, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
+import { api, ApiError, newKey } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { sendOrQueue } from '../lib/offline-queue';
 import { useSession } from '../lib/session';
@@ -212,8 +212,93 @@ function Parts() {
   );
 }
 
+interface ManualLine {
+  productCode: string;
+  name: string;
+  qty: string;
+  unitCost: string;
+}
+
+/** Hàng ngoài VinFast (mũ, áo mưa, phụ kiện mua ngoài): nhà cung cấp, mã, số lượng, giá nhập. Ghi phải trả nhà cung cấp. */
+function Manual() {
+  const [wh, setWh] = useState('');
+  const [supplier, setSupplier] = useState('');
+  const [note, setNote] = useState('');
+  const [lines, setLines] = useState<ManualLine[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const key = useRef(newKey());
+  const add = async (code: string) => {
+    setErr(null);
+    setOk(null);
+    try {
+      const it = await api<{ productCode: string; name: string; kind: string }>(`/catalog/items/lookup/${encodeURIComponent(code)}`);
+      if (it.kind === 'vehicle' || it.kind === 'battery') throw new Error(`${it.productCode} là hàng VinFast theo số khung/serial: nhận theo đơn giao hàng.`);
+      if (it.kind === 'labor') throw new Error(`${it.productCode} là công việc xưởng, không nhập kho.`);
+      setLines((ls) => (ls.some((l) => l.productCode === it.productCode) ? ls : [...ls, { productCode: it.productCode, name: it.name, qty: '1', unitCost: '' }]));
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  const set = (i: number, patch: Partial<ManualLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const total = lines.reduce((s, l) => (l.unitCost && /^\d+(\.\d+)?$/.test(l.qty) ? s + BigInt(l.unitCost) * BigInt(Math.round(Number(l.qty) * 1000)) : s), 0n) / 1000n;
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api<{ docNo: string }>('/receiving/manual', {
+        method: 'POST',
+        idempotencyKey: key.current,
+        body: { warehouseId: wh, supplier: supplier.trim(), note: note.trim() || undefined, lines: lines.map((l) => ({ productCode: l.productCode, qty: l.qty, unitCost: l.unitCost })) },
+      });
+      key.current = newKey();
+      setOk(`Đã nhập kho, phiếu ${r.docNo}.`);
+      setLines([]);
+      setNote('');
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ready = !!wh && supplier.trim() && lines.length > 0 && lines.every((l) => /^\d+(\.\d{1,3})?$/.test(l.qty) && Number(l.qty) > 0 && /^\d+$/.test(l.unitCost));
+  return (
+    <div className="stack">
+      <Notice>Chỉ cho hàng mua ngoài VinFast. Mã chưa có: thêm ở Kho → Danh mục, bảng giá.</Notice>
+      {ok && <Notice tone="ok">{ok}</Notice>}
+      <WarehousePick value={wh} onChange={setWh} />
+      <Field label="Nhà cung cấp">
+        <Input value={supplier} maxLength={200} onChange={(e) => setSupplier(e.target.value)} />
+      </Field>
+      <ScanInput label="Quét hoặc gõ mã hàng ngoài" onScan={(c) => void add(c)} />
+      {lines.map((l, i) => (
+        <div className="card row" key={l.productCode}>
+          <div style={{ flex: 1 }}>
+            <strong>{l.productCode}</strong>
+            <div className="muted small">{l.name}</div>
+          </div>
+          <Input aria-label={`Số lượng ${l.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 80 }} />
+          <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} style={{ width: 120 }} />
+          <Button kind="ghost" aria-label={`Bỏ ${l.productCode}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
+            ×
+          </Button>
+        </div>
+      ))}
+      {lines.length > 0 && <p className="total">Tổng tiền nhập: <strong>{fmtMoney(total.toString())}</strong></p>}
+      <Field label="Ghi chú (số hóa đơn nhà cung cấp…)">
+        <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      <ErrorBox error={err} />
+      <Button busy={busy} disabled={!ready} onClick={save}>
+        Nhập kho {lines.length} mã
+      </Button>
+    </div>
+  );
+}
+
 export function Receiving() {
-  const [tab, setTab] = useState<'veh' | 'parts'>('veh');
+  const [tab, setTab] = useState<'veh' | 'parts' | 'manual'>('veh');
   return (
     <Page title="Nhận hàng">
       <div className="chips">
@@ -223,8 +308,11 @@ export function Receiving() {
         <button type="button" className={`chip${tab === 'parts' ? ' on' : ''}`} onClick={() => setTab('parts')}>
           Phụ tùng theo DO
         </button>
+        <button type="button" className={`chip${tab === 'manual' ? ' on' : ''}`} onClick={() => setTab('manual')}>
+          Hàng ngoài
+        </button>
       </div>
-      {tab === 'veh' ? <Vehicles /> : <Parts />}
+      {tab === 'veh' ? <Vehicles /> : tab === 'parts' ? <Parts /> : <Manual />}
     </Page>
   );
 }

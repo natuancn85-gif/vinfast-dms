@@ -46,7 +46,7 @@ const tail = String(Date.now()).slice(-6);
     if (!(await pub.isChecked())) await pub.check();
     await p.getByRole('button', { name: 'Lưu', exact: true }).click();
     await p.getByText('Đã lưu. Trang khách cập nhật ngay.').waitFor();
-    SHOTS && (await p.screenshot({ path: `${SHOTS}/w6-dang-xe.png`, fullPage: true }));
+    SHOTS && (await p.screenshot({ path: `${SHOTS}/w6-dang-xe.png`, fullPage: true, style: '.topbar{position:static!important}' }));
 
     // 2. Khách mở trang (không đăng nhập), điện thoại.
     const guest = await b.newContext({ viewport: { width: 390, height: 844 } });
@@ -54,17 +54,19 @@ const tail = String(Date.now()).slice(-6);
     g.on('pageerror', (e) => errs.push(String(e)));
     await g.goto(`${WEB_URL}${SHOP_PATH}`);
     const sel = g.getByLabel('Chọn cửa hàng');
-    if (await sel.isVisible().catch(() => false)) await sel.selectOption({ label: 'Hòa Bình (giả)' });
+    // Chờ danh sách cửa hàng về (một cửa hàng thì không có ô chọn, trang hiện luôn tiêu đề).
+    await sel.or(g.locator('h1')).first().waitFor();
+    if (await sel.isVisible()) await sel.selectOption({ label: 'Hòa Bình (giả)' });
     const card = g.locator('.shop-card', { hasText: 'Xe điện giả EH9M' });
     await card.waitFor();
     if (!/\d{1,3}(\.\d{3})+ ₫/.test(await card.textContent())) throw new Error('không thấy giá');
-    SHOTS && (await g.screenshot({ path: `${SHOTS}/w6-trang-khach.png`, fullPage: true }));
+    SHOTS && (await g.screenshot({ path: `${SHOTS}/w6-trang-khach.png`, fullPage: true, style: '.topbar{position:static!important}' }));
     await card.getByRole('button').click();
     await g.getByText('Lái thử', { exact: true }).click();
     await g.getByRole('textbox', { name: 'Họ tên' }).fill(`Khách Web ${tail}`);
     await g.getByRole('textbox', { name: 'Số điện thoại' }).fill(`0922${tail}`);
     await g.locator('.consent input').check();
-    SHOTS && (await g.screenshot({ path: `${SHOTS}/w6-dang-ky.png`, fullPage: true }));
+    SHOTS && (await g.screenshot({ path: `${SHOTS}/w6-dang-ky.png`, fullPage: true, style: '.topbar{position:static!important}' }));
     await g.getByRole('button', { name: 'Gửi thông tin' }).click();
     await g.getByText('Cảm ơn anh/chị!').waitFor();
 

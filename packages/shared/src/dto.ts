@@ -230,6 +230,7 @@ export const openingVehiclesDto = z.object({
   costs: z.array(z.object({ vin: z.string().trim().min(5).max(30), cost: moneyStr9 })).max(2000).default([]),
 });
 export const goLiveDto = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+export const openingCancelDto = z.object({ reason: z.string().trim().min(3).max(300) });
 
 // ---------------------------------------------------------------- T11 bảo hành (W1)
 export const wtyPartDto = z.object({

@@ -134,6 +134,19 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
     expect((await call('thukhogia', 'GET', '/receiving/dos')).body[0].received).toBe(true);
   });
 
+  it('DO có cả xe và phụ tùng: đã quét nhận xe vẫn nhận được phần phụ tùng', async () => {
+    await pool.query(
+      `insert into dms_delivery_order_lines (branch_id, dms_do_no, line_key, category, product_code, product_name, uom, qty_delivered, wholesale_price, pgi_at)
+       values ($1, $2, 'PTGIA000001||9', 'Phụ tùng xe máy điện', 'PTGIA000001', 'Phụ tùng giả 1', 'PC', 2, 12000, now())`,
+      [env.hb.branchId, DO_XE],
+    );
+    expect((await call('thukhogia', 'GET', '/receiving/dos')).body.find((d: any) => d.dmsDoNo === DO_XE)?.received).toBe(false);
+    const r = await call('thukhogia', 'POST', `/receiving/dos/${DO_XE}`, { warehouseId: wh['N64703:main'] }, randomUUID());
+    expect(r.status).toBe(201);
+    expect((await call('thukhogia', 'GET', '/receiving/dos')).body.find((d: any) => d.dmsDoNo === DO_XE)?.received).toBe(true);
+    expect((await call('thukhogia', 'POST', `/receiving/dos/${DO_XE}`, { warehouseId: wh['N64703:main'] }, randomUUID())).body.code).toBe('DO_ALREADY_RECEIVED');
+  });
+
   it('nhận quá 1 ngày mà DMS chưa xác nhận → nhắc xác nhận trên app DMS', async () => {
     await pool.query(`update receipts set created_at = now() - interval '2 days'`);
     await resync();

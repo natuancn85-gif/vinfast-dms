@@ -29,6 +29,8 @@ import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
+import { Opening } from './screens/Opening';
+import { Catalog } from './screens/Catalog';
 
 /** Màn hình đã làm: đường dẫn → (tham số) → màn hình. Màn hình bản sau tự thêm vào đây. */
 export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string, string>) => ReactNode }[] = [
@@ -58,6 +60,7 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/workshop/parts', perm: 'workshop.parts.issue', render: () => <WorkshopJobs mode="parts" /> },
   { pattern: '/workshop/:id', perm: 'docs.view', render: (p) => <RepairOrder id={p.id!} /> },
   { pattern: '/shop-listings', perm: 'catalog.manage', render: () => <ShopListings /> },
+  { pattern: '/catalog', perm: 'catalog.manage', render: () => <Catalog /> },
   { pattern: '/stock', perm: 'stock.view', render: () => <Stock /> },
   { pattern: '/purchasing', perm: 'stock.view', render: () => <Purchasing /> },
   { pattern: '/claims', perm: 'claims.manage', render: () => <Claims /> },
@@ -66,6 +69,7 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/money', perm: 'money.view', render: () => <Money /> },
   { pattern: '/reports/daily', perm: 'money.view', render: () => <DailyReport /> },
   { pattern: '/warranty', perm: 'workshop.ro.manage', render: () => <Warranty /> },
+  { pattern: '/opening', perm: 'org.manage', render: () => <Opening /> },
   { pattern: '/warranty/:roId', perm: 'workshop.ro.manage', render: (p) => <WarrantyClaim roId={p.roId!} /> },
 ];
 
