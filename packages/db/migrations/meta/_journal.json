@@ -36,6 +36,13 @@
       "when": 1796554002905,
       "tag": "0004_danh_muc_bang_gia",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796554469493,
+      "tag": "0005_kho_the_xe_kiem_ke",
+      "breakpoints": true
     }
   ]
 }

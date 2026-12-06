@@ -18,6 +18,7 @@ import {
   dmsGsmClaims,
   dmsMinmax,
   dmsPartsStock,
+  dmsWarehouseScooters,
   type Db,
   type Tx,
 } from '@vin/db';
@@ -152,6 +153,7 @@ export class DmsImportService {
           break;
         case 'as_parts_stock':
         case 'report_minmax':
+        case 'warehouse_scooters':
           if (!ctx.branchId) {
             throw new DmsImportError('DMS_BRANCH_REQUIRED', `File ${parsed.screen.dmsScreen} không có Mã đại lý. Chọn chi nhánh rồi thả lại.`);
           }
@@ -349,7 +351,7 @@ export class DmsImportService {
    */
   private async replacePartsSnapshot(screen: string, c: { tx: Tx; batchId: string; branchId: string }, rows: Record<string, any>[]) {
     const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
-    const byCode = new Map(rows.map((r) => [r.productCode as string, r]));
+    const byCode = new Map(screen === 'warehouse_scooters' ? [] : rows.map((r) => [r.productCode as string, r]));
     for (const r of byCode.values()) {
       if (screen === 'as_parts_stock') {
         const v = {
@@ -379,6 +381,27 @@ export class DmsImportService {
         };
         await c.tx.insert(dmsMinmax).values(v).onConflictDoUpdate({ target: [dmsMinmax.branchId, dmsMinmax.productCode], set: v });
       }
+    }
+    if (screen === 'warehouse_scooters') {
+      for (const r of new Map(rows.map((x) => [x.vin as string, x])).values()) {
+        const v = {
+          ...common,
+          vin: r.vin,
+          dmsDealerCode: r.dealerCode,
+          engineNo: r.engineNo,
+          batterySerial: r.batterySerial,
+          productCode: r.productCode,
+          productName: r.productName,
+          model: r.model,
+          color: r.exteriorColor,
+          dmsStatus: r.dmsStatus,
+          dmsWarehouse: r.dmsWarehouse,
+          stockInAt: r.stockInAt,
+        };
+        await c.tx.insert(dmsWarehouseScooters).values(v).onConflictDoUpdate({ target: dmsWarehouseScooters.vin, set: v });
+      }
+      await c.tx.delete(dmsWarehouseScooters).where(and(eq(dmsWarehouseScooters.branchId, c.branchId), ne(dmsWarehouseScooters.lastBatchId, c.batchId)));
+      return;
     }
     const t = screen === 'as_parts_stock' ? dmsPartsStock : dmsMinmax;
     await c.tx.delete(t).where(and(eq(t.branchId, c.branchId), ne(t.lastBatchId, c.batchId)));

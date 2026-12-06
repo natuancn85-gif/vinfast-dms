@@ -33,6 +33,7 @@ export type StockItemKind = (typeof STOCK_ITEM_KINDS)[number];
 export const DOC_TYPES = {
   OB: 'Số dư đầu kỳ',
   ADJ: 'Điều chỉnh kho',
+  TRF: 'Chuyển kho',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';

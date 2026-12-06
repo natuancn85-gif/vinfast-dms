@@ -62,3 +62,33 @@ export const setPriceDto = z.object({
 export type CreateItem = z.infer<typeof createItemDto>;
 export type UpdateItem = z.infer<typeof updateItemDto>;
 export type SetPrice = z.infer<typeof setPriceDto>;
+
+// ---------------------------------------------------------------- T04 kho: chuyển kho, kiểm kê
+const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
+export const transferLineDto = z.union([
+  z.object({ serial: z.string().trim().min(3).max(40) }),
+  z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr }),
+]);
+export const createTransferDto = z.object({
+  fromWarehouseId: z.string().uuid(),
+  toWarehouseId: z.string().uuid(),
+  lines: z.array(transferLineDto).min(1).max(500),
+  note: z.string().trim().max(300).optional(),
+});
+export const STOCK_COUNT_KINDS = ['vehicle_scan', 'cycle'] as const;
+export const createCountDto = z.object({
+  warehouseId: z.string().uuid(),
+  kind: z.enum(STOCK_COUNT_KINDS),
+  /** Đếm xoay vòng: các kệ đếm hôm nay. Trống = cả kho. */
+  locationIds: z.array(z.string().uuid()).max(50).optional(),
+});
+export const countEntryDto = z.object({
+  /** Quét xe/pin: danh sách serial thấy thực tế (gửi lại cả danh sách mỗi lần). */
+  serials: z.array(z.string().trim().min(3).max(40)).max(2000).optional(),
+  /** Phụ tùng: số đếm từng mã (theo kệ nếu có). */
+  counts: z.array(z.object({ productCode: z.string().trim().min(1).max(60), locationId: z.string().uuid().nullable().optional(), qty: qtyStr })).max(2000).optional(),
+});
+export const decideCountDto = z.object({ approve: z.boolean(), note: z.string().trim().max(300).optional() });
+export type CreateTransfer = z.infer<typeof createTransferDto>;
+export type CreateCount = z.infer<typeof createCountDto>;
+export type CountEntry = z.infer<typeof countEntryDto>;
