@@ -8,7 +8,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, listVehicleSales, matchVin, payVehicleSale } from '../services/vehicle-sale.service.js';
+import { approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale } from '../services/vehicle-sale.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
@@ -42,6 +42,12 @@ export class VehicleSalesController {
   @Can('sales.manage')
   list(@Req() req: Req, @Query('status') status?: string) {
     return listVehicleSales(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, now: new Date() });
+  }
+
+  @Get(':id')
+  @Can('sales.manage')
+  one(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return getVehicleSale(this.db, req.branchId, id);
   }
 
   /** GET /api/v1/vehicle-sales/:id/dms-copy — bảng chép sang form Tạo mới Đơn hàng XMĐ & Pin. */

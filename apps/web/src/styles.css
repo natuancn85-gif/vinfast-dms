@@ -150,3 +150,12 @@ textarea.input { min-height: 120px; }
 .scan-list li.ok { border-left-color: var(--c-ok); }
 .scan-list li.warn { border-left-color: #e0a800; }
 .scan-text::placeholder { text-transform: none; }
+
+/* W4 bán hàng */
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px}
+.kv>span:nth-child(odd){color:var(--muted,#667)}
+.cart-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #eee;padding:6px 0}
+.pick-list{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto}
+.pick-list .btn{width:100%;text-align:left}
+.total{font-size:1.1rem;text-align:right}
+.signature{width:100%;max-width:480px;height:160px;border:1px dashed #999;border-radius:8px;background:#fff;touch-action:none}
