@@ -1,0 +1,110 @@
+/** Phiên đăng nhập: người dùng, chi nhánh được làm, chi nhánh đang chọn, quyền ở chi nhánh đó. */
+import { hasPermission } from '@vin/shared';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { api, onUnauthorized, store } from './api';
+
+export interface BranchAccess {
+  branchId: string;
+  dealerCode: string;
+  name: string;
+  permissions: string[];
+}
+export interface SessionUser {
+  id: string;
+  username: string;
+}
+
+interface Session {
+  loading: boolean;
+  user: SessionUser | null;
+  branches: BranchAccess[];
+  branch: BranchAccess | null;
+  mustChangePassword: boolean;
+  can: (perm: string) => boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => void;
+  selectBranch: (id: string) => void;
+  passwordChanged: () => void;
+}
+
+const Ctx = createContext<Session | null>(null);
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [branches, setBranches] = useState<BranchAccess[]>([]);
+  const [branchId, setBranchId] = useState<string | null>(store.branchId);
+  const [mustChange, setMustChange] = useState(false);
+
+  const logout = useCallback(() => {
+    store.token = null;
+    setUser(null);
+    setBranches([]);
+  }, []);
+
+  useEffect(() => {
+    const on = () => logout();
+    onUnauthorized.addEventListener('401', on);
+    return () => onUnauthorized.removeEventListener('401', on);
+  }, [logout]);
+
+  useEffect(() => {
+    if (!store.token) {
+      setLoading(false);
+      return;
+    }
+    api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me')
+      .then((r) => {
+        setUser(r.user);
+        setBranches(r.branches);
+      })
+      .catch(() => (store.token = null))
+      .finally(() => setLoading(false));
+  }, []);
+
+  // Chỉ một chi nhánh: chọn luôn. Chi nhánh đã lưu không còn quyền: bỏ.
+  useEffect(() => {
+    if (!user) return;
+    if (branchId && !branches.some((b) => b.branchId === branchId)) {
+      store.branchId = null;
+      setBranchId(null);
+    } else if (!branchId && branches.length === 1) {
+      store.branchId = branches[0]!.branchId;
+      setBranchId(branches[0]!.branchId);
+    }
+  }, [user, branches, branchId]);
+
+  const value = useMemo<Session>(() => {
+    const branch = branches.find((b) => b.branchId === branchId) ?? null;
+    return {
+      loading,
+      user,
+      branches,
+      branch,
+      mustChangePassword: mustChange,
+      can: (perm) => !!branch && hasPermission(branch.permissions, perm),
+      login: async (username, password) => {
+        const r = await api<{ token: string; mustChangePassword: boolean; branches: BranchAccess[] }>('/auth/login', { body: { username, password } });
+        store.token = r.token;
+        const me = await api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me');
+        setUser(me.user);
+        setBranches(me.branches);
+        setMustChange(r.mustChangePassword);
+      },
+      logout,
+      selectBranch: (id) => {
+        store.branchId = id;
+        setBranchId(id);
+      },
+      passwordChanged: () => setMustChange(false),
+    };
+  }, [loading, user, branches, branchId, mustChange, logout]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useSession(): Session {
+  const s = useContext(Ctx);
+  if (!s) throw new Error('useSession ngoài SessionProvider');
+  return s;
+}
