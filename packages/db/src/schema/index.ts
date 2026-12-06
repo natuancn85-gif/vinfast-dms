@@ -6,3 +6,4 @@ export * from './inventory.js';
 export * from './receiving.js';
 export * from './purchasing.js';
 export * from './cash.js';
+export * from './vehicle-sales.js';

@@ -1,0 +1,90 @@
+import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { z } from 'zod';
+import type { Db } from '@vin/db';
+import { createVehicleSaleDto, handoverDto, hasPermission, vehiclePayDto } from '@vin/shared';
+import { Can } from '../../../common/can.decorator.js';
+import { idempotencyKey } from '../../../common/idempotency.js';
+import { parseBody } from '../../../common/parse-body.js';
+import { DB } from '../../../db.provider.js';
+import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
+import { AuthService, type CurrentUser } from '../../platform/index.js';
+import { approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, listVehicleSales, matchVin, payVehicleSale } from '../services/vehicle-sale.service.js';
+
+type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
+const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
+const vinDto = z.object({ vin: z.string().trim().min(5).max(30) });
+const cancelDto = z.object({ reason: z.string().trim().min(1).max(300), refund: z.boolean() });
+const STATUSES = new Set(['ordered', 'vin_matched', 'delivered', 'cancelled']);
+
+/** Bán xe (T08 / QT-04). */
+@Controller('vehicle-sales')
+export class VehicleSalesController {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(POSTING_ENGINE) private readonly engine: PostingEngine,
+    @Inject(AuthService) private readonly auth: AuthService,
+  ) {}
+
+  private async canApprove(req: Req) {
+    const b = (await this.auth.branchesOf(req.user.id)).find((x) => x.branchId === req.branchId);
+    return !!b && hasPermission(b.permissions, 'approve.manager');
+  }
+
+  /** POST /api/v1/vehicle-sales (Idempotency-Key) — chốt đơn khi khách ngồi tại bàn; thu cọc vào ca nếu có. */
+  @Post()
+  @Can('sales.manage')
+  async create(@Req() req: Req, @Body() body: unknown) {
+    const dto = parseBody(createVehicleSaleDto, body);
+    return createVehicleSale(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), dto, now: new Date() });
+  }
+
+  @Get()
+  @Can('sales.manage')
+  list(@Req() req: Req, @Query('status') status?: string) {
+    return listVehicleSales(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, now: new Date() });
+  }
+
+  /** GET /api/v1/vehicle-sales/:id/dms-copy — bảng chép sang form Tạo mới Đơn hàng XMĐ & Pin. */
+  @Get(':id/dms-copy')
+  @Can('sales.manage')
+  copy(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return dmsCopy(this.db, req.branchId, id);
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/payments (Idempotency-Key) — thu thêm cọc / tiền xe. */
+  @Post(':id/payments')
+  @Can('cash.collect')
+  pay(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return payVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, rows: parseBody(payDto, body).payments, now: new Date() });
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/vin — ghép số khung (quét). */
+  @Post(':id/vin')
+  @Can('sales.manage')
+  vin(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return matchVin(this.db, { saleId: id, branchId: req.branchId, vin: parseBody(vinDto, body).vin, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/approve — quản lý duyệt ưu đãi vượt ngưỡng (trên điện thoại). */
+  @Post(':id/approve')
+  @Can('approve.manager')
+  approve(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return approveVehicleSale(this.db, { saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username });
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/deliver (Idempotency-Key) — bàn giao: checklist, ảnh, chữ ký → xuất kho xe. */
+  @Post(':id/deliver')
+  @Can('sales.manage')
+  async deliver(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const handover = parseBody(handoverDto, body);
+    return deliverVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), handover, now: new Date() });
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/cancel (Idempotency-Key) — hủy đơn chưa giao, hoàn tiền hoặc giữ cọc. */
+  @Post(':id/cancel')
+  @Can('docs.cancel')
+  cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const dto = parseBody(cancelDto, body);
+    return cancelVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, reason: dto.reason, refund: dto.refund, now: new Date() });
+  }
+}

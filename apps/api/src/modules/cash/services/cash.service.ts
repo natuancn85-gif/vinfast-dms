@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { branches, cashShifts, customers, documents, moneyLedger, payments, users, type Db, type Tx } from '@vin/db';
 import { phone as phoneDigits } from '@vin/dms';
-import { Decimal, money, moneyToDb, vnToUtc } from '@vin/shared';
+import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnToUtc, type CccdInfo } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
@@ -30,7 +30,7 @@ export async function companyOfBranch(q: Q, branchId: string) {
   return b.c;
 }
 
-export async function createCustomer(db: Db, branchId: string, dto: { name: string; phone?: string; taxCode?: string; address?: string }, actor: string) {
+export async function createCustomer(db: Db, branchId: string, dto: { name: string; phone?: string; taxCode?: string; address?: string; idNo?: string; birthDate?: string; gender?: string }, actor: string) {
   const companyId = await companyOfBranch(db, branchId);
   let phone: string | null = null;
   if (dto.phone) {
@@ -45,7 +45,14 @@ export async function createCustomer(db: Db, branchId: string, dto: { name: stri
       const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, phone)));
       if (dup) throw new DomainError('CUSTOMER_PHONE_TAKEN', `SĐT đã có khách ${dup.name}.`, 409);
     }
-    const [c] = await tx.insert(customers).values({ companyId, name: dto.name, phone, taxCode: dto.taxCode ?? null, address: dto.address ?? null }).returning();
+    if (dto.idNo) {
+      const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.idNo, dto.idNo)));
+      if (dup) throw new DomainError('CUSTOMER_ID_TAKEN', `Số CCCD đã có khách ${dup.name}.`, 409);
+    }
+    const [c] = await tx
+      .insert(customers)
+      .values({ companyId, name: dto.name, phone, taxCode: dto.taxCode ?? null, address: dto.address ?? null, idNo: dto.idNo ?? null, birthDate: dto.birthDate ?? null, gender: dto.gender ?? null })
+      .returning();
     await audit(tx, { actor, action: 'create', entity: 'customers', entityId: c!.id });
     return c!;
   });
@@ -63,7 +70,7 @@ export async function findCustomers(q: Q, branchId: string, text: string) {
   return q
     .select()
     .from(customers)
-    .where(and(eq(customers.companyId, companyId), phone ? eq(customers.phone, phone) : sql`${customers.name} ilike ${'%' + t + '%'}`))
+    .where(and(eq(customers.companyId, companyId), phone ? eq(customers.phone, phone) : /^\d{12}$/.test(t) ? eq(customers.idNo, t) : sql`${customers.name} ilike ${'%' + t + '%'}`))
     .limit(20);
 }
 
@@ -79,9 +86,29 @@ export async function customerDebt(q: Q, customerId: string): Promise<Decimal> {
   return new Decimal(r!.s);
 }
 
+/** Tiền cọc khách đang gửi (tài khoản Tiền cọc của khách, số dương = đại lý đang giữ). */
+export async function customerDeposit(q: Q, customerId: string): Promise<Decimal> {
+  const [r] = await q.select({ s: sql<string>`coalesce(sum(${moneyLedger.amount}), 0)` }).from(moneyLedger).where(and(eq(moneyLedger.account, 'customer_deposit'), eq(moneyLedger.partner, customerId)));
+  return new Decimal(r!.s).neg();
+}
+
 export async function customerCard(q: Q, branchId: string, id: string) {
   const c = await getCustomer(q, branchId, id);
-  return { ...c, debt: (await customerDebt(q, id)).toFixed(0) };
+  return { ...c, debt: (await customerDebt(q, id)).toFixed(0), deposit: (await customerDeposit(q, id)).toFixed(0) };
+}
+
+/** Quét QR CCCD: thông tin trên thẻ, địa chỉ 2 cấp, khách cũ nếu đã có (theo số CCCD). */
+export async function scanCccd(q: Q, branchId: string, qr: string) {
+  let info: CccdInfo;
+  try {
+    info = parseCccdQr(qr);
+  } catch (e) {
+    if (e instanceof CccdQrError) throw new DomainError('CCCD_QR_INVALID', e.message);
+    throw e;
+  }
+  const companyId = await companyOfBranch(q, branchId);
+  const [existing] = await q.select().from(customers).where(and(eq(customers.companyId, companyId), eq(customers.idNo, info.idNo)));
+  return { info, address: toTwoLevelAddress(info.rawAddress), existing: existing ?? null };
 }
 
 // ---------------------------------------------------------------- ca

@@ -1,0 +1,407 @@
+/**
+ * T08 / QT-04 — bán xe trên PM. Khai DMS ngay lúc khách ngồi bằng bảng chép (`dmsCopy`); PM không gọi DMS.
+ * Chứng từ: TX thu cọc / tiền xe (Nợ tiền, Có Tiền cọc của khách) · HX hoàn cọc khi hủy · BX giao xe
+ * (xuất kho số khung theo giá vốn; Nợ Tiền cọc của khách [+ Khách hàng nợ], Có doanh thu bán xe + thuế GTGT đầu ra; Nợ giá vốn / Có hàng tồn).
+ */
+import { randomUUID } from 'node:crypto';
+import { and, desc, eq, gte, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { branches, customers, dmsSalesOrders, documents, items, payments, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { Decimal, dmsLabel, money, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+import { syncAlerts } from '../../alerts/index.js';
+import { companyOfBranch, customerCard, recordPayments, type PaymentIn } from '../../cash/index.js';
+import { pricesAt } from '../../catalog/index.js';
+import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
+import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
+import { audit } from '../../platform/index.js';
+import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHOLDS, vehicleSaleAlerts } from './vehicle-sale-rules.js';
+
+type Q = Db | Tx;
+type Sale = typeof vehicleSales.$inferSelect;
+type Pay = { method: 'cash' | 'bank'; amount: string };
+
+export interface VehicleSaleIn {
+  customerId: string;
+  productCode: string;
+  model: string;
+  color?: string;
+  batteryService: string;
+  batteryProductCode?: string;
+  priceDate?: string;
+  discount?: string;
+  dueDate?: string;
+  vin?: string;
+  payments: Pay[];
+}
+
+const endOfVnDay = (d: string) => {
+  const [y, m, day] = d.split('-').map(Number);
+  return vnToUtc(y!, m!, day!, 23, 59, 59);
+};
+
+async function lockSale(tx: Tx, branchId: string, id: string): Promise<Sale> {
+  const [s] = await tx.select().from(vehicleSales).where(eq(vehicleSales.id, id)).for('update');
+  if (!s || s.branchId !== branchId) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
+  return s;
+}
+
+const pendingApproval = (s: Sale) => s.needsApproval && !s.approvedBy;
+
+/** Chốt đơn khi khách ngồi tại bàn: giá theo Ngày lấy giá, ưu đãi vượt ngưỡng chờ duyệt, thu cọc (nếu có), ghép số khung (nếu xe có sẵn). */
+export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: VehicleSaleIn; now: Date }) {
+  return db.transaction(async (tx) => {
+    const old = await tx.query.vehicleSales.findFirst({ where: eq(vehicleSales.id, p.id) });
+    if (old) return { sale: old, duplicate: true };
+    const companyId = await companyOfBranch(tx, p.branchId);
+    const cust = await customerCard(tx, p.branchId, p.dto.customerId);
+    if (!cust.phone) throw new DomainError('CUSTOMER_PHONE_REQUIRED', 'Khách mua xe phải có SĐT (DMS gửi OTP về số này).');
+
+    const codes = [p.dto.productCode, ...(p.dto.batteryProductCode ? [p.dto.batteryProductCode] : [])];
+    const found = await tx.select().from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
+    const veh = found.find((i) => i.productCode === p.dto.productCode);
+    if (!veh || veh.kind !== 'vehicle') throw new DomainError('VEHICLE_ITEM_INVALID', `Mã ${p.dto.productCode} không phải xe trong danh mục.`);
+    if (!veh.active) throw new DomainError('ITEM_INACTIVE', `Mã ${p.dto.productCode} đã ngừng bán.`);
+    const bat = p.dto.batteryProductCode ? found.find((i) => i.productCode === p.dto.batteryProductCode) : undefined;
+    if (p.dto.batteryProductCode && (!bat || bat.kind !== 'battery')) throw new DomainError('BATTERY_ITEM_INVALID', `Mã ${p.dto.batteryProductCode} không phải pin trong danh mục.`);
+
+    const today = vnDay(p.now);
+    const priceDate = p.dto.priceDate ?? today;
+    if (priceDate > today) throw new DomainError('PRICE_DATE_FUTURE', 'Ngày lấy giá không được sau hôm nay.');
+    const prices = await pricesAt(tx, found.map((i) => i.id), { branchId: p.branchId, at: endOfVnDay(priceDate) });
+    const listPrice = prices.get(veh.id);
+    if (!listPrice) throw new DomainError('PRICE_MISSING', `Mã ${veh.productCode} chưa có giá bán ngày ${priceDate}.`);
+    const batteryPrice = bat ? prices.get(bat.id) : new Decimal(0);
+    if (!batteryPrice) throw new DomainError('PRICE_MISSING', `Pin ${bat!.productCode} chưa có giá bán ngày ${priceDate}.`);
+    const vatRate = veh.vatRate ?? VEHICLE_SALE_THRESHOLDS.defaultVat;
+    let priced;
+    try {
+      priced = priceVehicle({ listPrice, batteryPrice, discount: money(p.dto.discount ?? '0'), vatRate });
+    } catch (e) {
+      if (e instanceof RangeError) throw new DomainError('DISCOUNT_INVALID', e.message);
+      throw e;
+    }
+
+    const [sale] = await tx
+      .insert(vehicleSales)
+      .values({
+        id: p.id,
+        branchId: p.branchId,
+        customerId: p.dto.customerId,
+        salespersonId: p.userId,
+        productCode: veh.productCode,
+        model: p.dto.model,
+        color: p.dto.color ?? null,
+        batteryService: p.dto.batteryService,
+        batteryProductCode: bat?.productCode ?? null,
+        priceDate,
+        listPrice: listPrice.toFixed(0),
+        batteryPrice: batteryPrice.toFixed(0),
+        discount: money(p.dto.discount ?? '0').toFixed(0),
+        total: priced.total.toFixed(0),
+        vatRate,
+        dueDate: p.dto.dueDate ?? null,
+        needsApproval: priced.needsApproval,
+        approvedBy: priced.needsApproval && p.canApprove ? p.userId : null,
+        createdBy: p.userId,
+        createdAt: p.now,
+        updatedAt: p.now,
+      })
+      .returning();
+    let s = sale!;
+    if (p.dto.vin) s = await assignVin(tx, s, p.dto.vin, p.now);
+    let docNo: string | null = null;
+    if (p.dto.payments.some((x) => money(x.amount).gt(0))) {
+      const r = await collect(tx, engine, { docId: randomUUID(), sale: s, userId: p.userId, rows: p.dto.payments });
+      s = r.sale;
+      docNo = r.docNo;
+    }
+    await audit(tx, { actor: p.actor, action: 'create', entity: 'vehicle_sales', entityId: s.id, after: { total: s.total, discount: s.discount, needsApproval: s.needsApproval } });
+    await syncVehicleSaleAlerts(tx, p.branchId, p.now);
+    return { sale: s, duplicate: false, paymentDocNo: docNo, pendingApproval: pendingApproval(s) };
+  });
+}
+
+/** Thu cọc / tiền xe: vào ca của người thu; không thu quá tổng đơn. */
+async function collect(tx: Tx, engine: PostingEngine, p: { docId: string; sale: Sale; userId: string; rows: Pay[] }) {
+  const rows = p.rows.filter((r) => money(r.amount).gt(0));
+  const sum = rows.reduce((a, r) => a.plus(money(r.amount)), new Decimal(0));
+  const paid = new Decimal(p.sale.paid).plus(sum);
+  if (paid.gt(p.sale.total)) throw new DomainError('PAID_TOO_MUCH', `Thu thêm ${sum.toFixed(0)}đ thì vượt tổng đơn ${new Decimal(p.sale.total).toFixed(0)}đ (đã thu ${new Decimal(p.sale.paid).toFixed(0)}đ).`);
+  const lines: MoneyLine[] = rows.map((r) => ({ account: r.method, amount: money(r.amount), memo: 'Thu tiền xe' }));
+  lines.push({ account: 'customer_deposit', partner: p.sale.customerId, amount: sum.neg(), memo: 'Thu tiền xe' });
+  const doc = await engine.post({ id: p.docId, docType: 'TX', branchId: p.sale.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: p.sale.id } }, tx);
+  if (doc.duplicate) return { sale: p.sale, docNo: doc.doc.docNo, duplicate: true };
+  await recordPayments(tx, {
+    branchId: p.sale.branchId,
+    userId: p.userId,
+    docId: doc.doc.id,
+    rows: rows.map((r) => ({ direction: 'in', method: r.method, amount: money(r.amount), source: 'vehicle_sale', refId: p.sale.id, customerId: p.sale.customerId })),
+  });
+  const [s] = await tx.update(vehicleSales).set({ paid: paid.toFixed(0), updatedAt: new Date() }).where(eq(vehicleSales.id, p.sale.id)).returning();
+  return { sale: s!, docNo: doc.doc.docNo, duplicate: false };
+}
+
+export async function payVehicleSale(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; rows: Pay[]; now: Date }) {
+  return db.transaction(async (tx) => {
+    const s = await lockSale(tx, p.branchId, p.saleId);
+    const [old] = await tx.select({ docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+    if (old) {
+      if ((old.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      return { sale: s, docNo: old.docNo, duplicate: true };
+    }
+    if (s.status === 'cancelled' || s.status === 'delivered') throw new DomainError('VEHICLE_SALE_CLOSED', 'Đơn đã giao hoặc đã hủy: không thu thêm trên đơn này.');
+    const r = await collect(tx, engine, { docId: p.key, sale: s, userId: p.userId, rows: p.rows });
+    await syncVehicleSaleAlerts(tx, p.branchId, p.now);
+    return r;
+  });
+}
+
+/**
+ * Ghép số khung: xe phải đang có trong kho của chi nhánh (không ở kho Đang chuyển), đúng mã xe của đơn,
+ * chưa ghép cho đơn khác; nếu file Kho XMĐ cho thấy xe đang thuộc đại lý khác trên DMS (điều chuyển chưa duyệt) thì chặn.
+ */
+async function assignVin(tx: Tx, s: Sale, vinIn: string, now: Date): Promise<Sale> {
+  const vin = vinIn.trim().toUpperCase();
+  const at = await whereIsSerial(tx, vin);
+  if (!at || at.itemKind !== 'vehicle') throw new DomainError('VIN_NOT_IN_STOCK', `Số khung ${vin} không có trong kho.`);
+  if (at.branchId !== s.branchId) throw new DomainError('VIN_OTHER_BRANCH', `Xe ${vin} đang ở chi nhánh khác: chuyển kho trước.`);
+  const wh = await warehouseOf(tx, at.warehouseId);
+  if (wh.kind === 'in_transit' || wh.kind === 'scrap') throw new DomainError('VIN_NOT_SELLABLE', `Xe ${vin} đang ở ${wh.name}.`);
+  if (at.productCode !== s.productCode) throw new DomainError('VIN_WRONG_MODEL', `Xe ${vin} là mã ${at.productCode}, đơn bán mã ${s.productCode}.`);
+  const [unit] = await tx.select().from(serialUnits).where(and(eq(serialUnits.companyId, wh.companyId), eq(serialUnits.serial, vin)));
+  if (unit?.dmsDealerCode && wh.dealerCode && unit.dmsDealerCode !== wh.dealerCode)
+    throw new DomainError('VIN_DMS_OTHER_DEALER', `Trên DMS xe ${vin} còn thuộc đại lý ${unit.dmsDealerCode}: chờ duyệt điều chuyển rồi mới bán.`);
+  const [taken] = await tx
+    .select({ id: vehicleSales.id })
+    .from(vehicleSales)
+    .where(and(eq(vehicleSales.vin, vin), sql`${vehicleSales.status} <> 'cancelled'`, sql`${vehicleSales.id} <> ${s.id}`));
+  if (taken) throw new DomainError('VIN_TAKEN', `Xe ${vin} đã ghép cho đơn khác.`, 409);
+  const [r] = await tx.update(vehicleSales).set({ vin, vinMatchedAt: now, warehouseId: wh.id, status: 'vin_matched', updatedAt: now }).where(eq(vehicleSales.id, s.id)).returning();
+  return r!;
+}
+
+export async function matchVin(db: Db, p: { saleId: string; branchId: string; vin: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const s = await lockSale(tx, p.branchId, p.saleId);
+    if (s.status !== 'ordered' && s.status !== 'vin_matched') throw new DomainError('VEHICLE_SALE_CLOSED', 'Đơn đã giao hoặc đã hủy.');
+    const r = await assignVin(tx, s, p.vin, p.now);
+    await audit(tx, { actor: p.actor, action: 'match_vin', entity: 'vehicle_sales', entityId: s.id, before: { vin: s.vin }, after: { vin: r.vin } });
+    await syncVehicleSaleAlerts(tx, p.branchId, p.now);
+    return r;
+  });
+}
+
+export async function approveVehicleSale(db: Db, p: { saleId: string; branchId: string; userId: string; actor: string }) {
+  return db.transaction(async (tx) => {
+    const s = await lockSale(tx, p.branchId, p.saleId);
+    if (!pendingApproval(s)) throw new DomainError('NOTHING_TO_APPROVE', 'Đơn không chờ duyệt.');
+    if (s.createdBy === p.userId) throw new DomainError('SELF_APPROVE', 'Không tự duyệt ưu đãi của đơn mình lập.', 403);
+    const [r] = await tx.update(vehicleSales).set({ approvedBy: p.userId, updatedAt: new Date() }).where(eq(vehicleSales.id, s.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'approve_discount', entity: 'vehicle_sales', entityId: s.id, after: { discount: s.discount } });
+    return r!;
+  });
+}
+
+/** Giao xe: checklist, ảnh, chữ ký → xuất kho số khung, ghi doanh thu. Khách còn nợ chỉ khi quản lý cho phép. */
+export async function deliverVehicleSale(
+  db: Db,
+  engine: PostingEngine,
+  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; handover: { checklist: string[]; photos: string[]; signature: string }; now: Date },
+) {
+  return db.transaction(async (tx) => {
+    const s = await lockSale(tx, p.branchId, p.saleId);
+    if (s.status === 'delivered' && s.deliveryDocId === p.key) return { sale: s, duplicate: true };
+    if (s.status !== 'vin_matched' || !s.vin) throw new DomainError('VEHICLE_SALE_NO_VIN', s.status === 'ordered' ? 'Chưa ghép số khung.' : 'Đơn đã giao hoặc đã hủy.');
+    if (pendingApproval(s)) throw new DomainError('VEHICLE_SALE_NEEDS_APPROVAL', 'Ưu đãi vượt ngưỡng chưa được quản lý duyệt.', 403);
+    const total = new Decimal(s.total);
+    const paid = new Decimal(s.paid);
+    const due = total.minus(paid);
+    if (due.gt(0) && !p.canApprove) throw new DomainError('VEHICLE_SALE_NOT_PAID', `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`, 403);
+    const at = await whereIsSerial(tx, s.vin);
+    if (!at || at.branchId !== s.branchId) throw new DomainError('VIN_NOT_IN_STOCK', `Xe ${s.vin} không còn trong kho chi nhánh.`);
+
+    const net = total.mul(100).div(100 + s.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    const vat = total.minus(net);
+    const lines: MoneyLine[] = [];
+    if (paid.gt(0)) lines.push({ account: 'customer_deposit', partner: s.customerId, amount: paid, memo: 'Giao xe: trừ tiền khách đã trả' });
+    if (due.gt(0)) lines.push({ account: 'ar_customer', partner: s.customerId, amount: due, memo: 'Giao xe: khách còn nợ' });
+    if (net.gt(0)) lines.push({ account: 'revenue_vehicle', amount: net.neg(), memo: 'Bán xe' });
+    if (vat.gt(0)) lines.push({ account: 'vat_output', amount: vat.neg(), memo: 'Bán xe' });
+    if (at.value.gt(0)) {
+      lines.push({ account: 'cogs', amount: at.value, memo: 'Giá vốn xe' });
+      lines.push({ account: 'inventory', amount: at.value.neg(), memo: 'Giá vốn xe' });
+    }
+    const doc = await engine.post(
+      {
+        id: p.key,
+        docType: 'BX',
+        branchId: s.branchId,
+        createdBy: p.userId,
+        stock: [{ warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: at.productCode, serial: s.vin, qty: new Decimal(-1), value: at.value.neg() }],
+        money: lines,
+        payload: { vehicleSaleId: s.id },
+      },
+      tx,
+    );
+    const [r] = await tx
+      .update(vehicleSales)
+      .set({ status: 'delivered', deliveredAt: p.now, deliveryDocId: doc.doc.id, cost: at.value.toFixed(0), handover: p.handover, updatedAt: p.now })
+      .where(eq(vehicleSales.id, s.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: 'deliver', entity: 'vehicle_sales', entityId: s.id, after: { vin: s.vin, docNo: doc.doc.docNo, debt: due.toFixed(0) } });
+    await syncVehicleSaleAlerts(tx, p.branchId, p.now);
+    return { sale: r!, duplicate: false, docNo: doc.doc.docNo };
+  });
+}
+
+/** Hủy đơn chưa giao. `refund`: trả lại toàn bộ tiền đã thu (ra ca người hủy, theo hình thức đã thu); không thì tiền giữ ở Tiền cọc của khách. */
+export async function cancelVehicleSale(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; actor: string; reason: string; refund: boolean; now: Date }) {
+  return db.transaction(async (tx) => {
+    const s = await lockSale(tx, p.branchId, p.saleId);
+    if (s.status === 'cancelled') throw new DomainError('VEHICLE_SALE_CANCELLED', 'Đơn đã hủy.');
+    if (s.status === 'delivered') throw new DomainError('VEHICLE_SALE_DELIVERED', 'Xe đã giao: làm phiếu trả xe, không hủy đơn.');
+    let docNo: string | null = null;
+    const paid = new Decimal(s.paid);
+    if (p.refund && paid.gt(0)) {
+      const rows = await tx
+        .select({ method: payments.method, s: sql<string>`sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end)` })
+        .from(payments)
+        .where(and(eq(payments.refId, s.id), inArray(payments.source, ['vehicle_sale', 'vehicle_refund'])))
+        .groupBy(payments.method);
+      const back = rows.map((r) => ({ method: r.method, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
+      const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: paid, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
+      const doc = await engine.post({ id: p.key, docType: 'HX', branchId: s.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: s.id, reason: p.reason } }, tx);
+      const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason }));
+      await recordPayments(tx, { branchId: s.branchId, userId: p.userId, docId: doc.doc.id, rows: out });
+      docNo = doc.doc.docNo;
+    }
+    const [r] = await tx
+      .update(vehicleSales)
+      .set({ status: 'cancelled', cancelReason: p.reason, paid: p.refund ? '0' : s.paid, updatedAt: p.now })
+      .where(eq(vehicleSales.id, s.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'vehicle_sales', entityId: s.id, after: { reason: p.reason, refund: p.refund, docNo } });
+    await syncVehicleSaleAlerts(tx, p.branchId, p.now);
+    return { sale: r!, refundDocNo: docNo };
+  });
+}
+
+/** Bảng chép sang form Tạo mới đơn hàng XMĐ & Pin (3 bước), tên ô theo Từ điển trường DMS. Có nút chép từng ô ở giao diện. */
+export async function dmsCopy(q: Q, branchId: string, saleId: string) {
+  const [s] = await q.select().from(vehicleSales).where(eq(vehicleSales.id, saleId));
+  if (!s || s.branchId !== branchId) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
+  const [c] = await q.select().from(customers).where(eq(customers.id, s.customerId));
+  const [sp] = s.salespersonId ? await q.select({ name: users.fullName }).from(users).where(eq(users.id, s.salespersonId)) : [];
+  const addr = toTwoLevelAddress(c!.address ?? '');
+  const d = (iso: string | null) => (iso ? iso.split('-').reverse().join('/') : '');
+  const f = (key: DmsFieldKey, value: string | null | undefined) => ({ key, label: dmsLabel(key), value: value ?? '' });
+  const steps = [
+    {
+      title: 'Bước 1: Khách hàng (khách đọc OTP, soát tên, CCCD, địa chỉ: DMS chỉ cho sửa khách một lần)',
+      fields: [
+        f('customerPhone', c!.phone),
+        f('customerName', c!.name),
+        f('customerIdNo', c!.idNo),
+        f('customerBirthDate', d(c!.birthDate)),
+        f('customerGender', c!.gender),
+        f('customerProvince', addr.province),
+        f('customerWard', addr.ward),
+        f('customerAddress', addr.street),
+      ],
+    },
+    {
+      title: 'Bước 2: Xe và dịch vụ pin',
+      fields: [f('priceDate', d(s.priceDate)), f('model', s.model), f('productCode', s.productCode), f('exteriorColor', s.color), f('batteryService', s.batteryService), f('salesperson', sp?.name)],
+    },
+    {
+      title: 'Bước 3: Tiền',
+      fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('dealerDiscount', new Decimal(s.discount).toFixed(0)), f('totalAmount', new Decimal(s.total).toFixed(0))],
+    },
+  ];
+  const later = s.batteryPrice !== '0' ? [{ title: 'Sau khi Ghép xe: Điều chỉnh hóa đơn (xe bán kèm pin), Gửi đến VF', fields: [f('batterySaleAmount', new Decimal(s.batteryPrice).toFixed(0))] }] : [];
+  return { saleId: s.id, addressNeedsCheck: addr.needsCheck, steps: [...steps, ...later] };
+}
+
+export async function listVehicleSales(q: Q, branchId: string, o: { status?: string; days?: number; now: Date }) {
+  const since = new Date(o.now.getTime() - (o.days ?? 60) * 86_400_000);
+  const conds = [eq(vehicleSales.branchId, branchId), or(gte(vehicleSales.createdAt, since), inArray(vehicleSales.status, ['ordered', 'vin_matched']))!];
+  if (o.status) conds.push(sql`${vehicleSales.status} = ${o.status}`);
+  const rows = await q
+    .select({ s: vehicleSales, customerName: customers.name, customerPhone: customers.phone })
+    .from(vehicleSales)
+    .innerJoin(customers, eq(customers.id, vehicleSales.customerId))
+    .where(and(...conds))
+    .orderBy(desc(vehicleSales.createdAt));
+  return rows.map(({ s, ...c }) => ({ ...s, ...c, due: new Decimal(s.total).minus(s.paid).toFixed(0), pendingApproval: pendingApproval(s) }));
+}
+
+// ---------------------------------------------------------------- file DMS, cảnh báo
+
+/** File Đơn hàng XMĐ & Pin về: ghép đơn (số khung, rồi SĐT + Mẫu xe + ngày), điền Mã đơn hàng, trạng thái, ngày hóa đơn, ngày giao. */
+export async function syncVehicleSalesFromDms(tx: Tx, branchId: string, now: Date) {
+  const since = new Date(now.getTime() - 120 * 86_400_000);
+  const sales = await tx
+    .select({ s: vehicleSales, phone: customers.phone })
+    .from(vehicleSales)
+    .innerJoin(customers, eq(customers.id, vehicleSales.customerId))
+    .where(and(eq(vehicleSales.branchId, branchId), or(gte(vehicleSales.createdAt, since), isNotNull(vehicleSales.dmsSoCode))));
+  const orders = await tx.select().from(dmsSalesOrders).where(eq(dmsSalesOrders.branchId, branchId));
+  const pairs = matchDmsOrders(
+    sales.map(({ s, phone }) => ({ id: s.id, status: s.status, phone, model: s.model, vin: s.vin, createdAt: s.createdAt, dmsSoCode: s.dmsSoCode })),
+    orders.map((o) => ({ dmsSoCode: o.dmsSoCode, customerPhone: o.customerPhone, model: o.model, vin: o.vin, dmsCreatedAt: o.dmsCreatedAt })),
+  );
+  const byCode = new Map(orders.map((o) => [o.dmsSoCode, o]));
+  let linked = 0;
+  for (const { s } of sales) {
+    const code = pairs.get(s.id);
+    const o = code ? byCode.get(code) : undefined;
+    if (!o) continue;
+    if (!s.dmsSoCode) linked++;
+    await tx
+      .update(vehicleSales)
+      .set({ dmsSoCode: o.dmsSoCode, dmsStatus: o.dmsStatus, dmsInvoicedAt: o.invoicedAt, dmsDeliveredAt: o.deliveredAt, dmsSeenAt: now })
+      .where(eq(vehicleSales.id, s.id));
+  }
+  await syncVehicleSaleAlerts(tx, branchId, now);
+  return linked;
+}
+
+export async function syncVehicleSaleAlerts(tx: Tx, branchId: string, now: Date) {
+  const [b] = await tx.select().from(branches).where(eq(branches.id, branchId));
+  const since = new Date(now.getTime() - 120 * 86_400_000);
+  const sales = await tx
+    .select()
+    .from(vehicleSales)
+    .where(and(eq(vehicleSales.branchId, branchId), or(gte(vehicleSales.createdAt, since), inArray(vehicleSales.status, ['ordered', 'vin_matched']))));
+  const orders = await tx.select().from(dmsSalesOrders).where(eq(dmsSalesOrders.branchId, branchId));
+  const byCode = new Map(orders.map((o) => [o.dmsSoCode, o]));
+  const dec = (v: string | null) => (v === null ? null : new Decimal(v));
+  const current = vehicleSaleAlerts({
+    sales: sales.map((s) => {
+      const o = s.dmsSoCode ? byCode.get(s.dmsSoCode) : undefined;
+      return {
+        id: s.id,
+        status: s.status,
+        model: s.model,
+        createdAt: s.createdAt,
+        vin: s.vin,
+        total: new Decimal(s.total),
+        discount: new Decimal(s.discount),
+        batteryService: s.batteryService,
+        paid: new Decimal(s.paid),
+        dueDate: s.dueDate,
+        vinMatchedAt: s.vinMatchedAt,
+        batteryPrice: new Decimal(s.batteryPrice),
+        dmsSoCode: s.dmsSoCode,
+        dmsInvoicedAt: s.dmsInvoicedAt,
+        dms: o ? { vin: o.vin, totalAmount: dec(o.totalAmount), dealerDiscount: dec(o.dealerDiscount), batteryService: o.batteryService } : null,
+      };
+    }),
+    dmsOrders: orders.map((o) => ({ dmsSoCode: o.dmsSoCode, dmsCreatedAt: o.dmsCreatedAt, dmsStatus: o.dmsStatus })),
+    alertsFrom: b!.dmsAlertsFrom,
+    now,
+  });
+  await syncAlerts(tx, { branchId, codes: VEHICLE_SALE_ALERTS, current, now, resolvedBy: 'tự động (bán xe / file Đơn hàng XMĐ & Pin)' });
+}
+
+export const newKey = () => randomUUID();

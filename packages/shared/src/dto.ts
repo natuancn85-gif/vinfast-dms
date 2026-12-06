@@ -135,6 +135,9 @@ export const createCustomerDto = z.object({
   phone: z.string().trim().max(20).optional(),
   taxCode: z.string().trim().max(20).optional(),
   address: z.string().trim().max(300).optional(),
+  idNo: z.string().trim().regex(/^\d{12}$/, { error: 'Số CCCD 12 chữ số.' }).optional(),
+  birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  gender: z.enum(['Nam', 'Nữ']).optional(),
 });
 export const openShiftDto = z.object({ openingCash: moneyStr9 });
 export const closeShiftDto = z.object({ countedCash: moneyStr9, note: z.string().trim().max(300).optional() });
@@ -151,4 +154,31 @@ export const createSaleDto = z.object({
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9, discount: moneyStr9.optional() })).min(1).max(200),
   payments: z.array(z.object({ method: z.enum(['cash', 'bank']), amount: moneyStr9 })).max(5).default([]),
   invoiceRequested: z.boolean().optional(),
+});
+
+// ---------------------------------------------------------------- T08 bán xe
+export const vehiclePayDto = z.object({ method: z.enum(['cash', 'bank']), amount: moneyStr9 });
+export const createVehicleSaleDto = z.object({
+  customerId: z.string().uuid(),
+  /** Mã xe trong danh mục (giá theo bảng giá). */
+  productCode: z.string().trim().min(1).max(60),
+  model: z.string().trim().min(1).max(60),
+  color: z.string().trim().max(60).optional(),
+  /** Như DMS: Thuê pin / Mua pin (chữ DMS, bản tạm). */
+  batteryService: z.string().trim().min(1).max(60),
+  /** Xe MAX bán kèm pin: mã pin để lấy giá. */
+  batteryProductCode: z.string().trim().min(1).max(60).optional(),
+  /** Ngày lấy giá YYYY-MM-DD, mặc định hôm nay. */
+  priceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  discount: moneyStr9.optional(),
+  /** Hẹn khách trả đủ / nhận xe. */
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  vin: z.string().trim().min(5).max(30).optional(),
+  payments: z.array(vehiclePayDto).max(5).default([]),
+});
+export const handoverDto = z.object({
+  checklist: z.array(z.string().trim().min(1).max(100)).min(1).max(50),
+  photos: z.array(z.string().trim().min(1).max(500)).max(20).default([]),
+  /** Chữ ký khách (đường dẫn ảnh hoặc data URL ngắn). */
+  signature: z.string().trim().min(1).max(200_000),
 });

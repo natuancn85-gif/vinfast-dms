@@ -41,6 +41,9 @@ export const DOC_TYPES = {
   PT: 'Phiếu thu',
   PC: 'Phiếu chi',
   KC: 'Lệch tiền kết ca',
+  TX: 'Thu cọc / tiền xe',
+  HX: 'Hoàn cọc xe',
+  BX: 'Bán xe (giao xe)',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';
