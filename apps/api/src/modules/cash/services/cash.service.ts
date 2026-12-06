@@ -176,10 +176,25 @@ export interface PaymentIn {
 }
 
 /** Ghi các dòng thu/chi vào ca đang mở của người làm (bắt buộc có ca). Gọi trong cùng giao dịch với chứng từ. */
+/**
+ * Một mã giao dịch ngân hàng chỉ dùng cho một khoản thu (W10b): chặn lấy mã chuyển khoản của khách này ghi cho phiếu khác
+ * (thu tiền mặt rồi bỏ túi). Phiếu đã hủy / đã sửa hình thức (có dòng chi đảo cùng mã) thì mã dùng lại được.
+ */
+export async function assertBankRefFree(tx: Tx, branchId: string, ref: string) {
+  const key = ref.trim().toUpperCase();
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bankref:' + branchId + ':' + key}))`);
+  const [r] = await tx
+    .select({ s: sql<string>`coalesce(sum(case when ${payments.direction} = 'in' then 1 else -1 end), 0)` })
+    .from(payments)
+    .where(and(eq(payments.branchId, branchId), eq(payments.method, 'bank'), sql`upper(trim(${payments.bankRef})) = ${key}`, sql`${payments.source} <> 'deposit_bank'`));
+  if (Number(r!.s) > 0) throw new DomainError('BANK_REF_USED', `Mã giao dịch ${ref.trim()} đã ghi cho một khoản thu khác. Mỗi lần chuyển khoản chỉ ghi cho một phiếu; kiểm lại mã trên điện thoại khách.`);
+}
+
 export async function recordPayments(tx: Tx, p: { branchId: string; userId: string; docId: string; rows: PaymentIn[] }) {
   const rows = p.rows.filter((r) => !r.amount.isZero());
   if (!rows.length) return null;
   for (const r of rows) if (r.direction === 'in' && r.method === 'bank' && !r.bankRef?.trim()) throw new DomainError('BANK_REF_REQUIRED', 'Chuyển khoản phải ghi mã giao dịch ngân hàng (để đối chiếu sao kê).');
+  for (const r of rows) if (r.direction === 'in' && r.method === 'bank' && r.source !== 'method_fix') await assertBankRefFree(tx, p.branchId, r.bankRef!);
   const shift = await openShiftOf(tx, p.branchId, p.userId, true);
   if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân. Mở ca rồi thu tiền.');
   await tx.insert(payments).values(
@@ -513,6 +528,7 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     if (!shift || shift.status !== 'open') throw new DomainError('SHIFT_NOT_OPEN', 'Ca của dòng này đã kết: chỉ sửa được khi ca còn mở.');
     const bankRef = p.bankRef?.trim() || null;
     if (p.method === 'bank' && !bankRef) throw new DomainError('BANK_REF_REQUIRED', 'Ghi mã giao dịch ngân hàng.');
+    if (p.method === 'bank' && pay.direction === 'in') await assertBankRefFree(tx, p.branchId, bankRef!);
     const amt = new Decimal(pay.amount);
     const sign = pay.direction === 'in' ? 1 : -1;
     const memo = `Sửa hình thức: ${p.reason}`;

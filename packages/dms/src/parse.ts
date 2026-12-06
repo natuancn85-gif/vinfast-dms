@@ -3,6 +3,9 @@ import { code, dateTime, headerKey, isBlank, money, NormalizeError, phone, qty, 
 import { SCREENS, type FieldSpec, type ScreenDef } from './screens.js';
 import { assertXlsxSafe } from './xlsx-guard.js';
 
+/** Chữ đầu của dòng tổng cuối bảng. */
+const TOTAL_ROW = /^(t[oổ]ng( c[oộ]ng| s[oố])?|c[oộ]ng)\b\s*:?/i;
+
 export type Grid = Cell[][];
 
 export interface RowError {
@@ -160,9 +163,10 @@ export function parseGrid(grid: Grid, opts: { fileName?: string; screen?: string
         errors.push({ field: f.headers[0]!, message: `Thiếu ${f.headers[0]}` });
       }
     }
-    // Dòng tổng cuối bảng ("Tổng cộng") thì bỏ.
+    // Dòng tổng cuối bảng thì bỏ: "Tổng cộng", "Tổng: 15", "Tổng số", "Cộng"… (W10b). Chỉ bỏ khi dòng thiếu cột bắt buộc,
+    // để một dòng thật có tên bắt đầu bằng "Tổng…" vẫn được đọc.
     const firstText = line.find((x) => !isBlank(x));
-    if (typeof firstText === 'string' && /^t[oổ]ng( c[oộ]ng)?$/i.test(firstText.trim())) continue;
+    if (typeof firstText === 'string' && TOTAL_ROW.test(firstText.trim()) && (errors.length > 0 || /^t[oổ]ng( c[oộ]ng)?$/i.test(firstText.trim()))) continue;
     rows.push({ rowNo: r + 1, data, raw, errors });
   }
 

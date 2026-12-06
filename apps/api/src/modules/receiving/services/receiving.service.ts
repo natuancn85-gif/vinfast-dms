@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { isCancelledDo } from '@vin/dms';
 import { branches, dmsDeliveryOrderLines, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -83,7 +84,10 @@ export async function syncReceivingAlerts(tx: Tx, branchId: string, now: Date) {
 export async function scanVehicle(q: Q, branchId: string, vinRaw: string) {
   const vin = vinRaw.trim().toUpperCase();
   if (!isVin(vin)) throw new DomainError('VIN_INVALID', `${vin} không phải số khung (17 ký tự, không có I, O, Q).`);
-  const [d] = await q.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, vin)).orderBy(desc(dmsDeliveryOrderLines.updatedAt)).limit(1);
+  // Bỏ dòng DO đã hủy trên DMS; xe ở nhiều DO thì lấy dòng chưa nhận, mới nhất (W10b).
+  const dos = await q.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, vin)).orderBy(desc(dmsDeliveryOrderLines.updatedAt));
+  const live = dos.filter((x) => !isCancelledDo(x.dmsStatus));
+  const d = live.find((x) => !x.receivedAt) ?? live[0];
   const [b] = await q.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
   const [card] = await q.select().from(serialUnits).where(and(eq(serialUnits.companyId, b!.companyId), eq(serialUnits.serial, vin)));
   const inStock = await whereIsSerial(q, vin);
@@ -170,7 +174,7 @@ export async function resolveStubs(tx: Tx, engine: PostingEngine, branchId: stri
     .where(and(eq(receipts.branchId, branchId), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt), isNotNull(receiptLines.serial)));
   let fixed = 0;
   for (const { l } of stubs) {
-    const [d] = await tx.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, l.serial!)).limit(1);
+    const d = (await tx.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, l.serial!)).orderBy(desc(dmsDeliveryOrderLines.updatedAt))).find((x) => !isCancelledDo(x.dmsStatus));
     if (!d) continue;
     const at = await whereIsSerial(tx, l.serial!);
     if (!at) continue; // đã bán trước khi có file: để kế toán xử lý (vẫn báo VEH_STUB_PENDING)

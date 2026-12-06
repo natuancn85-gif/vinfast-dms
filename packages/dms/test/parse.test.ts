@@ -29,6 +29,22 @@ describe('nhận diện màn hình theo tên cột', () => {
     expect(r.missingRequired).toEqual([]);
   });
 
+  it('W10b: dòng tổng dạng "Tổng: 2", "Tổng số", "Cộng" bị bỏ, không thành dòng lỗi', () => {
+    const head = ['STT', 'Trạng thái', 'Số khung', 'Số LSC', 'Biển số xe', 'Loại dịch vụ', 'Ngày mở LSC', 'Tổng tiền'];
+    const row = [1, 'Phát hành', VIN1, 'N64703-WO-261206-0001', '', 'Bảo dưỡng', '06/12/2026 08:10', '350.000'];
+    for (const total of ['Tổng: 1', 'Tổng số', 'Cộng', 'TỔNG CỘNG:']) {
+      const r = parseGrid([head, row, [total, '', '', '', '', '', '', 350000]], { fileName: 'LenhSuaChua_N64703.xlsx' });
+      expect(r.rows).toHaveLength(1);
+      expect(r.rows.filter((x) => x.errors.length)).toEqual([]);
+    }
+  });
+
+  it('W10b: tiền dạng chữ có 3 số lẻ sau dấu khác loại không nhân 1.000 lần', () => {
+    const head = ['STT', 'Trạng thái', 'Số khung', 'Số LSC', 'Biển số xe', 'Loại dịch vụ', 'Ngày mở LSC', 'Tổng tiền'];
+    const r = parseGrid([head, [1, 'Phát hành', VIN1, 'N64703-WO-261206-0001', '', 'Bảo dưỡng', '06/12/2026 08:10', '28.500.000,000']], { fileName: 'LenhSuaChua_N64703.xlsx' });
+    expect(String(r.rows[0]!.data.totalAmount)).toBe('28500000');
+  });
+
   it('Đơn giao hàng giữ Số đơn giao hàng dạng chữ', () => {
     const r = parseGrid([
       ['Số đơn giao hàng', 'Số phiếu xuất', 'Mã sản phẩm', 'Số lượng giao', 'Số khung', 'Ngày xuất kho thực tế (PGI)', 'Trạng thái'],

@@ -62,6 +62,15 @@ export const setPriceDto = z.object({
 export type CreateItem = z.infer<typeof createItemDto>;
 export type UpdateItem = z.infer<typeof updateItemDto>;
 export type SetPrice = z.infer<typeof setPriceDto>;
+/** Dán bảng giá hàng loạt (W11): cùng loại giá, cùng phạm vi cho cả bảng; tất cả hoặc không. */
+export const bulkPriceDto = z.object({
+  kind: z.enum(['retail', 'wholesale']).default('retail'),
+  effectiveFrom: z.string().datetime({ offset: true }).optional(),
+  branchOnly: z.boolean().default(false),
+  note: z.string().trim().max(300).optional(),
+  lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), price: moneyStr })).min(1).max(2000),
+});
+export type BulkPrice = z.infer<typeof bulkPriceDto>;
 
 // ---------------------------------------------------------------- T04 kho: chuyển kho, kiểm kê
 const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
@@ -176,7 +185,8 @@ export const createSaleDto = z.object({
 /** Khách trả lại một phần đơn quầy. */
 export const saleReturnDto = z.object({
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9 })).min(1).max(200),
-  method: z.enum(['cash', 'bank']).default('cash'),
+  /** `deposit` = giữ làm tiền cọc của khách (W10b). */
+  method: z.enum(['cash', 'bank', 'deposit']).default('cash'),
   bankRef: bankRef.optional(),
   reason: z.string().trim().min(3).max(300),
   approvalId,

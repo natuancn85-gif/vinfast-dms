@@ -185,6 +185,8 @@ async function lockBatch(tx: Tx, branchId: string, batchId: string) {
 /** Bỏ tick / tick lại, sửa số hóa đơn. Đợt đã tạo hồ sơ thì quay về nháp (phải tạo lại). */
 export async function setBatchLines(db: Db, p: { branchId: string; batchId: string; actor: string; lines: { vehicleSaleId: string; included?: boolean; invoiceNo?: string }[] }) {
   return db.transaction(async (tx) => {
+    // Cùng khóa với lúc mở đợt (W10b): hai người tick lại cùng một xe ở hai đợt cùng lúc thì chạy lần lượt, đợt sau thấy xe đã có.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'claim-batch:' + p.branchId}))`);
     const b = await lockBatch(tx, p.branchId, p.batchId);
     if (!(EDITABLE as readonly string[]).includes(b.status)) throw new DomainError('CLAIM_BATCH_LOCKED', 'Đợt đã gửi VinFast: mở lại đợt trước khi sửa.');
     for (const x of p.lines) {

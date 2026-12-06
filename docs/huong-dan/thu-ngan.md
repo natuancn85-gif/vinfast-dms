@@ -9,10 +9,10 @@ Màn hình: **Bán hàng → Thu ngân, ca** (điện thoại hoặc máy tính)
 
 ## Trong ca
 2. **Bán quầy** (phụ tùng, phụ kiện, hàng ngoài): quét mã hoặc gõ tìm → sửa số lượng, giảm giá từng dòng → gõ **Tiền mặt** / **Chuyển khoản** → **Chốt phiếu bán**.
-   - **Chuyển khoản**: gõ thêm **Mã giao dịch** (xem trên điện thoại khách hoặc tin nhắn ngân hàng). Không có mã thì không chốt được.
+   - **Chuyển khoản**: gõ thêm **Mã giao dịch** (xem trên điện thoại khách hoặc tin nhắn ngân hàng). Không có mã thì không chốt được. Mỗi mã chỉ dùng cho **một** lần thu: khách chuyển một lần cho hai đơn thì thu trên một đơn, đơn kia trừ tiền cọc.
    - **Trừ tiền cọc**: khách còn tiền cọc (đơn xe đã hủy giữ cọc…) thì chọn khách, ô **Trừ tiền cọc** hiện ra với số còn lại. Tiền này không vào két.
    - Khách nợ: phải chọn khách (quét CCCD hoặc tìm SĐT). **Bán nợ** hoặc **giảm giá quá 10%** → phần mềm hiện nút **Xin quản lý duyệt**: bấm, chờ quản lý duyệt trên điện thoại của họ, duyệt xong phần mềm tự chốt phiếu. Không cần quản lý đăng nhập máy mình.
-   - **Khách trả lại một phần**: ở **Phiếu hôm nay** bấm **Trả lại** → gõ số trả từng mã, lý do → **Ghi trả hàng** (cần quản lý duyệt). Không hủy cả đơn rồi bán lại.
+   - **Khách trả lại một phần**: ở **Phiếu hôm nay** bấm **Trả lại** → gõ số trả từng mã, lý do → chọn trả tiền mặt, chuyển khoản, hoặc **Giữ làm tiền cọc của khách** (đơn có tên khách; tiền không ra két, lần sau trừ vào đơn mới) → **Ghi trả hàng** (cần quản lý duyệt). Không hủy cả đơn rồi bán lại.
    - Khách lấy hóa đơn: tích ô **Khách lấy hóa đơn**.
 
 ![Bán quầy](anh/w4-ban-quay.jpg)

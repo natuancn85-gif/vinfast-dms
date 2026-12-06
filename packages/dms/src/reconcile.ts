@@ -86,21 +86,25 @@ export function reconcileWorkOrders(pm: PmRepairOrder[], dms: DmsLsc[], opt: Wor
     }
   }
 
-  // Ghép lệnh chưa có Số LSC: theo Số khung, rồi theo giờ mở (lệnh sớm ghép LSC sớm).
-  const free = dms.filter((d) => !takenLsc.has(d.roNo)).sort((a, b) => a.openedAt.getTime() - b.openedAt.getTime());
-  const unlinked = pm.filter((r) => !r.dmsRoNo).sort((a, b) => a.openedAt.getTime() - b.openedAt.getTime());
-  for (const ro of unlinked) {
-    const i = free.findIndex((d) => {
-      if (d.vin !== ro.vin) return false;
+  // Ghép lệnh chưa có Số LSC theo Số khung, cặp có giờ mở gần nhau nhất ghép trước (W10b): một xe vào hai lần gần nhau
+  // thì LSC về đúng lệnh mở gần giờ nó nhất, lệnh còn lại báo "chưa thấy trên DMS" thay vì nhận nhầm LSC.
+  const free = dms.filter((d) => !takenLsc.has(d.roNo));
+  const unlinked = pm.filter((r) => !r.dmsRoNo);
+  const pairs: { ro: PmRepairOrder; d: DmsLsc; gap: number }[] = [];
+  for (const ro of unlinked)
+    for (const d of free) {
+      if (d.vin !== ro.vin) continue;
       const lag = dayDiff(d.openedAt, ro.openedAt);
-      return lag >= 0 && lag <= MAX_OPEN_LAG_DAYS;
-    });
-    if (i < 0) continue;
-    const d = free.splice(i, 1)[0]!;
+      if (lag >= 0 && lag <= MAX_OPEN_LAG_DAYS) pairs.push({ ro, d, gap: Math.abs(d.openedAt.getTime() - ro.openedAt.getTime()) });
+    }
+  pairs.sort((a, b) => a.gap - b.gap || a.ro.openedAt.getTime() - b.ro.openedAt.getTime());
+  for (const { ro, d } of pairs) {
+    if (roToLsc.has(ro.id) || takenLsc.has(d.roNo)) continue;
     takenLsc.add(d.roNo);
     roToLsc.set(ro.id, d);
     links.push({ roId: ro.id, roNo: d.roNo });
   }
+  const freeLeft = free.filter((d) => !takenLsc.has(d.roNo));
 
   const statuses: WorkOrderReconcileResult['statuses'] = [];
   for (const ro of pm) {
@@ -134,7 +138,7 @@ export function reconcileWorkOrders(pm: PmRepairOrder[], dms: DmsLsc[], opt: Wor
     }
   }
 
-  for (const d of free) {
+  for (const d of freeLeft) {
     if (d.openedAt.getTime() < opt.alertsFrom.getTime()) continue;
     alerts.push({
       code: 'DMS_RO_NOT_IN_APP',
@@ -185,12 +189,18 @@ export function reconcileSales(pm: PmSale[], dms: DmsSale[], opt: { now: Date; a
   for (const p of pm) if (p.dmsSoCode && byNo.has(p.dmsSoCode)) saleToDms.set(p.id, byNo.get(p.dmsSoCode)!);
 
   const free = () => dms.filter((d) => !taken.has(d.soCode));
-  for (const p of pm.filter((x) => !x.dmsSoCode).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
-    // Sau ghép xe: theo Số khung. Trước ghép xe: SĐT khách + Mẫu xe + ngày tạo.
-    const hit =
-      (p.vin && free().find((d) => d.vin === p.vin)) ||
-      free().find((d) => d.customerPhone === p.customerPhone && d.model === p.model && d.createdAt && Math.abs(dayDiff(d.createdAt, p.createdAt)) <= 1);
-    if (!hit) continue;
+  // Cặp ứng viên (W10b): theo Số khung trước (chắc chắn), rồi SĐT + Mẫu xe với ngày tạo gần nhất. Khách đặt hai đơn
+  // cùng mẫu trong ngày thì đơn DMS tạo gần giờ đơn phần mềm nhất về đúng đơn đó, không lấy đơn DMS đầu tiên tìm thấy.
+  const pairs: { p: PmSale; d: DmsSale; rank: number; gap: number }[] = [];
+  for (const p of pm.filter((x) => !x.dmsSoCode))
+    for (const d of free()) {
+      if (p.vin && d.vin === p.vin) pairs.push({ p, d, rank: 0, gap: 0 });
+      else if (d.customerPhone === p.customerPhone && d.model === p.model && d.createdAt && Math.abs(dayDiff(d.createdAt, p.createdAt)) <= 1)
+        pairs.push({ p, d, rank: 1, gap: Math.abs(d.createdAt.getTime() - p.createdAt.getTime()) });
+    }
+  pairs.sort((a, b) => a.rank - b.rank || a.gap - b.gap || a.p.createdAt.getTime() - b.p.createdAt.getTime());
+  for (const { p, d: hit } of pairs) {
+    if (saleToDms.has(p.id) || taken.has(hit.soCode)) continue;
     taken.add(hit.soCode);
     saleToDms.set(p.id, hit);
     links.push({ saleId: p.id, soCode: hit.soCode });
@@ -234,9 +244,21 @@ export type VinLookup =
   | { ok: true; doNo: string; productCode: string }
   | { ok: false; code: 'VEH_NOT_IN_ANY_DO' | 'VEH_ALREADY_RECEIVED'; message: string };
 
+/** DO đã hủy trên DMS (chữ trạng thái có "hủy"). */
+export const isCancelledDo = (status: string | null | undefined) => !!status && /h[uủ]y/i.test(status);
+
+/**
+ * Số khung → dòng DO (W10b): bỏ dòng DO đã hủy; một xe nằm ở nhiều DO thì ưu tiên dòng chưa nhận, rồi dòng đến sau
+ * trong danh sách (file mới hơn). Không ghi đè dòng còn hiệu lực bằng dòng đã hủy.
+ */
 export function indexDeliveryVins(lines: DoLine[]): Map<string, DoLine> {
   const m = new Map<string, DoLine>();
-  for (const l of lines) if (l.vin) m.set(l.vin, l);
+  for (const l of lines) {
+    if (!l.vin || isCancelledDo(l.dmsStatus)) continue;
+    const old = m.get(l.vin);
+    if (old && !old.receivedAt && l.receivedAt) continue;
+    m.set(l.vin, l);
+  }
   return m;
 }
 

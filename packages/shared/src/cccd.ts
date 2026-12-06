@@ -67,11 +67,14 @@ export function toTwoLevelAddress(raw: string): TwoLevelAddress {
   let rest = parts.slice(0, -1);
   let dropped = false;
   // cấp huyện là phần ngay trước tỉnh, khi phía trước nó còn cấp xã
-  if (rest.length >= 2 && DISTRICT.test(rest.at(-1)!) && WARD.test(rest.at(-2)!)) {
+  // W10b: thẻ ghi gọn không có chữ "Phường/Xã" ("Tổ 5, Tân Thịnh, Thành phố Hòa Bình, Tỉnh Hòa Bình"): vẫn bỏ cấp huyện,
+  // phần ngay trước coi là xã. Luôn để "cần kiểm" (tên xã / tỉnh mới sau sáp nhập người làm sửa tay, phần mềm không đoán).
+  const shortWard = rest.length >= 3 && DISTRICT.test(rest.at(-1)!) && !WARD.test(rest.at(-2)!) && !DISTRICT.test(rest.at(-2)!);
+  if (rest.length >= 2 && DISTRICT.test(rest.at(-1)!) && (WARD.test(rest.at(-2)!) || shortWard)) {
     rest = rest.slice(0, -1);
     dropped = true;
   }
-  const ward = rest.length && WARD.test(rest.at(-1)!) ? rest.at(-1)! : '';
+  const ward = rest.length && (WARD.test(rest.at(-1)!) || shortWard) ? rest.at(-1)! : '';
   const street = (ward ? rest.slice(0, -1) : rest).join(', ');
   const full = [street, ward, province].filter(Boolean).join(', ');
   return { street, ward, province, full, needsCheck: dropped || !ward };

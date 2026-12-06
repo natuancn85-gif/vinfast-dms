@@ -175,7 +175,7 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
 export async function returnSale(
   db: Db,
   engine: PostingEngine,
-  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank'; bankRef?: string; reason: string; approvalId?: string }; now: Date },
+  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank' | 'deposit'; bankRef?: string; reason: string; approvalId?: string }; now: Date },
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
@@ -195,7 +195,9 @@ export async function returnSale(
     for (const want of p.dto.lines) {
       let left = new Decimal(want.qty);
       if (left.lte(0)) throw new DomainError('VALIDATION_FAILED', 'Số lượng trả phải lớn hơn 0.');
-      for (const l of lines.filter((x) => x.productCode === want.productCode)) {
+      // Cùng mã ở nhiều dòng giá khác nhau: trả theo dòng giá thấp nhất trước (W10b), không hoàn theo dòng giá cao.
+      const same = lines.filter((x) => x.productCode === want.productCode).sort((a, b) => new Decimal(a.amount).div(a.qty).cmp(new Decimal(b.amount).div(b.qty)));
+      for (const l of same) {
         const done = updates.find((u) => u.id === l.id)?.returned ?? new Decimal(l.returnedQty);
         const can = new Decimal(l.qty).minus(done);
         if (can.lte(0) || left.lte(0)) continue;
@@ -238,13 +240,16 @@ export async function returnSale(
     if (net.gt(0)) money_.push({ account: 'revenue_retail', amount: net, memo: 'Khách trả lại hàng' });
     if (vat.gt(0)) money_.push({ account: 'vat_output', amount: vat, memo: 'Khách trả lại hàng' });
     if (offDebt.gt(0)) money_.push({ account: 'ar_customer', partner: s.customerId!, amount: offDebt.neg(), memo: 'Trả hàng trừ nợ' });
-    if (cashBack.gt(0)) money_.push({ account: p.dto.method, amount: cashBack.neg(), memo: 'Trả tiền khách trả hàng' });
+    // Trả về tiền cọc của khách (W10b): không chi tiền ra khỏi két; khách dùng cho lần mua sau.
+    if (p.dto.method === 'deposit' && cashBack.gt(0) && !s.customerId) throw new DomainError('DEPOSIT_NO_CUSTOMER', 'Đơn không có khách: không trả về tiền cọc được, chọn tiền mặt hoặc chuyển khoản.');
+    if (cashBack.gt(0) && p.dto.method === 'deposit') money_.push({ account: 'customer_deposit', partner: s.customerId!, amount: cashBack.neg(), memo: 'Trả hàng: giữ làm tiền cọc' });
+    else if (cashBack.gt(0)) money_.push({ account: p.dto.method, amount: cashBack.neg(), memo: 'Trả tiền khách trả hàng' });
     if (cost.gt(0)) {
       money_.push({ account: 'inventory', amount: cost, memo: 'Hàng trả lại về kho' });
       money_.push({ account: 'cogs', amount: cost.neg(), memo: 'Hàng trả lại về kho' });
     }
     const doc = await engine.post({ id: p.key, docType: 'TH', branchId: p.branchId, createdBy: p.userId, stock, money: money_, payload: { saleId: s.id, reason: p.dto.reason } }, tx);
-    await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef }] });
+    if (p.dto.method !== 'deposit') await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef }] });
     for (const u of updates) await tx.update(retailSaleLines).set({ returnedQty: u.returned.toString() }).where(eq(retailSaleLines.id, u.id));
     await audit(tx, { actor: p.actor, action: 'return', entity: 'retail_sales', entityId: s.id, after: { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), lines: p.dto.lines, reason: p.dto.reason } });
     return { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), cashBack: cashBack.toFixed(0), duplicate: false };
