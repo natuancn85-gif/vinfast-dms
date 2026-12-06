@@ -210,6 +210,26 @@ export const SCREENS: ScreenDef[] = [
     ],
   },
   {
+    // T12B (QT-08): Danh sách đơn hàng claim — đơn nào đã / chưa tạo đề nghị. TẠM: tên cột tự đặt, chưa so file thật.
+    code: 'claim_orders',
+    dmsScreen: 'Danh sách đơn hàng claim',
+    schedule: ['monday'],
+    signature: ['dmsSoCode', 'claimStatus'],
+    verified: false,
+    fields: [
+      f('dealerCode'),
+      f('dmsSoCode', { required: true }),
+      f('vin'),
+      f('customerName'),
+      f('programName'),
+      f('claimAmount'),
+      f('claimStatus', { required: true }),
+      f('dmsDcNo'),
+      f('dmsEinvoiceNo'),
+      f('invoicedAt'),
+    ],
+  },
+  {
     code: 'gsm',
     dmsScreen: 'Hồ sơ hỗ trợ chi phí GSM',
     schedule: ['monday'],

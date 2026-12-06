@@ -119,6 +119,10 @@ export const DMS_FIELDS = {
   claimTotal: F('claimTotal', 'Tổng tiền claim', 'money', 'match'),
   ocrStatus: F('ocrStatus', 'Trạng thái OCR', 'status', 'pull', ['Kết quả OCR']),
   lastApprovedAt: F('lastApprovedAt', 'Ngày VHKD duyệt lần cuối', 'date', 'pull'),
+  // T12B: Danh sách đơn hàng claim (TẠM: tên cột chưa so file thật)
+  claimStatus: F('claimStatus', 'Trạng thái claim', 'status', 'pull', ['Trạng thái đề nghị']),
+  programName: F('programName', 'Chương trình hỗ trợ', 'text', 'pull', ['Chính sách', 'Chương trình']),
+  claimAmount: F('claimAmount', 'Số tiền hỗ trợ', 'money', 'match', ['Số tiền claim', 'Tiền hỗ trợ']),
 
   // QC-09: GSM
   dmsGsmNo: F('dmsGsmNo', 'Mã hồ sơ', 'code', 'pull'),

@@ -15,6 +15,7 @@ import {
   dmsWarrantyClaims,
   dmsWcs,
   dmsDcClaims,
+  dmsClaimOrders,
   dmsGsmClaims,
   dmsMinmax,
   dmsPartsStock,
@@ -154,6 +155,9 @@ export class DmsImportService {
           break;
         case 'poso':
           await this.upsertPoso(ctx, good);
+          break;
+        case 'claim_orders':
+          await this.upsertClaimOrders(ctx, good);
           break;
         case 'as_parts_stock':
         case 'report_minmax':
@@ -346,6 +350,26 @@ export class DmsImportService {
         };
         await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: v });
       }
+    }
+  }
+
+  /** T12B: Danh sách đơn hàng claim — cập nhật theo Mã đơn hàng. */
+  private async upsertClaimOrders(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        dmsSoCode: r.dmsSoCode as string,
+        branchId: c.branchId,
+        vin: r.vin ?? null,
+        programName: r.programName ?? null,
+        claimAmount: moneyToDb(r.claimAmount),
+        claimStatus: r.claimStatus as string,
+        dmsDcNo: r.dmsDcNo ?? null,
+        dmsEinvoiceNo: r.dmsEinvoiceNo ?? null,
+        invoicedAt: r.invoicedAt ?? null,
+        lastBatchId: c.batchId,
+        updatedAt: this.clock(),
+      };
+      await c.tx.insert(dmsClaimOrders).values(v).onConflictDoUpdate({ target: dmsClaimOrders.dmsSoCode, set: v });
     }
   }
 

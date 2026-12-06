@@ -252,3 +252,45 @@ export const wtyDecisionDto = z.object({
   amount: moneyStr9,
   note: z.string().trim().max(300).optional(),
 });
+
+// ---------------------------------------------------------------- T12B: claim VinFast (DC, GSM)
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng năm-tháng-ngày');
+
+/** Chính sách hỗ trợ bán xe theo thông báo VinFast (gốc PM). `modelPrefix` trống = mọi mẫu. */
+export const claimPolicyDto = z.object({
+  code: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(200),
+  modelPrefix: z.string().trim().max(60).optional(),
+  amount: moneyStr9,
+  validFrom: ymd,
+  validTo: ymd.optional(),
+  /** Có cần chứng từ tri ân khách (ảnh/giấy khách ký) trong hồ sơ không. */
+  needsThanks: z.boolean().default(true),
+  note: z.string().trim().max(300).optional(),
+});
+
+export const claimBatchCreateDto = z.object({
+  /** Đơn đã xuất hóa đơn tới hết ngày này (mặc định hôm nay). */
+  upTo: ymd.optional(),
+  note: z.string().trim().max(300).optional(),
+});
+
+export const claimBatchLinesDto = z.object({
+  lines: z
+    .array(
+      z.object({
+        vehicleSaleId: z.string().uuid(),
+        included: z.boolean().optional(),
+        invoiceNo: z.string().trim().min(1).max(40).optional(),
+      }),
+    )
+    .min(1)
+    .max(500),
+});
+
+export const claimBatchSentDto = z.object({
+  /** Mã đề nghị DMS nếu đã thấy (không bắt buộc: file thứ Hai tự gắn). */
+  dmsDcNo: z.string().trim().min(1).max(60).optional(),
+});
+
+export const claimBatchReopenDto = z.object({ reason: z.string().trim().min(3).max(300) });
