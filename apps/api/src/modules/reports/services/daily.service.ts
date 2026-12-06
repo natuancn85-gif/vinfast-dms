@@ -1,0 +1,54 @@
+/**
+ * T17 — báo cáo cuối ngày của chi nhánh để chạy song song với KiotViet 1–2 tuần: so từng dòng với báo cáo cuối ngày KiotViet.
+ * Chỉ đọc sổ (documents, money_ledger, payments) và bảng phiếu; không ghi gì.
+ */
+import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import { documents, moneyLedger, payments, stockLedger, type Db } from '@vin/db';
+import { Decimal, DOC_TYPES, vnToUtc } from '@vin/shared';
+
+const s = (v: string | null | undefined) => new Decimal(v ?? '0');
+
+export async function dailyReport(db: Db, branchId: string, day: string) {
+  const [y, m, d] = day.split('-').map(Number);
+  const from = vnToUtc(y!, m!, d!);
+  const to = new Date(from.getTime() + 86_400_000);
+  const inDay = and(eq(documents.branchId, branchId), gte(documents.txnTime, from), lt(documents.txnTime, to));
+
+  const docs = await db.select({ t: documents.docType, n: sql<number>`count(*)::int` }).from(documents).where(inDay).groupBy(documents.docType);
+  const acct = await db
+    .select({ a: moneyLedger.account, v: sql<string>`sum(${moneyLedger.amount})` })
+    .from(moneyLedger)
+    .innerJoin(documents, eq(documents.id, moneyLedger.docId))
+    .where(inDay)
+    .groupBy(moneyLedger.account);
+  const by = new Map(acct.map((r) => [r.a, s(r.v)]));
+  const rev = (a: string) => (by.get(a) ?? new Decimal(0)).neg();
+  const pay = await db
+    .select({ dir: payments.direction, method: payments.method, v: sql<string>`sum(${payments.amount})` })
+    .from(payments)
+    .where(and(eq(payments.branchId, branchId), gte(payments.createdAt, from), lt(payments.createdAt, to)))
+    .groupBy(payments.direction, payments.method);
+  const p = (dir: string, method: string) => s(pay.find((x) => x.dir === dir && x.method === method)?.v);
+  const [stock] = await db
+    .select({ v: sql<string>`coalesce(sum(${stockLedger.value}), 0)` })
+    .from(stockLedger)
+    .where(and(eq(stockLedger.branchId, branchId), lt(stockLedger.txnTime, to), sql`${stockLedger.itemKind} in ('part','accessory','external')`));
+
+  return {
+    day,
+    documents: docs.map((x) => ({ docType: x.t, name: DOC_TYPES[x.t as keyof typeof DOC_TYPES] ?? x.t, count: x.n })).sort((a, b) => a.docType.localeCompare(b.docType)),
+    revenue: {
+      retail: rev('revenue_retail').toFixed(0),
+      service: rev('revenue_service').toFixed(0),
+      vehicle: rev('revenue_vehicle').toFixed(0),
+      vat: rev('vat_output').toFixed(0),
+    },
+    cogs: (by.get('cogs') ?? new Decimal(0)).toFixed(0),
+    cashIn: p('in', 'cash').toFixed(0),
+    cashOut: p('out', 'cash').toFixed(0),
+    bankIn: p('in', 'bank').toFixed(0),
+    bankOut: p('out', 'bank').toFixed(0),
+    newCustomerDebt: (by.get('ar_customer') ?? new Decimal(0)).toFixed(0),
+    partsStockValueEndOfDay: s(stock!.v).toFixed(0),
+  };
+}
