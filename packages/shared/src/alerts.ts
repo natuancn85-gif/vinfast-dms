@@ -97,15 +97,40 @@ const FALLBACK: AlertDef = { area: 'other', severity: 'yellow', owners: ['manage
 export const alertDef = (code: string): AlertDef => ALERT_CATALOG[code] ?? { ...FALLBACK, title: code };
 
 /**
- * Duyệt theo mức (T14, TẠM): số tiền tới ngưỡng thì quản lý duyệt, vượt thì chủ đại lý. Hiện mới để hiển thị "cần ai duyệt"
- * trong hộp duyệt; chặn theo mức ở từng màn hình khi anh chốt ngưỡng.
+ * Duyệt theo mức (T14, W10 — ngưỡng TẠM, chờ anh chốt): số tiền tới `managerUpTo` thì quản lý duyệt (hoặc tự làm),
+ * vượt thì phải chủ đại lý (quyền `approve.owner`). Chặn ở máy chủ: duyệt ca, ưu đãi xe, kiểm kê, phiếu xin duyệt và
+ * khi quản lý tự làm việc vượt ngưỡng. `null` = quản lý luôn duyệt được.
  */
-export const APPROVAL_LEVELS = {
+export const APPROVAL_LEVELS: Record<string, { managerUpTo: string | null }> = {
   /** Lệch tiền mặt kết ca (đồng). */
   shift_cash_diff: { managerUpTo: '2000000' },
   /** Ưu đãi bán xe (đồng). */
   vehicle_discount: { managerUpTo: '5000000' },
-  /** Giá trị lệch kiểm kê (đồng, giá vốn). */
+  /** Giá trị lệch kiểm kê (đồng, giá vốn, cộng cả thiếu và thừa). */
   count_diff: { managerUpTo: '5000000' },
-} as const;
-export type ApprovalKind = keyof typeof APPROVAL_LEVELS;
+  /** Phiếu chi vượt hạn mức ngày (số tiền phiếu). */
+  expense: { managerUpTo: '5000000' },
+  /** Nộp tiền mặt vào ngân hàng: tiền không ra khỏi đại lý. */
+  deposit_bank: { managerUpTo: null },
+  /** Trả lại tiền cọc / trả trước cho khách. */
+  deposit_refund: { managerUpTo: '10000000' },
+  /** Bán quầy giảm giá / cho nợ (số giảm + số nợ). */
+  pos_sale: { managerUpTo: '2000000' },
+  /** Khách trả lại hàng bán quầy (số tiền trả lại). */
+  pos_return: { managerUpTo: '2000000' },
+  /** Lệnh xưởng: giảm giá, giá gõ tay, dòng nội bộ (phần chênh so với giá niêm yết). */
+  ro_price: { managerUpTo: '2000000' },
+  /** Đóng lệnh xưởng cho khách nợ. */
+  ro_debt: { managerUpTo: '5000000' },
+  /** Giao xe khi khách chưa trả đủ. */
+  vehicle_debt: { managerUpTo: '20000000' },
+  /** Bán xe lấy giá ngày cũ (phần chênh). */
+  price_date: { managerUpTo: '5000000' },
+};
+export type ApprovalKind = 'shift_cash_diff' | 'vehicle_discount' | 'count_diff';
+
+/** Việc này cần chủ đại lý (vượt ngưỡng quản lý)? Không có số tiền thì quản lý duyệt. */
+export function needsOwner(kind: string, amount: { abs(): { gt(n: string): boolean } } | null | undefined): boolean {
+  const lim = APPROVAL_LEVELS[kind]?.managerUpTo;
+  return !!amount && lim != null && amount.abs().gt(lim);
+}

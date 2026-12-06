@@ -352,7 +352,7 @@ export function Pos() {
           <Field label="Khách (không bắt buộc, bắt buộc khi còn nợ)">
             <CustomerPicker value={cust} onChange={setCust} />
           </Field>
-          <PaymentsInput value={pays} onChange={setPays} />
+          <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} />
           {debt > 0n && <Notice tone="warn">Khách còn nợ {fmtMoney(debt.toString())}{cust ? '' : ': cần chọn khách.'}</Notice>}
           {debt < 0n && <Notice tone="warn">Thu thừa {fmtMoney((-debt).toString())}: trả lại tiền thừa cho khách, ghi đúng số đã giữ.</Notice>}
           <label className="row">

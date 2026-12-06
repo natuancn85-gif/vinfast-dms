@@ -143,9 +143,9 @@ export const createCustomerDto = z.object({
 const bankRef = z.string().trim().min(3).max(60);
 /** Phiếu xin duyệt đã được quản lý duyệt (W9). */
 const approvalId = z.string().uuid().optional();
-/** Một dòng thu/chi: chuyển khoản phải ghi mã giao dịch. */
+/** Một dòng thu/chi: chuyển khoản phải ghi mã giao dịch. `deposit` = trừ tiền cọc khách còn lại (W10, không vào két). */
 export const payLineDto = z
-  .object({ method: z.enum(['cash', 'bank']), amount: moneyStr9, ref: bankRef.optional() })
+  .object({ method: z.enum(['cash', 'bank', 'deposit']), amount: moneyStr9, ref: bankRef.optional() })
   .refine((p) => p.method !== 'bank' || !!p.ref, { message: 'Chuyển khoản phải ghi mã giao dịch ngân hàng.', path: ['ref'] });
 export const openShiftDto = z.object({ openingCash: moneyStr9 });
 export const closeShiftDto = z.object({ countedCash: moneyStr9, note: z.string().trim().max(300).optional() });

@@ -6,8 +6,8 @@ import { eq, sql } from 'drizzle-orm';
 import { branches, dmsPartsStock, dmsWarehouseScooters, serialUnits } from '@vin/db';
 import type { DmsMatchResult, DmsUpsertedEvent } from '../../../common/dms-events.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { compareParts, compareVehicles } from '../services/inventory-rules.js';
-import { partsOnHand, vehiclesInStock } from '../services/stock.service.js';
+import { compareParts, compareVehicles, INVENTORY_THRESHOLDS } from '../services/inventory-rules.js';
+import { partsOnHand, posNetSince, vehiclesInStock } from '../services/stock.service.js';
 
 export const VEHICLE_ALERTS = ['VEH_DMS_NOT_IN_STOCK', 'VEH_STOCK_NOT_IN_DMS', 'VEH_DEALER_MISMATCH'] as const;
 export const PART_ALERTS = ['PART_STOCK_MISMATCH'] as const;
@@ -63,7 +63,8 @@ export async function matchPartsStock(e: DmsUpsertedEvent): Promise<DmsMatchResu
   const [b] = await e.tx.select().from(branches).where(eq(branches.id, e.branchId));
   if (!b!.dmsAlertsFrom || b!.dmsAlertsFrom > e.now) return { linked: 0, alerts: [] };
   const dms = await e.tx.select({ code: dmsPartsStock.productCode, qty: dmsPartsStock.stockQty }).from(dmsPartsStock).where(eq(dmsPartsStock.branchId, e.branchId));
-  const alerts = compareParts(await partsOnHand(e.tx, e.branchId), new Map(dms.map((d) => [d.code, d.qty])));
+  const pos = INVENTORY_THRESHOLDS.posNotOnDms ? await posNetSince(e.tx, e.branchId, b!.dmsAlertsFrom) : new Map();
+  const alerts = compareParts(await partsOnHand(e.tx, e.branchId), new Map(dms.map((d) => [d.code, d.qty])), pos);
   await syncAlerts(e.tx, { branchId: e.branchId, codes: PART_ALERTS, current: alerts, now: e.now, resolvedBy: 'tự động (file Quản lý tồn kho)' });
   return { linked: 0, alerts };
 }

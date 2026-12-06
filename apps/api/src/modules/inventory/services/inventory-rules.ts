@@ -6,7 +6,15 @@
  */
 import { Decimal, type AlertDto as Alert } from '@vin/shared';
 
-export const INVENTORY_THRESHOLDS = { transferStuckDays: 3, shelfEveryDays: 30, shelvesPerDay: 3, fastMovers: 10, fastMoverEveryDays: 7 };
+export const INVENTORY_THRESHOLDS = {
+  transferStuckDays: 3,
+  shelfEveryDays: 30,
+  shelvesPerDay: 3,
+  fastMovers: 10,
+  fastMoverEveryDays: 7,
+  /** TẠM (Q4, W10): bán quầy không khai DMS, nên tồn DMS còn cả phần đã bán quầy. Anh chốt khai thì đổi thành false. */
+  posNotOnDms: true,
+};
 const DAY = 86_400_000;
 
 // ---------------------------------------------------------------- giá vốn khi xuất
@@ -99,12 +107,21 @@ export function compareVehicles(p: {
 
 // ---------------------------------------------------------------- so phụ tùng với DMS
 
-export function compareParts(pm: ReadonlyMap<string, Decimal>, dms: ReadonlyMap<string, number>): Alert[] {
+/**
+ * So phụ tùng: DMS phải bằng tồn PM cộng phần bán quầy (trừ trả lại) chưa khai DMS kể từ ngày bật so (W10).
+ * `posNet` trống = không cộng (khi đã khai bán quầy lên DMS).
+ */
+export function compareParts(pm: ReadonlyMap<string, Decimal>, dms: ReadonlyMap<string, number>, posNet: ReadonlyMap<string, Decimal> = new Map()): Alert[] {
   const out: Alert[] = [];
   for (const code of new Set([...pm.keys(), ...dms.keys()])) {
     const a = pm.get(code) ?? new Decimal(0);
+    const pos = posNet.get(code) ?? new Decimal(0);
+    const want = a.plus(pos);
     const b = new Decimal(dms.get(code) ?? 0);
-    if (!a.eq(b)) out.push({ code: 'PART_STOCK_MISMATCH', dmsRef: code, message: `Mã ${code}: kho PM ${a.toString()}, DMS ${b.toString()} (lệch ${a.minus(b).toString()}).` });
+    if (!want.eq(b)) {
+      const posTxt = pos.isZero() ? '' : ` + bán quầy chưa khai DMS ${pos.toString()} = ${want.toString()}`;
+      out.push({ code: 'PART_STOCK_MISMATCH', dmsRef: code, message: `Mã ${code}: kho PM ${a.toString()}${posTxt}, DMS ${b.toString()} (lệch ${want.minus(b).toString()}).` });
+    }
   }
   return out.sort((x, y) => x.dmsRef!.localeCompare(y.dmsRef!));
 }

@@ -46,20 +46,22 @@ export function AskApproval({ error, onApproved }: { error: unknown; onApproved:
       setBusy(false);
     }
   };
+  const who = need.level === 'owner' ? 'chủ đại lý' : 'quản lý';
+  const Who = need.level === 'owner' ? 'Chủ đại lý' : 'Quản lý';
   return (
     <div className="card stack approval-ask">
       <span className="small">
-        Cần quản lý duyệt: {need.summary}
+        Cần {who} duyệt: {need.summary}
         {need.amount && ` (${fmtMoney(need.amount)})`}
       </span>
       {!req && (
         <Button busy={busy} onClick={ask}>
-          Xin quản lý duyệt
+          Xin {who} duyệt
         </Button>
       )}
-      {req?.status === 'pending' && <Notice>Đã gửi, chờ quản lý duyệt trên máy của họ… Duyệt xong phần mềm tự ghi tiếp.</Notice>}
-      {req?.status === 'approved' && <Notice tone="ok">Quản lý đã duyệt.</Notice>}
-      {req?.status === 'rejected' && <Notice tone="warn">Quản lý không duyệt{req.note ? `: ${req.note}` : ''}.</Notice>}
+      {req?.status === 'pending' && <Notice>Đã gửi, chờ {who} duyệt trên máy của họ… Duyệt xong phần mềm tự ghi tiếp.</Notice>}
+      {req?.status === 'approved' && <Notice tone="ok">{Who} đã duyệt.</Notice>}
+      {req?.status === 'rejected' && <Notice tone="warn">{Who} không duyệt{req.note ? `: ${req.note}` : ''}.</Notice>}
       {err && <Notice tone="warn">{err}</Notice>}
     </div>
   );

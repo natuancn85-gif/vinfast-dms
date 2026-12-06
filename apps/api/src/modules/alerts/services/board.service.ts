@@ -6,8 +6,9 @@
 import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
-import { ALERT_AREAS, alertDef, APPROVAL_LEVELS, Decimal, vnDay, type AlertArea, type ApprovalKind } from '@vin/shared';
+import { ALERT_AREAS, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { pendingApprovalRequests } from '../../approvals/index.js';
+import { countDiffValue } from '../../inventory/index.js';
 import { DomainError } from '../../../common/domain-error.js';
 
 type Q = Db | Tx;
@@ -129,9 +130,9 @@ export async function resolveAlert(db: Db, p: { branchId: string; id: string; us
 
 // ---------------------------------------------------------------- hộp duyệt, việc của tôi
 
-const levelFor = (kind: ApprovalKind, amount: Decimal) => (amount.abs().lte(APPROVAL_LEVELS[kind].managerUpTo) ? 'manager' : 'owner');
+const levelFor = (kind: string, amount: Decimal | null) => (needsOwner(kind, amount) ? ('owner' as const) : ('manager' as const));
 
-/** Việc chờ duyệt ở chi nhánh: ca lệch tiền, ưu đãi bán xe vượt ngưỡng, kiểm kê lệch. `level` = ai cần duyệt theo mức (TẠM). */
+/** Việc chờ duyệt ở chi nhánh: ca lệch tiền, ưu đãi bán xe vượt ngưỡng, kiểm kê lệch, phiếu xin duyệt. `level` = ai phải duyệt (chặn ở máy chủ, W10). */
 export async function approvalsInbox(q: Q, branchId: string, now: Date) {
   const shifts = await q
     .select({ s: cashShifts, who: users.username })
@@ -151,8 +152,13 @@ export async function approvalsInbox(q: Q, branchId: string, now: Date) {
   const items = [
     ...shifts.map(({ s, who }) => ({ kind: 'shift_cash_diff' as const, id: s.id, title: `Ca của ${who} lệch tiền mặt ${new Decimal(s.diff ?? 0).toFixed(0)}đ`, amount: s.diff, level: levelFor('shift_cash_diff', new Decimal(s.diff ?? 0)), since: s.closedAt ?? s.openedAt, action: `POST /cash/shifts/${s.id}/approve` })),
     ...sales.map((s) => ({ kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${new Decimal(s.discount).toFixed(0)}đ đơn xe ${s.model}`, amount: s.discount, level: levelFor('vehicle_discount', new Decimal(s.discount)), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` })),
-    ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: 'manager' as const, since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
-    ...counts.map(({ c, diffLines }) => ({ kind: 'count_diff' as const, id: c.id, title: `Kiểm kê lệch ${diffLines} dòng`, amount: null, level: 'manager' as const, since: c.submittedAt ?? c.createdAt, action: `POST /inventory/counts/${c.id}/decision` })),
+    ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: levelFor(a.kind, a.amount ? new Decimal(a.amount) : null), since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
+    ...(await Promise.all(
+      counts.map(async ({ c, diffLines }) => {
+        const v = await countDiffValue(q, c);
+        return { kind: 'count_diff' as const, id: c.id, title: `Kiểm kê lệch ${diffLines} dòng, ${v.toFixed(0)}đ theo giá vốn`, amount: v.toFixed(0), level: levelFor('count_diff', v), since: c.submittedAt ?? c.createdAt, action: `POST /inventory/counts/${c.id}/decision` };
+      }),
+    )),
   ];
   return items.map((i) => ({ ...i, ageDays: days(i.since, now) })).sort((a, b) => b.ageDays - a.ageDays);
 }

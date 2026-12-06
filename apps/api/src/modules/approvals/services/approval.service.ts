@@ -5,8 +5,8 @@
  * Người có quyền duyệt tự làm: ghi một dòng `self = true` để chủ đại lý xem lại.
  */
 import { and, desc, eq } from 'drizzle-orm';
-import { approvalRequests, users, type Db, type Tx } from '@vin/db';
-import { Decimal } from '@vin/shared';
+import { approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
+import { Decimal, hasPermission, needsOwner } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 
@@ -25,6 +25,26 @@ export const APPROVAL_REQUEST_KINDS = {
   price_date: 'Bán xe lấy giá ngày cũ',
 } as const;
 export type ApprovalRequestKind = keyof typeof APPROVAL_REQUEST_KINDS;
+
+/** Người dùng có quyền ở chi nhánh (đọc trong giao dịch, không tin vào máy khách). */
+export async function hasBranchPermission(q: Q, userId: string, branchId: string, perm: string) {
+  const rows = await q
+    .select({ perms: roles.permissions })
+    .from(userBranchRoles)
+    .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+    .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
+  return rows.some((r) => hasPermission(r.perms, perm));
+}
+
+/**
+ * Duyệt theo mức (W10): việc vượt ngưỡng quản lý (`APPROVAL_LEVELS`) thì người duyệt phải có `approve.owner` (chủ đại lý).
+ * Dùng ở mọi chỗ quản lý bấm duyệt: ca lệch tiền, ưu đãi xe, kiểm kê, phiếu xin duyệt.
+ */
+export async function assertApproveLevel(q: Q, p: { userId: string; branchId: string; kind: string; amount: Decimal | null }) {
+  if (!needsOwner(p.kind, p.amount)) return;
+  if (await hasBranchPermission(q, p.userId, p.branchId, 'approve.owner')) return;
+  throw new DomainError('NEEDS_OWNER_APPROVAL', `Số tiền ${p.amount!.abs().toFixed(0)}đ vượt ngưỡng quản lý: chủ đại lý duyệt.`, 403);
+}
 
 /** Duyệt xong phải dùng trong 1 ngày. */
 const VALID_MS = 86_400_000;
@@ -47,7 +67,9 @@ export interface NeedApproval {
 export async function requireApproval(tx: Tx, p: NeedApproval) {
   const now = p.now ?? new Date();
   const amount = p.amount ? p.amount.toFixed(0) : null;
-  if (p.canApprove) {
+  // Quản lý tự làm: chỉ trong ngưỡng của quản lý; vượt thì như nhân viên, xin chủ đại lý duyệt.
+  const selfOk = p.canApprove && (!needsOwner(p.kind, p.amount) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')));
+  if (selfOk) {
     await tx.insert(approvalRequests).values({ id: crypto.randomUUID(), branchId: p.branchId, kind: p.kind, amount, summary: p.summary, status: 'used', self: true, requestedBy: p.userId, decidedBy: p.userId, decidedAt: now, usedAt: now });
     return;
   }
@@ -65,7 +87,10 @@ export async function requireApproval(tx: Tx, p: NeedApproval) {
     await tx.update(approvalRequests).set({ status: 'used', usedAt: now }).where(eq(approvalRequests.id, a.id));
     return;
   }
-  throw new DomainError(p.code, `${p.message} Bấm "Xin duyệt" để quản lý duyệt trên máy của họ.`, 403, { approval: { kind: p.kind, amount, summary: p.summary } });
+  const owner = needsOwner(p.kind, p.amount);
+  const who = owner ? 'chủ đại lý' : 'quản lý';
+  const message = owner ? p.message.replace(/quản lý duyệt/g, 'chủ đại lý duyệt') : p.message;
+  throw new DomainError(p.code, `${message} Bấm "Xin duyệt" để ${who} duyệt trên máy của họ.`, 403, { approval: { kind: p.kind, amount, summary: p.summary, level: owner ? 'owner' : 'manager' } });
 }
 
 export async function createApprovalRequest(db: Db, p: { id: string; branchId: string; userId: string; actor: string; kind: ApprovalRequestKind; amount?: string; summary: string }) {
@@ -90,6 +115,7 @@ export async function decideApprovalRequest(db: Db, p: { branchId: string; id: s
     if (!a || a.branchId !== p.branchId) throw new DomainError('APPROVAL_NOT_FOUND', 'Không tìm thấy phiếu xin duyệt.', 404);
     if (a.status !== 'pending') throw new DomainError('APPROVAL_NOT_PENDING', 'Phiếu này đã được xử lý.');
     if (a.requestedBy === p.userId) throw new DomainError('APPROVAL_SELF', 'Không tự duyệt việc của mình.', 403);
+    if (p.approve) await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: a.kind, amount: a.amount ? new Decimal(a.amount) : null });
     const [r] = await tx
       .update(approvalRequests)
       .set({ status: p.approve ? 'approved' : 'rejected', decidedBy: p.userId, decidedAt: p.now, decisionNote: p.note ?? null })

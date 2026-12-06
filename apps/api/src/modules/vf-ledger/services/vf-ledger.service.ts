@@ -42,13 +42,16 @@ interface Row {
   txnTime: Date;
   payload: unknown;
   vehicleStock: boolean;
+  /** Mã đề nghị DC của đợt claim (DMS cấp sau khi gửi), cho chứng từ CL ghi lúc chưa có mã. */
+  dcNo: string | null;
 }
 
 async function ledgerRows(q: Q, branchId: string, to?: Date): Promise<Row[]> {
   const r = await q.execute(sql`
     select ml.account, ml.amount::text amount, ml.dms_ref "dmsRef", ml.memo, d.id "docId", d.doc_no "docNo", d.doc_type "docType",
            o.doc_no "origNo", o.doc_type "origType", ml.txn_time "txnTime", coalesce(o.payload, d.payload) payload,
-           exists (select 1 from stock_ledger s where s.doc_id = coalesce(o.id, d.id) and s.item_kind in ('vehicle','battery')) "vehicleStock"
+           exists (select 1 from stock_ledger s where s.doc_id = coalesce(o.id, d.id) and s.item_kind in ('vehicle','battery')) "vehicleStock",
+           (select cb.dms_dc_no from claim_batches cb where ml.account = 'ar_vf_dc' and cb.id::text = coalesce(o.payload, d.payload)->>'batchId') "dcNo"
     from money_ledger ml
     join documents d on d.id = ml.doc_id
     left join documents o on o.id = d.reverses_id
@@ -58,8 +61,11 @@ async function ledgerRows(q: Q, branchId: string, to?: Date): Promise<Row[]> {
   return (r.rows as any[]).map((x) => ({ ...x, txnTime: new Date(x.txnTime) }));
 }
 
-/** Khóa khoản: mã DMS, không có thì số chứng từ gốc (chứng từ đảo về cùng khoản với chứng từ gốc). */
-const itemKey = (r: Row) => r.dmsRef ?? r.origNo ?? r.docNo;
+/**
+ * Khóa khoản: mã DMS, không có thì số chứng từ gốc (chứng từ đảo về cùng khoản với chứng từ gốc).
+ * Đợt claim DC gửi lúc chưa có Mã đề nghị: khi file DMS về có mã thì dùng mã đó (VinFast ghi theo Mã đề nghị, W10).
+ */
+const itemKey = (r: Row) => r.dmsRef ?? r.dcNo ?? r.origNo ?? r.docNo;
 const groupOf = (r: Row): PmItem['group'] => (r.account === 'ar_vf_dc' ? 'vehicle' : r.account === 'ar_vf_warranty' ? 'parts' : r.account === 'ap_vf' ? (r.vehicleStock ? 'vehicle' : 'parts') : 'other');
 
 // ---------------------------------------------------------------- xem sổ
