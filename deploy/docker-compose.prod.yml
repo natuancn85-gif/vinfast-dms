@@ -20,5 +20,15 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?đặt AUTH_SECRET trong .env}
       PORT: 3100
     ports: ["${API_BIND:-127.0.0.1}:3100:3100"]
+  web:
+    # Giao diện web + cổng vào /api (W1). Mở trình duyệt: http://<IP máy chủ> hoặc tên miền trong SITE_ADDRESS.
+    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports: ["${WEB_BIND:-0.0.0.0}:80:80", "${WEB_BIND:-0.0.0.0}:443:443"]
+    volumes: [caddydata:/data]
 volumes:
   pgdata: {}
+  caddydata: {}

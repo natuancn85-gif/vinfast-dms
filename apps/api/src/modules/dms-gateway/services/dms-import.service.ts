@@ -3,7 +3,7 @@
  * Không gọi DMS, không ghi gì lên DMS.
  */
 import { createHash } from 'node:crypto';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, or } from 'drizzle-orm';
 import {
   branches,
   dmsDeliveryOrderLines,
@@ -24,7 +24,7 @@ import {
   type Db,
   type Tx,
 } from '@vin/db';
-import { DetectError, parseDmsFile, XlsxUnsafeError, type Alert, type ParseResult } from '@vin/dms';
+import { DetectError, parseDmsFile, screenByCode, SCREENS, XlsxUnsafeError, type Alert, type ParseResult } from '@vin/dms';
 import { moneyToDb } from '@vin/shared';
 import type { DmsEventBus } from '../../../common/dms-events.js';
 
@@ -62,6 +62,28 @@ export class DmsImportService {
     private readonly events: DmsEventBus,
     private readonly clock: () => Date = () => new Date(),
   ) {}
+
+  /** File thả gần nhất của chi nhánh (kể cả file chưa gắn chi nhánh do không có Mã đại lý). */
+  async recent(branchId: string, limit = 50) {
+    const rows = await this.db
+      .select({
+        id: dmsImportBatches.id,
+        screen: dmsImportBatches.screen,
+        fileName: dmsImportBatches.fileName,
+        status: dmsImportBatches.status,
+        rowCount: dmsImportBatches.rowCount,
+        errorRowCount: dmsImportBatches.errorRowCount,
+        createdAt: dmsImportBatches.createdAt,
+      })
+      .from(dmsImportBatches)
+      .where(or(eq(dmsImportBatches.branchId, branchId), isNull(dmsImportBatches.branchId)))
+      .orderBy(desc(dmsImportBatches.createdAt))
+      .limit(limit);
+    return {
+      items: rows.map((r) => ({ ...r, dmsScreen: r.screen ? (screenByCode(r.screen)?.dmsScreen ?? r.screen) : null })),
+      screens: SCREENS.map((s) => ({ code: s.code, dmsScreen: s.dmsScreen, schedule: s.schedule })),
+    };
+  }
 
   async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string } = {}): Promise<ImportSummary> {
     const sha = createHash('sha256').update(buf).digest('hex');

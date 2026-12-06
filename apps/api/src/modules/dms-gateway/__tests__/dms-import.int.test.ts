@@ -126,4 +126,15 @@ describe.skipIf(!url)('Cổng DMS: nhận file', () => {
     const r = await pool.query(`select dms_do_no, vin, wholesale_price from dms_delivery_order_lines`);
     expect(r.rows).toEqual([{ dms_do_no: '6013069398', vin: V1, wholesale_price: '28500000' }]);
   });
+
+  it('danh sách file thả gần đây của chi nhánh kèm tên màn hình DMS (W1)', async () => {
+    await svc.importFile('LSC_N64703.xlsx', await lscFile(), { branchId });
+    const r = await svc.recent(branchId);
+    expect(r.items).toHaveLength(1);
+    expect(r.items[0]).toMatchObject({ screen: 'work_orders', fileName: 'LSC_N64703.xlsx', rowCount: 2, errorRowCount: 0 });
+    expect(r.items[0]!.dmsScreen).toBeTruthy();
+    expect(r.screens.some((s) => s.code === 'work_orders' && s.schedule.includes('morning'))).toBe(true);
+    const other = await pool.query(`insert into branches (company_id, dms_dealer_code, name) select company_id,'N64702','Khác' from branches limit 1 returning id`);
+    expect((await svc.recent(other.rows[0].id)).items).toHaveLength(0);
+  });
 });

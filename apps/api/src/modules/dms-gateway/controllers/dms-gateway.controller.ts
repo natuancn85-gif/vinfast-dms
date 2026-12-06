@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Inject, Post, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Inject, Post, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { DmsImportError, DmsImportService } from '../services/dms-import.service.js';
 import { Can } from '../../../common/can.decorator.js';
@@ -9,6 +9,13 @@ const MAX_FILE_BYTES = 20 * 1024 * 1024;
 @Controller('dms-imports')
 export class DmsGatewayController {
   constructor(@Inject(DmsImportService) private readonly imports: DmsImportService) {}
+
+  /** GET /api/v1/dms-imports — 50 file DMS thả gần nhất của chi nhánh (màn hình "Việc DMS hôm nay"). */
+  @Get()
+  @Can('dms.import')
+  recent(@Req() req: { branchId: string }) {
+    return this.imports.recent(req.branchId);
+  }
 
   /** Thả file DMS (bấm Xuất dữ liệu trên DMS rồi kéo vào đây). POST /api/v1/dms-imports */
   @Post()
