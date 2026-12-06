@@ -6,3 +6,4 @@ export * from './dto.js';
 export * from './permissions.js';
 export * from './ledger.js';
 export * from './cccd.js';
+export * from './paste.js';
