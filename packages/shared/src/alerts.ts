@@ -60,6 +60,7 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   SALE_DMS_MISMATCH: A('sales', 'yellow', ['sales'], 'Đơn bán khác DMS (giá, xe, khách)', 'Sửa bên sai.'),
   MAX_ADJ_NOT_APPROVED: A('sales', 'yellow', ['manager'], 'Ưu đãi vượt ngưỡng chờ duyệt', 'Quản lý duyệt hoặc từ chối.'),
   DEPOSIT_DUE: A('sales', 'yellow', ['sales', 'cashier'], 'Khách đặt cọc quá hạn chưa trả đủ', 'Gọi khách.'),
+  LEAD_NOT_CONTACTED: A('sales', 'red', ['sales', 'manager'], 'Khách để lại thông tin trên web chưa được gọi', 'Gọi khách ngay.'),
   PAID_NOT_DELIVERED: A('sales', 'yellow', ['sales'], 'Khách trả đủ chưa giao xe', 'Hẹn giao xe.'),
   // Tiền
   SHIFT_CASH_DIFF: A('cash', 'red', ['manager'], 'Kết ca lệch tiền mặt', 'Quản lý duyệt ca.'),

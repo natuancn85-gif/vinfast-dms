@@ -326,3 +326,36 @@ export const vfReconDto = z.object({
   group: z.enum(['vehicle', 'parts', 'other']),
   text: z.string().min(1).max(2_000_000),
 });
+
+// ---------------------------------------------------------------- T16: web bán hàng (bản đầu)
+/** Câu khách tick trên web trước khi gửi (bảo vệ dữ liệu cá nhân). TẠM: anh / luật sư duyệt lại câu chữ. */
+export const SHOP_CONSENT_TEXT = 'Tôi đồng ý để cửa hàng dùng họ tên, số điện thoại này để liên hệ tư vấn về xe. Thông tin không chia sẻ cho bên khác.';
+
+export const shopLeadDto = z.object({
+  branchId: z.string().uuid(),
+  kind: z.enum(['consult', 'test_ride', 'hold']),
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().trim().min(9).max(20),
+  productCode: z.string().trim().max(60).optional(),
+  preferredAt: z.string().datetime({ offset: true }).optional(),
+  note: z.string().trim().max(500).optional(),
+  consent: z.literal(true, { message: 'Cần đồng ý cho cửa hàng liên hệ' }),
+  /** Ô ẩn chống máy gửi tự động: người thật để trống. */
+  website: z.string().max(0).optional(),
+});
+
+export const shopListingDto = z.object({
+  productCode: z.string().trim().min(1).max(60),
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(2000).optional(),
+  imageUrl: z.string().url().startsWith('https://').max(500).optional(),
+  published: z.boolean(),
+  sortOrder: z.number().int().min(0).max(9999).default(0),
+});
+
+export const leadUpdateDto = z.object({
+  status: z.enum(['contacted', 'appointment', 'won', 'lost']),
+  appointmentAt: z.string().datetime({ offset: true }).optional(),
+  reason: z.string().trim().max(300).optional(),
+  vehicleSaleId: z.string().uuid().optional(),
+});

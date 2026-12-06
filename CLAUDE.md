@@ -45,6 +45,7 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    opening (dữ liệu đầu kỳ từ KiotViet + file DMS: xem trước rồi ghi chứng từ OB; ngày bắt đầu dùng),
                    vf-ledger (sổ công nợ VinFast: khoản còn mở, ghi nhận bảo hành duyệt, tiền VinFast trả/bù trừ, đối soát dán bảng; chứng từ BV, TV),
                    agent (trợ lý: sổ lệnh nội bộ, lệnh ghi chờ người khác duyệt; chưa nối AI),
+                   shop (web bán hàng bản đầu: /shop/* công khai — xe đăng web, khách để lại thông tin; nội bộ /online-leads),
                    reports (báo cuối ngày để chạy song song với KiotViet; báo sáng GET /reports/morning); GET /api/v1/health
 deploy/            Dockerfile, docker-compose.prod.yml, scripts/sao-luu.sh, kiem-tra-sao-luu.sh (xem docs/huong-dan/trien-khai.md)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
