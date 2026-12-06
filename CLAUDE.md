@@ -37,7 +37,9 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    catalog (danh mục hàng, bảng giá; tự lấy mã từ file DMS; pricesAt cho bán hàng, xưởng),
                    inventory (thẻ xe/pin, chuyển kho, kiểm kê, so tồn với DMS; header Idempotency-Key),
                    receiving (nhận xe quét số khung, nhận DO phụ tùng một chạm, hàng ngoài; chứng từ GRN, GRV),
-                   purchasing (gợi ý đặt, file đặt phụ tùng cho DMS, tự ghép PO, theo dõi PO → POSO → DO)
+                   purchasing (gợi ý đặt, file đặt phụ tùng cho DMS, tự ghép PO, theo dõi PO → POSO → DO),
+                   cash (khách hàng, ca thu ngân, phiếu thu/chi, sổ quỹ; chứng từ PT, PC, KC),
+                   pos (bán quầy phụ tùng, phụ kiện, hàng ngoài; chứng từ BL)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
 packages/db        Drizzle schema + migrations + seed giả

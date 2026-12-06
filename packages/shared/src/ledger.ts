@@ -37,6 +37,10 @@ export const DOC_TYPES = {
   TRF: 'Chuyển kho',
   GRN: 'Nhập kho',
   GRV: 'Bổ sung giá vốn xe nhận tạm',
+  BL: 'Bán lẻ tại quầy',
+  PT: 'Phiếu thu',
+  PC: 'Phiếu chi',
+  KC: 'Lệch tiền kết ca',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';

@@ -5,3 +5,4 @@ export * from './catalog.js';
 export * from './inventory.js';
 export * from './receiving.js';
 export * from './purchasing.js';
+export * from './cash.js';

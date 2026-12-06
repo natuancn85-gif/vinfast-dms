@@ -126,3 +126,29 @@ export const createPurchaseDto = z
   })
   .refine((v) => v.orderType !== 'urgent' || !!v.dmsRoNo, { message: 'Đơn Khẩn phải ghi Số LSC tham chiếu' });
 export type CreatePurchase = z.infer<typeof createPurchaseDto>;
+
+// ---------------------------------------------------------------- T09 quỹ, bán quầy
+const moneyStr9 = z.string().regex(/^\d{1,15}$/, 'Số tiền là số đồng, không dấu chấm, không số lẻ');
+const qtyStr9 = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
+export const createCustomerDto = z.object({
+  name: z.string().trim().min(1).max(200),
+  phone: z.string().trim().max(20).optional(),
+  taxCode: z.string().trim().max(20).optional(),
+  address: z.string().trim().max(300).optional(),
+});
+export const openShiftDto = z.object({ openingCash: moneyStr9 });
+export const closeShiftDto = z.object({ countedCash: moneyStr9, note: z.string().trim().max(300).optional() });
+export const voucherDto = z.object({
+  kind: z.enum(['debt', 'expense', 'deposit_bank']),
+  method: z.enum(['cash', 'bank']).default('cash'),
+  amount: moneyStr9,
+  customerId: z.string().uuid().optional(),
+  note: z.string().trim().max(300).optional(),
+});
+export const createSaleDto = z.object({
+  warehouseId: z.string().uuid(),
+  customerId: z.string().uuid().optional(),
+  lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9, discount: moneyStr9.optional() })).min(1).max(200),
+  payments: z.array(z.object({ method: z.enum(['cash', 'bank']), amount: moneyStr9 })).max(5).default([]),
+  invoiceRequested: z.boolean().optional(),
+});

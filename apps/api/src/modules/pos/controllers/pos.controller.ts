@@ -1,0 +1,56 @@
+import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { z } from 'zod';
+import type { Db } from '@vin/db';
+import { createSaleDto, hasPermission, vnDay } from '@vin/shared';
+import { Can } from '../../../common/can.decorator.js';
+import { DomainError } from '../../../common/domain-error.js';
+import { idempotencyKey } from '../../../common/idempotency.js';
+import { parseBody } from '../../../common/parse-body.js';
+import { DB } from '../../../db.provider.js';
+import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
+import { AuthService, type CurrentUser } from '../../platform/index.js';
+import { cancelSale, createSale, salesOfDay, setInvoice } from '../services/pos.service.js';
+
+type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
+const cancelDto = z.object({ reason: z.string().trim().min(1).max(300) });
+const invoiceDto = z.object({ invoiceNo: z.string().trim().min(1).max(40) });
+
+/** Bán quầy (T09). */
+@Controller('pos/sales')
+export class PosController {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(POSTING_ENGINE) private readonly engine: PostingEngine,
+    @Inject(AuthService) private readonly auth: AuthService,
+  ) {}
+
+  /** POST /api/v1/pos/sales (Idempotency-Key) — bán, thu tiền vào ca. */
+  @Post()
+  @Can('sales.manage')
+  async create(@Req() req: Req, @Body() body: unknown) {
+    const dto = parseBody(createSaleDto, body);
+    const b = (await this.auth.branchesOf(req.user.id)).find((x) => x.branchId === req.branchId);
+    return createSale(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: !!b && hasPermission(b.permissions, 'approve.manager'), dto, now: new Date() });
+  }
+
+  @Get()
+  @Can('sales.manage')
+  list(@Req() req: Req, @Query('day') day?: string) {
+    if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
+    return salesOfDay(this.db, req.branchId, day ?? vnDay(new Date()));
+  }
+
+  /** POST /api/v1/pos/sales/:id/cancel (Idempotency-Key) — hủy = chứng từ đảo, trả tiền ra ca người hủy. */
+  @Post(':id/cancel')
+  @Can('docs.cancel')
+  cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return cancelSale(this.db, this.engine, { saleId: id, key: idempotencyKey(req.headers), branchId: req.branchId, reason: parseBody(cancelDto, body).reason, userId: req.user.id, actor: req.user.username });
+  }
+
+  /** PATCH /api/v1/pos/sales/:id/invoice — ghi số hóa đơn điện tử. */
+  @Patch(':id/invoice')
+  @Can('sales.manage')
+  invoice(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return setInvoice(this.db, { saleId: id, branchId: req.branchId, invoiceNo: parseBody(invoiceDto, body).invoiceNo, actor: req.user.username });
+  }
+}
