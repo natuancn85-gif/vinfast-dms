@@ -113,3 +113,16 @@ export const receiveManualDto = z.object({
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr5, unitCost: z.string().regex(/^\d{1,15}$/, 'Giá nhập là số đồng, không dấu chấm, không số lẻ') })).min(1).max(500),
   note: z.string().trim().max(300).optional(),
 });
+
+// ---------------------------------------------------------------- T06 đặt hàng
+export const createPurchaseDto = z
+  .object({
+    orderType: z.enum(['reserve', 'urgent']).default('reserve'),
+    /** Đơn Khẩn: Số LSC tham chiếu (bắt buộc). */
+    dmsRoNo: z.string().trim().max(60).optional(),
+    desiredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày mong muốn nhận hàng dạng năm-tháng-ngày').optional(),
+    lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: z.number().int().min(1).max(100000), suggestedQty: z.number().int().min(0).optional() })).min(1).max(500),
+    note: z.string().trim().max(300).optional(),
+  })
+  .refine((v) => v.orderType !== 'urgent' || !!v.dmsRoNo, { message: 'Đơn Khẩn phải ghi Số LSC tham chiếu' });
+export type CreatePurchase = z.infer<typeof createPurchaseDto>;

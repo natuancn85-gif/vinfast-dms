@@ -289,6 +289,31 @@ export const SCREENS: ScreenDef[] = [
       f('stockInAt'),
     ],
   },
+
+  // ---------- Thứ Hai + khi có xe về: Quản lý đơn POSO (T06; giá vốn xe trước khi xe tới) ----------
+  {
+    code: 'poso',
+    dmsScreen: 'Quản lý đơn POSO',
+    schedule: ['monday', 'on_arrival'],
+    signature: ['dmsPosoNo', 'qtyConfirmed', 'qtyOrdered'],
+    verified: false,
+    fields: [
+      f('dealerCode'),
+      f('dmsPoNo', { required: true }),
+      f('dmsPosoNo'),
+      f('lineNo'),
+      f('createdAt'),
+      f('orderType'),
+      f('category'),
+      f('productCode', { required: true }),
+      f('productName'),
+      f('qtyOrdered', { required: true }),
+      f('qtyConfirmed'),
+      f('wholesalePrice'),
+      f('desiredDate'),
+      f('dmsStatus'),
+    ],
+  },
 ];
 
 export function screenByCode(code: string): ScreenDef | undefined {

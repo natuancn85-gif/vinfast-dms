@@ -19,6 +19,7 @@ import {
   dmsMinmax,
   dmsPartsStock,
   dmsWarehouseScooters,
+  dmsPosoLines,
   type Db,
   type Tx,
 } from '@vin/db';
@@ -150,6 +151,9 @@ export class DmsImportService {
         case 'claim_dc':
         case 'gsm':
           await this.upsertMoneyClaims(parsed.screen.code, ctx, good);
+          break;
+        case 'poso':
+          await this.upsertPoso(ctx, good);
           break;
         case 'as_parts_stock':
         case 'report_minmax':
@@ -405,5 +409,29 @@ export class DmsImportService {
     }
     const t = screen === 'as_parts_stock' ? dmsPartsStock : dmsMinmax;
     await c.tx.delete(t).where(and(eq(t.branchId, c.branchId), ne(t.lastBatchId, c.batchId)));
+  }
+
+  private async upsertPoso(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        branchId: c.branchId,
+        dmsPoNo: r.dmsPoNo,
+        dmsPosoNo: r.dmsPosoNo,
+        lineKey: keyOf(r.productCode, r.lineNo),
+        dmsCreatedAt: r.createdAt,
+        orderType: r.orderType,
+        category: r.category,
+        productCode: r.productCode,
+        productName: r.productName,
+        qtyOrdered: r.qtyOrdered,
+        qtyConfirmed: r.qtyConfirmed,
+        wholesalePrice: moneyToDb(r.wholesalePrice),
+        desiredDate: r.desiredDate,
+        dmsStatus: r.dmsStatus,
+        lastBatchId: c.batchId,
+        updatedAt: this.clock(),
+      };
+      await c.tx.insert(dmsPosoLines).values(v).onConflictDoUpdate({ target: [dmsPosoLines.dmsPoNo, dmsPosoLines.lineKey], set: v });
+    }
   }
 }
