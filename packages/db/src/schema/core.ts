@@ -107,6 +107,10 @@ export const alerts = pgTable(
     openedAt: created(),
     resolvedAt: ts('resolved_at'),
     resolvedBy: text('resolved_by'),
+    /** T14: người được giao xử lý (users.id; không khóa ngoại để tránh vòng import). */
+    assignedTo: uuid('assigned_to'),
+    /** T14: tạm ẩn khỏi Bảng lệch tới lúc này (có lý do trong ghi chú). */
+    snoozedUntil: ts('snoozed_until'),
   },
   (t) => [
     uniqueIndex('alerts_open_uq')

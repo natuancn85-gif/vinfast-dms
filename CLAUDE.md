@@ -32,7 +32,7 @@ Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `d
 ```
 apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,services,posting,alerts,dms,dto,__tests__}
                    đang có: platform (đăng nhập, quyền @Can + header X-Branch-Id, lỗi {code,message}, nhật ký), ledger (bộ ghi sổ),
-                   alerts (trung tâm cảnh báo), dms-gateway (POST /api/v1/dms-imports),
+                   alerts (trung tâm cảnh báo; Bảng lệch GET /alerts, việc của tôi GET /my-work, hộp duyệt GET /approvals; danh mục mã @vin/shared alerts.ts), dms-gateway (POST /api/v1/dms-imports),
                    workshop (xưởng W1: lệnh, xuất/trả phụ tùng theo lệnh, đóng lệnh thu tiền, bảng chép DMS, bộ ghép LSC; chứng từ XL, TL, DV),
                    claims (GET /api/v1/vf-receivables: bảng tiền VinFast còn nợ; chính sách, đợt claim DC tuần, bộ hồ sơ PDF, GSM; chứng từ CL, GS),
                    catalog (danh mục hàng, bảng giá; tự lấy mã từ file DMS; pricesAt cho bán hàng, xưởng),
@@ -44,7 +44,7 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    vehicle-sales (bán xe: quét CCCD, cọc, bảng chép DMS, ghép số khung, giao xe; chứng từ TX, HX, BX),
                    opening (dữ liệu đầu kỳ từ KiotViet + file DMS: xem trước rồi ghi chứng từ OB; ngày bắt đầu dùng),
                    vf-ledger (sổ công nợ VinFast: khoản còn mở, ghi nhận bảo hành duyệt, tiền VinFast trả/bù trừ, đối soát dán bảng; chứng từ BV, TV),
-                   reports (báo cuối ngày để chạy song song với KiotViet); GET /api/v1/health
+                   reports (báo cuối ngày để chạy song song với KiotViet; báo sáng GET /reports/morning); GET /api/v1/health
 deploy/            Dockerfile, docker-compose.prod.yml, scripts/sao-luu.sh, kiem-tra-sao-luu.sh (xem docs/huong-dan/trien-khai.md)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
