@@ -1,0 +1,53 @@
+# CLAUDE.md — vin-dms (kho GitHub: vinfast-dms)
+
+Phần mềm quản lý đại lý xe máy điện VinFast (**PM**), đồng bộ với DMS VinFast, thay KiotViet.
+Trả lời anh (chủ đại lý) bằng **tiếng Việt, ngắn, ít thuật ngữ**.
+
+## 1. Đọc trước (theo `05-quy-uoc-lam-viec.md` mục 1)
+
+Bộ kế hoạch nằm ở thư mục dự án `/mnt/project-files/vin-dms/ke-hoach/` (không chép vào repo):
+`00-doc-truoc.md` → `06-quy-trinh-chuan.md` (phần QT của việc) → `Txx-...md` → `01`…`05`.
+Khi mâu thuẫn: lời anh mới nhất > 06 > 00 + thẻ Quy chuẩn > tài liệu khung cũ.
+Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `docs/khac-file-06.md` (DMS thật khác 06).
+
+## 2. Luật cứng (00 mục 5, tóm tắt)
+
+- DMS **chỉ đọc**: không gọi `dealer-portal-api`, không bấm Lưu/Gửi/Xác nhận thay người, không nhập mật khẩu.
+- Không dữ liệu khách thật trong repo, test, log, tài liệu. Fixture là dữ liệu giả. File xuất thật để ngoài repo (`dms-that/` bị .gitignore).
+- Tên trường DMS: chỉ lấy từ **Từ điển trường** `packages/shared/src/dms/fields.ts` (bản tạm, sẽ sinh từ `02-tu-dien-truong-dms.csv`).
+- Bảng, cột `snake_case` tiếng Anh; cột mã DMS có tiền tố `dms_` (riêng số khung là `vin`). `dms_status` là text nguyên chữ DMS.
+- Tiền: `numeric(18,0)`; trong code **decimal.js** (`@vin/shared` money), không bao giờ `number`.
+- Ngày giờ `timestamptz`, hiển thị giờ Việt Nam dd/mm/yyyy (`vnDay`, `formatDate`).
+- Không xóa chứng từ, hủy = đảo; lệnh tạo chứng từ có `Idempotency-Key`. Chỉ bộ ghi sổ ghi sổ kho/tiền (T01, chưa làm).
+- Không gõ mã DMS vào PM: bộ ghép ở thư mục `dms/` của module nghe sự kiện `dms.<màn hình>.upserted`.
+- Cảnh báo dùng mã trong `04-danh-muc-canh-bao.md`, đăng ký qua `syncAlerts` (module `alerts`): không mở trùng, tự đóng khi hết lệch.
+- File Excel tải lên: `assertXlsxSafe` trước khi đọc.
+- Migration chỉ thêm, tương thích ngược; không sửa migration đã gộp.
+- Module A chỉ import module B qua `modules/B/index.ts`.
+
+## 3. Cấu trúc
+
+```
+apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,services,posting,alerts,dms,dto,__tests__}
+                   đang có: dms-gateway (POST /api/v1/dms-imports), workshop (bộ ghép LSC), alerts (trung tâm cảnh báo)
+packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
+packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
+packages/db        Drizzle schema + migrations + seed giả
+docs/              adr/, viec/ (bàn giao), huong-dan/
+```
+
+## 4. Lệnh
+
+| Lệnh | Việc |
+| --- | --- |
+| `pnpm install` | cài |
+| `pnpm db:up` | bật PostgreSQL + Redis (Docker) |
+| `pnpm db:migrate` · `pnpm --filter @vin/db seed` | migration · dữ liệu mẫu giả |
+| `pnpm test` | test đơn vị; test tích hợp chạy khi có `TEST_DATABASE_URL` |
+| `pnpm --filter @vin/dms fixtures` | sinh lại file DMS giả |
+| `pnpm typecheck` | kiểm kiểu |
+| `pnpm dev:api` | chạy API (cổng 3100) |
+
+## 5. Git
+
+Nhánh `txx-ten-ngan`, PR nhỏ, tiêu đề tiếng Việt có mã việc (`T02: ...`). CI xanh mới gộp.

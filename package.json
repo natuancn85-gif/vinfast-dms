@@ -1,0 +1,19 @@
+{
+  "name": "vin-dms",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Phần mềm quản lý đại lý xe điện VinFast, đồng bộ với DMS",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm --filter \"./packages/**\" build && pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "db:up": "docker compose up -d",
+    "db:migrate": "pnpm --filter @vin/db db:migrate",
+    "test:int": "pnpm --filter @vin/api test",
+    "dev:api": "pnpm --filter \"./packages/**\" build && pnpm --filter @vin/api build && pnpm --filter @vin/api start"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
