@@ -1,0 +1,242 @@
+/** T03 — danh mục hàng hóa, bảng giá: đọc, thêm, sửa. Ghi nhật ký mọi thay đổi trong cùng giao dịch. */
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
+import { branches, itemPrices, items, type Db, type Tx } from '@vin/db';
+import { money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type Money, type SetPrice, type UpdateItem } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+import { audit } from '../../platform/index.js';
+import { pickPrice, trackingOf, type PriceRow } from './catalog-rules.js';
+
+type Q = Db | Tx;
+export type PriceKind = 'retail' | 'wholesale';
+
+/** Danh mục dùng chung cả công ty: tìm công ty của chi nhánh đang chọn. */
+export async function companyOf(q: Q, branchId: string): Promise<string> {
+  const [b] = await q.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
+  if (!b) throw new DomainError('BRANCH_UNKNOWN', 'Không tìm thấy chi nhánh đang chọn.', 404);
+  return b.companyId;
+}
+
+async function priceRows(q: Q, itemIds: string[], kind: PriceKind) {
+  if (!itemIds.length) return new Map<string, (PriceRow & { id: string })[]>();
+  const rows = await q.select().from(itemPrices).where(and(inArray(itemPrices.itemId, itemIds), eq(itemPrices.kind, kind)));
+  const m = new Map<string, (PriceRow & { id: string })[]>();
+  for (const r of rows) {
+    const list = m.get(r.itemId) ?? [];
+    list.push({ id: r.id, branchId: r.branchId, price: money(r.price), effectiveFrom: r.effectiveFrom, createdAt: r.createdAt, source: r.source });
+    m.set(r.itemId, list);
+  }
+  return m;
+}
+
+/**
+ * Giá có hiệu lực của nhiều mã tại thời điểm `at` (bán xe: `at` = Ngày lấy giá). Dùng cho bán quầy, xưởng, bán xe.
+ * Không có giá → không có trong kết quả.
+ */
+export async function pricesAt(q: Q, itemIds: string[], o: { kind?: PriceKind; branchId: string | null; at: Date }): Promise<Map<string, Money>> {
+  const all = await priceRows(q, itemIds, o.kind ?? 'retail');
+  const out = new Map<string, Money>();
+  for (const [id, rows] of all) {
+    const p = pickPrice(rows, o.at, o.branchId);
+    if (p) out.set(id, p.price);
+  }
+  return out;
+}
+
+export interface ItemView {
+  id: string;
+  kind: ItemKind;
+  productCode: string;
+  name: string;
+  dmsName: string | null;
+  uom: string | null;
+  tracking: string;
+  model: string | null;
+  barcodes: string[];
+  vatRate: number | null;
+  source: string;
+  active: boolean;
+  /** Giá bán lẻ hiện tại ở chi nhánh đang chọn (chuỗi đồng), trống = chưa có giá. */
+  retailPrice: string | null;
+}
+
+async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: string, now: Date): Promise<ItemView[]> {
+  const prices = await pricesAt(q, rows.map((r) => r.id), { branchId, at: now });
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    productCode: r.productCode,
+    name: r.name,
+    dmsName: r.dmsName,
+    uom: r.uom,
+    tracking: r.tracking,
+    model: r.model,
+    barcodes: r.barcodes,
+    vatRate: r.vatRate,
+    source: r.source,
+    active: r.active,
+    retailPrice: moneyToDb(prices.get(r.id)),
+  }));
+}
+
+/** Tìm theo mã, tên, mã vạch (không phân biệt hoa thường). */
+export async function searchItems(q: Q, branchId: string, o: { text?: string; kind?: ItemKind; includeInactive?: boolean; limit?: number; now: Date }) {
+  const companyId = await companyOf(q, branchId);
+  const conds = [eq(items.companyId, companyId)];
+  if (!o.includeInactive) conds.push(eq(items.active, true));
+  if (o.kind) conds.push(eq(items.kind, o.kind));
+  const t = o.text?.trim();
+  if (t) {
+    const like = `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+    conds.push(or(ilike(items.productCode, like), ilike(items.name, like), sql`${t} = any(${items.barcodes})`)!);
+  }
+  const rows = await q
+    .select()
+    .from(items)
+    .where(and(...conds))
+    .orderBy(asc(items.productCode))
+    .limit(Math.min(Math.max(o.limit ?? 50, 1), 200));
+  return withPrices(q, rows, branchId, o.now);
+}
+
+/** Quét mã: đúng mã hàng hoặc mã vạch. */
+export async function lookupItem(q: Q, branchId: string, code: string, now: Date): Promise<ItemView> {
+  const companyId = await companyOf(q, branchId);
+  const c = code.trim();
+  const rows = await q
+    .select()
+    .from(items)
+    .where(and(eq(items.companyId, companyId), or(sql`upper(${items.productCode}) = upper(${c})`, sql`${c} = any(${items.barcodes})`)))
+    .orderBy(sql`(upper(${items.productCode}) = upper(${c})) desc`)
+    .limit(1);
+  if (!rows.length) throw new DomainError('ITEM_NOT_FOUND', `Không có mã ${c} trong danh mục.`, 404);
+  return (await withPrices(q, rows, branchId, now))[0]!;
+}
+
+async function getItem(q: Q, companyId: string, id: string) {
+  const [it] = await q.select().from(items).where(and(eq(items.id, id), eq(items.companyId, companyId)));
+  if (!it) throw new DomainError('ITEM_NOT_FOUND', 'Không tìm thấy mã hàng.', 404);
+  return it;
+}
+
+async function assertBarcodesFree(q: Q, companyId: string, barcodes: string[], exceptId: string | null) {
+  if (!barcodes.length) return;
+  const clash = await q
+    .select({ code: items.productCode })
+    .from(items)
+    .where(
+      and(
+        eq(items.companyId, companyId),
+        sql`${items.barcodes} && ${sql`array[${sql.join(barcodes.map((b) => sql`${b}`), sql`, `)}]::text[]`}`,
+        exceptId ? sql`${items.id} <> ${exceptId}` : sql`true`,
+      ),
+    )
+    .limit(1);
+  if (clash[0]) throw new DomainError('ITEM_BARCODE_TAKEN', `Mã vạch đã dùng cho mã ${clash[0].code}.`, 409);
+}
+
+/** Thêm mã tay: hàng ngoài, công việc xưởng, hoặc hàng VinFast chưa có trong file DMS. */
+export async function createItem(db: Db, branchId: string, dto: CreateItem, actor: string) {
+  return db.transaction(async (tx) => {
+    const companyId = await companyOf(tx, branchId);
+    const [dup] = await tx
+      .select({ id: items.id })
+      .from(items)
+      .where(and(eq(items.companyId, companyId), sql`upper(${items.productCode}) = upper(${dto.productCode})`));
+    if (dup) throw new DomainError('ITEM_CODE_TAKEN', `Mã ${dto.productCode} đã có trong danh mục.`, 409);
+    const barcodes = [...new Set(dto.barcodes ?? [])];
+    await assertBarcodesFree(tx, companyId, barcodes, null);
+    const [it] = await tx
+      .insert(items)
+      .values({
+        companyId,
+        kind: dto.kind,
+        productCode: dto.productCode,
+        name: dto.name,
+        uom: dto.uom ?? null,
+        model: dto.model ?? null,
+        barcodes,
+        vatRate: dto.vatRate ?? null,
+        tracking: trackingOf(dto.kind),
+        source: 'manual',
+      })
+      .returning();
+    await audit(tx, { actor, action: 'create', entity: 'items', entityId: it!.id, after: dto });
+    return it!;
+  });
+}
+
+export async function updateItem(db: Db, branchId: string, id: string, dto: UpdateItem, actor: string, now: Date) {
+  return db.transaction(async (tx) => {
+    const companyId = await companyOf(tx, branchId);
+    const before = await getItem(tx, companyId, id);
+    const set: Partial<typeof items.$inferInsert> = { updatedAt: now };
+    if (dto.name !== undefined) set.name = dto.name;
+    if (dto.uom !== undefined) set.uom = dto.uom;
+    if (dto.model !== undefined) set.model = dto.model;
+    if (dto.vatRate !== undefined) set.vatRate = dto.vatRate;
+    if (dto.active !== undefined) set.active = dto.active;
+    if (dto.barcodes !== undefined) {
+      set.barcodes = [...new Set(dto.barcodes)];
+      await assertBarcodesFree(tx, companyId, set.barcodes, id);
+    }
+    const [after] = await tx.update(items).set(set).where(eq(items.id, id)).returning();
+    await audit(tx, { actor, action: 'update', entity: 'items', entityId: id, before, after: dto });
+    return after!;
+  });
+}
+
+/** Đặt giá: luôn thêm dòng mới (không sửa giá cũ). Không đặt lùi ngày. */
+export async function setPrice(
+  db: Db,
+  branchId: string,
+  id: string,
+  dto: SetPrice,
+  by: { userId: string | null; actor: string },
+  now: Date,
+) {
+  const effectiveFrom = dto.effectiveFrom ? new Date(dto.effectiveFrom) : now;
+  if (effectiveFrom.getTime() < now.getTime() - 5 * 60_000) {
+    throw new DomainError('PRICE_BACKDATED', 'Không đặt giá lùi ngày. Giá đã bán giữ trên chứng từ; muốn đổi thì đặt từ hôm nay.');
+  }
+  return db.transaction(async (tx) => {
+    const companyId = await companyOf(tx, branchId);
+    const it = await getItem(tx, companyId, id);
+    if (it.kind === 'labor' && dto.kind === 'wholesale') throw new DomainError('PRICE_KIND_INVALID', 'Công việc xưởng không có giá bán buôn.');
+    const [row] = await tx
+      .insert(itemPrices)
+      .values({
+        itemId: id,
+        kind: dto.kind,
+        branchId: dto.branchOnly ? branchId : null,
+        price: moneyToDb(money(dto.price))!,
+        effectiveFrom,
+        source: 'manual',
+        note: dto.note ?? null,
+        createdBy: by.userId,
+      })
+      .returning();
+    await audit(tx, { actor: by.actor, action: 'set_price', entity: 'items', entityId: id, after: { ...dto, effectiveFrom, productCode: it.productCode } });
+    return row!;
+  });
+}
+
+/** Lịch sử giá một mã (mới trước). Giá riêng chi nhánh khác không hiện. */
+export async function priceHistory(q: Q, branchId: string, id: string) {
+  const companyId = await companyOf(q, branchId);
+  await getItem(q, companyId, id);
+  const rows = await q
+    .select()
+    .from(itemPrices)
+    .where(and(eq(itemPrices.itemId, id), or(isNull(itemPrices.branchId), eq(itemPrices.branchId, branchId))))
+    .orderBy(desc(itemPrices.effectiveFrom), desc(itemPrices.createdAt));
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    price: moneyToDb(moneyFromDb(r.price)),
+    effectiveFrom: r.effectiveFrom,
+    branchOnly: r.branchId !== null,
+    source: r.source,
+    note: r.note,
+    createdAt: r.createdAt,
+  }));
+}

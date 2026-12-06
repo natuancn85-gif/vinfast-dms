@@ -228,6 +228,45 @@ export const SCREENS: ScreenDef[] = [
       f('dmsSapFiDoc'),
     ],
   },
+
+  // ---------- Thứ Hai: phụ tùng (T03 danh mục + giá bán lẻ; T04 so tồn; T06 gợi ý đặt) ----------
+  {
+    code: 'as_parts_stock',
+    dmsScreen: 'Quản lý tồn kho (hậu mãi)',
+    schedule: ['monday'],
+    signature: ['productCode', 'stockQty'],
+    verified: false,
+    fields: [
+      f('dealerCode'),
+      f('category'),
+      f('productCode', { required: true }),
+      f('productName', { required: true }),
+      f('uom'),
+      f('stockQty', { required: true }),
+      f('retailPrice'),
+    ],
+  },
+  {
+    code: 'report_minmax',
+    dmsScreen: 'Cảnh báo tồn kho Min/Max',
+    schedule: ['monday'],
+    signature: ['productCode', 'reorderPoint', 'suggestedOrderQty'],
+    verified: false,
+    fields: [
+      f('dealerCode'),
+      f('productCode', { required: true }),
+      f('productName'),
+      f('minQty'),
+      f('maxQty'),
+      f('stockQty'),
+      f('onRoQty'),
+      f('onOrderQty'),
+      f('avgMonthlySales'),
+      f('reorderPoint'),
+      f('suggestedOrderQty', { required: true }),
+      f('retailPrice'),
+    ],
+  },
 ];
 
 export function screenByCode(code: string): ScreenDef | undefined {

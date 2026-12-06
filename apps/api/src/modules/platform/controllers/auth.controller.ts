@@ -1,16 +1,9 @@
 import { Body, Controller, Get, Inject, Post, Req } from '@nestjs/common';
-import type { z } from 'zod';
 import { changePasswordDto as changeDto, loginDto } from '@vin/shared';
 import { Public } from '../../../common/can.decorator.js';
-import { DomainError } from '../../../common/domain-error.js';
+import { parseBody as parse } from '../../../common/parse-body.js';
 import { AuthService, type CurrentUser } from '../services/auth.service.js';
 
-
-function parse<S extends z.ZodTypeAny>(schema: S, body: unknown): z.infer<S> {
-  const r = schema.safeParse(body);
-  if (!r.success) throw new DomainError('VALIDATION_FAILED', 'Thiếu hoặc sai thông tin');
-  return r.data;
-}
 
 @Controller('auth')
 export class AuthController {

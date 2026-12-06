@@ -243,3 +243,49 @@ export const dmsGsmClaims = pgTable('dms_gsm_claims', {
   lastBatchId: uuid('last_batch_id').references(() => dmsImportBatches.id),
   updatedAt: created(),
 });
+
+// ================================================================ T03: thứ Hai — phụ tùng (danh mục, giá bán lẻ, tồn DMS)
+
+/** Quản lý tồn kho (hậu mãi): mỗi chi nhánh một dòng mỗi mã. Bản thay thế toàn bộ khi file tuần mới về. */
+export const dmsPartsStock = pgTable(
+  'dms_parts_stock',
+  {
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id),
+    productCode: text('product_code').notNull(),
+    productName: text('product_name').notNull(),
+    category: text('category'),
+    uom: text('uom'),
+    stockQty: integer('stock_qty').notNull(),
+    retailPrice: money('retail_price'),
+    lastBatchId: uuid('last_batch_id').references(() => dmsImportBatches.id),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.branchId, t.productCode] })],
+);
+
+/** Cảnh báo tồn kho Min/Max: số của DMS, giữ đúng tên (00 điểm 15). T06 dùng để gợi ý đặt. */
+export const dmsMinmax = pgTable(
+  'dms_minmax',
+  {
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id),
+    productCode: text('product_code').notNull(),
+    productName: text('product_name'),
+    minQty: integer('min_qty'),
+    maxQty: integer('max_qty'),
+    stockQty: integer('stock_qty'),
+    onRoQty: integer('on_ro_qty'),
+    onOrderQty: integer('on_order_qty'),
+    /** Nguyên chữ DMS (có thể có số lẻ). */
+    avgMonthlySales: text('avg_monthly_sales'),
+    reorderPoint: integer('reorder_point'),
+    suggestedOrderQty: integer('suggested_order_qty').notNull(),
+    retailPrice: money('retail_price'),
+    lastBatchId: uuid('last_batch_id').references(() => dmsImportBatches.id),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.branchId, t.productCode] })],
+);

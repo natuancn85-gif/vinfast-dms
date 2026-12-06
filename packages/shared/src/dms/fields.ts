@@ -114,6 +114,17 @@ export const DMS_FIELDS = {
   gsmAmount: F('gsmAmount', 'Tổng tiền hỗ trợ ĐLPP (sau VAT)', 'money', 'match', ['Tổng tiền hỗ trợ ĐLPP']),
   invoiceNoToVf: F('invoiceNoToVf', 'Số HĐ xuất cho VF', 'code', 'push'),
   dmsSapFiDoc: F('dmsSapFiDoc', 'Số SAP FI Doc', 'code', 'pull'),
+
+  // QC-05, QC-10: phụ tùng — Quản lý tồn kho (hậu mãi), Cảnh báo tồn kho Min/Max (thứ Hai; T03 lấy danh mục, giá bán lẻ)
+  stockQty: F('stockQty', 'Tồn kho', 'qty', 'pull', ['Số lượng tồn', 'Tồn kho thực tế', 'Tồn']),
+  retailPrice: F('retailPrice', 'Giá bán lẻ', 'money', 'pull', ['Đơn giá bán lẻ', 'Giá bán lẻ (VAT)']),
+  minQty: F('minQty', 'Min', 'qty', 'pull'),
+  maxQty: F('maxQty', 'Max', 'qty', 'pull'),
+  onRoQty: F('onRoQty', 'Trên LSC', 'qty', 'pull'),
+  onOrderQty: F('onOrderQty', 'Đang đặt', 'qty', 'pull'),
+  avgMonthlySales: F('avgMonthlySales', 'TB bán/tháng', 'text', 'pull', ['TB bán / tháng']),
+  reorderPoint: F('reorderPoint', 'Điểm đặt lại', 'qty', 'pull'),
+  suggestedOrderQty: F('suggestedOrderQty', 'Cần đặt bổ sung', 'qty', 'pull'),
 } as const satisfies Record<string, DmsField>;
 
 export type DmsFieldKey = keyof typeof DMS_FIELDS;
