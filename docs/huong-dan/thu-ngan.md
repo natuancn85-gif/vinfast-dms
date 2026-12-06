@@ -16,6 +16,7 @@ Màn hình: **Bán hàng → Thu ngân, ca** (điện thoại hoặc máy tính)
 
 3. **Tiền xe, tiền xưởng**: tư vấn bán hàng / cố vấn dịch vụ bấm thu trên đơn xe, lệnh sửa chữa; tiền tự vào ca đang mở.
 4. **Thu nợ khách, chi tiền**: ở **Phiếu thu / chi** chọn loại → chọn khách (nếu thu nợ) → tiền mặt hay chuyển khoản → số tiền, ghi chú → **Ghi phiếu**.
+   - **Chi tiền** phải ghi **lý do chi**. Thu ngân chi quá **500.000đ trong ngày** thì nhờ quản lý ghi phiếu.
 
 ## Cuối ca
 5. Đếm tiền trong két → gõ **Tiền mặt đếm được** → **Kết ca**.
@@ -23,4 +24,4 @@ Màn hình: **Bán hàng → Thu ngân, ca** (điện thoại hoặc máy tính)
 
 ![Kết ca](anh/w4-ket-ca.jpg)
 
-**Nhớ**: phiếu bán sai → báo quản lý **Hủy** phiếu, không bán bù. Mất mạng vẫn bán được, phiếu tự gửi khi có mạng.
+**Nhớ**: phiếu bán sai → báo quản lý **Hủy** phiếu, không bán bù. Mất mạng thì **không bán được**: chờ có mạng rồi bấm lại (bấm lại không bị bán 2 lần).

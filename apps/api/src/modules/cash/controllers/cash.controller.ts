@@ -1,14 +1,14 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { closeShiftDto, createCustomerDto, openShiftDto, vnDay, voucherDto } from '@vin/shared';
+import { closeShiftDto, createCustomerDto, hasPermission, openShiftDto, vnDay, voucherDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
-import type { CurrentUser } from '../../platform/index.js';
+import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { approveShift, cashBook, closeShift, customerDebts, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
@@ -26,6 +26,7 @@ export class CashController {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(POSTING_ENGINE) private readonly engine: PostingEngine,
+    @Inject(AuthService) private readonly auth: AuthService,
   ) {}
 
   @Get('customers')
@@ -91,9 +92,11 @@ export class CashController {
   /** POST /api/v1/cash/vouchers (Idempotency-Key) — thu nợ khách, chi phí, nộp tiền vào ngân hàng. */
   @Post('cash/vouchers')
   @Can('cash.collect')
-  voucher(@Req() req: Req, @Body() body: unknown) {
+  async voucher(@Req() req: Req, @Body() body: unknown) {
     const b = parseBody(voucherDto, body);
-    return postVoucher(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, ...b });
+    const mine = (await this.auth.branchesOf(req.user.id)).find((x) => x.branchId === req.branchId);
+    const canApprove = !!mine && hasPermission(mine.permissions, 'approve.manager');
+    return postVoucher(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove, now: new Date(), ...b });
   }
 
   /** GET /api/v1/cash/customer-debts — khách còn nợ chi nhánh. */

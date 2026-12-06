@@ -23,7 +23,20 @@ export class ErrorFilter implements ExceptionFilter {
       if (typeof body === 'object' && body && 'code' in body) return res.status(e.getStatus()).json(body);
       return res.status(e.getStatus()).json({ code: 'HTTP_' + e.getStatus(), message: e.message });
     }
+    // Hai người (hoặc hai lần bấm) đụng nhau trong CSDL: không phải lỗi hệ thống, làm lại là được.
+    const pg = pgCode(e);
+    if (pg === '23505' || pg === '40P01' || pg === '40001')
+      return res.status(409).json({ code: 'CONCURRENT_CHANGE', message: 'Có người vừa làm cùng việc này cùng lúc. Tải lại trang, kiểm tra rồi làm lại nếu cần.' });
     console.error(e);
     return res.status(500).json({ code: 'INTERNAL', message: 'Có lỗi hệ thống, thử lại sau.' });
   }
+}
+
+/** Mã lỗi PostgreSQL (drizzle bọc lỗi gốc trong `cause`). */
+export function pgCode(e: unknown): string | undefined {
+  for (let x: unknown = e, i = 0; x && i < 4; x = (x as { cause?: unknown }).cause, i++) {
+    const c = (x as { code?: unknown }).code;
+    if (typeof c === 'string' && /^[0-9A-Z]{5}$/.test(c)) return c;
+  }
+  return undefined;
 }

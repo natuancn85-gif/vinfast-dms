@@ -72,10 +72,11 @@ function Voucher({ onDone }: { onDone: () => void }) {
       <Field label="Số tiền">
         <MoneyInput label="Số tiền" value={amount} onChange={setAmount} />
       </Field>
-      <Input placeholder="Ghi chú" value={note} onChange={(e) => setNote(e.target.value)} />
+      <Input placeholder={kind === 'expense' ? 'Lý do chi (bắt buộc)' : 'Ghi chú'} aria-label={kind === 'expense' ? 'Lý do chi' : 'Ghi chú'} value={note} onChange={(e) => setNote(e.target.value)} />
+      {kind === 'expense' && <p className="muted">Thu ngân chi quá 500.000đ trong ngày thì nhờ quản lý ghi phiếu.</p>}
       <ErrorBox error={err} />
       {ok && <Notice tone="ok">{ok}</Notice>}
-      <Button busy={busy} disabled={!amount || (kind === 'debt' && !cust)} onClick={go}>
+      <Button busy={busy} disabled={!amount || (kind === 'debt' && !cust) || (kind === 'expense' && note.trim().length < 3)} onClick={go}>
         Ghi phiếu
       </Button>
     </div>

@@ -4,7 +4,7 @@
  * - Hủy = chứng từ đảo tại thời điểm hủy, có lý do; chứng từ gốc chuyển `cancelled`. Không xóa.
  * - Một số khung/serial chỉ ở kho tối đa một lần (khóa theo serial trong giao dịch).
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { branches, docCounters, documents, moneyLedger, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, REVERSAL_SUFFIX, vnDay } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -137,6 +137,17 @@ export class PostingEngine {
         value: l.value.toFixed(0),
         txnTime: doc.txnTime,
       });
+    }
+    // Hàng theo số lượng: sau khi ghi, tồn từng mã ở kho có dòng xuất không được âm (chặn hai người cùng bán món cuối).
+    const outs = [...new Set(plan.stock.filter((l) => !l.serial && l.qty.isNeg()).map((l) => `${l.warehouseId}|${l.productCode}`))].sort();
+    for (const k of outs) {
+      const [warehouseId, productCode] = k.split('|') as [string, string];
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'stock:' + warehouseId + ':' + productCode}))`);
+      const [r] = await tx
+        .select({ s: sql<string>`coalesce(sum(${stockLedger.qty}), 0)` })
+        .from(stockLedger)
+        .where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode), isNull(stockLedger.serial)));
+      if (new Decimal(r!.s).isNeg()) throw new DomainError('STOCK_NOT_ENOUGH', `Mã ${productCode}: trong kho không đủ để xuất (còn ${new Decimal(r!.s).plus(plan.stock.filter((l) => !l.serial && l.warehouseId === warehouseId && l.productCode === productCode).reduce((a, l) => a.minus(l.qty), new Decimal(0))).toString()}).`);
     }
     i = 0;
     for (const l of plan.money) {

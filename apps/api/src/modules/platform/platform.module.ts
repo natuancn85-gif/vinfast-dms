@@ -1,7 +1,8 @@
 import { Global, Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import type { Db } from '@vin/db';
 import { ErrorFilter } from '../../common/domain-error.js';
+import { IdempotencyLockInterceptor } from '../../common/idempotency-lock.interceptor.js';
 import { DB } from '../../db.provider.js';
 import { AuthController } from './controllers/auth.controller.js';
 import { HealthController } from './controllers/health.controller.js';
@@ -18,6 +19,7 @@ import { authSecret } from './services/token.js';
     { provide: AuthService, inject: [DB, AUTH_SECRET], useFactory: (db: Db, s: string) => new AuthService(db, s) },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: ErrorFilter },
+    { provide: APP_INTERCEPTOR, useClass: IdempotencyLockInterceptor },
   ],
   exports: [AuthService],
 })

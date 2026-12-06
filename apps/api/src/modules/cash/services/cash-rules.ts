@@ -5,7 +5,8 @@
  */
 import { Decimal } from '@vin/shared';
 
-export const CASH_THRESHOLDS = { shiftDiff: new Decimal(50_000), discountPct: new Decimal(10), defaultVat: 10 };
+/** Ngưỡng TẠM (chờ anh chốt). expensePerDay: tổng phiếu chi một người tự lập trong ngày, vượt thì cần quản lý. */
+export const CASH_THRESHOLDS = { shiftDiff: new Decimal(50_000), discountPct: new Decimal(10), defaultVat: 10, expensePerDay: new Decimal(500_000) };
 
 /** Tách thuế khỏi số tiền đã gồm thuế. */
 export function splitVat(amount: Decimal, vatRate: number): { net: Decimal; vat: Decimal } {
