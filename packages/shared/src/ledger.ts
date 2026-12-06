@@ -22,6 +22,7 @@ export const MONEY_ACCOUNTS = {
   wty_pending: 'Phụ tùng bảo hành chờ VinFast duyệt (giá vốn)',
   vat_output: 'Thuế GTGT đầu ra',
   dealer_expense: 'Chi phí đại lý chịu',
+  opening_balance: 'Đối ứng số dư đầu kỳ (khi chuyển từ KiotViet)',
 } as const;
 export type MoneyAccount = keyof typeof MONEY_ACCOUNTS;
 

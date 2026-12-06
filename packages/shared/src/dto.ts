@@ -219,3 +219,14 @@ export const serviceTemplateDto = z.object({
   name: z.string().trim().min(1).max(200),
   lines: z.array(roLineDto.pick({ lineType: true, productCode: true, qty: true, payType: true })).min(1).max(50),
 });
+
+// ---------------------------------------------------------------- T07 dữ liệu đầu kỳ
+export const OPENING_KINDS = ['parts', 'customers', 'vehicles', 'cash'] as const;
+export type OpeningKind = (typeof OPENING_KINDS)[number];
+export const openingCashDto = z.object({ cash: moneyStr9, bank: moneyStr9 });
+export const openingVehiclesDto = z.object({
+  warehouseId: z.string().uuid(),
+  /** Giá vốn gõ tay cho xe không tìm được giá trên đơn giao hàng DMS. */
+  costs: z.array(z.object({ vin: z.string().trim().min(5).max(30), cost: moneyStr9 })).max(2000).default([]),
+});
+export const goLiveDto = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
