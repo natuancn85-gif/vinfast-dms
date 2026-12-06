@@ -29,6 +29,7 @@ export const MENU: MenuGroup[] = [
       { path: '/sales/vehicles', label: 'Bán xe', perm: 'sales.manage', ready: true },
       { path: '/pos', label: 'Bán quầy', perm: 'sales.manage', ready: true },
       { path: '/cash', label: 'Thu ngân, ca', perm: 'cash.collect', mobile: true, ready: true },
+      { path: '/shop-listings', label: 'Xe đăng web', perm: 'catalog.manage', ready: true },
       { path: '/online-leads', label: 'Khách để lại thông tin trên web', perm: 'sales.manage', mobile: true, ready: true },
     ],
   },

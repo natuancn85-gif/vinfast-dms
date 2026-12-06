@@ -48,7 +48,7 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    shop (web bán hàng bản đầu: /shop/* công khai — xe đăng web, khách để lại thông tin; nội bộ /online-leads),
                    photos (ảnh chụp tại cửa hàng: POST /photos → photo:<id>, lưu bytea),
                    reports (báo cuối ngày để chạy song song với KiotViet; báo sáng GET /reports/morning); GET /api/v1/health
-apps/web           React + Vite + PWA (W1). Định tuyến #/..., ROUTES trong App.tsx, menu theo quyền ở menu.ts; gọi API qua lib/api.ts
+apps/web           React + Vite + PWA (W1); trang khách shop.html (W6, /shop). Định tuyến #/..., ROUTES trong App.tsx, menu theo quyền ở menu.ts; gọi API qua lib/api.ts
                    (tự gắn token, X-Branch-Id, Idempotency-Key), useApi / useCommand; thành phần dùng chung ở src/components
                    (ScanInput, CopySheet, PasteTable, DmsStatusBadge, AlertList, DataTable, CustomerPicker, Payments, Photos). Chữ giao diện ở @vin/shared i18n/vi.ts.
 deploy/            Dockerfile, Dockerfile.web + Caddyfile (web + /api, HTTPS), docker-compose.prod.yml, scripts/sao-luu.sh, kiem-tra-sao-luu.sh (xem docs/huong-dan/trien-khai.md)

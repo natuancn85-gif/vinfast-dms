@@ -25,6 +25,7 @@ import { ClaimBatch, Claims } from './screens/Claims';
 import { DailyReport, Money } from './screens/Money';
 import { VfLedger } from './screens/VfLedger';
 import { Purchasing, Stock } from './screens/Stock';
+import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
@@ -56,6 +57,7 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/workshop/tech', perm: 'workshop.tech', render: () => <WorkshopJobs mode="tech" /> },
   { pattern: '/workshop/parts', perm: 'workshop.parts.issue', render: () => <WorkshopJobs mode="parts" /> },
   { pattern: '/workshop/:id', perm: 'docs.view', render: (p) => <RepairOrder id={p.id!} /> },
+  { pattern: '/shop-listings', perm: 'catalog.manage', render: () => <ShopListings /> },
   { pattern: '/stock', perm: 'stock.view', render: () => <Stock /> },
   { pattern: '/purchasing', perm: 'stock.view', render: () => <Purchasing /> },
   { pattern: '/claims', perm: 'claims.manage', render: () => <Claims /> },
