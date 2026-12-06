@@ -10,9 +10,10 @@ import { LedgerModule } from './modules/ledger/index.js';
 import { PlatformModule } from './modules/platform/index.js';
 import { PosModule } from './modules/pos/index.js';
 import { VehicleSalesModule } from './modules/vehicle-sales/index.js';
+import { OpeningModule } from './modules/opening/index.js';
 import { PurchasingModule } from './modules/purchasing/index.js';
 import { ReceivingModule } from './modules/receiving/index.js';
 import { WorkshopModule } from './modules/workshop/index.js';
 
-@Module({ imports: [DbModule, PlatformModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule, ReceivingModule, PurchasingModule, CashModule, PosModule, VehicleSalesModule] })
+@Module({ imports: [DbModule, PlatformModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule, ReceivingModule, PurchasingModule, CashModule, PosModule, VehicleSalesModule, OpeningModule] })
 export class AppModule {}

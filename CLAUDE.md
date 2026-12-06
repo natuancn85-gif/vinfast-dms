@@ -41,7 +41,8 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    purchasing (gợi ý đặt, file đặt phụ tùng cho DMS, tự ghép PO, theo dõi PO → POSO → DO),
                    cash (khách hàng, ca thu ngân, phiếu thu/chi, sổ quỹ; chứng từ PT, PC, KC),
                    pos (bán quầy phụ tùng, phụ kiện, hàng ngoài; chứng từ BL),
-                   vehicle-sales (bán xe: quét CCCD, cọc, bảng chép DMS, ghép số khung, giao xe; chứng từ TX, HX, BX)
+                   vehicle-sales (bán xe: quét CCCD, cọc, bảng chép DMS, ghép số khung, giao xe; chứng từ TX, HX, BX),
+                   opening (dữ liệu đầu kỳ từ KiotViet + file DMS: xem trước rồi ghi chứng từ OB; ngày bắt đầu dùng)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
 packages/db        Drizzle schema + migrations + seed giả
