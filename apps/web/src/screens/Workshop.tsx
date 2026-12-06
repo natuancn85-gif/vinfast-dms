@@ -582,7 +582,7 @@ export function RepairOrder({ id }: { id: string }) {
           <p>
             Khách trả <strong>{fmtMoney(ro.customerTotal)}</strong>. Thu thiếu thì phần còn lại ghi khách nợ.
           </p>
-          <PaymentsInput value={pays} onChange={setPays} />
+          <PaymentsInput value={pays} onChange={setPays} customerId={ro.customerId} />
           <Button busy={busy} disabled={!ro.canClose || missingRef(pays)} onClick={() => closeRo()}>
             Đóng lệnh
           </Button>
@@ -602,6 +602,19 @@ export function RepairOrder({ id }: { id: string }) {
               </li>
             ))}
           </ul>
+        </details>
+      )}
+
+      {ro.status === 'closed' && can('docs.cancel') && (
+        <details className="card">
+          <summary>Mở lại lệnh đã đóng</summary>
+          <div className="stack">
+            <Notice tone="warn">Đảo chứng từ đóng lệnh; tiền khách đã trả giữ ở tiền cọc của khách, đóng lại thì chọn "Trừ tiền cọc". Hóa đơn điện tử đã xuất thì làm hóa đơn điều chỉnh riêng.</Notice>
+            <Textarea placeholder="Lý do mở lại" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button kind="danger" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã mở lại lệnh.', () => api(`/workshop/repair-orders/${ro.id}/reopen`, { body: { reason }, idempotencyKey: crypto.randomUUID() }))}>
+              Mở lại lệnh
+            </Button>
+          </div>
         </details>
       )}
 

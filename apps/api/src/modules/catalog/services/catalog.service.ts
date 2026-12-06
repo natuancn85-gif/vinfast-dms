@@ -4,6 +4,7 @@ import { branches, itemPrices, items, type Db, type Tx } from '@vin/db';
 import { money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type Money, type SetPrice, type UpdateItem } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
+import { hasBranchPermission } from '../../approvals/index.js';
 import { pickPrice, trackingOf, type PriceRow } from './catalog-rules.js';
 
 type Q = Db | Tx;
@@ -201,6 +202,13 @@ export async function setPrice(
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
     const it = await getItem(tx, companyId, id);
+    // Giá chung mọi chi nhánh (W10): người đặt phải có quyền đặt giá ở mọi chi nhánh của công ty.
+    if (!dto.branchOnly && by.userId) {
+      const all = await tx.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId));
+      const missing = [];
+      for (const b of all) if (!(await hasBranchPermission(tx, by.userId, b.id, 'price.manage'))) missing.push(b.name);
+      if (missing.length) throw new DomainError('PRICE_COMPANY_FORBIDDEN', `Bạn không có quyền đặt giá ở ${missing.join(', ')}: chọn "chỉ chi nhánh này" hoặc nhờ chủ đại lý đặt giá chung.`, 403);
+    }
     if (it.kind === 'labor' && dto.kind === 'wholesale') throw new DomainError('PRICE_KIND_INVALID', 'Công việc xưởng không có giá bán buôn.');
     const [row] = await tx
       .insert(itemPrices)

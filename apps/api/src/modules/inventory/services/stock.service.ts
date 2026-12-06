@@ -1,5 +1,5 @@
 /** T04 — đọc tồn từ sổ kho (chỉ đọc; ghi sổ là việc của bộ ghi sổ). */
-import { and, asc, eq, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { branches, documents, locations, serialUnits, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -119,6 +119,17 @@ export async function partsOnHand(q: Q, branchId: string) {
     .where(and(eq(stockLedger.branchId, branchId), isNull(stockLedger.serial), inArray(stockLedger.itemKind, ['part', 'accessory']), ne(warehouses.kind, 'scrap'), ne(warehouses.kind, 'in_transit')))
     .groupBy(stockLedger.productCode);
   return new Map(rows.map((r) => [r.productCode, new Decimal(r.qty)]));
+}
+
+/** Bán quầy trừ trả lại (BL, TH và chứng từ hủy của chúng) theo mã, từ ngày `since`: phần DMS không biết (W10). */
+export async function posNetSince(q: Q, branchId: string, since: Date) {
+  const rows = await q
+    .select({ productCode: stockLedger.productCode, qty: sql<string>`-sum(${stockLedger.qty})` })
+    .from(stockLedger)
+    .innerJoin(documents, eq(documents.id, stockLedger.docId))
+    .where(and(eq(stockLedger.branchId, branchId), isNull(stockLedger.serial), inArray(documents.docType, ['BL', 'TH']), gte(stockLedger.txnTime, since)))
+    .groupBy(stockLedger.productCode);
+  return new Map(rows.map((r) => [r.productCode, new Decimal(r.qty)]).filter(([, v]) => !(v as Decimal).isZero()) as [string, Decimal][]);
 }
 
 /** Xuất 4 tuần gần nhất theo mã (không tính chuyển kho), cho lịch đếm mã bán chạy. */

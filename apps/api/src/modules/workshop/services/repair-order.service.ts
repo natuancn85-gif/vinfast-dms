@@ -5,11 +5,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, like, sql } from 'drizzle-orm';
-import { customers, dmsWorkOrders, items, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, type Db, type Tx } from '@vin/db';
+import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, priceSale, recordPayments } from '../../cash/index.js';
+import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, tillRows } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -21,7 +21,7 @@ import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP
 type Q = Db | Tx;
 type Ro = typeof repairOrders.$inferSelect;
 type Line = typeof repairOrderLines.$inferSelect;
-type Pay = { method: 'cash' | 'bank'; amount: string; ref?: string };
+type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string };
 
 export interface RoLineIn {
   lineType: 'labor' | 'part';
@@ -462,7 +462,8 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
       });
 
     const m: MoneyLine[] = [];
-    for (const x of p.payments) if (money(x.amount).gt(0)) m.push({ account: x.method, amount: money(x.amount), memo: `Lệnh ${ro.roNo}` });
+    for (const x of tillRows(p.payments)) if (money(x.amount).gt(0)) m.push({ account: x.method, amount: money(x.amount), memo: `Lệnh ${ro.roNo}` });
+    m.push(...(await depositLines(tx, { customerId: ro.customerId, rows: p.payments, memo: `Lệnh ${ro.roNo}: trừ tiền cọc` })));
     if (debt.gt(0)) m.push({ account: 'ar_customer', partner: ro.customerId ?? undefined, amount: debt, memo: `Lệnh ${ro.roNo} khách nợ` });
     let net = new Decimal(0);
     let vat = new Decimal(0);
@@ -486,7 +487,7 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
       branchId: p.branchId,
       userId: p.userId,
       docId: doc.doc.id,
-      rows: p.payments.map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId, bankRef: x.ref })),
+      rows: tillRows(p.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId, bankRef: x.ref })),
     });
     const [r] = await tx
       .update(repairOrders)
@@ -497,6 +498,57 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
     await syncWorkshopAlerts(tx, p.branchId, p.now);
     await syncWarrantyAlerts(tx, p.branchId, p.now);
     return { ro: r!, duplicate: false, docNo: doc.doc.docNo };
+  });
+}
+
+/**
+ * Mở lại lệnh đã đóng (W10): sai khách, sai tiền, sai hình thức thu… Hủy chứng từ đóng lệnh (DV) bằng chứng từ đảo;
+ * tiền khách đã trả qua két không rút ra mà giữ ở Tiền cọc của khách (chứng từ GC), đóng lại thì chọn "Trừ tiền cọc".
+ * Phụ tùng đã xuất giữ nguyên trên lệnh. Lệnh đã ghi nhận bảo hành VinFast duyệt thì không mở lại.
+ * Hóa đơn điện tử đã xuất: làm hóa đơn điều chỉnh / thay thế ở phần mềm hóa đơn (PM không xuất hóa đơn).
+ */
+export async function reopenRo(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; reason: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const ro = await lockRo(tx, p.branchId, p.roId);
+    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+    if (again) return { ro, duplicate: true, keptAsDeposit: '0' };
+    if (ro.status !== 'closed' || !ro.closeDocId) throw new DomainError('RO_NOT_CLOSED', 'Chỉ mở lại lệnh đã đóng.');
+    const [wb] = await tx.select({ no: wtyBookings.dmsWcNo }).from(wtyBookings).where(eq(wtyBookings.roId, ro.id));
+    if (wb) throw new DomainError('RO_WTY_BOOKED', `Lệnh đã ghi nhận bảo hành VinFast duyệt (${wb.no}): không mở lại.`);
+    // Theo dòng tiền của chính chứng từ DV (chứng từ đảo trừ đúng các dòng này; đã sửa hình thức thu thì phiếu SK giữ nguyên).
+    const paidIn = await tx
+      .select({ account: moneyLedger.account, s: sql<string>`sum(${moneyLedger.amount})` })
+      .from(moneyLedger)
+      .where(and(eq(moneyLedger.docId, ro.closeDocId), inArray(moneyLedger.account, ['cash', 'bank'])))
+      .groupBy(moneyLedger.account);
+    const kept = paidIn.map((r) => ({ method: r.account, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
+    const keptSum = kept.reduce((a, r) => a.plus(r.amount), new Decimal(0));
+    if (keptSum.gt(0) && !ro.customerId) throw new DomainError('RO_REOPEN_NO_CUSTOMER', 'Lệnh có tiền đã thu mà chưa gắn khách: gắn khách để giữ tiền thành tiền cọc.');
+    const rev = await engine.cancel({ id: p.key, docId: ro.closeDocId, reason: `Mở lại lệnh ${ro.roNo}: ${p.reason}`, by: p.userId }, tx);
+    let gcNo: string | null = null;
+    if (keptSum.gt(0)) {
+      const gc = await engine.post(
+        {
+          id: randomUUID(),
+          docType: 'GC',
+          branchId: p.branchId,
+          createdBy: p.userId,
+          stock: [],
+          money: [...kept.map((k) => ({ account: k.method, amount: k.amount, memo: `Mở lại lệnh ${ro.roNo}: tiền đã thu` })), { account: 'customer_deposit', partner: ro.customerId!, amount: keptSum.neg(), memo: `Mở lại lệnh ${ro.roNo}: giữ làm tiền cọc` }],
+          payload: { roId: ro.id, reversalId: rev.doc.id },
+        },
+        tx,
+      );
+      gcNo = gc.doc.docNo;
+    }
+    const [r] = await tx
+      .update(repairOrders)
+      .set({ status: 'done', closedAt: null, closeDocId: null, paid: null, debt: null })
+      .where(eq(repairOrders.id, ro.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'repair_orders', entityId: ro.id, after: { reason: p.reason, reversal: rev.doc.docNo, keptAsDeposit: keptSum.toFixed(0), gcNo } });
+    await syncWorkshopAlerts(tx, p.branchId, p.now);
+    return { ro: r!, duplicate: false, reversalNo: rev.doc.docNo, keptAsDeposit: keptSum.toFixed(0), depositDocNo: gcNo };
   });
 }
 

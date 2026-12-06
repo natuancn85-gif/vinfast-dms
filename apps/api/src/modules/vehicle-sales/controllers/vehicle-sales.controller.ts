@@ -8,7 +8,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale } from '../services/vehicle-sale.service.js';
+import { approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
@@ -84,6 +84,14 @@ export class VehicleSalesController {
   async deliver(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { approvalId, ...handover } = parseBody(handoverDto, body);
     return deliverVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), approvalId, handover, now: new Date() });
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/return-delivery (Idempotency-Key) — nhận lại xe đã giao (W10): đảo chứng từ BX, đơn về "đã ghép số khung". */
+  @Post(':id/return-delivery')
+  @Can('docs.cancel')
+  returnDelivery(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const dto = parseBody(z.object({ reason: z.string().trim().min(3).max(300) }), body);
+    return returnDelivery(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, reason: dto.reason, now: new Date() });
   }
 
   /** POST /api/v1/vehicle-sales/:id/cancel (Idempotency-Key) — hủy đơn chưa giao, hoàn tiền hoặc giữ cọc. */

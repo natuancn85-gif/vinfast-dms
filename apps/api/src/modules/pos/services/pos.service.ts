@@ -7,7 +7,7 @@ import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm';
 import { items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, priceSale, recordPayments, splitVat, type PaymentIn } from '../../cash/index.js';
+import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -20,7 +20,7 @@ export interface SaleIn {
   warehouseId: string;
   customerId?: string;
   lines: { productCode: string; qty: string; discount?: string }[];
-  payments: { method: 'cash' | 'bank'; amount: string; ref?: string }[];
+  payments: { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string }[];
   invoiceRequested?: boolean;
   approvalId?: string;
 }
@@ -96,7 +96,8 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     const net = priced.lines.reduce((s, l) => s.plus(l.net), new Decimal(0));
     const vat = priced.lines.reduce((s, l) => s.plus(l.vat), new Decimal(0));
     const moneyLines: MoneyLine[] = [];
-    for (const x of p.dto.payments) if (money(x.amount).gt(0)) moneyLines.push({ account: x.method, amount: money(x.amount), memo: 'Bán quầy' });
+    for (const x of tillRows(p.dto.payments)) if (money(x.amount).gt(0)) moneyLines.push({ account: x.method, amount: money(x.amount), memo: 'Bán quầy' });
+    moneyLines.push(...(await depositLines(tx, { customerId: p.dto.customerId, rows: p.dto.payments, memo: 'Bán quầy: trừ tiền cọc' })));
     if (debt.gt(0)) moneyLines.push({ account: 'ar_customer', partner: p.dto.customerId!, amount: debt, memo: 'Bán quầy khách nợ' });
     if (net.gt(0)) moneyLines.push({ account: 'revenue_retail', amount: net.neg(), memo: 'Bán quầy' });
     if (vat.gt(0)) moneyLines.push({ account: 'vat_output', amount: vat.neg(), memo: 'Bán quầy' });
@@ -110,7 +111,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       branchId: p.branchId,
       userId: p.userId,
       docId: doc.doc.id,
-      rows: p.dto.payments.map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'pos', refId: p.id, customerId: p.dto.customerId ?? null, bankRef: x.ref })),
+      rows: tillRows(p.dto.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'pos', refId: p.id, customerId: p.dto.customerId ?? null, bankRef: x.ref })),
     });
     const [sale] = await tx
       .insert(retailSales)

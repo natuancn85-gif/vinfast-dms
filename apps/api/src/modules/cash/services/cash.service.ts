@@ -3,13 +3,13 @@
  * Mọi khoản thu trên PM (bán quầy, xưởng T10, bán xe T08, thu nợ) vào ca đang mở của người thu (`recordPayments`).
  */
 import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
-import { branches, cashShifts, customers, documents, moneyLedger, payments, users, type Db, type Tx } from '@vin/db';
+import { branches, cashShifts, customers, documents, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { phone as phoneDigits } from '@vin/dms';
 import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnDay, vnToUtc, type CccdInfo } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
-import { requireApproval } from '../../approvals/index.js';
+import { assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { CASH_THRESHOLDS, expectedCash } from './cash-rules.js';
 
@@ -93,9 +93,41 @@ export async function customerDeposit(q: Q, customerId: string): Promise<Decimal
   return new Decimal(r!.s).neg();
 }
 
+/** Tiền cọc khách còn dùng được (W10): số đang giữ trừ phần đã gắn vào đơn xe chưa giao. */
+export async function freeDeposit(q: Q, customerId: string): Promise<Decimal> {
+  const held = await customerDeposit(q, customerId);
+  const [r] = await q
+    .select({ s: sql<string>`coalesce(sum(${vehicleSales.paid}), 0)` })
+    .from(vehicleSales)
+    .where(and(eq(vehicleSales.customerId, customerId), inArray(vehicleSales.status, ['ordered', 'vin_matched'])));
+  return held.minus(r!.s);
+}
+
+/** Khóa tiền cọc của một khách trong giao dịch: hai lệnh cùng dùng cọc chạy lần lượt. */
+export async function lockDeposit(tx: Tx, customerId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'deposit:' + customerId}))`);
+}
+
+/**
+ * Dòng thu "Trừ tiền cọc" (W10): khách dùng tiền cọc còn lại trả cho đơn mới. Ghi Nợ Tiền cọc của khách, không vào ca
+ * (không có tiền đi qua két). Trả về dòng sổ tiền cho phần trừ cọc; dòng tiền mặt / chuyển khoản do nơi gọi ghi như cũ.
+ */
+export async function depositLines(tx: Tx, p: { customerId: string | null | undefined; rows: readonly { method: string; amount: string }[]; memo: string }): Promise<MoneyLine[]> {
+  const use = p.rows.filter((r) => r.method === 'deposit').reduce((a, r) => a.plus(money(r.amount)), new Decimal(0));
+  if (use.lte(0)) return [];
+  if (!p.customerId) throw new DomainError('DEPOSIT_NO_CUSTOMER', 'Trừ tiền cọc phải chọn khách.');
+  await lockDeposit(tx, p.customerId);
+  const free = await freeDeposit(tx, p.customerId);
+  if (use.gt(free)) throw new DomainError('DEPOSIT_NOT_ENOUGH', `Khách chỉ còn ${free.toFixed(0)}đ tiền cọc dùng được (không tính tiền đã gắn vào đơn xe chưa giao).`);
+  return [{ account: 'customer_deposit', partner: p.customerId, amount: use, memo: p.memo }];
+}
+
+/** Bỏ dòng "Trừ tiền cọc" khỏi danh sách tiền vào ca. */
+export const tillRows = <T extends { method: string }>(rows: readonly T[]) => rows.filter((r): r is T & { method: 'cash' | 'bank' } => r.method === 'cash' || r.method === 'bank');
+
 export async function customerCard(q: Q, branchId: string, id: string) {
   const c = await getCustomer(q, branchId, id);
-  return { ...c, debt: (await customerDebt(q, id)).toFixed(0), deposit: (await customerDeposit(q, id)).toFixed(0) };
+  return { ...c, debt: (await customerDebt(q, id)).toFixed(0), deposit: (await customerDeposit(q, id)).toFixed(0), freeDeposit: (await freeDeposit(q, id)).toFixed(0) };
 }
 
 /** Quét QR CCCD: thông tin trên thẻ, địa chỉ 2 cấp, khách cũ nếu đã có (theo số CCCD). */
@@ -239,6 +271,7 @@ export async function approveShift(db: Db, engine: PostingEngine, p: { branchId:
     if (!s || s.branchId !== p.branchId) throw new DomainError('SHIFT_NOT_FOUND', 'Không tìm thấy ca.', 404);
     if (s.status !== 'pending_approval') throw new DomainError('SHIFT_NOT_PENDING', 'Ca không chờ duyệt.');
     if (s.userId === p.userId) throw new DomainError('SHIFT_SELF_APPROVE', 'Không tự duyệt ca của mình.', 403);
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'shift_cash_diff', amount: new Decimal(s.diff ?? 0) });
     const diffDocId = await postShiftDiff(tx, engine, s, new Decimal(s.diff!), p.userId);
     const [r] = await tx.update(cashShifts).set({ status: 'closed', approvedBy: p.userId, diffDocId, note: [s.note, p.note].filter(Boolean).join(' · ') || null }).where(eq(cashShifts.id, s.id)).returning();
     await audit(tx, { actor: p.actor, action: 'approve', entity: 'cash_shifts', entityId: s.id, after: { diff: s.diff } });
@@ -372,8 +405,9 @@ export async function postVoucher(
     } else {
       if (!p.customerId) throw new DomainError('VALIDATION_FAILED', 'Chọn khách nhận lại tiền cọc.');
       const c = await getCustomer(tx, p.branchId, p.customerId);
-      const held = await customerDeposit(tx, p.customerId);
-      if (amt.gt(held)) throw new DomainError('DEPOSIT_REFUND_OVER', `Khách chỉ đang gửi ${held.toFixed(0)}đ.`);
+      await lockDeposit(tx, p.customerId);
+      const held = await freeDeposit(tx, p.customerId);
+      if (amt.gt(held)) throw new DomainError('DEPOSIT_REFUND_OVER', `Khách chỉ còn ${held.toFixed(0)}đ tiền cọc trả lại được (không tính tiền đã gắn vào đơn xe chưa giao).`);
       if (!p.note || p.note.trim().length < 3) throw new DomainError('VALIDATION_FAILED', 'Ghi lý do trả lại tiền cọc.');
       await approve('deposit_refund', `Trả lại ${amt.toFixed(0)}đ tiền cọc cho khách ${c.name}: ${p.note.trim()}`, 'DEPOSIT_REFUND_NEEDS_APPROVAL', 'Trả lại tiền cọc cần quản lý duyệt.');
       docType = 'HX';

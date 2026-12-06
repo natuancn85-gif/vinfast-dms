@@ -101,7 +101,18 @@ function LeadCard({ lead, onChange }: { lead: Lead; onChange: () => void }) {
             >
               Khách mua: tạo khách
             </Button>
-            <Button kind="ghost" onClick={() => navigate('/sales/vehicles/new')}>
+            <Button
+              kind="ghost"
+              busy={busy}
+              onClick={() =>
+                run(async () => {
+                  // Tạo / tìm khách rồi mở màn chốt đơn đã điền sẵn khách và mã xe (W10).
+                  const r = await api<{ customerId: string }>(`/online-leads/${lead.id}/convert`, { method: 'POST' });
+                  const qs = new URLSearchParams({ customer: r.customerId, ...(lead.productCode ? { product: lead.productCode } : {}) });
+                  navigate(`/sales/vehicles/new?${qs.toString()}`);
+                })
+              }
+            >
               Chốt đơn xe
             </Button>
           </div>

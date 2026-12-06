@@ -1,8 +1,11 @@
-/** Ô nhập tiền khách trả: tiền mặt / chuyển khoản. Tiền là chuỗi số đồng (không number). */
+/** Ô nhập tiền khách trả: tiền mặt / chuyển khoản / trừ tiền cọc còn lại. Tiền là chuỗi số đồng (không number). */
+import { useEffect, useState } from 'react';
+import { api } from '../lib/api';
 import { Input } from './ui';
 
 export interface PayRow {
-  method: 'cash' | 'bank';
+  /** `deposit` = trừ tiền cọc khách còn lại (W10): không vào két. */
+  method: 'cash' | 'bank' | 'deposit';
   amount: string;
   /** Mã giao dịch ngân hàng (bắt buộc với chuyển khoản, để đối chiếu sao kê). */
   ref?: string;
@@ -14,7 +17,26 @@ export function MoneyInput({ value, onChange, label }: { value: string; onChange
   return <Input inputMode="numeric" aria-label={label} placeholder="0" value={dots(value)} onChange={(e) => onChange(onlyDigits(e.target.value))} />;
 }
 
-export function PaymentsInput({ value, onChange }: { value: PayRow[]; onChange: (v: PayRow[]) => void }) {
+/** Tiền cọc khách còn dùng được (không tính tiền đã gắn vào đơn xe chưa giao). */
+function useFreeDeposit(customerId: string | null | undefined) {
+  const [v, setV] = useState('0');
+  useEffect(() => {
+    setV('0');
+    if (!customerId) return;
+    let live = true;
+    void api<{ freeDeposit?: string }>(`/customers/${encodeURIComponent(customerId)}`).then(
+      (c) => live && setV(c.freeDeposit ?? '0'),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [customerId]);
+  return v;
+}
+
+export function PaymentsInput({ value, onChange, customerId }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null }) {
+  const free = useFreeDeposit(customerId);
   const get = (m: PayRow['method']) => value.find((p) => p.method === m)?.amount ?? '';
   const ref = value.find((p) => p.method === 'bank')?.ref ?? '';
   const set = (m: PayRow['method'], a: string, r?: string) =>
@@ -32,6 +54,12 @@ export function PaymentsInput({ value, onChange }: { value: PayRow[]; onChange: 
         <MoneyInput label="Chuyển khoản" value={get('bank')} onChange={(a) => set('bank', a)} />
       </label>
     </div>
+      {(BigInt(free || '0') > 0n || !!get('deposit')) && (
+        <label className="field">
+          <span className="field-label">Trừ tiền cọc khách còn lại (còn {dots(free)}đ)</span>
+          <MoneyInput label="Trừ tiền cọc" value={get('deposit')} onChange={(a) => set('deposit', BigInt(a || '0') > BigInt(free || '0') ? free : a)} />
+        </label>
+      )}
       {hasBank && (
         <label className="field">
           <span className="field-label">Mã giao dịch chuyển khoản (trên điện thoại khách / sao kê)</span>

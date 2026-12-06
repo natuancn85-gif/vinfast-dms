@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   'sales.manage': 'Bán xe, bán quầy',
   'cash.collect': 'Thu tiền, kết ca',
   'approve.manager': 'Duyệt của quản lý',
+  'approve.owner': 'Duyệt của chủ đại lý (việc vượt ngưỡng quản lý)',
   'catalog.manage': 'Thêm, sửa danh mục hàng',
   'price.manage': 'Đặt giá bán',
   'stock.transfer': 'Chuyển kho, nhận hàng chuyển đến',

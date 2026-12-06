@@ -11,6 +11,7 @@ import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import {
   cancelRo,
+  reopenRo,
   closeRo,
   createRo,
   createTemplate,
@@ -32,6 +33,7 @@ import {
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const techDto = z.object({ action: z.enum(['start', 'stop']), photos: z.array(z.string().trim().min(1).max(500)).max(20).default([]) });
 const cancelDto = z.object({ reason: z.string().trim().min(1).max(300) });
+const reasonDto = z.object({ reason: z.string().trim().min(3).max(300) });
 const STATUSES = new Set(['draft', 'quoted', 'in_progress', 'done', 'closed', 'cancelled']);
 
 /** Xưởng W1 (T10 / QT-06). */
@@ -158,6 +160,13 @@ export class WorkshopController {
   async close(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(roCloseDto, body);
     return closeRo(this.db, this.engine, { key: idempotencyKey(req.headers), roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), approvalId: dto.approvalId, payments: dto.payments, now: new Date() });
+  }
+
+  /** POST /api/v1/workshop/repair-orders/:id/reopen (Idempotency-Key) — mở lại lệnh đã đóng (W10): đảo chứng từ DV, tiền đã thu giữ làm tiền cọc. */
+  @Post('repair-orders/:id/reopen')
+  @Can('docs.cancel')
+  reopen(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return reopenRo(this.db, this.engine, { key: idempotencyKey(req.headers), roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, reason: parseBody(reasonDto, body).reason, now: new Date() });
   }
 
   @Post('repair-orders/:id/cancel')

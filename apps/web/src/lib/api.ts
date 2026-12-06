@@ -7,6 +7,8 @@ export interface ApprovalNeed {
   kind: string;
   amount: string | null;
   summary: string;
+  /** Ai phải duyệt (W10): vượt ngưỡng quản lý thì chủ đại lý. */
+  level?: 'manager' | 'owner';
 }
 
 export class ApiError extends Error {

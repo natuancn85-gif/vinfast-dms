@@ -4,22 +4,22 @@
  * (xuất kho số khung theo giá vốn; Nợ Tiền cọc của khách [+ Khách hàng nợ], Có doanh thu bán xe + thuế GTGT đầu ra; Nợ giá vốn / Có hàng tồn).
  */
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gte, inArray, isNotNull, or, sql } from 'drizzle-orm';
-import { branches, customers, dmsSalesOrders, documents, items, payments, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
-import { Decimal, dmsLabel, money, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { branches, claimBatches, claimBatchLines, customers, dmsSalesOrders, documents, items, payments, receiptLines, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { Decimal, dmsLabel, money, needsOwner, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { companyOfBranch, customerCard, recordPayments, type PaymentIn } from '../../cash/index.js';
+import { companyOfBranch, customerCard, depositLines, recordPayments, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
-import { requireApproval } from '../../approvals/index.js';
+import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHOLDS, vehicleSaleAlerts } from './vehicle-sale-rules.js';
 
 type Q = Db | Tx;
 type Sale = typeof vehicleSales.$inferSelect;
-type Pay = { method: 'cash' | 'bank'; amount: string; ref?: string };
+type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string };
 
 export interface VehicleSaleIn {
   customerId: string;
@@ -122,7 +122,8 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
         vatRate,
         dueDate: p.dto.dueDate ?? null,
         needsApproval: priced.needsApproval,
-        approvedBy: priced.needsApproval && p.canApprove ? p.userId : null,
+        // Quản lý tự duyệt ưu đãi chỉ trong ngưỡng của quản lý; vượt thì chờ chủ đại lý (W10).
+        approvedBy: priced.needsApproval && p.canApprove && (!needsOwner('vehicle_discount', money(p.dto.discount ?? '0')) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) ? p.userId : null,
         createdBy: p.userId,
         createdAt: p.now,
         updatedAt: p.now,
@@ -148,7 +149,8 @@ async function collect(tx: Tx, engine: PostingEngine, p: { docId: string; sale: 
   const sum = rows.reduce((a, r) => a.plus(money(r.amount)), new Decimal(0));
   const paid = new Decimal(p.sale.paid).plus(sum);
   if (paid.gt(p.sale.total)) throw new DomainError('PAID_TOO_MUCH', `Thu thêm ${sum.toFixed(0)}đ thì vượt tổng đơn ${new Decimal(p.sale.total).toFixed(0)}đ (đã thu ${new Decimal(p.sale.paid).toFixed(0)}đ).`);
-  const lines: MoneyLine[] = rows.map((r) => ({ account: r.method, amount: money(r.amount), memo: 'Thu tiền xe' }));
+  const lines: MoneyLine[] = tillRows(rows).map((r) => ({ account: r.method, amount: money(r.amount), memo: 'Thu tiền xe' }));
+  lines.push(...(await depositLines(tx, { customerId: p.sale.customerId, rows, memo: 'Thu tiền xe: trừ tiền cọc còn lại' })));
   lines.push({ account: 'customer_deposit', partner: p.sale.customerId, amount: sum.neg(), memo: 'Thu tiền xe' });
   const doc = await engine.post({ id: p.docId, docType: 'TX', branchId: p.sale.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: p.sale.id } }, tx);
   if (doc.duplicate) return { sale: p.sale, docNo: doc.doc.docNo, duplicate: true };
@@ -156,7 +158,7 @@ async function collect(tx: Tx, engine: PostingEngine, p: { docId: string; sale: 
     branchId: p.sale.branchId,
     userId: p.userId,
     docId: doc.doc.id,
-    rows: rows.map((r) => ({ direction: 'in', method: r.method, amount: money(r.amount), source: 'vehicle_sale', refId: p.sale.id, customerId: p.sale.customerId, bankRef: r.ref })),
+    rows: tillRows(rows).map((r) => ({ direction: 'in', method: r.method, amount: money(r.amount), source: 'vehicle_sale', refId: p.sale.id, customerId: p.sale.customerId, bankRef: r.ref })),
   });
   const [s] = await tx.update(vehicleSales).set({ paid: paid.toFixed(0), updatedAt: new Date() }).where(eq(vehicleSales.id, p.sale.id)).returning();
   return { sale: s!, docNo: doc.doc.docNo, duplicate: false };
@@ -217,6 +219,7 @@ export async function approveVehicleSale(db: Db, p: { saleId: string; branchId: 
     const s = await lockSale(tx, p.branchId, p.saleId);
     if (!pendingApproval(s)) throw new DomainError('NOTHING_TO_APPROVE', 'Đơn không chờ duyệt.');
     if (s.createdBy === p.userId) throw new DomainError('SELF_APPROVE', 'Không tự duyệt ưu đãi của đơn mình lập.', 403);
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'vehicle_discount', amount: new Decimal(s.discount) });
     const [r] = await tx.update(vehicleSales).set({ approvedBy: p.userId, updatedAt: new Date() }).where(eq(vehicleSales.id, s.id)).returning();
     await audit(tx, { actor: p.actor, action: 'approve_discount', entity: 'vehicle_sales', entityId: s.id, after: { discount: s.discount } });
     return r!;
@@ -233,6 +236,12 @@ export async function deliverVehicleSale(
     const s = await lockSale(tx, p.branchId, p.saleId);
     if (s.status === 'delivered' && s.deliveryDocId === p.key) return { sale: s, duplicate: true };
     if (s.status !== 'vin_matched' || !s.vin) throw new DomainError('VEHICLE_SALE_NO_VIN', s.status === 'ordered' ? 'Chưa ghép số khung.' : 'Đơn đã giao hoặc đã hủy.');
+    // Xe nhận tạm (quét lúc mất mạng / chưa có trên đơn giao hàng DMS) chưa có giá vốn: không giao cho tới khi file DMS về (W10).
+    const [stub] = await tx
+      .select({ id: receiptLines.id })
+      .from(receiptLines)
+      .where(and(eq(receiptLines.serial, s.vin), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt)));
+    if (stub) throw new DomainError('VIN_STUB_PENDING', `Xe ${s.vin} đang "nhận tạm": chưa có trên đơn giao hàng DMS (chưa có giá vốn). Thả file đơn giao hàng DMS rồi giao xe.`);
     if (pendingApproval(s)) throw new DomainError('VEHICLE_SALE_NEEDS_APPROVAL', 'Ưu đãi vượt ngưỡng chưa được quản lý duyệt.', 403);
     const total = new Decimal(s.total);
     const paid = new Decimal(s.paid);
@@ -302,11 +311,15 @@ export async function cancelVehicleSale(db: Db, engine: PostingEngine, p: { key:
         .where(and(eq(payments.refId, s.id), inArray(payments.source, ['vehicle_sale', 'vehicle_refund'])))
         .groupBy(payments.method);
       const back = rows.map((r) => ({ method: r.method, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
-      const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: paid, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
-      const doc = await engine.post({ id: p.key, docType: 'HX', branchId: s.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: s.id, reason: p.reason } }, tx);
-      const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason }));
-      await recordPayments(tx, { branchId: s.branchId, userId: p.userId, docId: doc.doc.id, rows: out });
-      docNo = doc.doc.docNo;
+      // Hoàn theo hình thức đã thu vào két; phần khách trả bằng tiền cọc cũ (W10) vẫn nằm ở Tiền cọc của khách.
+      const backSum = back.reduce((a, b) => a.plus(b.amount), new Decimal(0));
+      if (backSum.gt(0)) {
+        const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: backSum, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
+        const doc = await engine.post({ id: p.key, docType: 'HX', branchId: s.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: s.id, reason: p.reason } }, tx);
+        const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason }));
+        await recordPayments(tx, { branchId: s.branchId, userId: p.userId, docId: doc.doc.id, rows: out });
+        docNo = doc.doc.docNo;
+      }
     }
     const [r] = await tx
       .update(vehicleSales)
@@ -316,6 +329,36 @@ export async function cancelVehicleSale(db: Db, engine: PostingEngine, p: { key:
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'vehicle_sales', entityId: s.id, after: { reason: p.reason, refund: p.refund, docNo } });
     await syncVehicleSaleAlerts(tx, p.branchId, p.now);
     return { sale: r!, refundDocNo: docNo };
+  });
+}
+
+/**
+ * Nhận lại xe đã giao (W10): giao nhầm xe, sai khách, khách trả xe ngay… Hủy chứng từ giao xe (BX) bằng chứng từ đảo:
+ * xe về lại kho, doanh thu và giá vốn đảo, tiền khách đã trả về lại Tiền cọc của khách, phần nợ xóa. Đơn về "đã ghép số khung":
+ * giao lại, đổi xe, hoặc hủy đơn (hoàn tiền / giữ cọc) như đơn chưa giao. Xe đã vào đợt claim DC thì mở lại đợt trước.
+ * DMS: PM không ghi DMS; người khai làm thủ tục trả xe / hủy hóa đơn trên DMS và phần mềm hóa đơn.
+ */
+export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; actor: string; reason: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const s = await lockSale(tx, p.branchId, p.saleId);
+    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+    if (again) return { sale: s, duplicate: true };
+    if (s.status !== 'delivered' || !s.deliveryDocId) throw new DomainError('VEHICLE_SALE_NOT_DELIVERED', 'Chỉ nhận lại xe của đơn đã giao.');
+    const [inBatch] = await tx
+      .select({ no: claimBatches.batchNo })
+      .from(claimBatchLines)
+      .innerJoin(claimBatches, eq(claimBatches.id, claimBatchLines.batchId))
+      .where(and(eq(claimBatchLines.vehicleSaleId, s.id), eq(claimBatchLines.included, true), inArray(claimBatches.status, ['built', 'sent', 'approved'])));
+    if (inBatch) throw new DomainError('VEHICLE_SALE_IN_CLAIM', `Xe đã nằm trong đợt claim DC ${inBatch.no}: mở lại đợt claim, bỏ tick xe này trước.`);
+    const rev = await engine.cancel({ id: p.key, docId: s.deliveryDocId, reason: `Nhận lại xe ${s.vin}: ${p.reason}`, by: p.userId }, tx);
+    const [r] = await tx
+      .update(vehicleSales)
+      .set({ status: 'vin_matched', deliveredAt: null, deliveryDocId: null, handover: null, updatedAt: p.now })
+      .where(eq(vehicleSales.id, s.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: 'return_delivery', entity: 'vehicle_sales', entityId: s.id, after: { reason: p.reason, vin: s.vin, reversal: rev.doc.docNo } });
+    await syncVehicleSaleAlerts(tx, p.branchId, p.now);
+    return { sale: r!, duplicate: false, reversalNo: rev.doc.docNo };
   });
 }
 

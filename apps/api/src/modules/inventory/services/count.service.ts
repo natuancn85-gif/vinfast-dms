@@ -8,6 +8,7 @@ import { Decimal, type CountEntry, type CreateCount } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
+import { assertApproveLevel } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { costOf, countDiffs, fastMoversDue, shelvesDue, type CountLine } from './inventory-rules.js';
 import { outflow4w, stockByLocation, warehouseOf, whereIsSerial } from './stock.service.js';
@@ -138,43 +139,62 @@ export async function submitCount(db: Db, p: { id: string; branchId: string; now
  * Quản lý duyệt: ghi chứng từ ADJ. Thiếu → xuất theo giá vốn bình quân; thừa → nhập theo giá vốn bình quân của mã ở kho (chưa có → 0, kế toán xem).
  * Xe thấy thêm mà sổ ghi ở kho khác: không tự chỉnh (làm phiếu chuyển), báo lại.
  */
+/** Dòng Điều chỉnh kho từ chỗ lệch (giá vốn bình quân hiện tại) và các xe bỏ qua kèm lý do. */
+async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
+  const diffs = countDiffs(await linesOf(q, c.id), c.kind === 'vehicle_scan');
+  const stock: StockLine[] = [];
+  const skipped: string[] = [];
+  for (const d of diffs) {
+    if (d.serial) {
+      const at = await whereIsSerial(q, d.serial);
+      if (d.diff.isNeg()) {
+        if (!at || at.warehouseId !== c.warehouseId) continue; // đã rời kho sau lúc mở phiên
+        stock.push({ warehouseId: c.warehouseId, itemKind: at.itemKind, productCode: at.productCode, serial: d.serial, qty: new Decimal(-1), value: at.value.neg() });
+      } else {
+        if (at) {
+          skipped.push(`${d.serial} (sổ ghi ở kho khác: làm phiếu chuyển)`);
+          continue;
+        }
+        if (d.productCode === '?') {
+          skipped.push(`${d.serial} (chưa có thẻ xe, chờ file Kho Xe máy điện)`);
+          continue;
+        }
+        stock.push({ warehouseId: c.warehouseId, itemKind: 'vehicle', productCode: d.productCode, serial: d.serial, qty: new Decimal(1), value: new Decimal(0) });
+      }
+    } else {
+      const s = await stockByLocation(q, c.warehouseId, d.productCode);
+      const kind = (s.itemKind ?? d.itemKind) as StockLine['itemKind'];
+      const unit = s.qty.gt(0) ? costOf(d.diff.abs(), s.qty, s.value) : new Decimal(0);
+      stock.push({ warehouseId: c.warehouseId, locationId: d.locationId, itemKind: kind, productCode: d.productCode, qty: d.diff, value: d.diff.isNeg() ? unit.neg() : unit });
+    }
+  }
+  // Giá trị lệch (W10): cộng cả thiếu và thừa theo giá vốn, để biết quản lý hay chủ đại lý duyệt.
+  const value = stock.reduce((a, l) => a.plus(l.value.abs()), new Decimal(0));
+  return { stock, skipped, value };
+}
+
+/** Giá trị lệch của phiên đang chờ duyệt (đồng, giá vốn). */
+export async function countDiffValue(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
+  return (await adjPlan(q, c)).value;
+}
+
 export async function decideCount(db: Db, engine: PostingEngine, p: { id: string; branchId: string; approve: boolean; note?: string; userId: string; actor: string; now: Date }) {
   return db.transaction(async (tx) => {
     const c = await getCount(tx, p.id, p.branchId);
     if (c.status !== 'submitted') throw new DomainError('COUNT_NOT_SUBMITTED', 'Phiên chưa gửi hoặc đã duyệt.');
     let adjDocId: string | null = null;
     let docNo: string | null = null;
-    const skipped: string[] = [];
+    let skipped: string[] = [];
+    let value: Decimal | null = null;
     if (p.approve) {
-      const diffs = countDiffs(await linesOf(tx, c.id), c.kind === 'vehicle_scan');
-      const stock: StockLine[] = [];
-      for (const d of diffs) {
-        if (d.serial) {
-          const at = await whereIsSerial(tx, d.serial);
-          if (d.diff.isNeg()) {
-            if (!at || at.warehouseId !== c.warehouseId) continue; // đã rời kho sau lúc mở phiên
-            stock.push({ warehouseId: c.warehouseId, itemKind: at.itemKind, productCode: at.productCode, serial: d.serial, qty: new Decimal(-1), value: at.value.neg() });
-          } else {
-            if (at) {
-              skipped.push(`${d.serial} (sổ ghi ở kho khác: làm phiếu chuyển)`);
-              continue;
-            }
-            if (d.productCode === '?') {
-              skipped.push(`${d.serial} (chưa có thẻ xe, chờ file Kho Xe máy điện)`);
-              continue;
-            }
-            stock.push({ warehouseId: c.warehouseId, itemKind: 'vehicle', productCode: d.productCode, serial: d.serial, qty: new Decimal(1), value: new Decimal(0) });
-          }
-        } else {
-          const s = await stockByLocation(tx, c.warehouseId, d.productCode);
-          const kind = (s.itemKind ?? d.itemKind) as StockLine['itemKind'];
-          const unit = s.qty.gt(0) ? costOf(d.diff.abs(), s.qty, s.value) : new Decimal(0);
-          stock.push({ warehouseId: c.warehouseId, locationId: d.locationId, itemKind: kind, productCode: d.productCode, qty: d.diff, value: d.diff.isNeg() ? unit.neg() : unit });
-        }
-      }
+      const plan = await adjPlan(tx, c);
+      skipped = plan.skipped;
+      value = plan.value;
+      await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'count_diff', amount: plan.value });
+      const stock = plan.stock;
       if (stock.length) {
         stock.sort((a, b) => Number(!a.qty.isNeg()) - Number(!b.qty.isNeg()));
-        const r = await engine.post({ id: c.id, docType: 'ADJ', branchId: c.branchId, createdBy: p.userId, stock, money: [], payload: { countId: c.id, note: p.note ?? null } }, tx);
+        const r = await engine.post({ id: c.id, docType: 'ADJ', branchId: c.branchId, createdBy: p.userId, stock, money: [], payload: { countId: c.id, note: p.note ?? null, value: plan.value.toFixed(0) } }, tx);
         adjDocId = r.doc.id;
         docNo = r.doc.docNo;
       }
@@ -183,9 +203,9 @@ export async function decideCount(db: Db, engine: PostingEngine, p: { id: string
       .update(stockCounts)
       .set({ status: p.approve ? 'approved' : 'rejected', decidedBy: p.userId, decidedAt: p.now, decisionNote: p.note ?? null, adjDocId })
       .where(eq(stockCounts.id, c.id));
-    await audit(tx, { actor: p.actor, action: p.approve ? 'approve' : 'reject', entity: 'stock_counts', entityId: c.id, after: { docNo, skipped, note: p.note } });
+    await audit(tx, { actor: p.actor, action: p.approve ? 'approve' : 'reject', entity: 'stock_counts', entityId: c.id, after: { docNo, skipped, note: p.note, value: value?.toFixed(0) ?? null } });
     await syncCountAlerts(tx, p.branchId, p.now);
-    return { status: p.approve ? 'approved' : 'rejected', docNo, skipped };
+    return { status: p.approve ? 'approved' : 'rejected', docNo, skipped, value: value?.toFixed(0) ?? null };
   });
 }
 

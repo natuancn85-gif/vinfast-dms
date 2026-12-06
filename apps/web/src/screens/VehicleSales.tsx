@@ -13,7 +13,7 @@ import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, maskPhone } from '../lib/format';
-import { Link, navigate } from '../lib/router';
+import { currentPath, Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
 import type { CatalogItem } from './Pos';
@@ -35,6 +35,7 @@ export interface VehicleSale {
   vin: string | null;
   pendingApproval: boolean;
   needsApproval: boolean;
+  customerId: string;
   customerName: string;
   customerPhone: string | null;
   dmsSoCode: string | null;
@@ -95,8 +96,16 @@ export function VehicleSales() {
   );
 }
 
-function ItemPick({ kind, label, value, onChange }: { kind: 'vehicle' | 'battery'; label: string; value: CatalogItem | null; onChange: (v: CatalogItem | null) => void }) {
+function ItemPick({ kind, label, value, onChange, preset }: { kind: 'vehicle' | 'battery'; label: string; value: CatalogItem | null; onChange: (v: CatalogItem | null) => void; preset?: string }) {
   const r = useApi<CatalogItem[]>('/catalog/items', { kind });
+  // Mở từ "Khách web" (W10): chọn sẵn mã xe khách đã hỏi.
+  const used = useRef(false);
+  useEffect(() => {
+    if (used.current || !preset || value || !r.data) return;
+    used.current = true;
+    const it = r.data.find((x) => x.productCode === preset);
+    if (it) onChange(it);
+  }, [preset, r.data, value, onChange]);
   return (
     <Field label={label}>
       <Select value={value?.id ?? ''} onChange={(e) => onChange(r.data?.find((x) => x.id === e.target.value) ?? null)}>
@@ -111,8 +120,18 @@ function ItemPick({ kind, label, value, onChange }: { kind: 'vehicle' | 'battery
   );
 }
 
+/** Tham số trên đường dẫn: `?customer=…&product=…` (mở từ Khách web). */
+function queryOf(path: string) {
+  return new URLSearchParams(path.split('?')[1] ?? '');
+}
+
 export function NewVehicleSale() {
+  const [q] = useState(() => queryOf(currentPath()));
   const [cust, setCust] = useState<Customer | null>(null);
+  useEffect(() => {
+    const id = q.get('customer');
+    if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, () => undefined);
+  }, [q]);
   const [car, setCar] = useState<CatalogItem | null>(null);
   const [battery, setBattery] = useState<CatalogItem | null>(null);
   const [color, setColor] = useState('');
@@ -163,7 +182,7 @@ export function NewVehicleSale() {
       </div>
       <div className="card stack">
         <h2>2. Xe và pin</h2>
-        <ItemPick kind="vehicle" label="Mã xe" value={car} onChange={setCar} />
+        <ItemPick kind="vehicle" label="Mã xe" value={car} onChange={setCar} preset={q.get('product') ?? undefined} />
         <Field label="Màu">
           <Input value={color} onChange={(e) => setColor(e.target.value)} placeholder="Như trên DMS" />
         </Field>
@@ -186,7 +205,7 @@ export function NewVehicleSale() {
           Tổng (tạm tính theo giá hôm nay): <strong>{fmtMoney(est)}</strong>
         </p>
         <Field label="Cọc / thu luôn">
-          <PaymentsInput value={pays} onChange={setPays} />
+          <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} />
         </Field>
         <Field label="Hẹn trả đủ, nhận xe">
           <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
@@ -310,6 +329,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
   const [reason, setReason] = useState('');
   const [refund, setRefund] = useState(true);
   const [cancelKey] = useState(() => crypto.randomUUID());
+  const [returnKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -399,7 +419,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
       {open && can('cash.collect') && s.due !== '0' && (
         <div className="card stack">
           <h2>Thu thêm</h2>
-          <PaymentsInput value={pays} onChange={setPays} />
+          <PaymentsInput value={pays} onChange={setPays} customerId={s.customerId} />
           <Button
             busy={busy}
             disabled={sumMoney(pays.map((p) => p.amount)) === '0' || missingRef(pays)}
@@ -434,6 +454,19 @@ export function VehicleSaleDetail({ id }: { id: string }) {
             </label>
             <Button kind="danger" busy={busy} disabled={!reason.trim()} onClick={() => run('Đã hủy đơn.', () => api(`/vehicle-sales/${s.id}/cancel`, { body: { reason, refund }, idempotencyKey: cancelKey }))}>
               Hủy đơn
+            </Button>
+          </div>
+        </details>
+      )}
+
+      {s.status === 'delivered' && can('docs.cancel') && (
+        <details className="card">
+          <summary>Nhận lại xe đã giao</summary>
+          <div className="stack">
+            <Notice tone="warn">Xe về lại kho, doanh thu đảo, tiền khách đã trả giữ ở tiền cọc của khách. Đơn về "đã ghép xe": giao lại, đổi xe hoặc hủy đơn. Trên DMS và phần mềm hóa đơn làm thủ tục trả xe riêng.</Notice>
+            <Textarea placeholder="Lý do nhận lại xe" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button kind="danger" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã nhận lại xe vào kho.', () => api(`/vehicle-sales/${s.id}/return-delivery`, { body: { reason }, idempotencyKey: returnKey }))}>
+              Nhận lại xe
             </Button>
           </div>
         </details>
