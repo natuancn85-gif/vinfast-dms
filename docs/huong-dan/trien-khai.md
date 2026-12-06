@@ -10,6 +10,9 @@ Mặc định theo Q6: **Mac mini tại cửa hàng** chạy Docker, sao lưu m�
 5. Tạo công ty, chi nhánh, kho (seed thật — dùng mã đại lý thật, không dùng dữ liệu giả).
 6. Tạo tài khoản: `docker compose exec api node apps/api/dist/cli/nguoi-dung.js` — **người dùng tự gõ mật khẩu tạm**, lần đầu đăng nhập phải đổi. Không ai gửi mật khẩu qua tin nhắn.
 7. Đặt lịch sao lưu (mục 2) và thử phục hồi một lần.
+8. Phần mềm nội bộ: `https://<SITE_ADDRESS>/` (đăng nhập). Trang bán hàng cho khách: `https://<SITE_ADDRESS>/shop` (không đăng nhập).
+   Muốn khách ngoài Internet vào được trang `/shop` thì máy chủ phải có tên miền + HTTPS (Caddy tự lấy chứng chỉ); khi đó cả phần mềm nội bộ cũng ra Internet,
+   nên đặt mật khẩu mạnh, hoặc tách trang khách sang máy chủ riêng (hỏi người kỹ thuật). Đăng xe lên web ở màn "Xe đăng web".
 
 ## 2. Sao lưu
 - `deploy/scripts/sao-luu.sh`: mỗi đêm 23:30 (cron hoặc launchd). Giữ 14 bản ngày + 8 bản Chủ nhật, kiểm bản vừa sao không hỏng, có mã kiểm tra (sha256).
