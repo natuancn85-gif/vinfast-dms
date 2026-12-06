@@ -90,7 +90,7 @@ export class WorkshopController {
   @Put('repair-orders/:id/lines')
   @Can('workshop.ro.manage')
   async lines(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return setRoLines(this.db, { roId: id, branchId: req.branchId, actor: req.user.username, canApprove: await this.canApprove(req), lines: parseBody(roLinesDto, body).lines, now: new Date() });
+    return setRoLines(this.db, { roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), lines: parseBody(roLinesDto, body).lines, now: new Date() });
   }
 
   /** Báo giá (in/gửi khách). */

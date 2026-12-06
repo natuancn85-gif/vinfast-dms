@@ -14,6 +14,7 @@ import { pricesAt } from '../../catalog/index.js';
 import { issueLines, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
+import { checkWarrantyLines, missingScrap, syncWarrantyAlerts, vehicleWarranty } from './warranty.service.js';
 import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP_THRESHOLDS, workshopAlerts, type PartLine } from './workshop-rules.js';
 
 type Q = Db | Tx;
@@ -76,7 +77,7 @@ async function priceLines(tx: Tx, p: { branchId: string; lines: RoLineIn[]; canA
 
 const customerTotalOf = (lines: readonly { payType: string; amount: string }[]) => lines.filter((l) => l.payType === 'customer').reduce((s, l) => s.plus(l.amount), new Decimal(0));
 
-async function writeLines(tx: Tx, ro: Ro, priced: Awaited<ReturnType<typeof priceLines>>, keep: Map<string, Line[]>, approvedBy: string | null) {
+async function writeLines(tx: Tx, ro: Ro, priced: Awaited<ReturnType<typeof priceLines>>, keep: Map<string, Line[]>, approvedBy: string | null, wty: { approvedBy: string; reason: string } | null = null) {
   await tx.delete(repairOrderLines).where(eq(repairOrderLines.roId, ro.id));
   const rows = priced.map((r, i) => {
     // phụ tùng đã xuất giữ lại số xuất/trả/giá vốn cho dòng cùng mã + Phân loại TT
@@ -98,6 +99,8 @@ async function writeLines(tx: Tx, ro: Ro, priced: Awaited<ReturnType<typeof pric
       qtyReturned: prev?.qtyReturned ?? '0',
       cost: prev?.cost ?? '0',
       approvedBy: prev?.approvedBy ?? approvedBy,
+      wtyApprovedBy: r.l.payType === 'warranty' ? (prev?.wtyApprovedBy ?? wty?.approvedBy ?? null) : null,
+      wtyApprovalReason: r.l.payType === 'warranty' ? (prev?.wtyApprovalReason ?? wty?.reason ?? null) : null,
     };
   });
   for (const [, rest] of keep) {
@@ -120,7 +123,7 @@ async function nextRoNo(tx: Tx, branchId: string, dealerCode: string | null, now
 
 // ---------------------------------------------------------------- tiếp nhận
 
-/** Quét số khung / biển số: khách cũ, lịch sử sửa trên PM và DMS, xe mình bán. Hạn bảo hành DMS: chưa có file (T11). */
+/** Quét số khung / biển số: khách cũ, lịch sử sửa trên PM và DMS, xe mình bán, hạn bảo hành (T11: tính từ ngày giao xe). */
 export async function reception(q: Q, branchId: string, text: string) {
   const t = text.trim().toUpperCase();
   const companyId = await companyOfBranch(q, branchId);
@@ -146,7 +149,7 @@ export async function reception(q: Q, branchId: string, text: string) {
     history: ros.map((r) => ({ id: r.id, roNo: r.roNo, openedAt: r.openedAt, status: r.status, odometer: r.odometer, serviceType: r.serviceType, dmsRoNo: r.dmsRoNo })),
     dmsHistory: dms.map((d) => ({ dmsRoNo: d.dmsRoNo, openedAt: d.openedAt, dmsStatus: d.dmsStatus, serviceType: d.serviceType })),
     lastOdometer: ros.find((r) => r.odometer !== null)?.odometer ?? null,
-    warranty: null,
+    warranty: await vehicleWarranty(q, companyId, vin, ros.find((r) => r.odometer !== null)?.odometer ?? null, new Date()),
   };
 }
 
@@ -176,6 +179,7 @@ export async function createRo(
       lines = [...(t.lines as RoLineIn[]), ...lines];
     }
     const priced = await priceLines(tx, { branchId: p.branchId, lines, canApprove: p.canApprove, now: p.now });
+    const wty = await checkWarrantyLines(tx, { branchId: p.branchId, vin: p.dto.vin, odometer: p.dto.odometer ?? null, codes: [...new Set(lines.filter((l) => l.payType === 'warranty').map((l) => l.productCode))], canApprove: p.canApprove, userId: p.userId, now: p.now });
     const [b] = await tx.execute<{ dms_dealer_code: string | null }>(sql`select dms_dealer_code from branches where id = ${p.branchId}`).then((r) => r.rows);
     const [ro] = await tx
       .insert(repairOrders)
@@ -197,7 +201,8 @@ export async function createRo(
         note: p.dto.note ?? null,
       })
       .returning();
-    await writeLines(tx, ro!, priced, new Map(), null);
+    await writeLines(tx, ro!, priced, new Map(), null, wty);
+    if (wty) await audit(tx, { actor: p.actor, action: 'APV_WTY_EXPIRED', entity: 'repair_orders', entityId: ro!.id, after: { reason: wty.reason } });
     await audit(tx, { actor: p.actor, action: 'create', entity: 'repair_orders', entityId: ro!.id });
     await syncWorkshopAlerts(tx, p.branchId, p.now);
     return { ro: (await tx.query.repairOrders.findFirst({ where: eq(repairOrders.id, ro!.id) }))!, duplicate: false };
@@ -205,7 +210,7 @@ export async function createRo(
 }
 
 /** Sửa dòng lệnh (trước khi đóng). Dòng phụ tùng đã xuất không bỏ được, không giảm dưới số đã xuất. */
-export async function setRoLines(db: Db, p: { roId: string; branchId: string; actor: string; canApprove: boolean; lines: RoLineIn[]; now: Date }) {
+export async function setRoLines(db: Db, p: { roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; lines: RoLineIn[]; now: Date }) {
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
     if (!OPEN.includes(ro.status as (typeof OPEN)[number])) throw new DomainError('RO_CLOSED', 'Lệnh đã đóng hoặc đã hủy.');
@@ -213,7 +218,11 @@ export async function setRoLines(db: Db, p: { roId: string; branchId: string; ac
     const keep = new Map<string, Line[]>();
     for (const l of old) keep.set(`${l.lineType}|${l.productCode}|${l.payType}`, [...(keep.get(`${l.lineType}|${l.productCode}|${l.payType}`) ?? []), l]);
     const priced = await priceLines(tx, { branchId: p.branchId, lines: p.lines, canApprove: p.canApprove, now: p.now });
-    await writeLines(tx, ro, priced, keep, null);
+    const oldWty = new Set(old.filter((l) => l.payType === 'warranty').map((l) => l.productCode));
+    const newWty = [...new Set(p.lines.filter((l) => l.payType === 'warranty' && !oldWty.has(l.productCode)).map((l) => l.productCode))];
+    const wty = await checkWarrantyLines(tx, { branchId: p.branchId, vin: ro.vin, odometer: ro.odometer, codes: newWty, canApprove: p.canApprove, userId: p.userId, now: p.now });
+    await writeLines(tx, ro, priced, keep, null, wty);
+    if (wty) await audit(tx, { actor: p.actor, action: 'APV_WTY_EXPIRED', entity: 'repair_orders', entityId: ro.id, after: { reason: wty.reason, codes: newWty } });
     await audit(tx, { actor: p.actor, action: 'set_lines', entity: 'repair_orders', entityId: ro.id, before: { lines: old.length }, after: { lines: p.lines.length } });
     return roView(tx, p.branchId, ro.id);
   });
@@ -232,7 +241,11 @@ async function setStatus(db: Db, p: { roId: string; branchId: string; actor: str
 export const quoteRo = (db: Db, p: { roId: string; branchId: string; actor: string; now: Date }) => setStatus(db, { ...p, from: ['draft', 'quoted'], to: 'quoted' });
 /** Khách đồng ý báo giá → làm (và lần ngồi DMS 1: tạo LSC, Phát hành theo bảng chép). */
 export const releaseRo = (db: Db, p: { roId: string; branchId: string; actor: string; now: Date }) => setStatus(db, { ...p, from: ['draft', 'quoted'], to: 'in_progress' });
-export const finishRo = (db: Db, p: { roId: string; branchId: string; actor: string; now: Date }) => setStatus(db, { ...p, from: ['in_progress'], to: 'done' });
+export const finishRo = async (db: Db, p: { roId: string; branchId: string; actor: string; now: Date }) => {
+  const r = await setStatus(db, { ...p, from: ['in_progress'], to: 'done' });
+  await db.transaction((tx) => syncWarrantyAlerts(tx, p.branchId, p.now));
+  return r;
+};
 
 /** Thủ kho xuất phụ tùng theo lệnh. Mã không có trong lệnh hoặc vượt số lượng: chỉ quản lý (thêm/tăng dòng, ghi người duyệt). */
 export async function issueParts(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; warehouseId: string; lines: { productCode: string; qty: string }[]; now: Date }) {
@@ -389,6 +402,8 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
     const lines = await linesOf(tx, ro.id);
     const bad = partsMismatch(lines.filter((l) => l.lineType === 'part').map(partLine));
     if (bad.length) throw new DomainError('RO_PARTS_MISMATCH', `Số xuất − trả khác số dùng: ${bad.map((b) => `${b.productCode} dùng ${b.used.toString()}, xuất ${b.net.toString()}`).join('; ')}.`);
+    const noScrap = await missingScrap(tx, ro.id);
+    if (noScrap.length) throw new DomainError('RO_WTY_SCRAP_MISSING', `Chưa quét phụ tùng bảo hành cũ vào kho xác: ${noScrap.map((x) => `${x.productCode} còn ${x.need}`).join('; ')}.`);
     const total = customerTotalOf(lines);
     const paid = p.payments.reduce((s, x) => s.plus(money(x.amount)), new Decimal(0));
     if (paid.gt(total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn phần khách trả ${total.toFixed(0)}đ.`);
@@ -428,6 +443,7 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
       .returning();
     await audit(tx, { actor: p.actor, action: 'close', entity: 'repair_orders', entityId: ro.id, after: { total: total.toFixed(0), paid: paid.toFixed(0), docNo: doc.doc.docNo } });
     await syncWorkshopAlerts(tx, p.branchId, p.now);
+    await syncWarrantyAlerts(tx, p.branchId, p.now);
     return { ro: r!, duplicate: false, docNo: doc.doc.docNo };
   });
 }

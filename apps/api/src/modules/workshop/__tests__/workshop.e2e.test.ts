@@ -50,6 +50,8 @@ describe.skipIf(!TEST_DB_URL)('T10: xưởng W1', () => {
       const it = await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source) values ($1, $2, $3, $3, $4, 'manual') returning id`, [company, kind, code, kind === 'labor' ? 'none' : 'qty']);
       await pool.query(`insert into item_prices (item_id, kind, price, effective_from, source) values ($1, 'retail', $2, now() - interval '1 day', 'manual')`, [it.rows[0].id, price]);
     }
+    // Xe giao 2 tháng trước (theo file DMS) → còn hạn bảo hành.
+    await pool.query(`insert into dms_sales_orders (dms_so_code, branch_id, dms_status, model, vin, delivered_at) values ('SOGIA1', $1, 'Đã giao xe', 'EH9M', $2, now() - interval '60 days')`, [env.hb.branchId, VIN]);
     customerId = (await pool.query(`insert into customers (company_id, name, phone) values ($1, 'Khách Xưởng Giả', '0900000002') returning id`, [company])).rows[0].id;
     await new PostingEngine(env.db).post({
       id: randomUUID(),
@@ -147,6 +149,9 @@ describe.skipIf(!TEST_DB_URL)('T10: xưởng W1', () => {
     const set = await call('covngia', 'PUT', ro('/lines'), { lines: lines('1') });
     expect([set.status, set.body.customerTotal, set.body.canClose]).toEqual([200, '430000', true]);
     expect((await call('covngia', 'POST', ro('/tech'), { action: 'start', photos: ['anh-gia.jpg'] })).status).toBe(201);
+    expect((await call('thungangia', 'POST', ro('/close'), { payments: [] }, randomUUID())).body.code).toBe('RO_WTY_SCRAP_MISSING');
+    const wl = set.body.lines.find((l: any) => l.payType === 'warranty');
+    expect((await call('covngia', 'POST', ro('/warranty-parts'), { lineId: wl.id, oldSerial: 'loc-cu-01', newSerial: 'LOC-MOI-01', faultCode: 'HH01', photos: ['loc-cu.jpg'] }, randomUUID())).status).toBe(201);
   });
 
   it('đóng lệnh: thu vào ca, khách nợ phần còn lại, doanh thu xưởng, giá vốn theo Phân loại TT', async () => {
@@ -176,7 +181,7 @@ describe.skipIf(!TEST_DB_URL)('T10: xưởng W1', () => {
     const st = (await pool.query(`select product_code, sum(qty)::text q from stock_ledger group by 1 order by 1`)).rows;
     expect(st).toEqual([
       { product_code: 'PT-GUONG', q: '1.000' },
-      { product_code: 'PT-LOC', q: '3.000' },
+      { product_code: 'PT-LOC', q: '4.000' }, // 3 ở kho chính + 1 phụ tùng cũ ở kho xác
       { product_code: 'PT-MA-PHANH', q: '9.000' },
     ]);
   });

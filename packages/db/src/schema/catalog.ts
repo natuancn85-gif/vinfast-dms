@@ -42,6 +42,8 @@ export const items = pgTable(
     vatRate: integer('vat_rate'),
     source: catalogSource('source').notNull(),
     active: boolean('active').notNull().default(true),
+    /** T11: hạng mục không được bảo hành (má phanh, lốp, cầu chì, bóng đèn, vật tư định kỳ…). */
+    wtyExcluded: boolean('wty_excluded').notNull().default(false),
     createdAt: created(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },

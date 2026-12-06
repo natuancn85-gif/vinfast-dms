@@ -230,3 +230,25 @@ export const openingVehiclesDto = z.object({
   costs: z.array(z.object({ vin: z.string().trim().min(5).max(30), cost: moneyStr9 })).max(2000).default([]),
 });
 export const goLiveDto = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+
+// ---------------------------------------------------------------- T11 bảo hành (W1)
+export const wtyPartDto = z.object({
+  lineId: z.string().uuid(),
+  newSerial: z.string().trim().min(1).max(60).optional(),
+  oldSerial: z.string().trim().min(1).max(60),
+  faultCode: z.string().trim().min(1).max(40),
+  photos: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
+});
+export const wtyPolicyDto = z.object({
+  /** Mã xe (đầu mã) áp dụng, ví dụ EH9M. */
+  modelPrefix: z.string().trim().min(1).max(60),
+  months: z.number().int().min(1).max(240),
+  maxKm: z.number().int().min(1).max(10_000_000).optional(),
+});
+export const wtyDecisionDto = z.object({
+  roId: z.string().uuid(),
+  dmsWcNo: z.string().trim().min(1).max(60),
+  bearer: z.enum(['customer', 'dealer']),
+  amount: moneyStr9,
+  note: z.string().trim().max(300).optional(),
+});
