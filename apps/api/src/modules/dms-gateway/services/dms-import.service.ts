@@ -12,6 +12,10 @@ import {
   dmsSalesOrders,
   dmsWorkOrderLines,
   dmsWorkOrders,
+  dmsWarrantyClaims,
+  dmsWcs,
+  dmsDcClaims,
+  dmsGsmClaims,
   type Db,
   type Tx,
 } from '@vin/db';
@@ -138,6 +142,12 @@ export class DmsImportService {
         case 'work_order_lines':
           await this.upsertWorkOrderLines(ctx, good);
           break;
+        case 'warranty_claims':
+        case 'wcs':
+        case 'claim_dc':
+        case 'gsm':
+          await this.upsertMoneyClaims(parsed.screen.code, ctx, good);
+          break;
       }
 
       // Bộ ghép của các module (xưởng, bán xe, kho...) chạy trong cùng giao dịch: lỗi thì không nhận file.
@@ -254,6 +264,73 @@ export class DmsImportService {
         lastBatchId: c.batchId,
       };
       await c.tx.insert(dmsWorkOrderLines).values(v).onConflictDoUpdate({ target: [dmsWorkOrderLines.dmsRoNo, dmsWorkOrderLines.lineKey], set: v });
+    }
+  }
+
+  // ---------------------------------------------------------------- file thứ Hai: tiền VinFast còn nợ
+  private async upsertMoneyClaims(screen: string, c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
+    for (const r of rows) {
+      if (screen === 'warranty_claims') {
+        const v = {
+          ...common,
+          dmsWcNo: r.dmsWcNo,
+          dmsStatus: r.dmsStatus,
+          dmsRoNo: r.dmsRoNo,
+          vin: r.vin,
+          dmsCreatedAt: r.createdAt,
+          warrantyType: r.warrantyType,
+          claimType: r.claimType,
+          laborAmountRequested: moneyToDb(r.laborAmountRequested),
+          partsAmountRequested: moneyToDb(r.partsAmountRequested),
+          totalRequested: moneyToDb(r.totalRequested)!,
+          approvedAmount: moneyToDb(r.approvedAmount),
+          approvedAt: r.approvedAt,
+          locked: r.locked,
+          reason: r.reason,
+          dmsWcsNo: r.dmsWcsNo,
+        };
+        await c.tx.insert(dmsWarrantyClaims).values(v).onConflictDoUpdate({ target: dmsWarrantyClaims.dmsWcNo, set: v });
+      } else if (screen === 'wcs') {
+        const v = {
+          ...common,
+          dmsWcsNo: r.dmsWcsNo,
+          settlementPeriod: r.settlementPeriod,
+          dmsCreatedAt: r.createdAt,
+          laborTotal: moneyToDb(r.wcsLaborTotal),
+          partsTotal: moneyToDb(r.wcsPartsTotal),
+          requestStatus: r.requestStatus,
+          lockStatus: r.lockStatus,
+        };
+        await c.tx.insert(dmsWcs).values(v).onConflictDoUpdate({ target: dmsWcs.dmsWcsNo, set: v });
+      } else if (screen === 'claim_dc') {
+        const v = {
+          ...common,
+          dmsDcNo: r.dmsDcNo,
+          dmsStatus: r.dmsStatus,
+          txnDate: r.txnDate,
+          dmsCreatedAt: r.createdAt,
+          claimTotal: moneyToDb(r.claimTotal)!,
+          ocrStatus: r.ocrStatus,
+          lastApprovedAt: r.lastApprovedAt,
+          reason: r.reason,
+        };
+        await c.tx.insert(dmsDcClaims).values(v).onConflictDoUpdate({ target: dmsDcClaims.dmsDcNo, set: v });
+      } else if (screen === 'gsm') {
+        const v = {
+          ...common,
+          dmsGsmNo: r.dmsGsmNo,
+          dmsStatus: r.dmsStatus,
+          paymentPeriod: r.paymentPeriod,
+          dmsRoNo: r.dmsRoNo,
+          dmsCreatedAt: r.createdAt,
+          amountPreVat: moneyToDb(r.gsmAmountPreVat),
+          amount: moneyToDb(r.gsmAmount)!,
+          invoiceNoToVf: r.invoiceNoToVf,
+          dmsSapFiDoc: r.dmsSapFiDoc,
+        };
+        await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: v });
+      }
     }
   }
 }

@@ -32,7 +32,8 @@ Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `d
 ```
 apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,services,posting,alerts,dms,dto,__tests__}
                    đang có: platform (đăng nhập, quyền @Can + header X-Branch-Id, lỗi {code,message}, nhật ký), ledger (bộ ghi sổ),
-                   alerts (trung tâm cảnh báo), dms-gateway (POST /api/v1/dms-imports), workshop (bộ ghép LSC)
+                   alerts (trung tâm cảnh báo), dms-gateway (POST /api/v1/dms-imports), workshop (bộ ghép LSC),
+                   claims (GET /api/v1/vf-receivables: bảng tiền VinFast còn nợ)
 packages/shared    tiền (decimal.js), ngày giờ, Từ điển trường DMS, chữ tiếng Việt, zod dto
 packages/dms       hồ sơ nhận diện file DMS, bộ đọc Excel, chuẩn hóa số liệu, bộ ghép thuần; fixtures/ file DMS giả
 packages/db        Drizzle schema + migrations + seed giả

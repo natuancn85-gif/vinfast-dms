@@ -82,6 +82,38 @@ export const DMS_FIELDS = {
   discount: F('discount', 'Giảm giá', 'money', 'match'),
   vatRate: F('vatRate', 'VAT', 'text', 'match', ['% Thuế', 'Thuế']),
   lineAmount: F('lineAmount', 'Thành tiền', 'money', 'match', ['Tổng tiền']),
+  // QC-07: bảo hành — ĐXBH, WCS
+  dmsWcNo: F('dmsWcNo', 'Đề xuất bảo hành', 'code', 'pull', ['Mã đề xuất bảo hành', 'Số ĐXBH', 'Mã ĐXBH']),
+  warrantyType: F('warrantyType', 'Loại hình bảo hành', 'status', 'push'),
+  claimType: F('claimType', 'Loại yêu cầu', 'status', 'push'),
+  laborAmountRequested: F('laborAmountRequested', 'Số tiền công yêu cầu', 'money', 'match'),
+  partsAmountRequested: F('partsAmountRequested', 'Số tiền phụ tùng yêu cầu', 'money', 'match'),
+  totalRequested: F('totalRequested', 'Tổng tiền yêu cầu', 'money', 'match'),
+  approvedAmount: F('approvedAmount', 'Số tiền phê duyệt', 'money', 'pull'),
+  approvedAt: F('approvedAt', 'Ngày phê duyệt', 'date', 'pull'),
+  locked: F('locked', 'Bị khóa', 'status', 'pull', ['Bị khoá']),
+  reason: F('reason', 'Lý do', 'text', 'pull', ['Lý do từ chối']),
+  dmsWcsNo: F('dmsWcsNo', 'Mã yêu cầu', 'code', 'pull', ['Mã yêu cầu thanh toán', 'Mã WCS']),
+  settlementPeriod: F('settlementPeriod', 'Kỳ quyết toán', 'text', 'pull'),
+  wcsLaborTotal: F('wcsLaborTotal', 'Tổng tiền nhân công (trước VAT)', 'money', 'pull', ['Tổng tiền nhân công']),
+  wcsPartsTotal: F('wcsPartsTotal', 'Tổng tiền phụ tùng (trước VAT)', 'money', 'pull', ['Tổng tiền phụ tùng']),
+  requestStatus: F('requestStatus', 'Trạng thái yêu cầu', 'status', 'pull'),
+  lockStatus: F('lockStatus', 'Trạng thái khoá', 'status', 'pull', ['Trạng thái khóa']),
+
+  // QC-08: hỗ trợ bán xe (DC)
+  dmsDcNo: F('dmsDcNo', 'Mã đề nghị', 'code', 'pull', ['Mã đề nghị thanh toán']),
+  txnDate: F('txnDate', 'Ngày giao dịch', 'date', 'push'),
+  claimTotal: F('claimTotal', 'Tổng tiền claim', 'money', 'match'),
+  ocrStatus: F('ocrStatus', 'Trạng thái OCR', 'status', 'pull', ['Kết quả OCR']),
+  lastApprovedAt: F('lastApprovedAt', 'Ngày VHKD duyệt lần cuối', 'date', 'pull'),
+
+  // QC-09: GSM
+  dmsGsmNo: F('dmsGsmNo', 'Mã hồ sơ', 'code', 'pull'),
+  paymentPeriod: F('paymentPeriod', 'Kỳ thanh toán', 'text', 'pull'),
+  gsmAmountPreVat: F('gsmAmountPreVat', 'Tổng tiền hỗ trợ ĐLPP (trước VAT)', 'money', 'match'),
+  gsmAmount: F('gsmAmount', 'Tổng tiền hỗ trợ ĐLPP (sau VAT)', 'money', 'match', ['Tổng tiền hỗ trợ ĐLPP']),
+  invoiceNoToVf: F('invoiceNoToVf', 'Số HĐ xuất cho VF', 'code', 'push'),
+  dmsSapFiDoc: F('dmsSapFiDoc', 'Số SAP FI Doc', 'code', 'pull'),
 } as const satisfies Record<string, DmsField>;
 
 export type DmsFieldKey = keyof typeof DMS_FIELDS;
