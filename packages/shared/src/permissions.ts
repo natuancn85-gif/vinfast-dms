@@ -39,7 +39,7 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: (Permissi
   {
     code: 'manager',
     name: 'Quản lý cửa hàng',
-    permissions: ['alerts.view', 'alerts.resolve', 'audit.view', 'docs.view', 'docs.cancel', 'stock.view', 'cost.view', 'money.view', 'approve.manager', 'dms.import', 'catalog.manage', 'price.manage', 'stock.transfer', 'stock.count', 'purchase.manage', 'claims.manage', 'vf.ledger.manage', 'agent.use'],
+    permissions: ['alerts.view', 'alerts.resolve', 'audit.view', 'docs.view', 'docs.cancel', 'stock.view', 'cost.view', 'money.view', 'approve.manager', 'cash.collect', 'sales.manage', 'dms.import', 'catalog.manage', 'price.manage', 'stock.transfer', 'stock.count', 'purchase.manage', 'claims.manage', 'vf.ledger.manage', 'agent.use'],
   },
   { code: 'dms_clerk', name: 'Người khai DMS', permissions: ['dms.import', 'alerts.view', 'docs.view'] },
   { code: 'warehouse', name: 'Thủ kho', permissions: ['stock.view', 'workshop.parts.issue', 'docs.view', 'alerts.view', 'catalog.manage', 'stock.transfer', 'stock.count', 'purchase.manage'] },

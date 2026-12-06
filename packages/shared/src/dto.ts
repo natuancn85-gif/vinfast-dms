@@ -139,25 +139,51 @@ export const createCustomerDto = z.object({
   birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   gender: z.enum(['Nam', 'Nữ']).optional(),
 });
+/** Mã giao dịch ngân hàng (ghi trên sao kê) để đối chiếu. */
+const bankRef = z.string().trim().min(3).max(60);
+/** Phiếu xin duyệt đã được quản lý duyệt (W9). */
+const approvalId = z.string().uuid().optional();
+/** Một dòng thu/chi: chuyển khoản phải ghi mã giao dịch. */
+export const payLineDto = z
+  .object({ method: z.enum(['cash', 'bank']), amount: moneyStr9, ref: bankRef.optional() })
+  .refine((p) => p.method !== 'bank' || !!p.ref, { message: 'Chuyển khoản phải ghi mã giao dịch ngân hàng.', path: ['ref'] });
 export const openShiftDto = z.object({ openingCash: moneyStr9 });
 export const closeShiftDto = z.object({ countedCash: moneyStr9, note: z.string().trim().max(300).optional() });
 export const voucherDto = z.object({
-  kind: z.enum(['debt', 'expense', 'deposit_bank']),
+  kind: z.enum(['debt', 'expense', 'deposit_bank', 'deposit_refund']),
   method: z.enum(['cash', 'bank']).default('cash'),
   amount: moneyStr9,
   customerId: z.string().uuid().optional(),
   note: z.string().trim().max(300).optional(),
+  /** Mã giao dịch: bắt buộc khi chuyển khoản và khi nộp tiền vào ngân hàng. */
+  bankRef: bankRef.optional(),
+  approvalId,
 });
+/** Đối chiếu sao kê ngân hàng: dán các dòng sao kê (ngày, số tiền có dấu, mã/nội dung). */
+export const bankReconcileDto = z.object({
+  lines: z.array(z.object({ date: z.string().trim().max(30).optional(), amount: z.string().regex(/^-?\d{1,15}$/), text: z.string().trim().max(500) })).min(1).max(2000),
+});
+/** Sửa hình thức một dòng thu/chi (nhầm tiền mặt ↔ chuyển khoản). */
+export const paymentFixDto = z.object({ method: z.enum(['cash', 'bank']), bankRef: bankRef.optional(), reason: z.string().trim().min(3).max(300) });
 export const createSaleDto = z.object({
   warehouseId: z.string().uuid(),
   customerId: z.string().uuid().optional(),
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9, discount: moneyStr9.optional() })).min(1).max(200),
-  payments: z.array(z.object({ method: z.enum(['cash', 'bank']), amount: moneyStr9 })).max(5).default([]),
+  payments: z.array(payLineDto).max(5).default([]),
   invoiceRequested: z.boolean().optional(),
+  approvalId,
+});
+/** Khách trả lại một phần đơn quầy. */
+export const saleReturnDto = z.object({
+  lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9 })).min(1).max(200),
+  method: z.enum(['cash', 'bank']).default('cash'),
+  bankRef: bankRef.optional(),
+  reason: z.string().trim().min(3).max(300),
+  approvalId,
 });
 
 // ---------------------------------------------------------------- T08 bán xe
-export const vehiclePayDto = z.object({ method: z.enum(['cash', 'bank']), amount: moneyStr9 });
+export const vehiclePayDto = payLineDto;
 export const createVehicleSaleDto = z.object({
   customerId: z.string().uuid(),
   /** Mã xe trong danh mục (giá theo bảng giá). */
@@ -175,12 +201,14 @@ export const createVehicleSaleDto = z.object({
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   vin: z.string().trim().min(5).max(30).optional(),
   payments: z.array(vehiclePayDto).max(5).default([]),
+  approvalId,
 });
 export const handoverDto = z.object({
   checklist: z.array(z.string().trim().min(1).max(100)).min(1).max(50),
   photos: z.array(z.string().trim().min(1).max(500)).max(20).default([]),
   /** Chữ ký khách (đường dẫn ảnh hoặc data URL ngắn). */
   signature: z.string().trim().min(1).max(200_000),
+  approvalId,
 });
 
 // ---------------------------------------------------------------- T10 xưởng (W1)
@@ -207,13 +235,14 @@ export const createRoDto = z.object({
   promisedAt: z.string().datetime({ offset: true }).optional(),
   note: z.string().trim().max(500).optional(),
   lines: z.array(roLineDto).max(100).default([]),
+  approvalId,
 });
-export const roLinesDto = z.object({ lines: z.array(roLineDto).max(100) });
+export const roLinesDto = z.object({ lines: z.array(roLineDto).max(100), approvalId });
 export const roIssueDto = z.object({
   warehouseId: z.string().uuid(),
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9 })).min(1).max(100),
 });
-export const roCloseDto = z.object({ payments: z.array(z.object({ method: z.enum(['cash', 'bank']), amount: moneyStr9 })).max(5).default([]) });
+export const roCloseDto = z.object({ payments: z.array(payLineDto).max(5).default([]), approvalId });
 export const serviceTemplateDto = z.object({
   code: z.string().trim().min(1).max(40),
   name: z.string().trim().min(1).max(200),

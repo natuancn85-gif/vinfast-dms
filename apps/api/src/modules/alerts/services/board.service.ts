@@ -7,6 +7,7 @@ import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { ALERT_AREAS, alertDef, APPROVAL_LEVELS, Decimal, vnDay, type AlertArea, type ApprovalKind } from '@vin/shared';
+import { pendingApprovalRequests } from '../../approvals/index.js';
 import { DomainError } from '../../../common/domain-error.js';
 
 type Q = Db | Tx;
@@ -150,6 +151,7 @@ export async function approvalsInbox(q: Q, branchId: string, now: Date) {
   const items = [
     ...shifts.map(({ s, who }) => ({ kind: 'shift_cash_diff' as const, id: s.id, title: `Ca của ${who} lệch tiền mặt ${new Decimal(s.diff ?? 0).toFixed(0)}đ`, amount: s.diff, level: levelFor('shift_cash_diff', new Decimal(s.diff ?? 0)), since: s.closedAt ?? s.openedAt, action: `POST /cash/shifts/${s.id}/approve` })),
     ...sales.map((s) => ({ kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${new Decimal(s.discount).toFixed(0)}đ đơn xe ${s.model}`, amount: s.discount, level: levelFor('vehicle_discount', new Decimal(s.discount)), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` })),
+    ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: 'manager' as const, since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
     ...counts.map(({ c, diffLines }) => ({ kind: 'count_diff' as const, id: c.id, title: `Kiểm kê lệch ${diffLines} dòng`, amount: null, level: 'manager' as const, since: c.submittedAt ?? c.createdAt, action: `POST /inventory/counts/${c.id}/decision` })),
   ];
   return items.map((i) => ({ ...i, ageDays: days(i.since, now) })).sort((a, b) => b.ageDays - a.ageDays);

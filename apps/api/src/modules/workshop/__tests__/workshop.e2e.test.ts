@@ -165,7 +165,12 @@ describe.skipIf(!TEST_DB_URL)('T10: xưởng W1', () => {
   it('đóng lệnh: thu vào ca, khách nợ phần còn lại, doanh thu xưởng, giá vốn theo Phân loại TT', async () => {
     expect((await call('thungangia', 'POST', ro('/close'), { payments: [{ method: 'cash', amount: '500000' }] }, randomUUID())).body.code).toBe('PAID_TOO_MUCH');
     const key = randomUUID();
-    const r = await call('thungangia', 'POST', ro('/close'), { payments: [{ method: 'cash', amount: '400000' }] }, key);
+    // Khách nợ 30.000: thu ngân xin duyệt, quản lý duyệt rồi mới đóng được.
+    const need = await call('thungangia', 'POST', ro('/close'), { payments: [{ method: 'cash', amount: '400000' }] }, key);
+    expect([need.status, need.body.code, need.body.approval?.amount]).toEqual([403, 'DEBT_NEEDS_APPROVAL', '30000']);
+    const ask = await call('thungangia', 'POST', '/approvals/requests', need.body.approval, randomUUID());
+    await call('quanlygia', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true });
+    const r = await call('thungangia', 'POST', ro('/close'), { payments: [{ method: 'cash', amount: '400000' }], approvalId: ask.body.id }, key);
     expect([r.status, r.body.ro.status, r.body.ro.debt, r.body.docNo.slice(0, 3)]).toEqual([201, 'closed', '30000', 'DV-']);
     expect((await call('thungangia', 'POST', ro('/close'), { payments: [{ method: 'cash', amount: '400000' }] }, key)).body.duplicate).toBe(true);
     // 100.000 + 50.000 + 200.000 + 80.000 gồm thuế 10%

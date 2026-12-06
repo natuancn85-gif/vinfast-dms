@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Empty, Notice, Page } from '../components/ui';
 import { fmtDateTime } from '../lib/format';
-import { dropQueued, flushQueue, queued, queueEvents, type QueuedCommand } from '../lib/offline-queue';
+import { dropQueued, flushQueue, queued, queueEvents, queueUser, type QueuedCommand } from '../lib/offline-queue';
 
 export function useQueue() {
   const [q, setQ] = useState<QueuedCommand[]>(queued);
@@ -40,8 +40,13 @@ export function QueueScreen() {
         {q.map((c) => (
           <div key={c.key} className="card stack">
             <strong>{c.label}</strong>
-            <span className="muted small">Lưu lúc {fmtDateTime(c.at)}</span>
-            {c.error ? (
+            <span className="muted small">
+              Lưu lúc {fmtDateTime(c.at)}
+              {c.ownerName && ` · của ${c.ownerName}`}
+            </span>
+            {c.owner && c.owner !== queueUser()?.id ? (
+              <Notice tone="warn">Lệnh của {c.ownerName ?? 'người khác'}: chỉ gửi khi người đó đăng nhập lại trên máy này.</Notice>
+            ) : c.error ? (
               <>
                 <Notice tone="warn">Máy chủ không nhận: {c.error}</Notice>
                 <Button kind="danger" onClick={() => dropQueued(c.key)}>

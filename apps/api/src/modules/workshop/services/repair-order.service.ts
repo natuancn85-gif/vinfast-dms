@@ -11,8 +11,9 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, priceSale, recordPayments } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { issueLines, warehouseOf } from '../../inventory/index.js';
+import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
+import { requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { checkWarrantyLines, missingScrap, syncWarrantyAlerts, vehicleWarranty } from './warranty.service.js';
 import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP_THRESHOLDS, workshopAlerts, type PartLine } from './workshop-rules.js';
@@ -20,7 +21,7 @@ import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP
 type Q = Db | Tx;
 type Ro = typeof repairOrders.$inferSelect;
 type Line = typeof repairOrderLines.$inferSelect;
-type Pay = { method: 'cash' | 'bank'; amount: string };
+type Pay = { method: 'cash' | 'bank'; amount: string; ref?: string };
 
 export interface RoLineIn {
   lineType: 'labor' | 'part';
@@ -43,8 +44,14 @@ async function lockRo(tx: Tx, branchId: string, id: string): Promise<Ro> {
 }
 const linesOf = (q: Q, roId: string) => q.select().from(repairOrderLines).where(eq(repairOrderLines.roId, roId)).orderBy(asc(repairOrderLines.lineNo));
 
-/** Giá từng dòng: phụ tùng theo bảng giá; công việc theo bảng giá hoặc giá gõ. Giảm quá ngưỡng cần quản lý. */
-async function priceLines(tx: Tx, p: { branchId: string; lines: RoLineIn[]; canApprove: boolean; now: Date }) {
+/** Dòng cũ đã có trên lệnh (đã duyệt nếu cần): sửa lệnh mà giữ nguyên dòng đó thì không phải xin duyệt lại. */
+type PrevLine = { lineType: string; productCode: string; payType: string; unitPrice: string; discount: string; qty: string };
+
+/**
+ * Giá từng dòng: theo bảng giá; giá gõ tay chỉ khi danh mục chưa có giá. Cần quản lý duyệt (Xin duyệt, loại `ro_price`):
+ * giảm quá ngưỡng, gõ giá công thấp hơn bảng giá, dòng "nội bộ" (đại lý chịu, khách không trả).
+ */
+async function priceLines(tx: Tx, p: { branchId: string; userId: string; lines: RoLineIn[]; canApprove: boolean; approvalId?: string; prev?: readonly PrevLine[]; now: Date }) {
   const companyId = await companyOfBranch(tx, p.branchId);
   const codes = [...new Set(p.lines.map((l) => l.productCode))];
   const found = codes.length ? await tx.select().from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes))) : [];
@@ -59,9 +66,12 @@ async function priceLines(tx: Tx, p: { branchId: string; lines: RoLineIn[]; canA
       if (!['part', 'accessory', 'external', 'battery'].includes(it.kind)) throw new DomainError('RO_ITEM_INVALID', `Mã ${l.productCode} không phải phụ tùng.`);
     } else if (it && it.kind !== 'labor') throw new DomainError('RO_ITEM_INVALID', `Mã ${l.productCode} không phải công việc.`);
     const listed = it ? prices.get(it.id) : undefined;
-    const price = l.unitPrice !== undefined && (l.lineType === 'labor' || !listed) ? money(l.unitPrice) : listed;
+    const typed = l.unitPrice !== undefined ? money(l.unitPrice) : undefined;
+    // Công việc có giá danh mục mà gõ giá khác: dùng giá gõ nhưng thấp hơn thì phải duyệt. Phụ tùng luôn theo bảng giá.
+    const price = typed && (!listed || l.lineType === 'labor') ? typed : listed;
     if (!price) throw new DomainError('PRICE_MISSING', `Mã ${l.productCode} chưa có giá: gõ đơn giá.`);
-    return { l, qty, name: it?.name ?? l.productCode, price, vatRate: it?.vatRate ?? WORKSHOP_THRESHOLDS.defaultVat };
+    const underList = listed && price.lt(listed) ? listed.minus(price).mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP) : new Decimal(0);
+    return { l, qty, name: it?.name ?? l.productCode, price, underList, vatRate: it?.vatRate ?? WORKSHOP_THRESHOLDS.defaultVat };
   });
   let priced;
   try {
@@ -70,8 +80,32 @@ async function priceLines(tx: Tx, p: { branchId: string; lines: RoLineIn[]; canA
     if (e instanceof RangeError) throw new DomainError('DISCOUNT_INVALID', e.message);
     throw e;
   }
-  const over = priced.lines.filter((l, i) => l.needsApproval && rows[i]!.l.payType === 'customer');
-  if (over.length && !p.canApprove) throw new DomainError('DISCOUNT_NEEDS_APPROVAL', `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${over.map((l) => l.productCode).join(', ')}): cần quản lý.`, 403);
+  const risky: { code: string; why: string; amount: Decimal; err: string }[] = [];
+  rows.forEach((r, i) => {
+    const pl = priced.lines[i]!;
+    const same = p.prev?.some((o) => o.lineType === r.l.lineType && o.productCode === r.l.productCode && o.payType === (r.l.payType ?? 'customer') && D(o.unitPrice).eq(r.price) && D(o.discount).eq(pl.discount) && D(o.qty).gte(r.qty));
+    if (same) return;
+    const pay = r.l.payType ?? 'customer';
+    if (pay === 'customer' && pl.needsApproval) risky.push({ code: r.l.productCode, why: `giảm ${pl.discount.toFixed(0)}đ`, amount: pl.discount, err: 'DISCOUNT_NEEDS_APPROVAL' });
+    if (pay !== 'warranty' && r.underList.gt(0)) risky.push({ code: r.l.productCode, why: `giá gõ ${r.price.toFixed(0)}đ thấp hơn bảng giá`, amount: r.underList, err: 'RO_PRICE_NEEDS_APPROVAL' });
+    if (pay === 'internal') risky.push({ code: r.l.productCode, why: `nội bộ ${pl.gross.toFixed(0)}đ (khách không trả)`, amount: pl.gross, err: 'RO_INTERNAL_NEEDS_APPROVAL' });
+  });
+  if (risky.length) {
+    const amount = risky.reduce((s, x) => s.plus(x.amount), new Decimal(0));
+    const list = risky.map((x) => `${x.code} ${x.why}`).join('; ');
+    await requireApproval(tx, {
+      branchId: p.branchId,
+      userId: p.userId,
+      canApprove: p.canApprove,
+      approvalId: p.approvalId,
+      kind: 'ro_price',
+      amount,
+      summary: `Lệnh xưởng: ${list}`,
+      code: risky[0]!.err,
+      message: risky[0]!.err === 'DISCOUNT_NEEDS_APPROVAL' ? `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${risky.map((x) => x.code).join(', ')}): cần quản lý.` : `Cần quản lý duyệt: ${list}.`,
+      now: p.now,
+    });
+  }
   return rows.map((r, i) => ({ ...r, priced: priced.lines[i]! }));
 }
 
@@ -163,7 +197,7 @@ export async function createRo(
     userId: string;
     actor: string;
     canApprove: boolean;
-    dto: { vin: string; plateNo?: string; customerId: string; odometer?: number; serviceType?: string; templateCode?: string; promisedAt?: string; note?: string; lines: RoLineIn[] };
+    dto: { vin: string; plateNo?: string; customerId: string; odometer?: number; serviceType?: string; templateCode?: string; promisedAt?: string; note?: string; lines: RoLineIn[]; approvalId?: string };
     now: Date;
   },
 ) {
@@ -178,7 +212,7 @@ export async function createRo(
       if (!t) throw new DomainError('TEMPLATE_NOT_FOUND', `Không có gói mẫu ${p.dto.templateCode}.`, 404);
       lines = [...(t.lines as RoLineIn[]), ...lines];
     }
-    const priced = await priceLines(tx, { branchId: p.branchId, lines, canApprove: p.canApprove, now: p.now });
+    const priced = await priceLines(tx, { branchId: p.branchId, userId: p.userId, lines, canApprove: p.canApprove, approvalId: p.dto.approvalId, now: p.now });
     const wty = await checkWarrantyLines(tx, { branchId: p.branchId, vin: p.dto.vin, odometer: p.dto.odometer ?? null, codes: [...new Set(lines.filter((l) => l.payType === 'warranty').map((l) => l.productCode))], canApprove: p.canApprove, userId: p.userId, now: p.now });
     const [b] = await tx.execute<{ dms_dealer_code: string | null }>(sql`select dms_dealer_code from branches where id = ${p.branchId}`).then((r) => r.rows);
     const [ro] = await tx
@@ -210,14 +244,14 @@ export async function createRo(
 }
 
 /** Sửa dòng lệnh (trước khi đóng). Dòng phụ tùng đã xuất không bỏ được, không giảm dưới số đã xuất. */
-export async function setRoLines(db: Db, p: { roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; lines: RoLineIn[]; now: Date }) {
+export async function setRoLines(db: Db, p: { roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; lines: RoLineIn[]; now: Date }) {
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
     if (!OPEN.includes(ro.status as (typeof OPEN)[number])) throw new DomainError('RO_CLOSED', 'Lệnh đã đóng hoặc đã hủy.');
     const old = await linesOf(tx, ro.id);
     const keep = new Map<string, Line[]>();
     for (const l of old) keep.set(`${l.lineType}|${l.productCode}|${l.payType}`, [...(keep.get(`${l.lineType}|${l.productCode}|${l.payType}`) ?? []), l]);
-    const priced = await priceLines(tx, { branchId: p.branchId, lines: p.lines, canApprove: p.canApprove, now: p.now });
+    const priced = await priceLines(tx, { branchId: p.branchId, userId: p.userId, lines: p.lines, canApprove: p.canApprove, approvalId: p.approvalId, prev: old, now: p.now });
     const oldWty = new Set(old.filter((l) => l.payType === 'warranty').map((l) => l.productCode));
     const newWty = [...new Set(p.lines.filter((l) => l.payType === 'warranty' && !oldWty.has(l.productCode)).map((l) => l.productCode))];
     const wty = await checkWarrantyLines(tx, { branchId: p.branchId, vin: ro.vin, odometer: ro.odometer, codes: newWty, canApprove: p.canApprove, userId: p.userId, now: p.now });
@@ -267,6 +301,7 @@ export async function issueParts(db: Db, engine: PostingEngine, p: { key: string
     const stock: StockLine[] = [];
     let total = new Decimal(0);
     const saved: { productCode: string; qty: string; value: string }[] = [];
+    await lockStocks(tx, wh.id, p.lines.map((l) => l.productCode));
     for (const want of p.lines) {
       const qty = new Decimal(want.qty);
       if (qty.lte(0)) throw new DomainError('VALIDATION_FAILED', `Mã ${want.productCode}: số lượng phải lớn hơn 0.`);
@@ -282,7 +317,7 @@ export async function issueParts(db: Db, engine: PostingEngine, p: { key: string
           const amount = D(last.unitPrice).mul(nq).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).minus(D(last.discount));
           await tx.update(repairOrderLines).set({ qty: nq.toString(), amount: amount.toFixed(0), approvedBy: p.userId }).where(eq(repairOrderLines.id, last.id));
         } else {
-          const [pr] = await priceLines(tx, { branchId: p.branchId, lines: [{ lineType: 'part', productCode: want.productCode, qty: a.over.toString(), payType: 'customer' }], canApprove: true, now: p.now });
+          const [pr] = await priceLines(tx, { branchId: p.branchId, lines: [{ lineType: 'part', productCode: want.productCode, qty: a.over.toString(), payType: 'customer' }], userId: p.userId, canApprove: true, now: p.now });
           await tx.insert(repairOrderLines).values({
             roId: ro.id,
             lineNo: (lines.at(-1)?.lineNo ?? 0) + 1,
@@ -398,7 +433,7 @@ export async function techLog(db: Db, p: { roId: string; branchId: string; userI
  * Đóng lệnh: số xuất − trả phải bằng số dùng từng dòng phụ tùng; thu phần khách vào ca; ghi doanh thu, giá vốn
  * (khách: giá vốn; bảo hành: chờ VinFast; nội bộ: chi phí đại lý). Khách trả thiếu → khách nợ.
  */
-export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; payments: Pay[]; now: Date }) {
+export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; payments: Pay[]; now: Date }) {
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
     if (ro.status === 'closed' && ro.closeDocId === p.key) return { ro, duplicate: true };
@@ -412,6 +447,19 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
     const paid = p.payments.reduce((s, x) => s.plus(money(x.amount)), new Decimal(0));
     if (paid.gt(total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn phần khách trả ${total.toFixed(0)}đ.`);
     const debt = total.minus(paid);
+    if (debt.gt(0))
+      await requireApproval(tx, {
+        branchId: p.branchId,
+        userId: p.userId,
+        canApprove: p.canApprove,
+        approvalId: p.approvalId,
+        kind: 'ro_debt',
+        amount: debt,
+        summary: `Đóng lệnh ${ro.roNo} khách nợ ${debt.toFixed(0)}đ`,
+        code: 'DEBT_NEEDS_APPROVAL',
+        message: `Khách nợ ${debt.toFixed(0)}đ: cần quản lý duyệt.`,
+        now: p.now,
+      });
 
     const m: MoneyLine[] = [];
     for (const x of p.payments) if (money(x.amount).gt(0)) m.push({ account: x.method, amount: money(x.amount), memo: `Lệnh ${ro.roNo}` });
@@ -438,7 +486,7 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
       branchId: p.branchId,
       userId: p.userId,
       docId: doc.doc.id,
-      rows: p.payments.map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId })),
+      rows: p.payments.map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId, bankRef: x.ref })),
     });
     const [r] = await tx
       .update(repairOrders)

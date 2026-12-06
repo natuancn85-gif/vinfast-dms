@@ -105,7 +105,8 @@ export class WorkshopController {
   @Put('repair-orders/:id/lines')
   @Can('workshop.ro.manage')
   async lines(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return setRoLines(this.db, { roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), lines: parseBody(roLinesDto, body).lines, now: new Date() });
+    const dto = parseBody(roLinesDto, body);
+    return setRoLines(this.db, { roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), approvalId: dto.approvalId, lines: dto.lines, now: new Date() });
   }
 
   /** Báo giá (in/gửi khách). */
@@ -154,8 +155,9 @@ export class WorkshopController {
   /** POST /api/v1/workshop/repair-orders/:id/close (Idempotency-Key) — thu tiền vào ca, đóng lệnh. */
   @Post('repair-orders/:id/close')
   @Can('cash.collect')
-  close(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return closeRo(this.db, this.engine, { key: idempotencyKey(req.headers), roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, payments: parseBody(roCloseDto, body).payments, now: new Date() });
+  async close(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const dto = parseBody(roCloseDto, body);
+    return closeRo(this.db, this.engine, { key: idempotencyKey(req.headers), roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), approvalId: dto.approvalId, payments: dto.payments, now: new Date() });
   }
 
   @Post('repair-orders/:id/cancel')

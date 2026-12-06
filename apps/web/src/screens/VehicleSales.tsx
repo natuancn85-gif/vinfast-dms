@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { PhotoInput } from '../components/Photos';
-import { MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
+import { AskApproval } from '../components/AskApproval';
+import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
@@ -124,7 +125,7 @@ export function NewVehicleSale() {
   const [err, setErr] = useState<Error | null>(null);
   const est = (BigInt(car?.retailPrice ?? '0') + BigInt(battery?.retailPrice ?? '0') - BigInt(discount || '0')).toString();
 
-  const submit = async () => {
+  const submit = async (approvalId?: string) => {
     if (!cust || !car) return;
     setBusy(true);
     setErr(null);
@@ -140,6 +141,7 @@ export function NewVehicleSale() {
           discount: discount || undefined,
           dueDate: dueDate || undefined,
           payments: pays,
+          approvalId,
         },
         idempotencyKey: key,
       });
@@ -154,6 +156,7 @@ export function NewVehicleSale() {
   return (
     <Page title="Chốt đơn bán xe">
       <ErrorBox error={err} />
+      <AskApproval error={err} onApproved={(id) => void submit(id)} />
       <div className="card stack">
         <h2>1. Khách</h2>
         <CustomerPicker value={cust} onChange={setCust} requireIdCard />
@@ -189,7 +192,7 @@ export function NewVehicleSale() {
           <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
         </Field>
       </div>
-      <Button busy={busy} disabled={!cust || !car || !service.trim()} onClick={submit}>
+      <Button busy={busy} disabled={!cust || !car || !service.trim() || missingRef(pays)} onClick={() => submit()}>
         Chốt đơn
       </Button>
       {!cust?.idNo && cust && <Notice tone="warn">Khách chưa có số CCCD: DMS bắt buộc, quét CCCD trước khi chép.</Notice>}
@@ -262,11 +265,11 @@ function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const all = checked.length === HANDOVER_CHECKLIST.length;
-  const go = async () => {
+  const go = async (approvalId?: string) => {
     setBusy(true);
     setErr(null);
     try {
-      await api(`/vehicle-sales/${sale.id}/deliver`, { body: { checklist: checked, photos, signature: sign }, idempotencyKey: key });
+      await api(`/vehicle-sales/${sale.id}/deliver`, { body: { checklist: checked, photos, signature: sign, approvalId }, idempotencyKey: key });
       onDone();
     } catch (e) {
       setErr(e as Error);
@@ -290,7 +293,8 @@ function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
         <SignaturePad onChange={setSign} />
       </div>
       <ErrorBox error={err} />
-      <Button busy={busy} disabled={!all || !sign} onClick={go}>
+      <AskApproval error={err} onApproved={(id) => void go(id)} />
+      <Button busy={busy} disabled={!all || !sign} onClick={() => go()}>
         Xác nhận đã giao xe
       </Button>
     </div>
@@ -398,7 +402,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
           <PaymentsInput value={pays} onChange={setPays} />
           <Button
             busy={busy}
-            disabled={sumMoney(pays.map((p) => p.amount)) === '0'}
+            disabled={sumMoney(pays.map((p) => p.amount)) === '0' || missingRef(pays)}
             onClick={async () => {
               if (await run('Đã thu tiền vào ca.', () => api(`/vehicle-sales/${s.id}/payments`, { body: { payments: pays }, idempotencyKey: payKey }))) {
                 setPays([]);

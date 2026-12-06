@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { closeShiftDto, createCustomerDto, hasPermission, openShiftDto, vnDay, voucherDto } from '@vin/shared';
+import { bankReconcileDto, closeShiftDto, createCustomerDto, hasPermission, openShiftDto, paymentFixDto, vnDay, voucherDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -9,10 +9,11 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { approveShift, cashBook, closeShift, customerDebts, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
+const reasonDto = z.object({ reason: z.string().trim().min(3).max(300) });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (s: string | undefined) => {
   if (!s) return vnDay(new Date());
@@ -97,6 +98,42 @@ export class CashController {
     const mine = (await this.auth.branchesOf(req.user.id)).find((x) => x.branchId === req.branchId);
     const canApprove = !!mine && hasPermission(mine.permissions, 'approve.manager');
     return postVoucher(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove, now: new Date(), ...b });
+  }
+
+  /** POST /api/v1/cash/vouchers/:docId/cancel (Idempotency-Key) — hủy phiếu thu/chi lập tay (chứng từ đảo, tiền đảo vào ca người hủy). */
+  @Post('cash/vouchers/:docId/cancel')
+  @Can('docs.cancel')
+  cancelVoucher(@Req() req: Req, @Param('docId', ParseUUIDPipe) docId: string, @Body() body: unknown) {
+    return cancelVoucher(this.db, this.engine, { key: idempotencyKey(req.headers), docId, branchId: req.branchId, userId: req.user.id, actor: req.user.username, reason: parseBody(reasonDto, body).reason });
+  }
+
+  /** POST /api/v1/cash/payments/:id/fix (Idempotency-Key) — quản lý sửa nhầm tiền mặt ↔ chuyển khoản khi ca còn mở. */
+  @Post('cash/payments/:id/fix')
+  @Can('docs.cancel')
+  fixPayment(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const dto = parseBody(paymentFixDto, body);
+    return fixPaymentMethod(this.db, this.engine, { key: idempotencyKey(req.headers), paymentId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, ...dto });
+  }
+
+  /** GET /api/v1/cash/shift-payments/:shiftId — các dòng thu/chi của một ca (để sửa hình thức). */
+  @Get('cash/shift-payments/:shiftId')
+  @Can('money.view')
+  shiftPayments(@Req() req: Req, @Param('shiftId', ParseUUIDPipe) shiftId: string) {
+    return shiftPayments(this.db, req.branchId, shiftId);
+  }
+
+  /** GET /api/v1/cash/bank/unreconciled — chuyển khoản / nộp ngân hàng chưa thấy trên sao kê. */
+  @Get('cash/bank/unreconciled')
+  @Can('money.view')
+  unreconciled(@Req() req: Req) {
+    return bankUnreconciled(this.db, req.branchId, new Date());
+  }
+
+  /** POST /api/v1/cash/bank/reconcile — dán sao kê ngân hàng, PM tự khớp theo số tiền + mã giao dịch. */
+  @Post('cash/bank/reconcile')
+  @Can('money.view')
+  reconcile(@Req() req: Req, @Body() body: unknown) {
+    return reconcileBank(this.db, { branchId: req.branchId, userId: req.user.id, actor: req.user.username, lines: parseBody(bankReconcileDto, body).lines, now: new Date() });
   }
 
   /** GET /api/v1/cash/customer-debts — khách còn nợ chi nhánh. */

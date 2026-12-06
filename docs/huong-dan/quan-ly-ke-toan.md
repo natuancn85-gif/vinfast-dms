@@ -10,8 +10,10 @@
 
 ![Bảng lệch](anh/bang-lech.jpg)
 
-3. **Chờ duyệt** (điện thoại được): giảm giá / ưu đãi vượt ngưỡng, lệch quỹ cuối ca, lệch kiểm kê, giao xe khi khách còn thiếu tiền, hủy chứng từ.
-   Duyệt hoặc từ chối, ghi lý do.
+3. **Chờ duyệt** (điện thoại được): giảm giá / ưu đãi vượt ngưỡng, lệch quỹ cuối ca, lệch kiểm kê, giao xe khi khách còn thiếu tiền, hủy chứng từ,
+   và các thẻ **Xin duyệt** nhân viên gửi: bán nợ, chi quá mức ngày, nộp tiền ngân hàng, trả cọc, trả hàng, giá xưởng gõ thấp / dòng nội bộ, bán xe lấy giá ngày cũ.
+   Duyệt hoặc **Không duyệt**, ghi lý do. Không tự duyệt việc của mình. Quản lý tự làm việc vượt ngưỡng thì phần mềm ghi lại là "tự duyệt" để chủ xem.
+   - Thiếu tiền kết ca nhỏ (dưới 50.000đ) tự đóng, nhưng cộng dồn theo người trong tháng; quá 200.000đ thì mọi ca thiếu sau đó phải duyệt.
 
 ![Chờ duyệt](anh/cho-duyet.jpg)
 
@@ -21,6 +23,9 @@
 ![Báo cuối ngày](anh/bao-cuoi-ngay.jpg)
 
 - **Sổ quỹ, công nợ khách**: số tồn quỹ, khách còn nợ.
+- **Đối chiếu sao kê ngân hàng** (màn **Thu ngân, ca**, mỗi ngày): chép bảng sao kê trên trang ngân hàng, dán vào, bấm **Khớp**. Phần mềm khớp theo số tiền + mã giao dịch.
+  Dòng **"trên phần mềm có, chưa thấy trên sao kê"** quá 1–2 ngày: hỏi người thu ngay (có thể khách trả tiền mặt mà ghi chuyển khoản).
+- **Sửa nhầm**: ca còn mở thì bấm **Xem dòng thu/chi** của ca → **Sửa hình thức**. Phiếu thu/chi lập tay ghi sai: hủy phiếu (tạo phiếu đảo). Đơn quầy đã ghi số hóa đơn mà hóa đơn bị hủy: bấm **Gỡ HĐ**.
 
 ## Mỗi tuần / mỗi tháng (kế toán)
 - **Claim VinFast, GSM**: đợt claim hỗ trợ bán xe theo tuần, bộ hồ sơ PDF, tải hóa đơn và tri ân lên; GSM theo tháng.

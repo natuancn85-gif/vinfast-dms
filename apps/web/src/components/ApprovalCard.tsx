@@ -5,12 +5,15 @@ import { fmtDateTime, fmtMoney } from '../lib/format';
 import type { ApprovalItem } from '../lib/types';
 import { Button, ErrorBox, Input } from './ui';
 
-const KIND: Record<ApprovalItem['kind'], string> = { shift_cash_diff: 'Kết ca', vehicle_discount: 'Ưu đãi bán xe', count_diff: 'Kiểm kê' };
+const KIND: Record<ApprovalItem['kind'], string> = { shift_cash_diff: 'Kết ca', vehicle_discount: 'Ưu đãi bán xe', count_diff: 'Kiểm kê', request: 'Xin duyệt' };
 const PATH: Record<ApprovalItem['kind'], (id: string) => string> = {
   shift_cash_diff: (id) => `/cash/shifts/${id}/approve`,
   vehicle_discount: (id) => `/vehicle-sales/${id}/approve`,
   count_diff: (id) => `/inventory/counts/${id}/decision`,
+  request: (id) => `/approvals/requests/${id}/decision`,
 };
+/** Loại có nút "Không duyệt". */
+const CAN_REJECT = new Set<ApprovalItem['kind']>(['count_diff', 'request']);
 
 export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; canDecide: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -21,7 +24,7 @@ export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; 
     setBusy(true);
     setErr(null);
     try {
-      await api(PATH[item.kind](item.id), { body: item.kind === 'count_diff' ? { approve, note: note.trim() || undefined } : {} });
+      await api(PATH[item.kind](item.id), { body: CAN_REJECT.has(item.kind) ? { approve, note: note.trim() || undefined } : {} });
       onDone();
     } catch (e) {
       setErr(e as Error);
@@ -41,16 +44,16 @@ export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; 
       </div>
       <strong>{item.title}</strong>
       {item.amount && <span>{fmtMoney(item.amount)}</span>}
-      {item.kind === 'count_diff' && canDecide && <Input placeholder="Ghi chú (không bắt buộc)" value={note} onChange={(e) => setNote(e.target.value)} />}
+      {CAN_REJECT.has(item.kind) && canDecide && <Input placeholder="Ghi chú (không bắt buộc)" value={note} onChange={(e) => setNote(e.target.value)} />}
       <ErrorBox error={err} />
       {canDecide && (
         <div className="row">
           <Button busy={busy} onClick={() => go(true)}>
             Duyệt
           </Button>
-          {item.kind === 'count_diff' && (
+          {CAN_REJECT.has(item.kind) && (
             <Button kind="secondary" busy={busy} onClick={() => go(false)}>
-              Không duyệt (đếm lại)
+              {item.kind === 'count_diff' ? 'Không duyệt (đếm lại)' : 'Không duyệt'}
             </Button>
           )}
         </div>

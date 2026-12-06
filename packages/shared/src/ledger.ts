@@ -56,6 +56,8 @@ export const DOC_TYPES = {
   GS: 'Ghi nhận hỗ trợ GSM VinFast đã duyệt',
   BV: 'Ghi nhận bảo hành VinFast đã duyệt',
   TV: 'Tiền VinFast trả, trả tiền VinFast, bù trừ với VinFast',
+  TH: 'Khách trả lại hàng bán quầy (một phần)',
+  SK: 'Sửa hình thức thu/chi (tiền mặt ↔ chuyển khoản)',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';

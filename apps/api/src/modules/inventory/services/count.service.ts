@@ -70,7 +70,18 @@ export async function openCount(db: Db, p: { id: string; branchId: string; dto: 
   });
 }
 
-/** Ghi số đếm. Xe: gửi cả danh sách số khung đã quét (thay danh sách cũ). Phụ tùng: số từng mã (mã ngoài sổ được thêm dòng). */
+/** Số trên sổ lúc này của một mã (không serial) ở một kệ của kho. */
+async function bookQty(tx: Tx, warehouseId: string, productCode: string, locationId: string | null) {
+  const [r] = await tx
+    .select({ s: sql<string>`coalesce(sum(${stockLedger.qty}), 0)` })
+    .from(stockLedger)
+    .where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode), isNull(stockLedger.serial), locationId ? eq(stockLedger.locationId, locationId) : isNull(stockLedger.locationId)));
+  return new Decimal(r!.s);
+}
+
+/**
+ * Lúc duyệt: điều chỉnh = số đếm − số sổ lúc đếm. Hàng ra/vào sau lúc đếm có cả trên kệ lẫn trên sổ nên không ảnh hưởng.
+ * Ghi số đếm. Xe: gửi cả danh sách số khung đã quét (thay danh sách cũ). Phụ tùng: số từng mã (mã ngoài sổ được thêm dòng). */
 export async function recordCount(db: Db, p: { id: string; branchId: string; entry: CountEntry }) {
   return db.transaction(async (tx) => {
     const c = await getCount(tx, p.id, p.branchId);
@@ -98,8 +109,10 @@ export async function recordCount(db: Db, p: { id: string; branchId: string; ent
         const loc = e.locationId ?? null;
         if (c.locationIds.length && (!loc || !c.locationIds.includes(loc))) throw new DomainError('LOCATION_NOT_IN_COUNT', `Mã ${e.productCode}: kệ không thuộc phiên đếm này.`);
         const l = lines.find((x) => x.productCode === e.productCode && x.locationId === loc);
-        if (l) await tx.update(stockCountLines).set({ countedQty: e.qty }).where(eq(stockCountLines.id, l.id));
-        else await tx.insert(stockCountLines).values({ countId: c.id, itemKind: 'part', productCode: e.productCode, locationId: loc, expectedQty: '0', countedQty: e.qty });
+        // Số sổ lấy lại đúng lúc nhập số đếm: hàng bán / nhập giữa lúc mở phiên và lúc đếm không bị tính hai lần khi duyệt.
+        const book = await bookQty(tx, c.warehouseId, e.productCode, loc);
+        if (l) await tx.update(stockCountLines).set({ countedQty: e.qty, expectedQty: book.toString() }).where(eq(stockCountLines.id, l.id));
+        else await tx.insert(stockCountLines).values({ countId: c.id, itemKind: 'part', productCode: e.productCode, locationId: loc, expectedQty: book.toString(), countedQty: e.qty });
       }
     }
     return linesOf(tx, c.id);

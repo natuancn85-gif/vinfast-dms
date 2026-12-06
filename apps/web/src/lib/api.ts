@@ -2,11 +2,19 @@
  * Gọi API /api/v1. Tự gắn: Authorization (token đăng nhập), X-Branch-Id (chi nhánh đang chọn),
  * Idempotency-Key (lệnh tạo chứng từ: bấm hai lần, gửi lại khi rớt mạng vẫn chỉ ra một chứng từ).
  */
+/** Việc cần quản lý duyệt (máy chủ trả kèm lỗi 403): gửi nguyên cho POST /approvals/requests. */
+export interface ApprovalNeed {
+  kind: string;
+  amount: string | null;
+  summary: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly code: string,
     message: string,
     readonly status: number,
+    readonly approval?: ApprovalNeed,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -82,15 +90,17 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   if (!res.ok) {
     let code = 'HTTP_' + res.status;
     let message = 'Có lỗi xảy ra, thử lại sau.';
+    let approval: ApprovalNeed | undefined;
     try {
-      const j = (await res.json()) as { code?: string; message?: string | string[] };
+      const j = (await res.json()) as { code?: string; message?: string | string[]; approval?: ApprovalNeed };
       if (j.code) code = j.code;
+      if (j.approval) approval = j.approval;
       if (typeof j.message === 'string') message = j.message;
       else if (Array.isArray(j.message)) message = j.message.join('; ');
     } catch {
       /* không phải JSON */
     }
-    throw new ApiError(code, message, res.status);
+    throw new ApiError(code, message, res.status, approval);
   }
   if (opts.blob) return (await res.blob()) as T;
   if (res.status === 204) return undefined as T;

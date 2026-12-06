@@ -6,6 +6,8 @@ export class DomainError extends Error {
     readonly code: string,
     message: string,
     readonly status = 400,
+    /** Thông tin thêm cho màn hình, ví dụ `approval` (việc cần quản lý duyệt, để bấm "Xin duyệt"). */
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'DomainError';
@@ -17,7 +19,7 @@ export class DomainError extends Error {
 export class ErrorFilter implements ExceptionFilter {
   catch(e: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<{ status: (n: number) => { json: (b: unknown) => void } }>();
-    if (e instanceof DomainError) return res.status(e.status).json({ code: e.code, message: e.message });
+    if (e instanceof DomainError) return res.status(e.status).json({ code: e.code, message: e.message, ...(e.extra ?? {}) });
     if (e instanceof HttpException) {
       const body = e.getResponse();
       if (typeof body === 'object' && body && 'code' in body) return res.status(e.getStatus()).json(body);

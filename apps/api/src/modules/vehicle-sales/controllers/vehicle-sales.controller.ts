@@ -82,8 +82,8 @@ export class VehicleSalesController {
   @Post(':id/deliver')
   @Can('sales.manage')
   async deliver(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    const handover = parseBody(handoverDto, body);
-    return deliverVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), handover, now: new Date() });
+    const { approvalId, ...handover } = parseBody(handoverDto, body);
+    return deliverVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), approvalId, handover, now: new Date() });
   }
 
   /** POST /api/v1/vehicle-sales/:id/cancel (Idempotency-Key) — hủy đơn chưa giao, hoàn tiền hoặc giữ cọc. */

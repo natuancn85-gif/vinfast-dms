@@ -3,6 +3,7 @@
  * Lệnh ghi bị lỗi mạng được lưu vào máy (localStorage) cùng Idempotency-Key, tự gửi lại khi có mạng.
  * Máy chủ nhận trùng khóa thì trả kết quả cũ, nên gửi lại bao nhiêu lần cũng chỉ ra một chứng từ.
  * Lỗi nghiệp vụ khi gửi lại (4xx) thì giữ lại trong mục "Lỗi" để người làm xem, không tự bỏ.
+ * Mỗi lệnh ghi người tạo: chỉ gửi khi chính người đó đang đăng nhập (máy dùng chung không gửi lệnh của A dưới tên B).
  */
 import { api, ApiError, type ApiOptions } from './api';
 
@@ -16,7 +17,18 @@ export interface QueuedCommand {
   branchId: string;
   at: string;
   error?: string;
+  /** Mã người tạo lệnh. Lệnh cũ (trước W9) không có: gửi theo người đang đăng nhập như trước. */
+  owner?: string;
+  ownerName?: string;
 }
+
+let current: { id: string; username: string } | null = null;
+/** Màn hình gốc gọi khi đăng nhập / đăng xuất. Đăng nhập lại đúng người thì gửi tiếp lệnh của người đó. */
+export function setQueueUser(u: { id: string; username: string } | null) {
+  current = u;
+  if (u && load().some((c) => !c.error && c.owner === u.id)) void flushQueue();
+}
+export const queueUser = () => current;
 
 const KEY = 'vin.queue';
 export const queueEvents = new EventTarget();
@@ -46,7 +58,7 @@ export async function sendOrQueue<T>(cmd: { method?: 'POST' | 'PUT'; path: strin
   } catch (e) {
     if (e instanceof ApiError && (e.code === 'NETWORK' || e.status >= 500)) {
       const q = load().filter((x) => x.key !== cmd.key);
-      q.push({ key: cmd.key, method: cmd.method ?? 'POST', path: cmd.path, body: cmd.body, label: cmd.label, branchId: cmd.branchId, at: new Date().toISOString() });
+      q.push({ key: cmd.key, method: cmd.method ?? 'POST', path: cmd.path, body: cmd.body, label: cmd.label, branchId: cmd.branchId, at: new Date().toISOString(), owner: current?.id, ownerName: current?.username });
       save(q);
       return { queued: true };
     }
@@ -63,6 +75,7 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
   try {
     for (const c of load()) {
       if (c.error) continue;
+      if (!current || (c.owner && c.owner !== current.id)) continue;
       try {
         // Lệnh gửi theo chi nhánh lúc tạo, không theo chi nhánh đang chọn.
         await api(c.path, { method: c.method, body: c.body, idempotencyKey: c.key, branchId: c.branchId });
@@ -87,7 +100,7 @@ export function dropQueued(key: string) {
 export function startQueue() {
   window.addEventListener('online', () => void flushQueue());
   setInterval(() => {
-    if (navigator.onLine && load().some((c) => !c.error)) void flushQueue();
+    if (navigator.onLine && load().some((c) => !c.error && current && (!c.owner || c.owner === current.id))) void flushQueue();
   }, 30_000);
   void flushQueue();
 }

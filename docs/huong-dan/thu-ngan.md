@@ -9,14 +9,19 @@ Màn hình: **Bán hàng → Thu ngân, ca** (điện thoại hoặc máy tính)
 
 ## Trong ca
 2. **Bán quầy** (phụ tùng, phụ kiện, hàng ngoài): quét mã hoặc gõ tìm → sửa số lượng, giảm giá từng dòng → gõ **Tiền mặt** / **Chuyển khoản** → **Chốt phiếu bán**.
-   - Khách nợ: phải chọn khách (quét CCCD hoặc tìm SĐT). Giảm giá quá mức cho phép → chờ quản lý duyệt.
+   - **Chuyển khoản**: gõ thêm **Mã giao dịch** (xem trên điện thoại khách hoặc tin nhắn ngân hàng). Không có mã thì không chốt được.
+   - Khách nợ: phải chọn khách (quét CCCD hoặc tìm SĐT). **Bán nợ** hoặc **giảm giá quá 10%** → phần mềm hiện nút **Xin quản lý duyệt**: bấm, chờ quản lý duyệt trên điện thoại của họ, duyệt xong phần mềm tự chốt phiếu. Không cần quản lý đăng nhập máy mình.
+   - **Khách trả lại một phần**: ở **Phiếu hôm nay** bấm **Trả lại** → gõ số trả từng mã, lý do → **Ghi trả hàng** (cần quản lý duyệt). Không hủy cả đơn rồi bán lại.
    - Khách lấy hóa đơn: tích ô **Khách lấy hóa đơn**.
 
 ![Bán quầy](anh/w4-ban-quay.jpg)
 
 3. **Tiền xe, tiền xưởng**: tư vấn bán hàng / cố vấn dịch vụ bấm thu trên đơn xe, lệnh sửa chữa; tiền tự vào ca đang mở.
 4. **Thu nợ khách, chi tiền**: ở **Phiếu thu / chi** chọn loại → chọn khách (nếu thu nợ) → tiền mặt hay chuyển khoản → số tiền, ghi chú → **Ghi phiếu**.
-   - **Chi tiền** phải ghi **lý do chi**. Thu ngân chi quá **500.000đ trong ngày** thì nhờ quản lý ghi phiếu.
+   - **Chi tiền** phải ghi **lý do chi**. Chi quá **500.000đ trong ngày** → bấm **Xin quản lý duyệt**.
+   - **Nộp tiền mặt vào ngân hàng**: gõ mã giao dịch / số phiếu nộp của ngân hàng; luôn cần quản lý duyệt; không nộp quá tiền đang có trong két.
+   - **Trả lại tiền cọc** cho khách (đơn xe đã hủy, giữ cọc): chọn **Trả lại tiền cọc**, chọn khách, lý do; cần quản lý duyệt.
+   - Bấm nhầm tiền mặt / chuyển khoản: báo quản lý sửa ngay khi ca còn mở (thu ngân không tự sửa được).
 
 ## Cuối ca
 5. Đếm tiền trong két → gõ **Tiền mặt đếm được** → **Kết ca**.

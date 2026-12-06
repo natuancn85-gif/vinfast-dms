@@ -1,6 +1,8 @@
 /** Thu ngân (T09): mở ca, phiếu thu nợ / chi phí / nộp ngân hàng, kết ca (nhập tiền đếm). Quản lý xem ca cả ngày. */
 import { useState } from 'react';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
+import { AskApproval } from '../components/AskApproval';
+import { PasteTable, type PasteResult } from '../components/PasteTable';
 import { MoneyInput } from '../components/Payments';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
@@ -27,24 +29,31 @@ interface DayShift extends Shift {
 }
 
 function Voucher({ onDone }: { onDone: () => void }) {
-  const [kind, setKind] = useState<'debt' | 'expense' | 'deposit_bank'>('debt');
+  const [kind, setKind] = useState<'debt' | 'expense' | 'deposit_bank' | 'deposit_refund'>('debt');
   const [method, setMethod] = useState<'cash' | 'bank'>('cash');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [bankRef, setBankRef] = useState('');
   const [cust, setCust] = useState<Customer | null>(null);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [ok, setOk] = useState<string | null>(null);
-  const go = async () => {
+  const needRef = kind === 'deposit_bank' || method === 'bank';
+  const needNote = kind === 'expense' || kind === 'deposit_refund';
+  const go = async (approvalId?: string) => {
     setBusy(true);
     setErr(null);
     setOk(null);
     try {
-      const r = await api<{ docNo?: string }>('/cash/vouchers', { body: { kind, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: cust?.id, note: note || undefined }, idempotencyKey: key });
+      const r = await api<{ docNo?: string }>('/cash/vouchers', {
+        body: { kind, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: cust?.id, note: note || undefined, bankRef: needRef ? bankRef : undefined, approvalId },
+        idempotencyKey: key,
+      });
       setOk(`Đã ghi phiếu${r?.docNo ? ` ${r.docNo}` : ''}.`);
       setAmount('');
       setNote('');
+      setBankRef('');
       setCust(null);
       setKey(crypto.randomUUID());
       onDone();
@@ -61,8 +70,9 @@ function Voucher({ onDone }: { onDone: () => void }) {
         <option value="debt">Thu nợ khách</option>
         <option value="expense">Chi phí</option>
         <option value="deposit_bank">Nộp tiền mặt vào ngân hàng</option>
+        <option value="deposit_refund">Trả lại tiền cọc / trả trước cho khách</option>
       </Select>
-      {kind === 'debt' && <CustomerPicker value={cust} onChange={setCust} />}
+      {(kind === 'debt' || kind === 'deposit_refund') && <CustomerPicker value={cust} onChange={setCust} />}
       {kind !== 'deposit_bank' && (
         <Select value={method} onChange={(e) => setMethod(e.target.value as typeof method)} aria-label="Hình thức">
           <option value="cash">Tiền mặt</option>
@@ -72,13 +82,160 @@ function Voucher({ onDone }: { onDone: () => void }) {
       <Field label="Số tiền">
         <MoneyInput label="Số tiền" value={amount} onChange={setAmount} />
       </Field>
-      <Input placeholder={kind === 'expense' ? 'Lý do chi (bắt buộc)' : 'Ghi chú'} aria-label={kind === 'expense' ? 'Lý do chi' : 'Ghi chú'} value={note} onChange={(e) => setNote(e.target.value)} />
-      {kind === 'expense' && <p className="muted">Thu ngân chi quá 500.000đ trong ngày thì nhờ quản lý ghi phiếu.</p>}
+      {needRef && <Input placeholder={kind === 'deposit_bank' ? 'Mã giao dịch / số phiếu nộp tiền của ngân hàng' : 'Mã giao dịch chuyển khoản'} aria-label="Mã giao dịch" value={bankRef} onChange={(e) => setBankRef(e.target.value)} />}
+      <Input placeholder={needNote ? 'Lý do (bắt buộc)' : 'Ghi chú'} aria-label={kind === 'expense' ? 'Lý do chi' : needNote ? 'Lý do' : 'Ghi chú'} value={note} onChange={(e) => setNote(e.target.value)} />
+      {kind === 'expense' && <p className="muted">Thu ngân chi quá 500.000đ trong ngày thì bấm "Xin quản lý duyệt".</p>}
+      {(kind === 'deposit_bank' || kind === 'deposit_refund') && <p className="muted">Phiếu này cần quản lý duyệt.</p>}
       <ErrorBox error={err} />
+      <AskApproval error={err} onApproved={(id) => void go(id)} />
       {ok && <Notice tone="ok">{ok}</Notice>}
-      <Button busy={busy} disabled={!amount || (kind === 'debt' && !cust) || (kind === 'expense' && note.trim().length < 3)} onClick={go}>
+      <Button
+        busy={busy}
+        disabled={!amount || ((kind === 'debt' || kind === 'deposit_refund') && !cust) || (needNote && note.trim().length < 3) || (needRef && bankRef.trim().length < 3)}
+        onClick={() => go()}
+      >
         Ghi phiếu
       </Button>
+    </div>
+  );
+}
+
+interface ShiftPayment {
+  id: string;
+  direction: 'in' | 'out';
+  method: 'cash' | 'bank';
+  amount: string;
+  source: string;
+  bankRef: string | null;
+  docNo: string;
+  createdAt: string;
+  reconciledAt: string | null;
+}
+
+/** Quản lý: các dòng thu/chi của một ca đang mở, sửa nhầm tiền mặt ↔ chuyển khoản. */
+function ShiftPayments({ shiftId }: { shiftId: string }) {
+  const r = useApi<ShiftPayment[]>(`/cash/shift-payments/${shiftId}`);
+  const [err, setErr] = useState<Error | null>(null);
+  const fix = async (p: ShiftPayment) => {
+    const to = p.method === 'cash' ? 'bank' : 'cash';
+    const reason = window.prompt(`Đổi ${fmtMoney(p.amount)} sang ${to === 'bank' ? 'chuyển khoản' : 'tiền mặt'}. Lý do?`);
+    if (!reason?.trim()) return;
+    const bankRef = to === 'bank' ? window.prompt('Mã giao dịch chuyển khoản?') : undefined;
+    if (to === 'bank' && !bankRef?.trim()) return;
+    setErr(null);
+    try {
+      await api(`/cash/payments/${p.id}/fix`, { body: { method: to, bankRef: bankRef ?? undefined, reason }, idempotencyKey: crypto.randomUUID() });
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  return (
+    <div className="stack">
+      <ErrorBox error={r.error ?? err} />
+      {r.data && (
+        <DataTable
+          rows={r.data}
+          rowKey={(x) => x.id}
+          columns={[
+            { key: 't', label: 'Giờ', render: (x) => fmtDateTime(x.createdAt) },
+            { key: 'd', label: 'Phiếu', render: (x) => x.docNo },
+            { key: 'm', label: 'Hình thức', render: (x) => `${x.direction === 'in' ? 'Thu' : 'Chi'} ${x.method === 'cash' ? 'tiền mặt' : 'chuyển khoản'}${x.bankRef ? ` · ${x.bankRef}` : ''}` },
+            { key: 'a', label: 'Số tiền', align: 'right', render: (x) => fmtMoney(x.amount) },
+            { key: 'f', label: '', render: (x) => (x.source !== 'method_fix' && !x.reconciledAt ? <Button kind="ghost" onClick={() => fix(x)}>Sửa hình thức</Button> : '') },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
+type StmtKey = 'date' | 'credit' | 'debit' | 'amount' | 'text';
+interface Unreconciled {
+  id: string;
+  at: string;
+  source: string;
+  amount: string;
+  bankRef: string | null;
+  ageDays: number;
+}
+
+const SOURCE: Record<string, string> = {
+  pos: 'Bán quầy',
+  workshop: 'Lệnh xưởng',
+  vehicle_sale: 'Thu tiền xe',
+  vehicle_refund: 'Hoàn tiền xe',
+  debt: 'Thu nợ khách',
+  expense: 'Chi phí',
+  deposit_bank: 'Nộp tiền mặt vào NH',
+  deposit_refund: 'Trả cọc khách',
+  refund: 'Trả tiền khách',
+  cancel: 'Hủy phiếu',
+  method_fix: 'Sửa hình thức',
+};
+
+/** Kế toán / quản lý: dán sao kê ngân hàng, PM khớp theo số tiền + mã giao dịch; còn lại là dòng cần hỏi. */
+function BankReconcile() {
+  const pending = useApi<Unreconciled[]>('/cash/bank/unreconciled');
+  const [rows, setRows] = useState<PasteResult<StmtKey> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const [res, setRes] = useState<{ matched: unknown[]; unmatched: { line: number; amount: string; text: string }[] } | null>(null);
+  const num = (v?: string) => (v ?? '').replace(/[^\d-]/g, '');
+  const lines = (rows?.rows ?? [])
+    .map((r) => {
+      const c = r.cells;
+      const amount = c.amount ? num(c.amount) : String(BigInt(num(c.credit) || '0') - BigInt(num(c.debit) || '0'));
+      return { date: c.date, amount, text: c.text ?? '' };
+    })
+    .filter((l) => /^-?\d+$/.test(l.amount) && l.amount !== '0');
+  const go = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      setRes(await api('/cash/bank/reconcile', { body: { lines } }));
+      pending.reload();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card stack">
+      <h2>Đối chiếu sao kê ngân hàng</h2>
+      <PasteTable<StmtKey>
+        want={{ date: ['Ngày', 'Ngày giao dịch'], credit: ['Ghi có', 'Có', 'Số tiền ghi có'], debit: ['Ghi nợ', 'Nợ', 'Số tiền ghi nợ'], amount: ['Số tiền'], text: ['Nội dung', 'Mô tả', 'Diễn giải'] }}
+        required={['text']}
+        onParsed={setRows}
+        hint="Trên trang ngân hàng: bôi đen cả bảng sao kê (kể cả dòng tiêu đề, có cột Nội dung và Ghi có / Ghi nợ hoặc Số tiền), bấm Ctrl+C, rồi dán vào đây."
+      />
+      <ErrorBox error={err} />
+      <Button busy={busy} disabled={!lines.length} onClick={go}>
+        Khớp {lines.length} dòng sao kê
+      </Button>
+      {res && (
+        <Notice tone={res.unmatched.length ? 'warn' : 'ok'}>
+          Khớp {res.matched.length} dòng. {res.unmatched.length > 0 && `Sao kê có ${res.unmatched.length} dòng không thấy trên phần mềm: ${res.unmatched.map((u) => `${fmtMoney(u.amount)} "${u.text}"`).join('; ')}.`}
+        </Notice>
+      )}
+      {pending.data && pending.data.length > 0 && (
+        <>
+          <h3>Trên phần mềm có, chưa thấy trên sao kê ({pending.data.length})</h3>
+          <p className="muted small">Dòng cũ hơn 1–2 ngày mà vẫn chưa khớp: hỏi người thu, có thể khách trả tiền mặt mà ghi "chuyển khoản".</p>
+          <DataTable
+            rows={pending.data}
+            rowKey={(x) => x.id}
+            columns={[
+              { key: 't', label: 'Lúc', render: (x) => fmtDateTime(x.at) },
+              { key: 's', label: 'Loại', render: (x) => SOURCE[x.source] ?? x.source },
+              { key: 'r', label: 'Mã giao dịch', render: (x) => x.bankRef ?? '' },
+              { key: 'a', label: 'Số tiền', align: 'right', render: (x) => fmtMoney(x.amount) },
+              { key: 'g', label: 'Chờ', align: 'right', render: (x) => (x.ageDays > 1 ? <span className="error">{x.ageDays} ngày</span> : `${x.ageDays} ngày`) },
+            ]}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -94,6 +251,7 @@ export function Cash() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [closed, setClosed] = useState<Shift | null>(null);
+  const [openShift, setOpenShift] = useState<string | null>(null);
   const s = mine.data;
 
   const open = async () => {
@@ -174,10 +332,24 @@ export function Cash() {
               { key: 'c', label: 'Đếm', align: 'right', render: (r) => fmtMoney(r.countedCash) },
               { key: 'd', label: 'Lệch', align: 'right', render: (r) => (r.diff && r.diff !== '0' ? <span className="error">{fmtMoney(r.diff)}</span> : '') },
               { key: 's', label: 'Trạng thái', render: (r) => ({ open: 'Đang mở', closed: 'Đã kết', pending_approval: 'Chờ duyệt' })[r.status] ?? r.status },
+              {
+                key: 'x',
+                label: '',
+                render: (r) =>
+                  r.status === 'open' && can('docs.cancel') ? (
+                    <Button kind="ghost" onClick={() => setOpenShift(openShift === r.id ? null : r.id)}>
+                      Xem dòng thu/chi
+                    </Button>
+                  ) : (
+                    ''
+                  ),
+              },
             ]}
           />
+          {openShift && <ShiftPayments key={openShift} shiftId={openShift} />}
         </>
       )}
+      {can('money.view') && <BankReconcile />}
     </Page>
   );
 }
