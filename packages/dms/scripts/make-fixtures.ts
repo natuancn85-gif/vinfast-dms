@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs';
 import { SCREENS } from '../src/screens.js';
 
 const VINS = ['RPXV6AAA000000001', 'RPXV6AAA000000002', 'RNMV6BBB000000003'];
-const sample: Record<string, (i: number) => unknown> = {
+const sample: Record<string, (i: number, screen: string) => unknown> = {
   dealerCode: () => 'N64703',
   dmsStatus: () => 'Phát hành',
   lineNo: (i) => i + 1,
@@ -64,6 +64,33 @@ const sample: Record<string, (i: number) => unknown> = {
   discount: () => '0',
   vatRate: () => '8',
   lineAmount: () => '350.000',
+  dmsWcNo: (i) => `WC-N64703-26-12-01-00-000${i + 1}`,
+  warrantyType: () => 'Bảo hành thường',
+  claimType: () => 'Sửa chữa',
+  laborAmountRequested: () => '100.000',
+  partsAmountRequested: () => '400.000',
+  totalRequested: () => '500.000',
+  approvedAmount: (i) => (i === 1 ? '450.000' : '500.000'),
+  approvedAt: () => '03/12/2026',
+  locked: () => 'Không',
+  reason: () => '',
+  dmsWcsNo: (i, screen) => (screen === 'wcs' ? `N64703-WCS-26-11-000${i + 1}` : i === 0 ? 'N64703-WCS-26-11-0001' : ''),
+  settlementPeriod: () => '11/2026',
+  wcsLaborTotal: () => '1.000.000',
+  wcsPartsTotal: () => '4.000.000',
+  requestStatus: () => 'Mở',
+  lockStatus: () => 'Không khoá',
+  dmsDcNo: (i) => `N64703DC261200${i + 1}`,
+  txnDate: () => '01/11/2026',
+  claimTotal: () => '37.000.000',
+  ocrStatus: () => 'Không khớp',
+  lastApprovedAt: () => '',
+  dmsGsmNo: (i) => `GSM-GIA-000${i + 1}`,
+  paymentPeriod: () => '11/2026',
+  gsmAmountPreVat: () => '1.000.000',
+  gsmAmount: () => '1.080.000',
+  invoiceNoToVf: () => '',
+  dmsSapFiDoc: () => '',
 };
 
 const out = join(import.meta.dirname, '../fixtures');
@@ -73,7 +100,7 @@ for (const s of SCREENS) {
   const ws = wb.addWorksheet('Sheet1');
   ws.addRow([`DỮ LIỆU GIẢ — ${s.dmsScreen}`]);
   ws.addRow(s.fields.map((f) => f.headers[0]));
-  for (let i = 0; i < 3; i++) ws.addRow(s.fields.map((f) => sample[f.key]?.(i) ?? ''));
+  for (let i = 0; i < 3; i++) ws.addRow(s.fields.map((f) => sample[f.key]?.(i, s.code) ?? ''));
   await wb.xlsx.writeFile(join(out, `${s.code}_N64703_GIA.xlsx`));
   console.log('Đã tạo', `${s.code}_N64703_GIA.xlsx`);
 }

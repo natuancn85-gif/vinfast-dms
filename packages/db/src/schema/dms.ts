@@ -170,3 +170,76 @@ export const repairOrders = pgTable(
   },
   (t) => [index('repair_orders_vin_idx').on(t.vin, t.openedAt)],
 );
+
+// ================================================================ T02 phần 2: file thứ Hai — tiền VinFast còn nợ (T12A)
+
+/** Đề xuất bảo hành (ĐXBH) trên DMS. Trạng thái chép nguyên chữ (danh sách đầy đủ chưa biết — Quy chuẩn D). */
+export const dmsWarrantyClaims = pgTable(
+  'dms_warranty_claims',
+  {
+    dmsWcNo: text('dms_wc_no').primaryKey(),
+    branchId: uuid('branch_id').references(() => branches.id),
+    dmsStatus: text('dms_status').notNull(),
+    dmsRoNo: text('dms_ro_no'),
+    vin: text('vin'),
+    dmsCreatedAt: ts('dms_created_at'),
+    warrantyType: text('warranty_type'),
+    claimType: text('claim_type'),
+    laborAmountRequested: money('labor_amount_requested'),
+    partsAmountRequested: money('parts_amount_requested'),
+    totalRequested: money('total_requested').notNull(),
+    approvedAmount: money('approved_amount'),
+    approvedAt: ts('approved_at'),
+    locked: text('locked'),
+    reason: text('reason'),
+    dmsWcsNo: text('dms_wcs_no'),
+    lastBatchId: uuid('last_batch_id').references(() => dmsImportBatches.id),
+    updatedAt: created(),
+  },
+  (t) => [index('dms_warranty_claims_wcs_idx').on(t.dmsWcsNo), index('dms_warranty_claims_ro_idx').on(t.dmsRoNo)],
+);
+
+/** Yêu cầu thanh toán bảo hành (WCS) theo kỳ quyết toán. */
+export const dmsWcs = pgTable('dms_wcs', {
+  dmsWcsNo: text('dms_wcs_no').primaryKey(),
+  branchId: uuid('branch_id').references(() => branches.id),
+  settlementPeriod: text('settlement_period').notNull(),
+  dmsCreatedAt: ts('dms_created_at'),
+  laborTotal: money('labor_total'),
+  partsTotal: money('parts_total'),
+  requestStatus: text('request_status').notNull(),
+  lockStatus: text('lock_status'),
+  lastBatchId: uuid('last_batch_id').references(() => dmsImportBatches.id),
+  updatedAt: created(),
+});
+
+/** Đề nghị thanh toán hỗ trợ bán xe (DC). */
+export const dmsDcClaims = pgTable('dms_dc_claims', {
+  dmsDcNo: text('dms_dc_no').primaryKey(),
+  branchId: uuid('branch_id').references(() => branches.id),
+  dmsStatus: text('dms_status').notNull(),
+  txnDate: ts('txn_date'),
+  dmsCreatedAt: ts('dms_created_at'),
+  claimTotal: money('claim_total').notNull(),
+  ocrStatus: text('ocr_status'),
+  lastApprovedAt: ts('last_approved_at'),
+  reason: text('reason'),
+  lastBatchId: uuid('last_batch_id').references(() => dmsImportBatches.id),
+  updatedAt: created(),
+});
+
+/** Hồ sơ hỗ trợ chi phí GSM. */
+export const dmsGsmClaims = pgTable('dms_gsm_claims', {
+  dmsGsmNo: text('dms_gsm_no').primaryKey(),
+  branchId: uuid('branch_id').references(() => branches.id),
+  dmsStatus: text('dms_status').notNull(),
+  paymentPeriod: text('payment_period'),
+  dmsRoNo: text('dms_ro_no'),
+  dmsCreatedAt: ts('dms_created_at'),
+  amountPreVat: money('amount_pre_vat'),
+  amount: money('amount').notNull(),
+  invoiceNoToVf: text('invoice_no_to_vf'),
+  dmsSapFiDoc: text('dms_sap_fi_doc'),
+  lastBatchId: uuid('last_batch_id').references(() => dmsImportBatches.id),
+  updatedAt: created(),
+});
