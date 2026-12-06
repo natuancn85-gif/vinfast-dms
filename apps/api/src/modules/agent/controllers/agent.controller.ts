@@ -8,17 +8,40 @@ import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { approveCommand, listCommands, listKinds, rejectCommand, submitCommand } from '../services/agent.service.js';
+import { askAssistant, type ClaudeClient } from '../services/ai.service.js';
+
+export const CLAUDE = Symbol('CLAUDE');
+export const AI_MODEL = Symbol('AI_MODEL');
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 
-/** T15C — Trợ lý: sổ lệnh nội bộ, duyệt bốn mắt. Chưa nối AI (nguồn `ai` để sẵn cho sau). */
+/** T15C — Trợ lý: sổ lệnh nội bộ, duyệt bốn mắt; hỏi đáp bằng Claude (dữ liệu khách đã che). */
 @Controller('agent')
 export class AgentController {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(POSTING_ENGINE) private readonly engine: PostingEngine,
     @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(CLAUDE) private readonly claude: ClaudeClient | null,
+    @Inject(AI_MODEL) private readonly model: string,
   ) {}
+
+  /** POST /agent/ask {question, history?} — hỏi trợ lý AI. Lệnh ghi AI đề xuất chỉ vào hàng chờ duyệt. */
+  @Post('ask')
+  @Can('agent.use')
+  ask(@Req() req: Req, @Body() body: unknown) {
+    const dto = parseBody(
+      z.object({
+        question: z.string().trim().min(2, 'Gõ câu hỏi').max(2000),
+        history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(4000) })).max(20).optional(),
+      }),
+      body,
+    );
+    return askAssistant(
+      { db: this.db, engine: this.engine, auth: this.auth, claude: this.claude, model: this.model },
+      { branchId: req.branchId, userId: req.user.id, actor: req.user.username, question: dto.question, history: dto.history, now: new Date() },
+    );
+  }
 
   @Get('kinds')
   @Can('agent.use')

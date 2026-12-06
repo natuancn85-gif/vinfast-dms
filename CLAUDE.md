@@ -44,7 +44,7 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    vehicle-sales (bán xe: quét CCCD, cọc, bảng chép DMS, ghép số khung, giao xe; chứng từ TX, HX, BX),
                    opening (dữ liệu đầu kỳ từ KiotViet + file DMS: xem trước rồi ghi chứng từ OB; ngày bắt đầu dùng),
                    vf-ledger (sổ công nợ VinFast: khoản còn mở, ghi nhận bảo hành duyệt, tiền VinFast trả/bù trừ, đối soát dán bảng; chứng từ BV, TV),
-                   agent (trợ lý: sổ lệnh nội bộ, lệnh ghi chờ người khác duyệt; chưa nối AI),
+                   agent (trợ lý: sổ lệnh nội bộ, lệnh ghi chờ người khác duyệt; POST /agent/ask hỏi Claude, dữ liệu khách che bằng pii-mask.ts, bật bằng ANTHROPIC_API_KEY),
                    shop (web bán hàng bản đầu: /shop/* công khai — xe đăng web, khách để lại thông tin; nội bộ /online-leads),
                    reports (báo cuối ngày để chạy song song với KiotViet; báo sáng GET /reports/morning); GET /api/v1/health
 apps/web           React + Vite + PWA (W1). Định tuyến #/..., ROUTES trong App.tsx, menu theo quyền ở menu.ts; gọi API qua lib/api.ts

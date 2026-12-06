@@ -18,6 +18,9 @@ services:
     environment:
       DATABASE_URL: postgres://vin:${POSTGRES_PASSWORD}@postgres:5432/vin_dms
       AUTH_SECRET: ${AUTH_SECRET:?đặt AUTH_SECRET trong .env}
+      # Trợ lý AI (T15C): để trống = tắt. Dữ liệu khách được che trước khi gửi.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AGENT_AI_MODEL: ${AGENT_AI_MODEL:-}
       PORT: 3100
     ports: ["${API_BIND:-127.0.0.1}:3100:3100"]
   web:
