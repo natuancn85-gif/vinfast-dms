@@ -10,3 +10,4 @@ export * from './vehicle-sales.js';
 export * from './workshop.js';
 export * from './opening.js';
 export * from './claims.js';
+export * from './vf-ledger.js';

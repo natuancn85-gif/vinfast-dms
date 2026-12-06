@@ -294,3 +294,35 @@ export const claimBatchSentDto = z.object({
 });
 
 export const claimBatchReopenDto = z.object({ reason: z.string().trim().min(3).max(300) });
+
+// ---------------------------------------------------------------- T13: sổ công nợ VinFast, đối soát
+export const VF_AR_ACCOUNTS = ['ar_vf_dc', 'ar_vf_warranty', 'ar_vf_gsm', 'ar_vf_other'] as const;
+
+/**
+ * Tiền với VinFast. in: VinFast trả tiền (Nợ ngân hàng / Có khoản VinFast nợ). out: đại lý trả VinFast (Nợ phải trả VF / Có ngân hàng).
+ * offset: VinFast bù trừ khoản họ nợ vào tiền đại lý phải trả (Nợ phải trả VF / Có khoản VinFast nợ).
+ * Mỗi dòng gắn một khoản (Mã DMS hoặc số chứng từ PM) để sổ theo dõi còn lại bao nhiêu.
+ */
+export const vfPaymentDto = z.object({
+  kind: z.enum(['in', 'out', 'offset']),
+  method: z.enum(['bank', 'cash']).default('bank'),
+  txnDate: ymd.optional(),
+  bankRef: z.string().trim().max(100).optional(),
+  note: z.string().trim().max(300).optional(),
+  lines: z
+    .array(
+      z.object({
+        account: z.enum(['ap_vf', ...VF_AR_ACCOUNTS]),
+        ref: z.string().trim().min(1).max(100),
+        amount: moneyStr9,
+      }),
+    )
+    .min(1)
+    .max(200),
+});
+
+export const vfReconDto = z.object({
+  period: z.string().regex(/^(0?[1-9]|1[0-2])\/\d{4}$/, 'Kỳ dạng tháng/năm, ví dụ 11/2026'),
+  group: z.enum(['vehicle', 'parts', 'other']),
+  text: z.string().min(1).max(2_000_000),
+});
