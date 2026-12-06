@@ -3,7 +3,7 @@
  * Tiền và kho chỉ ghi qua bộ ghi sổ; bảng ở đây là phiếu và thông tin để kết ca, tra cứu.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, companies, created, money, ts, warehouses } from './core.js';
 import { documents, users } from './ledger.js';
 
@@ -20,9 +20,16 @@ export const customers = pgTable(
     phone: text('phone'),
     taxCode: text('tax_code'),
     address: text('address'),
+    /** Số CCCD 12 số (quét QR, T08). */
+    idNo: text('id_no'),
+    birthDate: date('birth_date', { mode: 'string' }),
+    gender: text('gender'),
     createdAt: created(),
   },
-  (t) => [uniqueIndex('customers_company_phone_uq').on(t.companyId, t.phone).where(sql`${t.phone} is not null`)],
+  (t) => [
+    uniqueIndex('customers_company_phone_uq').on(t.companyId, t.phone).where(sql`${t.phone} is not null`),
+    uniqueIndex('customers_company_id_no_uq').on(t.companyId, t.idNo).where(sql`${t.idNo} is not null`),
+  ],
 );
 
 export const shiftStatus = pgEnum('shift_status', ['open', 'pending_approval', 'closed']);

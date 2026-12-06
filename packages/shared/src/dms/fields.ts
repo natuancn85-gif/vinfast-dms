@@ -60,6 +60,14 @@ export const DMS_FIELDS = {
   totalAmount: F('totalAmount', 'Tổng tiền', 'money', 'match', ['Tổng tiền thanh toán']),
   invoicedAt: F('invoicedAt', 'Ngày xuất hóa đơn', 'date', 'pull', ['Ngày xuất hoá đơn']),
   deliveredAt: F('deliveredAt', 'Ngày giao xe', 'date', 'pull'),
+  // Chỉ có trên form Tạo mới (bảng chép T08), không có trong file Đơn hàng XMĐ & Pin
+  customerIdNo: F('customerIdNo', 'Số CCCD', 'code', 'push', ['CCCD', 'Số giấy tờ']),
+  customerBirthDate: F('customerBirthDate', 'Ngày sinh', 'date', 'push'),
+  customerGender: F('customerGender', 'Giới tính', 'status', 'push'),
+  customerProvince: F('customerProvince', 'Tỉnh/Thành phố', 'text', 'push'),
+  customerWard: F('customerWard', 'Phường/Xã', 'text', 'push'),
+  customerAddress: F('customerAddress', 'Địa chỉ', 'text', 'push', ['Địa chỉ chi tiết']),
+  batterySaleAmount: F('batterySaleAmount', 'Bán pin', 'money', 'push'),
 
   // QC-06: xưởng
   dmsRoNo: F('dmsRoNo', 'Số LSC', 'code', 'pull', ['Số lệnh sửa chữa', 'Mã LSC']),

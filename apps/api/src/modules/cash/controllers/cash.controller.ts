@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { z } from 'zod';
 import type { Db } from '@vin/db';
 import { closeShiftDto, createCustomerDto, openShiftDto, vnDay, voucherDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
@@ -8,9 +9,10 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { approveShift, cashBook, closeShift, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, shiftsOfDay } from '../services/cash.service.js';
+import { approveShift, cashBook, closeShift, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
+const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (s: string | undefined) => {
   if (!s) return vnDay(new Date());
@@ -38,7 +40,14 @@ export class CashController {
     return createCustomer(this.db, req.branchId, parseBody(createCustomerDto, body), req.user.username);
   }
 
-  /** GET /api/v1/customers/:id — thông tin + khách còn nợ. */
+  /** POST /api/v1/customers/cccd — đọc QR CCCD gắn chip (T08): tên, số, ngày sinh, địa chỉ 2 cấp; khách cũ nếu có. */
+  @Post('customers/cccd')
+  @Can('sales.manage')
+  cccd(@Req() req: Req, @Body() body: unknown) {
+    return scanCccd(this.db, req.branchId, parseBody(cccdDto, body).qr);
+  }
+
+  /** GET /api/v1/customers/:id — thông tin + khách còn nợ, tiền cọc đang gửi. */
   @Get('customers/:id')
   @Can('sales.manage')
   customer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {

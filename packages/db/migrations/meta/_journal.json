@@ -64,6 +64,13 @@
       "when": 1796555534105,
       "tag": "0008_quy_ban_quay",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796556049063,
+      "tag": "0009_ban_xe",
+      "breakpoints": true
     }
   ]
 }
