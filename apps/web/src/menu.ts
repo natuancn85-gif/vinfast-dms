@@ -35,9 +35,9 @@ export const MENU: MenuGroup[] = [
   {
     label: 'Kho',
     items: [
-      { path: '/receiving', label: 'Nhận hàng', perm: 'stock.transfer', mobile: true },
-      { path: '/transfers', label: 'Chuyển kho', perm: 'stock.transfer', mobile: true },
-      { path: '/counts', label: 'Kiểm kê', perm: 'stock.count', mobile: true },
+      { path: '/receiving', label: 'Nhận hàng', perm: 'stock.transfer', mobile: true, ready: true },
+      { path: '/transfers', label: 'Chuyển kho', perm: 'stock.transfer', mobile: true, ready: true },
+      { path: '/counts', label: 'Kiểm kê', perm: 'stock.count', mobile: true, ready: true },
       { path: '/stock', label: 'Tồn kho', perm: 'stock.view' },
       { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase.manage' },
     ],

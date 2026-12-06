@@ -11,6 +11,10 @@ import { Alerts } from './screens/Alerts';
 import { Approvals, MyWork } from './screens/Approvals';
 import { DmsToday } from './screens/DmsToday';
 import { MorningReport } from './screens/Morning';
+import { Counts, CountSession } from './screens/Counts';
+import { QueueScreen, useQueue } from './screens/Queue';
+import { Receiving } from './screens/Receiving';
+import { Transfers } from './screens/Transfers';
 import { Home } from './screens/Home';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
@@ -26,6 +30,11 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/approvals', perm: 'approve.manager', render: () => <Approvals /> },
   { pattern: '/morning', perm: 'money.view', render: () => <MorningReport /> },
   { pattern: '/agent', perm: 'agent.use', render: () => <Agent /> },
+  { pattern: '/receiving', perm: 'stock.transfer', render: () => <Receiving /> },
+  { pattern: '/transfers', perm: 'stock.transfer', render: () => <Transfers /> },
+  { pattern: '/counts', perm: 'stock.count', render: () => <Counts /> },
+  { pattern: '/counts/:id', perm: 'stock.count', render: (p) => <CountSession id={p.id!} /> },
+  { pattern: '/queue', render: () => <QueueScreen /> },
 ];
 
 function useOnline() {
@@ -58,6 +67,7 @@ export function App() {
   const s = useSession();
   const path = usePath();
   const online = useOnline();
+  const queue = useQueue();
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;
@@ -88,6 +98,11 @@ export function App() {
         </button>
       </header>
       {!online && <div className="offline">{vi.common.offline}</div>}
+      {queue.length > 0 && (
+        <Link to="/queue" className="offline queue-bar">
+          {queue.length} lệnh chờ gửi{queue.some((c) => c.error) ? ' (có lệnh bị từ chối, bấm để xem)' : ''}
+        </Link>
+      )}
       <main>
         <Screen path={path} />
       </main>

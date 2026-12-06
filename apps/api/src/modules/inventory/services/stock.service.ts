@@ -1,6 +1,6 @@
 /** T04 — đọc tồn từ sổ kho (chỉ đọc; ghi sổ là việc của bộ ghi sổ). */
 import { and, asc, eq, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
-import { branches, documents, serialUnits, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
+import { branches, documents, locations, serialUnits, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import type { StockLine } from '../../ledger/index.js';
@@ -135,4 +135,20 @@ export async function serialCard(q: Q, companyId: string, serial: string) {
   if (!card && !history.length) throw new DomainError('SERIAL_NOT_FOUND', `Không có ${serial} trong phần mềm.`, 404);
   const at = await whereIsSerial(q, serial);
   return { card: card ?? null, inStock: at ? { warehouseId: at.warehouseId, branchId: at.branchId } : null, history };
+}
+
+/** Kho của cả công ty (chọn kho nhận khi chuyển), kèm kệ đang dùng (đếm xoay vòng). Kho chi nhánh đang chọn lên trước. */
+export async function companyWarehouses(q: Q, companyId: string, branchId: string) {
+  const ws = await q
+    .select({ id: warehouses.id, branchId: warehouses.branchId, branchName: branches.name, dealerCode: branches.dmsDealerCode, kind: warehouses.kind, name: warehouses.name })
+    .from(warehouses)
+    .innerJoin(branches, eq(branches.id, warehouses.branchId))
+    .where(eq(branches.companyId, companyId))
+    .orderBy(asc(branches.dmsDealerCode), asc(warehouses.name));
+  const locs = ws.length
+    ? await q.select({ id: locations.id, warehouseId: locations.warehouseId, code: locations.code }).from(locations).where(and(inArray(locations.warehouseId, ws.map((w) => w.id)), eq(locations.active, true))).orderBy(asc(locations.code))
+    : [];
+  return ws
+    .map((w) => ({ ...w, mine: w.branchId === branchId, locations: locs.filter((l) => l.warehouseId === w.id).map((l) => ({ id: l.id, code: l.code })) }))
+    .sort((a, b) => Number(b.mine) - Number(a.mine));
 }

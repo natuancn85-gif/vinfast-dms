@@ -193,4 +193,16 @@ describe.skipIf(!TEST_DB_URL)('T04: kho, chuyển kho, kiểm kê, so tồn DMS'
     // PM Hòa Bình: PTGIA000001 = 5 (kho chính) + 4 (trưng bày) = 9; DMS 5. PTGIA000003: PM 0, DMS 2.
     expect((await openAlerts('PART_STOCK_MISMATCH')).map((a: any) => a.dms_ref)).toEqual([PART, 'PTGIA000003']);
   });
+
+  it('W3: danh sách kho cả công ty (kho chi nhánh đang chọn trước, kèm kệ), phiên kiểm kê của chi nhánh', async () => {
+    const ws = (await call('thukhogia', 'GET', '/inventory/warehouses')).body;
+    expect(ws[0].mine).toBe(true);
+    expect(ws.some((w: any) => !w.mine && w.dealerCode === 'N64702')).toBe(true);
+    const main = ws.find((w: any) => w.id === wh['N64703:main']);
+    expect(main.locations.map((l: any) => l.code)).toEqual(expect.arrayContaining(['A1', 'B1']));
+    const all = (await call('thukhogia', 'GET', '/inventory/counts')).body;
+    expect(all.length).toBeGreaterThanOrEqual(2);
+    expect(all.every((c: any) => c.branchId === env.hb.branchId)).toBe(true);
+    expect((await call('thukhogia', 'GET', '/inventory/counts?status=open')).body.every((c: any) => c.status === 'open')).toBe(true);
+  });
 });

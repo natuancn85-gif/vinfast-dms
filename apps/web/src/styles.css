@@ -142,3 +142,11 @@ textarea.input { min-height: 120px; }
 .bubble-user { align-self: flex-end; background: var(--c-primary); color: var(--c-primary-ink); }
 .bubble-assistant { align-self: flex-start; }
 .pre { white-space: pre-wrap; }
+
+.queue-bar { display: block; text-decoration: none; }
+.scan-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.scan-list li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--c-card); border-radius: var(--r); padding: 8px 10px; border-left: 4px solid var(--c-line); }
+.scan-list li > :first-child { flex: 1; min-width: 160px; }
+.scan-list li.ok { border-left-color: var(--c-ok); }
+.scan-list li.warn { border-left-color: #e0a800; }
+.scan-text::placeholder { text-transform: none; }
