@@ -182,3 +182,40 @@ export const handoverDto = z.object({
   /** Chữ ký khách (đường dẫn ảnh hoặc data URL ngắn). */
   signature: z.string().trim().min(1).max(200_000),
 });
+
+// ---------------------------------------------------------------- T10 xưởng (W1)
+export const PAY_TYPES = ['customer', 'warranty', 'internal'] as const;
+export type PayType = (typeof PAY_TYPES)[number];
+/** Chữ "Phân loại TT" khi chép sang DMS (BẢN TẠM, đối chiếu file 02). */
+export const PAY_TYPE_LABEL: Record<PayType, string> = { customer: 'Khách hàng', warranty: 'Bảo hành', internal: 'Nội bộ' };
+export const roLineDto = z.object({
+  lineType: z.enum(['labor', 'part']),
+  productCode: z.string().trim().min(1).max(60),
+  qty: qtyStr9,
+  payType: z.enum(PAY_TYPES).default('customer'),
+  /** Công việc chưa có giá trong danh mục: gõ giá. */
+  unitPrice: moneyStr9.optional(),
+  discount: moneyStr9.optional(),
+});
+export const createRoDto = z.object({
+  vin: z.string().trim().min(5).max(30),
+  plateNo: z.string().trim().max(20).optional(),
+  customerId: z.string().uuid(),
+  odometer: z.number().int().min(0).max(10_000_000).optional(),
+  serviceType: z.string().trim().max(60).optional(),
+  templateCode: z.string().trim().max(40).optional(),
+  promisedAt: z.string().datetime({ offset: true }).optional(),
+  note: z.string().trim().max(500).optional(),
+  lines: z.array(roLineDto).max(100).default([]),
+});
+export const roLinesDto = z.object({ lines: z.array(roLineDto).max(100) });
+export const roIssueDto = z.object({
+  warehouseId: z.string().uuid(),
+  lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9 })).min(1).max(100),
+});
+export const roCloseDto = z.object({ payments: z.array(z.object({ method: z.enum(['cash', 'bank']), amount: moneyStr9 })).max(5).default([]) });
+export const serviceTemplateDto = z.object({
+  code: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1).max(200),
+  lines: z.array(roLineDto.pick({ lineType: true, productCode: true, qty: true, payType: true })).min(1).max(50),
+});

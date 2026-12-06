@@ -71,6 +71,13 @@
       "when": 1796556049063,
       "tag": "0009_ban_xe",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796556522441,
+      "tag": "0010_xuong",
+      "breakpoints": true
     }
   ]
 }
