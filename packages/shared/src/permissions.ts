@@ -19,6 +19,8 @@ export const PERMISSIONS = {
   'sales.manage': 'Bán xe, bán quầy',
   'cash.collect': 'Thu tiền, kết ca',
   'approve.manager': 'Duyệt của quản lý',
+  'catalog.manage': 'Thêm, sửa danh mục hàng',
+  'price.manage': 'Đặt giá bán',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -30,10 +32,10 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: (Permissi
   {
     code: 'manager',
     name: 'Quản lý cửa hàng',
-    permissions: ['alerts.view', 'alerts.resolve', 'audit.view', 'docs.view', 'docs.cancel', 'stock.view', 'cost.view', 'money.view', 'approve.manager', 'dms.import'],
+    permissions: ['alerts.view', 'alerts.resolve', 'audit.view', 'docs.view', 'docs.cancel', 'stock.view', 'cost.view', 'money.view', 'approve.manager', 'dms.import', 'catalog.manage', 'price.manage'],
   },
   { code: 'dms_clerk', name: 'Người khai DMS', permissions: ['dms.import', 'alerts.view', 'docs.view'] },
-  { code: 'warehouse', name: 'Thủ kho', permissions: ['stock.view', 'workshop.parts.issue', 'docs.view', 'alerts.view'] },
+  { code: 'warehouse', name: 'Thủ kho', permissions: ['stock.view', 'workshop.parts.issue', 'docs.view', 'alerts.view', 'catalog.manage'] },
   { code: 'sales', name: 'Tư vấn bán hàng', permissions: ['sales.manage', 'stock.view', 'docs.view'] },
   { code: 'cashier', name: 'Thu ngân', permissions: ['cash.collect', 'sales.manage', 'docs.view'] },
   { code: 'service_advisor', name: 'Cố vấn dịch vụ', permissions: ['workshop.ro.manage', 'stock.view', 'docs.view', 'alerts.view'] },

@@ -3,7 +3,7 @@
  * Không gọi DMS, không ghi gì lên DMS.
  */
 import { createHash } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import {
   branches,
   dmsDeliveryOrderLines,
@@ -16,6 +16,8 @@ import {
   dmsWcs,
   dmsDcClaims,
   dmsGsmClaims,
+  dmsMinmax,
+  dmsPartsStock,
   type Db,
   type Tx,
 } from '@vin/db';
@@ -41,7 +43,7 @@ export interface ImportSummary {
 
 export class DmsImportError extends Error {
   constructor(
-    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH',
+    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED',
     message: string,
   ) {
     super(message);
@@ -147,6 +149,13 @@ export class DmsImportService {
         case 'claim_dc':
         case 'gsm':
           await this.upsertMoneyClaims(parsed.screen.code, ctx, good);
+          break;
+        case 'as_parts_stock':
+        case 'report_minmax':
+          if (!ctx.branchId) {
+            throw new DmsImportError('DMS_BRANCH_REQUIRED', `File ${parsed.screen.dmsScreen} không có Mã đại lý. Chọn chi nhánh rồi thả lại.`);
+          }
+          await this.replacePartsSnapshot(parsed.screen.code, { ...ctx, branchId: ctx.branchId }, good);
           break;
       }
 
@@ -332,5 +341,46 @@ export class DmsImportService {
         await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: v });
       }
     }
+  }
+
+  /**
+   * File tuần phụ tùng là danh sách đầy đủ của chi nhánh: cập nhật theo mã, mã không còn trong file thì bỏ khỏi bản sao
+   * (bản sao DMS, không phải chứng từ). Mã lặp trong file: lấy dòng cuối.
+   */
+  private async replacePartsSnapshot(screen: string, c: { tx: Tx; batchId: string; branchId: string }, rows: Record<string, any>[]) {
+    const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
+    const byCode = new Map(rows.map((r) => [r.productCode as string, r]));
+    for (const r of byCode.values()) {
+      if (screen === 'as_parts_stock') {
+        const v = {
+          ...common,
+          productCode: r.productCode,
+          productName: r.productName,
+          category: r.category,
+          uom: r.uom,
+          stockQty: r.stockQty,
+          retailPrice: moneyToDb(r.retailPrice),
+        };
+        await c.tx.insert(dmsPartsStock).values(v).onConflictDoUpdate({ target: [dmsPartsStock.branchId, dmsPartsStock.productCode], set: v });
+      } else {
+        const v = {
+          ...common,
+          productCode: r.productCode,
+          productName: r.productName,
+          minQty: r.minQty,
+          maxQty: r.maxQty,
+          stockQty: r.stockQty,
+          onRoQty: r.onRoQty,
+          onOrderQty: r.onOrderQty,
+          avgMonthlySales: r.avgMonthlySales,
+          reorderPoint: r.reorderPoint,
+          suggestedOrderQty: r.suggestedOrderQty,
+          retailPrice: moneyToDb(r.retailPrice),
+        };
+        await c.tx.insert(dmsMinmax).values(v).onConflictDoUpdate({ target: [dmsMinmax.branchId, dmsMinmax.productCode], set: v });
+      }
+    }
+    const t = screen === 'as_parts_stock' ? dmsPartsStock : dmsMinmax;
+    await c.tx.delete(t).where(and(eq(t.branchId, c.branchId), ne(t.lastBatchId, c.batchId)));
   }
 }

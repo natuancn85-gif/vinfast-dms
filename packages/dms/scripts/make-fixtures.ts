@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import ExcelJS from 'exceljs';
 import { SCREENS } from '../src/screens.js';
 
+const PARTS_SCREENS = ['as_parts_stock', 'report_minmax'];
 const VINS = ['RPXV6AAA000000001', 'RPXV6AAA000000002', 'RNMV6BBB000000003'];
 const sample: Record<string, (i: number, screen: string) => unknown> = {
   dealerCode: () => 'N64703',
@@ -21,9 +22,9 @@ const sample: Record<string, (i: number, screen: string) => unknown> = {
   dmsSapDocNo: () => '5000000001',
   dmsEinvoiceNo: () => '0000001',
   pgiAt: () => '05/12/2026',
-  category: () => 'Xe máy điện',
-  productCode: () => 'EH9M_2026_BLK',
-  productName: () => 'Xe giả mẫu EH9M',
+  category: (i, screen) => (PARTS_SCREENS.includes(screen) ? (i === 2 ? 'Pin' : 'Phụ tùng xe máy điện') : 'Xe máy điện'),
+  productCode: (i, screen) => (PARTS_SCREENS.includes(screen) ? `PTGIA${String(i + 1).padStart(6, '0')}` : 'EH9M_2026_BLK'),
+  productName: (i, screen) => (PARTS_SCREENS.includes(screen) ? `Phụ tùng giả ${i + 1}` : 'Xe giả mẫu EH9M'),
   uom: () => 'PC',
   qtyDelivered: () => 1,
   wholesalePrice: () => '28.500.000',
@@ -91,6 +92,15 @@ const sample: Record<string, (i: number, screen: string) => unknown> = {
   gsmAmount: () => '1.080.000',
   invoiceNoToVf: () => '',
   dmsSapFiDoc: () => '',
+  stockQty: (i) => [5, 0, 2][i],
+  retailPrice: (i) => ['120.000', '45.000', '3.900.000'][i],
+  minQty: () => 1,
+  maxQty: () => 6,
+  onRoQty: (i) => (i === 1 ? 1 : 0),
+  onOrderQty: () => 0,
+  avgMonthlySales: () => '2,5',
+  reorderPoint: () => 2,
+  suggestedOrderQty: (i) => [0, 6, 4][i],
 };
 
 const out = join(import.meta.dirname, '../fixtures');

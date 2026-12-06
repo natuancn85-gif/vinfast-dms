@@ -94,7 +94,7 @@ export const documents = pgTable(
 
 // ================================================================ Sổ kho
 
-export const stockItemKind = pgEnum('stock_item_kind', ['vehicle', 'battery', 'part']);
+export const stockItemKind = pgEnum('stock_item_kind', ['vehicle', 'battery', 'part', 'accessory', 'external']);
 
 /**
  * Sổ kho: mỗi dòng một biến động. Tồn = tổng `qty`. Xe/pin ghi theo `serial` (số khung / serial pin), qty ±1.

@@ -23,7 +23,7 @@ export const MONEY_ACCOUNTS = {
 export type MoneyAccount = keyof typeof MONEY_ACCOUNTS;
 
 /** Loại hàng trong sổ kho. Xe theo số khung, pin theo serial, phụ tùng theo mã. */
-export const STOCK_ITEM_KINDS = ['vehicle', 'battery', 'part'] as const;
+export const STOCK_ITEM_KINDS = ['vehicle', 'battery', 'part', 'accessory', 'external'] as const;
 export type StockItemKind = (typeof STOCK_ITEM_KINDS)[number];
 
 /**

@@ -29,6 +29,13 @@
       "when": 1796553578854,
       "tag": "0003_tien_vinfast",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796554002905,
+      "tag": "0004_danh_muc_bang_gia",
+      "breakpoints": true
     }
   ]
 }
