@@ -8,7 +8,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
     "test": "vitest run",
-    "nguoi-dung": "node dist/cli/nguoi-dung.js"
+    "nguoi-dung": "node dist/cli/nguoi-dung.js",
+    "cua-hang": "node dist/cli/cua-hang.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

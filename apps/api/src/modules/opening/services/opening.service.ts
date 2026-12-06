@@ -222,6 +222,18 @@ export async function goLive(db: Db, p: { branchId: string; date: string; actor:
   });
 }
 
+/** Hủy phần đầu kỳ đã ghi (đảo chứng từ OB) để nhập lại phần đó. Khách, mã hàng đã tạo vẫn giữ (nhập lại sẽ dùng lại). */
+export async function cancelOpening(db: Db, engine: PostingEngine, p: { id: string; key: string; branchId: string; reason: string; userId: string; actor: string }) {
+  return db.transaction(async (tx) => {
+    const [imp] = await tx.select().from(openingImports).where(eq(openingImports.id, p.id)).for('update');
+    if (!imp || imp.branchId !== p.branchId) throw new DomainError('OPENING_NOT_FOUND', 'Không tìm thấy phần đầu kỳ này.', 404);
+    if (imp.status !== 'posted' || !imp.docId) throw new DomainError('OPENING_NOT_POSTED', 'Phần này chưa ghi, chỉ cần Bỏ.');
+    const r = await engine.cancel({ id: p.key, docId: imp.docId, reason: p.reason, by: p.userId }, tx);
+    await audit(tx, { actor: p.actor, action: 'opening_cancel', entity: 'opening_imports', entityId: imp.id, after: { docId: imp.docId, reason: p.reason } });
+    return { import: imp, docNo: r.doc.docNo, duplicate: r.duplicate };
+  });
+}
+
 /** Việc chuyển đổi của chi nhánh: phần nào đã ghi, xe DMS còn chưa có trên PM, ngày bắt đầu dùng. */
 export async function openingStatus(q: Q, branchId: string) {
   const imps = await q.select().from(openingImports).where(eq(openingImports.branchId, branchId)).orderBy(desc(openingImports.createdAt));
@@ -239,7 +251,7 @@ export async function openingStatus(q: Q, branchId: string) {
     cash: done('cash'),
     vehiclesMissing: missing,
     goLive: b?.d ?? null,
-    imports: imps.map(({ rows: _rows, ...i }) => ({ ...i, errorCount: (i.errors as Err[]).length })),
+    imports: imps.map(({ rows: _rows, ...i }) => ({ ...i, errorCount: (i.errors as Err[]).length, cancelled: !!i.docId && reversed.has(i.docId) })),
   };
 }
 

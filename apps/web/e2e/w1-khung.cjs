@@ -19,7 +19,7 @@ const fx = (f) => path.join(__dirname, '../../../packages/dms/fixtures', f);
   const p = await b.newPage({ viewport: { width: 390, height: 844 } });
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
-  const shot = (n) => SHOTS && p.screenshot({ path: path.join(SHOTS, n), fullPage: true });
+  const shot = (n) => SHOTS && p.screenshot({ path: path.join(SHOTS, n), fullPage: true, style: '.topbar{position:static!important}' });
   try {
     await p.goto(WEB_URL);
     await p.getByLabel('Tên đăng nhập').fill(E2E_USER);

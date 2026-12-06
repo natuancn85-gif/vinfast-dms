@@ -41,6 +41,7 @@ export const MENU: MenuGroup[] = [
       { path: '/counts', label: 'Kiểm kê', perm: 'stock.count', mobile: true, ready: true },
       { path: '/stock', label: 'Tồn kho', perm: 'stock.view', ready: true },
       { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase.manage', ready: true },
+      { path: '/catalog', label: 'Danh mục, bảng giá', perm: 'catalog.manage', ready: true },
     ],
   },
   {
@@ -68,6 +69,7 @@ export const MENU: MenuGroup[] = [
       { path: '/morning', label: 'Báo sáng', perm: 'money.view', ready: true },
       { path: '/reports/daily', label: 'Báo cuối ngày', perm: 'money.view', ready: true },
       { path: '/agent', label: 'Trợ lý', perm: 'agent.use', ready: true },
+      { path: '/opening', label: 'Chuyển từ KiotViet (đầu kỳ)', perm: 'org.manage', ready: true },
     ],
   },
 ];
