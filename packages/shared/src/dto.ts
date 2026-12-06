@@ -18,3 +18,6 @@ export const dmsImportSummaryDto = z.object({
 });
 export type DmsImportSummary = z.infer<typeof dmsImportSummaryDto>;
 export type AlertDto = z.infer<typeof alertDto>;
+
+export const loginDto = z.object({ username: z.string().min(1).max(100), password: z.string().min(1).max(200) });
+export const changePasswordDto = z.object({ oldPassword: z.string().min(1).max(200), newPassword: z.string().min(1).max(200) });

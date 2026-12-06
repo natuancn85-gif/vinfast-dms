@@ -1,0 +1,55 @@
+import { Inject, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { eq } from 'drizzle-orm';
+import { users, type Db } from '@vin/db';
+import { CAN_KEY, PUBLIC_KEY } from '../../../common/can.decorator.js';
+import { DomainError } from '../../../common/domain-error.js';
+import { DB } from '../../../db.provider.js';
+import { AuthService, type CurrentUser } from './auth.service.js';
+import { verifyToken } from './token.js';
+
+export const AUTH_SECRET = Symbol('AUTH_SECRET');
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface Req {
+  headers: Record<string, string | string[] | undefined>;
+  user?: CurrentUser;
+  branchId?: string;
+}
+
+/**
+ * Mọi route cần đăng nhập, trừ @Public(). Route có @Can('<quyền>') cần header `X-Branch-Id` và quyền ở chi nhánh đó.
+ * Quyền chặn ở máy chủ (gọi thẳng API vẫn bị chặn).
+ */
+@Injectable()
+export class AuthGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    @Inject(DB) private readonly db: Db,
+    @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(AUTH_SECRET) private readonly secret: string,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const targets = [ctx.getHandler(), ctx.getClass()];
+    if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;
+
+    const req = ctx.switchToHttp().getRequest<Req>();
+    const h = req.headers.authorization;
+    const token = typeof h === 'string' && h.startsWith('Bearer ') ? h.slice(7) : null;
+    const claims = token ? verifyToken(token, this.secret) : null;
+    if (!claims) throw new DomainError('AUTH_REQUIRED', 'Cần đăng nhập', 401);
+    const u = await this.db.query.users.findFirst({ where: eq(users.id, claims.sub) });
+    if (!u?.active) throw new DomainError('AUTH_REQUIRED', 'Tài khoản đã ngừng hoạt động', 401);
+    req.user = { id: u.id, username: u.username };
+
+    const need = this.reflector.getAllAndOverride<string>(CAN_KEY, targets);
+    if (!need) return true;
+    const b = req.headers['x-branch-id'];
+    if (typeof b !== 'string' || !UUID.test(b)) throw new DomainError('BRANCH_REQUIRED', 'Chưa chọn chi nhánh', 400);
+    if (!(await this.auth.can(u.id, b, need))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền làm việc này ở chi nhánh này', 403);
+    req.branchId = b;
+    return true;
+  }
+}

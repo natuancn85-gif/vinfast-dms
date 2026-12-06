@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Inject, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Controller, Inject, Post, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { DmsImportError, DmsImportService } from '../services/dms-import.service.js';
 import { Can } from '../../../common/can.decorator.js';
@@ -14,12 +14,12 @@ export class DmsGatewayController {
   @Post()
   @Can('dms.import')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES, files: 1 } }))
-  async import(@UploadedFile() file: Express.Multer.File | undefined) {
+  async import(@UploadedFile() file: Express.Multer.File | undefined, @Req() req: { user: { id: string }; branchId: string }) {
     if (!file) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chưa chọn file' });
     try {
       // Tên file từ trình duyệt có thể bị mã hóa latin1.
       const name = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      const r = await this.imports.importFile(name, new Uint8Array(file.buffer));
+      const r = await this.imports.importFile(name, new Uint8Array(file.buffer), { uploadedBy: req.user.id, branchId: req.branchId });
       return r;
     } catch (e) {
       if (e instanceof DmsImportError) throw new BadRequestException({ code: e.code, message: e.message });
