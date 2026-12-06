@@ -240,3 +240,10 @@ export async function priceHistory(q: Q, branchId: string, id: string) {
     createdAt: r.createdAt,
   }));
 }
+
+/** Loại hàng theo mã trong danh mục (cho nhận hàng, bán hàng). Mã chưa có → không có trong kết quả. */
+export async function itemKindsOf(q: Q, companyId: string, codes: string[]): Promise<Map<string, ItemKind>> {
+  if (!codes.length) return new Map();
+  const rows = await q.select({ code: items.productCode, kind: items.kind }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
+  return new Map(rows.map((r) => [r.code, r.kind]));
+}

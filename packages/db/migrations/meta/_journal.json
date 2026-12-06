@@ -43,6 +43,13 @@
       "when": 1796554469493,
       "tag": "0005_kho_the_xe_kiem_ke",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796554953388,
+      "tag": "0006_nhan_hang",
+      "breakpoints": true
     }
   ]
 }

@@ -7,7 +7,8 @@ import { DmsGatewayModule } from './modules/dms-gateway/index.js';
 import { InventoryModule } from './modules/inventory/index.js';
 import { LedgerModule } from './modules/ledger/index.js';
 import { PlatformModule } from './modules/platform/index.js';
+import { ReceivingModule } from './modules/receiving/index.js';
 import { WorkshopModule } from './modules/workshop/index.js';
 
-@Module({ imports: [DbModule, PlatformModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule] })
+@Module({ imports: [DbModule, PlatformModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule, ReceivingModule] })
 export class AppModule {}
