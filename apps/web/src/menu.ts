@@ -20,7 +20,7 @@ export const MENU: MenuGroup[] = [
     label: 'Hằng ngày',
     items: [
       { path: '/dms', label: 'Việc DMS hôm nay (thả file)', perm: 'dms.import', ready: true },
-      { path: '/my-work', label: 'Việc của tôi', perm: 'docs.view', mobile: true },
+      { path: '/my-work', label: 'Việc của tôi', perm: 'docs.view', mobile: true, ready: true },
     ],
   },
   {
@@ -61,11 +61,11 @@ export const MENU: MenuGroup[] = [
   {
     label: 'Quản lý',
     items: [
-      { path: '/alerts', label: 'Bảng lệch', perm: 'alerts.view' },
-      { path: '/approvals', label: 'Chờ duyệt', perm: 'approve.manager', mobile: true },
-      { path: '/morning', label: 'Báo sáng', perm: 'alerts.view' },
+      { path: '/alerts', label: 'Bảng lệch', perm: 'alerts.view', ready: true },
+      { path: '/approvals', label: 'Chờ duyệt', perm: 'approve.manager', mobile: true, ready: true },
+      { path: '/morning', label: 'Báo sáng', perm: 'money.view', ready: true },
       { path: '/reports/daily', label: 'Báo cuối ngày', perm: 'money.view' },
-      { path: '/agent', label: 'Trợ lý', perm: 'agent.use' },
+      { path: '/agent', label: 'Trợ lý', perm: 'agent.use', ready: true },
     ],
   },
 ];

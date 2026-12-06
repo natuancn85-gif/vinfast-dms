@@ -95,6 +95,12 @@ describe.skipIf(!TEST_DB_URL)('T14: Bảng lệch, việc của tôi, báo sáng
     expect((await call('thukhogia', 'POST', `/alerts/${al.WTY_NO_CLAIM}/assign`, { userId: uid.thukhogia })).status).toBe(403);
     const a = await call('quanlygia', 'POST', `/alerts/${al.WTY_NO_CLAIM}/assign`, { userId: uid.thukhogia, text: 'Quét phụ tùng cũ giúp' });
     expect(a.body.alert.assignedTo).toBe(uid.thukhogia);
+    expect(a.body.alert.assignee).toBe('thukhogia');
+    expect(a.body.notes[0].assignee).toBe('thukhogia');
+    const people = await call('quanlygia', 'GET', '/alerts/assignees');
+    expect(people.body.map((x: any) => x.username)).toContain('thukhogia');
+    expect(Object.keys(people.body[0]).sort()).toEqual(['fullName', 'id', 'roles', 'username']);
+    expect((await call('thukhogia', 'GET', '/alerts/assignees')).status).toBe(403);
     w = await call('thukhogia', 'GET', '/my-work');
     expect(w.body.alerts.map((x: any) => x.code)).toEqual(['VEH_DMS_NOT_IN_STOCK', 'WTY_NO_CLAIM', 'PO_LATE']);
     const n = await call('thukhogia', 'POST', `/alerts/${al.WTY_NO_CLAIM}/note`, { text: 'Đã tìm thấy, chiều quét' });
