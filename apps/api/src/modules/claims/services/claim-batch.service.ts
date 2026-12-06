@@ -1,0 +1,503 @@
+/**
+ * T12B (QT-08) — đợt claim hỗ trợ bán xe (DC) mỗi tuần một đợt, 3 bước:
+ * 1. PM mở đợt: tick sẵn xe đủ điều kiện (đã giao, đã xuất hóa đơn, DMS "Chưa tạo" hoặc chưa có trong file), người làm bỏ tick nếu cần.
+ * 2. PM tạo bộ hồ sơ: Bảng kê, ĐNTT, 1 file hóa đơn gộp đúng thứ tự bảng kê, 1 file tri ân gộp (mỗi file ≤ 10MB).
+ * 3. Người làm tạo đề nghị trên DMS, tải file, Lưu, Gửi (PM KHÔNG làm thay), rồi bấm "Đã gửi" trên PM → chứng từ CL ghi VinFast nợ.
+ * File thứ Hai (Danh sách đơn hàng claim, Đề nghị thanh toán XMĐ) tự gắn Mã đề nghị, trạng thái; bị từ chối → mở lại, sửa, gửi lại.
+ */
+import { createHash } from 'node:crypto';
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import {
+  branches,
+  claimBatches,
+  claimBatchLines,
+  claimFiles,
+  claimPolicies,
+  dmsClaimOrders,
+  dmsDcClaims,
+  dmsGsmClaims,
+  gsmBookings,
+  vehicleSales,
+  type Db,
+  type Tx,
+} from '@vin/db';
+import { Decimal, money, vnDay } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+import { syncAlerts } from '../../alerts/index.js';
+import { companyOfBranch } from '../../cash/index.js';
+import type { PostingEngine } from '../../ledger/index.js';
+import { audit } from '../../platform/index.js';
+import {
+  CLAIM_ALERTS,
+  claimAlerts,
+  dcStage,
+  gsmApproved,
+  invoiceNoFromFileName,
+  isBlocking,
+  isClaimNotCreated,
+  lineProblems,
+  pickClaimPolicy,
+  vinFromFileName,
+} from './claim-rules.js';
+
+type Q = Db | Tx;
+const D = (v: string | null | undefined) => new Decimal(v ?? '0');
+const EDITABLE = ['draft', 'built', 'rejected'] as const;
+
+// ---------------------------------------------------------------- chính sách
+
+export async function setClaimPolicy(
+  db: Db,
+  p: { branchId: string; userId: string; actor: string; dto: { code: string; name: string; modelPrefix?: string; amount: string; validFrom: string; validTo?: string; needsThanks: boolean; note?: string } },
+) {
+  const companyId = await companyOfBranch(db, p.branchId);
+  if (p.dto.validTo && p.dto.validTo < p.dto.validFrom) throw new DomainError('CLAIM_POLICY_DATES', 'Ngày hết hạn phải sau ngày bắt đầu.');
+  return db.transaction(async (tx) => {
+    const v = {
+      companyId,
+      code: p.dto.code,
+      name: p.dto.name,
+      modelPrefix: p.dto.modelPrefix ? p.dto.modelPrefix.toUpperCase() : null,
+      amount: money(p.dto.amount).toFixed(0),
+      validFrom: p.dto.validFrom,
+      validTo: p.dto.validTo ?? null,
+      needsThanks: p.dto.needsThanks,
+      note: p.dto.note ?? null,
+      createdBy: p.userId,
+    };
+    const { companyId: _c, createdBy: _b, ...set } = v;
+    const [r] = await tx.insert(claimPolicies).values(v).onConflictDoUpdate({ target: [claimPolicies.companyId, claimPolicies.code], set }).returning();
+    await audit(tx, { actor: p.actor, action: 'upsert', entity: 'claim_policies', entityId: r!.id, after: set });
+    return r!;
+  });
+}
+
+export async function listClaimPolicies(q: Q, branchId: string) {
+  return q.select().from(claimPolicies).where(eq(claimPolicies.companyId, await companyOfBranch(q, branchId))).orderBy(desc(claimPolicies.validFrom), asc(claimPolicies.code));
+}
+
+// ---------------------------------------------------------------- xe đủ điều kiện
+
+/** Xe đã giao, đã xuất hóa đơn tới hết ngày `upTo`, chưa nằm ở đợt nào còn hiệu lực, DMS chưa tạo đề nghị. */
+export async function eligibleSales(q: Q, branchId: string, upTo: string) {
+  const rows = await q
+    .select({ sale: vehicleSales, co: dmsClaimOrders })
+    .from(vehicleSales)
+    .leftJoin(dmsClaimOrders, eq(dmsClaimOrders.dmsSoCode, vehicleSales.dmsSoCode))
+    .where(
+      and(
+        eq(vehicleSales.branchId, branchId),
+        eq(vehicleSales.status, 'delivered'),
+        isNotNull(vehicleSales.vin),
+        isNotNull(vehicleSales.dmsInvoicedAt),
+        sql`(${vehicleSales.dmsInvoicedAt} at time zone 'Asia/Ho_Chi_Minh')::date <= ${upTo}::date`,
+        sql`not exists (select 1 from ${claimBatchLines} l join ${claimBatches} b on b.id = l.batch_id
+              where l.vehicle_sale_id = ${vehicleSales.id} and l.included and b.status <> 'cancelled')`,
+      ),
+    )
+    .orderBy(asc(vehicleSales.dmsInvoicedAt), asc(vehicleSales.dmsSoCode));
+  return rows.filter((r) => !r.co || (isClaimNotCreated(r.co.claimStatus) && !r.co.dmsDcNo));
+}
+
+// ---------------------------------------------------------------- đợt claim
+
+async function nextBatchNo(tx: Tx, branchId: string, now: Date) {
+  const [b] = await tx.select({ code: branches.dmsDealerCode }).from(branches).where(eq(branches.id, branchId));
+  const yymm = vnDay(now).slice(2, 7).replace('-', '');
+  const prefix = `DC-${b!.code}-${yymm}-`;
+  const [{ n }] = (await tx.select({ n: sql<number>`count(*)::int` }).from(claimBatches).where(and(eq(claimBatches.branchId, branchId), sql`${claimBatches.batchNo} like ${prefix + '%'}`))) as [{ n: number }];
+  return prefix + String(n + 1).padStart(2, '0');
+}
+
+export async function createClaimBatch(db: Db, p: { key: string; branchId: string; userId: string; actor: string; dto: { upTo?: string; note?: string }; now: Date }) {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'claim-batch:' + p.branchId}))`);
+    const [old] = await tx.select().from(claimBatches).where(eq(claimBatches.id, p.key));
+    if (old) {
+      if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho việc khác', 409);
+      return { batch: old, duplicate: true };
+    }
+    const upTo = p.dto.upTo ?? vnDay(p.now);
+    const sales = await eligibleSales(tx, p.branchId, upTo);
+    if (!sales.length) throw new DomainError('CLAIM_NOTHING_ELIGIBLE', 'Không có xe nào đủ điều kiện claim (đã giao, đã xuất hóa đơn, chưa có đề nghị).');
+    const policies = await listClaimPolicies(tx, p.branchId);
+    const batchNo = await nextBatchNo(tx, p.branchId, p.now);
+    const [batch] = await tx.insert(claimBatches).values({ id: p.key, branchId: p.branchId, batchNo, upTo, note: p.dto.note ?? null, createdBy: p.userId }).returning();
+    let pos = 0;
+    for (const { sale, co } of sales) {
+      const pol = pickClaimPolicy(policies, sale.productCode, vnDay(sale.dmsInvoicedAt!));
+      await tx.insert(claimBatchLines).values({
+        batchId: batch!.id,
+        vehicleSaleId: sale.id,
+        policyId: pol?.id ?? null,
+        included: !!pol,
+        position: ++pos,
+        vin: sale.vin!,
+        dmsSoCode: sale.dmsSoCode,
+        invoiceNo: co?.dmsEinvoiceNo ?? null,
+        invoicedAt: sale.dmsInvoicedAt,
+        amount: pol ? pol.amount : '0',
+      });
+    }
+    await refreshBatch(tx, batch!.id);
+    await audit(tx, { actor: p.actor, action: 'create', entity: 'claim_batches', entityId: batch!.id, after: { batchNo, upTo, lines: sales.length } });
+    const [fresh] = await tx.select().from(claimBatches).where(eq(claimBatches.id, batch!.id));
+    return { batch: fresh!, duplicate: false };
+  });
+}
+
+/** Tính lại vấn đề từng dòng, thứ tự (theo ngày hóa đơn, số hóa đơn), tổng tiền. */
+async function refreshBatch(tx: Tx, batchId: string) {
+  const lines = await tx
+    .select({ l: claimBatchLines, needsThanks: claimPolicies.needsThanks, dmsAmount: dmsClaimOrders.claimAmount })
+    .from(claimBatchLines)
+    .leftJoin(claimPolicies, eq(claimPolicies.id, claimBatchLines.policyId))
+    .leftJoin(dmsClaimOrders, eq(dmsClaimOrders.dmsSoCode, claimBatchLines.dmsSoCode))
+    .where(eq(claimBatchLines.batchId, batchId));
+  const saleIds = lines.map((x) => x.l.vehicleSaleId);
+  const files = saleIds.length ? await tx.select({ sale: claimFiles.vehicleSaleId, kind: claimFiles.kind, invoiceNo: claimFiles.invoiceNo }).from(claimFiles).where(inArray(claimFiles.vehicleSaleId, saleIds)) : [];
+  const has = (sale: string, kind: 'invoice' | 'thanks', inv?: string | null) => files.some((f) => f.sale === sale && f.kind === kind && (kind === 'thanks' || f.invoiceNo === inv));
+  lines.sort((a, b) => (a.l.invoicedAt?.getTime() ?? 0) - (b.l.invoicedAt?.getTime() ?? 0) || (a.l.invoiceNo ?? '').localeCompare(b.l.invoiceNo ?? ''));
+  let total = new Decimal(0);
+  let pos = 0;
+  for (const { l, needsThanks, dmsAmount } of lines) {
+    const problems = lineProblems({
+      hasPolicy: !!l.policyId,
+      invoiceNo: l.invoiceNo,
+      hasInvoiceFile: has(l.vehicleSaleId, 'invoice', l.invoiceNo),
+      needsThanks: needsThanks ?? false,
+      hasThanksFile: has(l.vehicleSaleId, 'thanks'),
+      dmsAmount: dmsAmount ?? null,
+      amount: l.amount,
+    });
+    if (l.included) total = total.plus(l.amount);
+    await tx.update(claimBatchLines).set({ problems, position: l.included ? ++pos : 1000 + pos }).where(eq(claimBatchLines.id, l.id));
+  }
+  await tx.update(claimBatches).set({ total: total.toFixed(0), updatedAt: new Date() }).where(eq(claimBatches.id, batchId));
+}
+
+async function lockBatch(tx: Tx, branchId: string, batchId: string) {
+  const [b] = await tx.select().from(claimBatches).where(eq(claimBatches.id, batchId)).for('update');
+  if (!b || b.branchId !== branchId) throw new DomainError('CLAIM_BATCH_NOT_FOUND', 'Không tìm thấy đợt claim.', 404);
+  return b;
+}
+
+/** Bỏ tick / tick lại, sửa số hóa đơn. Đợt đã tạo hồ sơ thì quay về nháp (phải tạo lại). */
+export async function setBatchLines(db: Db, p: { branchId: string; batchId: string; actor: string; lines: { vehicleSaleId: string; included?: boolean; invoiceNo?: string }[] }) {
+  return db.transaction(async (tx) => {
+    const b = await lockBatch(tx, p.branchId, p.batchId);
+    if (!(EDITABLE as readonly string[]).includes(b.status)) throw new DomainError('CLAIM_BATCH_LOCKED', 'Đợt đã gửi VinFast: mở lại đợt trước khi sửa.');
+    for (const x of p.lines) {
+      const [l] = await tx.select().from(claimBatchLines).where(and(eq(claimBatchLines.batchId, b.id), eq(claimBatchLines.vehicleSaleId, x.vehicleSaleId)));
+      if (!l) throw new DomainError('CLAIM_LINE_NOT_FOUND', 'Xe không có trong đợt này.', 404);
+      if (x.included === true && !l.included) {
+        if (!l.policyId) throw new DomainError('CLAIM_NO_POLICY', `Xe ${l.vin} chưa có chính sách hỗ trợ khớp: thêm chính sách trước.`);
+        const [other] = await tx
+          .select({ no: claimBatches.batchNo })
+          .from(claimBatchLines)
+          .innerJoin(claimBatches, eq(claimBatches.id, claimBatchLines.batchId))
+          .where(and(eq(claimBatchLines.vehicleSaleId, x.vehicleSaleId), eq(claimBatchLines.included, true), ne(claimBatches.id, b.id), ne(claimBatches.status, 'cancelled')));
+        if (other) throw new DomainError('CLAIM_SALE_IN_OTHER_BATCH', `Xe ${l.vin} đang ở đợt ${other.no}.`);
+      }
+      await tx
+        .update(claimBatchLines)
+        .set({ included: x.included ?? l.included, invoiceNo: x.invoiceNo ?? l.invoiceNo })
+        .where(eq(claimBatchLines.id, l.id));
+    }
+    if (b.status === 'built') await tx.update(claimBatches).set({ status: 'draft', dossier: null }).where(eq(claimBatches.id, b.id));
+    await refreshBatch(tx, b.id);
+    await audit(tx, { actor: p.actor, action: 'lines', entity: 'claim_batches', entityId: b.id, after: { lines: p.lines } });
+    return batchView(tx, p.branchId, b.id);
+  });
+}
+
+export async function batchView(q: Q, branchId: string, batchId: string) {
+  const [b] = await q.select().from(claimBatches).where(eq(claimBatches.id, batchId));
+  if (!b || b.branchId !== branchId) throw new DomainError('CLAIM_BATCH_NOT_FOUND', 'Không tìm thấy đợt claim.', 404);
+  const lines = await q
+    .select({ l: claimBatchLines, policyCode: claimPolicies.code, policyName: claimPolicies.name, model: vehicleSales.model, productCode: vehicleSales.productCode, dmsClaimStatus: dmsClaimOrders.claimStatus, dmsAmount: dmsClaimOrders.claimAmount })
+    .from(claimBatchLines)
+    .innerJoin(vehicleSales, eq(vehicleSales.id, claimBatchLines.vehicleSaleId))
+    .leftJoin(claimPolicies, eq(claimPolicies.id, claimBatchLines.policyId))
+    .leftJoin(dmsClaimOrders, eq(dmsClaimOrders.dmsSoCode, claimBatchLines.dmsSoCode))
+    .where(eq(claimBatchLines.batchId, b.id))
+    .orderBy(asc(claimBatchLines.position));
+  const included = lines.filter((x) => x.l.included);
+  return {
+    batch: b,
+    ready: included.length > 0 && included.every((x) => !x.l.problems.some(isBlocking)),
+    lines: lines.map((x) => ({ ...x.l, policyCode: x.policyCode, policyName: x.policyName, model: x.model, productCode: x.productCode, dmsClaimStatus: x.dmsClaimStatus, dmsAmount: x.dmsAmount })),
+  };
+}
+
+export async function listClaimBatches(q: Q, branchId: string) {
+  return q.select().from(claimBatches).where(eq(claimBatches.branchId, branchId)).orderBy(desc(claimBatches.createdAt)).limit(100);
+}
+
+// ---------------------------------------------------------------- file hóa đơn, tri ân
+
+const isPdf = (buf: Uint8Array) => buf.length > 4 && Buffer.from(buf.subarray(0, 5)).toString('latin1') === '%PDF-';
+
+/**
+ * Thả nhiều file PDF một lần. Hóa đơn: tự gắn theo số hóa đơn trong tên file (với các dòng đợt chưa gửi).
+ * Tri ân: tự gắn theo số khung trong tên file. Không nhận ra → báo lại để gắn tay.
+ */
+export async function uploadClaimFiles(db: Db, p: { branchId: string; userId: string; actor: string; kind: 'invoice' | 'thanks'; files: { name: string; buf: Uint8Array }[] }) {
+  return db.transaction(async (tx) => {
+    const open = await tx
+      .select({ l: claimBatchLines })
+      .from(claimBatchLines)
+      .innerJoin(claimBatches, eq(claimBatches.id, claimBatchLines.batchId))
+      .where(and(eq(claimBatches.branchId, p.branchId), inArray(claimBatches.status, [...EDITABLE])));
+    const byInvoice = new Map(open.filter((x) => x.l.invoiceNo).map((x) => [x.l.invoiceNo!, x.l]));
+    const byVin = new Map(open.map((x) => [x.l.vin, x.l]));
+    const out: { fileName: string; status: 'linked' | 'unmatched' | 'duplicate' | 'not_pdf'; vin?: string; invoiceNo?: string; fileId?: string }[] = [];
+    const touched = new Set<string>();
+    for (const f of p.files) {
+      if (!isPdf(f.buf)) {
+        out.push({ fileName: f.name, status: 'not_pdf' });
+        continue;
+      }
+      const sha256 = createHash('sha256').update(f.buf).digest('hex');
+      const [dup] = await tx.select({ id: claimFiles.id }).from(claimFiles).where(and(eq(claimFiles.branchId, p.branchId), eq(claimFiles.kind, p.kind), eq(claimFiles.sha256, sha256)));
+      if (dup) {
+        out.push({ fileName: f.name, status: 'duplicate', fileId: dup.id });
+        continue;
+      }
+      let line = null as (typeof open)[number]['l'] | null;
+      let invoiceNo: string | null = null;
+      if (p.kind === 'invoice') {
+        invoiceNo = invoiceNoFromFileName(f.name, [...byInvoice.keys()]);
+        line = invoiceNo ? byInvoice.get(invoiceNo)! : null;
+      } else {
+        const vin = vinFromFileName(f.name, [...byVin.keys()]);
+        line = vin ? byVin.get(vin)! : null;
+      }
+      const [row] = await tx
+        .insert(claimFiles)
+        .values({ branchId: p.branchId, kind: p.kind, vehicleSaleId: line?.vehicleSaleId ?? null, invoiceNo, vin: line?.vin ?? null, fileName: f.name, sha256, bytes: f.buf.length, content: Buffer.from(f.buf), uploadedBy: p.userId })
+        .returning({ id: claimFiles.id });
+      if (line) touched.add(line.batchId);
+      out.push({ fileName: f.name, status: line ? 'linked' : 'unmatched', vin: line?.vin, invoiceNo: invoiceNo ?? undefined, fileId: row!.id });
+    }
+    for (const b of touched) await refreshBatch(tx, b);
+    await audit(tx, { actor: p.actor, action: 'upload', entity: 'claim_files', entityId: p.branchId, after: { kind: p.kind, files: out.map((o) => ({ name: o.fileName, status: o.status })) } });
+    return { files: out };
+  });
+}
+
+/** Gắn tay một file chưa nhận ra vào xe của đợt. */
+export async function linkClaimFile(db: Db, p: { branchId: string; fileId: string; batchId: string; vehicleSaleId: string; actor: string }) {
+  return db.transaction(async (tx) => {
+    const b = await lockBatch(tx, p.branchId, p.batchId);
+    if (!(EDITABLE as readonly string[]).includes(b.status)) throw new DomainError('CLAIM_BATCH_LOCKED', 'Đợt đã gửi VinFast: mở lại đợt trước khi sửa.');
+    const [f] = await tx.select({ id: claimFiles.id, branchId: claimFiles.branchId, kind: claimFiles.kind }).from(claimFiles).where(eq(claimFiles.id, p.fileId));
+    if (!f || f.branchId !== p.branchId) throw new DomainError('CLAIM_FILE_NOT_FOUND', 'Không tìm thấy file.', 404);
+    const [l] = await tx.select().from(claimBatchLines).where(and(eq(claimBatchLines.batchId, b.id), eq(claimBatchLines.vehicleSaleId, p.vehicleSaleId)));
+    if (!l) throw new DomainError('CLAIM_LINE_NOT_FOUND', 'Xe không có trong đợt này.', 404);
+    if (f.kind === 'invoice' && !l.invoiceNo) throw new DomainError('CLAIM_NO_INVOICE_NO', `Xe ${l.vin} chưa có số hóa đơn: nhập số hóa đơn trước.`);
+    await tx.update(claimFiles).set({ vehicleSaleId: l.vehicleSaleId, vin: l.vin, invoiceNo: f.kind === 'invoice' ? l.invoiceNo : null }).where(eq(claimFiles.id, f.id));
+    if (b.status === 'built') await tx.update(claimBatches).set({ status: 'draft', dossier: null }).where(eq(claimBatches.id, b.id));
+    await refreshBatch(tx, b.id);
+    await audit(tx, { actor: p.actor, action: 'link', entity: 'claim_files', entityId: f.id, after: { vehicleSaleId: l.vehicleSaleId } });
+    return batchView(tx, p.branchId, b.id);
+  });
+}
+
+/** File PDF theo thứ tự bảng kê, cho bộ hồ sơ. Mỗi xe: file hóa đơn mới nhất đúng số, file tri ân mới nhất. */
+export async function dossierInputs(q: Q, branchId: string, batchId: string) {
+  const v = await batchView(q, branchId, batchId);
+  const included = v.lines.filter((l) => l.included);
+  const ids = included.map((l) => l.vehicleSaleId);
+  const files = ids.length
+    ? await q.select().from(claimFiles).where(and(inArray(claimFiles.vehicleSaleId, ids), eq(claimFiles.branchId, branchId))).orderBy(desc(claimFiles.createdAt))
+    : [];
+  const pick = (sale: string, kind: 'invoice' | 'thanks', inv: string | null) => files.find((f) => f.vehicleSaleId === sale && f.kind === kind && (kind === 'thanks' || f.invoiceNo === inv));
+  return {
+    ...v,
+    included: included.map((l) => ({ line: l, invoice: pick(l.vehicleSaleId, 'invoice', l.invoiceNo) ?? null, thanks: pick(l.vehicleSaleId, 'thanks', null) ?? null })),
+  };
+}
+
+export async function markBuilt(db: Db, p: { branchId: string; batchId: string; dossier: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const b = await lockBatch(tx, p.branchId, p.batchId);
+    if (!(EDITABLE as readonly string[]).includes(b.status)) throw new DomainError('CLAIM_BATCH_LOCKED', 'Đợt đã gửi VinFast: mở lại đợt trước khi tạo lại hồ sơ.');
+    await tx.update(claimBatches).set({ status: 'built', builtAt: p.now, dossier: p.dossier, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
+    await audit(tx, { actor: p.actor, action: 'build', entity: 'claim_batches', entityId: b.id, after: { dossier: p.dossier } });
+  });
+}
+
+// ---------------------------------------------------------------- gửi, mở lại, hủy
+
+/**
+ * Người làm đã Gửi đến VF trên DMS → ghi VinFast nợ (chứng từ CL): Nợ ar_vf_dc / Có doanh thu bán xe.
+ * TẠM: hạch toán toàn bộ tiền hỗ trợ vào doanh thu bán xe (chưa tách thuế) — kế toán chốt ở T13.
+ */
+export async function markBatchSent(db: Db, engine: PostingEngine, p: { key: string; branchId: string; batchId: string; userId: string; actor: string; dmsDcNo?: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const b = await lockBatch(tx, p.branchId, p.batchId);
+    if (b.sentDocId === p.key) return { batch: b, duplicate: true };
+    if (b.status !== 'built') throw new DomainError('CLAIM_BATCH_NOT_BUILT', 'Tạo bộ hồ sơ trước, rồi gửi trên DMS, rồi mới bấm Đã gửi.');
+    const total = D(b.total);
+    if (total.lte(0)) throw new DomainError('CLAIM_BATCH_EMPTY', 'Đợt không có xe nào được tick.');
+    const lines = await tx.select().from(claimBatchLines).where(and(eq(claimBatchLines.batchId, b.id), eq(claimBatchLines.included, true))).orderBy(asc(claimBatchLines.position));
+    const doc = await engine.post(
+      {
+        id: p.key,
+        docType: 'CL',
+        branchId: p.branchId,
+        createdBy: p.userId,
+        stock: [],
+        money: [
+          { account: 'ar_vf_dc', amount: total, dmsRef: p.dmsDcNo ?? null, memo: `Đợt claim ${b.batchNo} (${lines.length} xe)` },
+          { account: 'revenue_vehicle', amount: total.neg(), memo: `Hỗ trợ bán xe VinFast, đợt ${b.batchNo}` },
+        ],
+        payload: { batchId: b.id, batchNo: b.batchNo, vins: lines.map((l) => l.vin) },
+      },
+      tx,
+    );
+    await tx
+      .update(claimBatches)
+      .set({ status: 'sent', sentAt: p.now, sentBy: p.userId, sentDocId: doc.doc.id, sendCount: b.sendCount + 1, dmsDcNo: p.dmsDcNo ?? b.dmsDcNo, updatedAt: p.now })
+      .where(eq(claimBatches.id, b.id));
+    await audit(tx, { actor: p.actor, action: 'sent', entity: 'claim_batches', entityId: b.id, after: { docNo: doc.doc.docNo, total: total.toFixed(0) } });
+    const [fresh] = await tx.select().from(claimBatches).where(eq(claimBatches.id, b.id));
+    return { batch: fresh!, duplicate: doc.duplicate, docNo: doc.doc.docNo };
+  });
+}
+
+/** Bị HO trả về (hoặc gửi nhầm): hủy chứng từ CL, đợt về nháp để sửa theo Lý do rồi tạo lại hồ sơ, gửi lại. */
+export async function reopenBatch(db: Db, engine: PostingEngine, p: { key: string; branchId: string; batchId: string; userId: string; actor: string; reason: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const b = await lockBatch(tx, p.branchId, p.batchId);
+    if (!['built', 'sent', 'rejected'].includes(b.status)) throw new DomainError('CLAIM_BATCH_STATE', 'Chỉ mở lại đợt đã tạo hồ sơ, đã gửi hoặc bị từ chối.');
+    if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Mở lại đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
+    await tx.update(claimBatches).set({ status: 'draft', sentDocId: null, dossier: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
+    await refreshBatch(tx, b.id);
+    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
+    return batchView(tx, p.branchId, b.id);
+  });
+}
+
+export async function cancelBatch(db: Db, engine: PostingEngine, p: { key: string; branchId: string; batchId: string; userId: string; actor: string; reason: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const b = await lockBatch(tx, p.branchId, p.batchId);
+    if (b.status === 'approved') throw new DomainError('CLAIM_BATCH_STATE', 'Đợt VinFast đã duyệt, không hủy được.');
+    if (b.status === 'cancelled') return { batch: b, duplicate: true };
+    if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Hủy đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
+    await tx.update(claimBatches).set({ status: 'cancelled', sentDocId: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
+    await syncClaimAlerts(tx, p.branchId, p.now);
+    const [fresh] = await tx.select().from(claimBatches).where(eq(claimBatches.id, b.id));
+    return { batch: fresh!, duplicate: false };
+  });
+}
+
+// ---------------------------------------------------------------- file DMS về (bộ ghép)
+
+/**
+ * Đợt đã gửi: lấy Mã đề nghị từ Danh sách đơn hàng claim (đơn của đợt), trạng thái từ Đề nghị thanh toán XMĐ.
+ * Từ chối → đợt "rejected" (cảnh báo DC_REJECTED do bảng tiền T12A mở); SAP duyệt → "approved".
+ */
+export async function syncBatchesFromDms(tx: Tx, branchId: string, now: Date) {
+  const batches = await tx.select().from(claimBatches).where(and(eq(claimBatches.branchId, branchId), inArray(claimBatches.status, ['sent', 'rejected', 'approved'])));
+  let linked = 0;
+  for (const b of batches) {
+    let dcNo = b.dmsDcNo;
+    if (!dcNo) {
+      const [r] = await tx
+        .select({ dc: dmsClaimOrders.dmsDcNo, n: sql<number>`count(*)::int` })
+        .from(claimBatchLines)
+        .innerJoin(dmsClaimOrders, eq(dmsClaimOrders.dmsSoCode, claimBatchLines.dmsSoCode))
+        .where(and(eq(claimBatchLines.batchId, b.id), eq(claimBatchLines.included, true), isNotNull(dmsClaimOrders.dmsDcNo)))
+        .groupBy(dmsClaimOrders.dmsDcNo)
+        .orderBy(desc(sql`count(*)`));
+      dcNo = r?.dc ?? null;
+    }
+    if (!dcNo) continue;
+    const [dc] = await tx.select().from(dmsDcClaims).where(eq(dmsDcClaims.dmsDcNo, dcNo));
+    const stage = dc ? dcStage(dc.dmsStatus) : 'pending';
+    const status = stage === 'rejected' ? 'rejected' : stage === 'approved' ? 'approved' : b.status === 'approved' ? 'approved' : 'sent';
+    if (dcNo !== b.dmsDcNo || status !== b.status || (dc && dc.dmsStatus !== b.dmsStatus)) {
+      await tx.update(claimBatches).set({ dmsDcNo: dcNo, status, dmsStatus: dc?.dmsStatus ?? b.dmsStatus, dmsReason: dc?.reason ?? b.dmsReason, updatedAt: now }).where(eq(claimBatches.id, b.id));
+      linked++;
+    }
+  }
+  return linked;
+}
+
+export async function syncClaimAlerts(tx: Tx, branchId: string, now: Date) {
+  const [br] = await tx.select({ from: branches.dmsAlertsFrom }).from(branches).where(eq(branches.id, branchId));
+  const orders = await tx
+    .select({ co: dmsClaimOrders, pmAmount: claimBatchLines.amount })
+    .from(dmsClaimOrders)
+    .leftJoin(vehicleSales, eq(vehicleSales.dmsSoCode, dmsClaimOrders.dmsSoCode))
+    .leftJoin(
+      claimBatchLines,
+      and(
+        eq(claimBatchLines.vehicleSaleId, vehicleSales.id),
+        eq(claimBatchLines.included, true),
+        sql`exists (select 1 from ${claimBatches} b where b.id = ${claimBatchLines.batchId} and b.status <> 'cancelled')`,
+      ),
+    )
+    .where(eq(dmsClaimOrders.branchId, branchId));
+  const rows = orders
+    .filter((o) => !br?.from || !o.co.invoicedAt || o.co.invoicedAt >= br.from)
+    .map((o) => ({ dmsSoCode: o.co.dmsSoCode, vin: o.co.vin, claimStatus: o.co.claimStatus, dmsDcNo: o.co.dmsDcNo, invoicedAt: o.co.invoicedAt, dmsAmount: o.co.claimAmount, pmAmount: o.pmAmount ?? null }));
+  const current = br?.from ? claimAlerts(rows, now) : [];
+  await syncAlerts(tx, { branchId, codes: CLAIM_ALERTS, current, now, resolvedBy: 'tự động (file DMS)' });
+  return current;
+}
+
+// ---------------------------------------------------------------- GSM
+
+/** Hồ sơ GSM: cần làm gì (chờ duyệt / xuất hóa đơn cho VF / ghi sổ / xong). */
+export async function listGsm(q: Q, branchId: string) {
+  const rows = await q
+    .select({ g: dmsGsmClaims, docId: gsmBookings.docId })
+    .from(dmsGsmClaims)
+    .leftJoin(gsmBookings, eq(gsmBookings.dmsGsmNo, dmsGsmClaims.dmsGsmNo))
+    .where(eq(dmsGsmClaims.branchId, branchId))
+    .orderBy(desc(dmsGsmClaims.dmsCreatedAt));
+  return rows.map(({ g, docId }) => {
+    const approved = gsmApproved(g.dmsStatus);
+    const step = !approved ? 'Chờ VinFast duyệt' : !g.invoiceNoToVf ? 'Kế toán xuất hóa đơn cho VinFast, ghi Số HĐ trên DMS' : !docId ? 'Ghi sổ VinFast nợ' : 'Xong, chờ tiền về';
+    return { ...g, approved, booked: !!docId, step };
+  });
+}
+
+/**
+ * GSM VinFast đã duyệt → chứng từ GS: Nợ ar_vf_gsm / Có chi phí đại lý (hỗ trợ chi phí giảm chi phí).
+ * TẠM: chưa tách thuế (số sau VAT); kế toán chốt ở T13.
+ */
+export async function bookGsm(db: Db, engine: PostingEngine, p: { key: string; branchId: string; dmsGsmNo: string; userId: string; actor: string }) {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'gsm:' + p.dmsGsmNo}))`);
+    const [done] = await tx.select().from(gsmBookings).where(eq(gsmBookings.dmsGsmNo, p.dmsGsmNo));
+    if (done) return { booking: done, duplicate: true };
+    const [g] = await tx.select().from(dmsGsmClaims).where(eq(dmsGsmClaims.dmsGsmNo, p.dmsGsmNo));
+    if (!g || g.branchId !== p.branchId) throw new DomainError('GSM_NOT_FOUND', `Không có hồ sơ GSM ${p.dmsGsmNo} trong file DMS của chi nhánh.`, 404);
+    if (!gsmApproved(g.dmsStatus)) throw new DomainError('GSM_NOT_APPROVED', `Hồ sơ ${g.dmsGsmNo} chưa được VinFast duyệt (${g.dmsStatus}).`);
+    const amount = D(g.amount);
+    const doc = await engine.post(
+      {
+        id: p.key,
+        docType: 'GS',
+        branchId: p.branchId,
+        createdBy: p.userId,
+        stock: [],
+        money: [
+          { account: 'ar_vf_gsm', amount, dmsRef: g.dmsGsmNo, memo: `GSM ${g.dmsGsmNo}${g.paymentPeriod ? ` kỳ ${g.paymentPeriod}` : ''}` },
+          { account: 'dealer_expense', amount: amount.neg(), dmsRef: g.dmsGsmNo, memo: `Hỗ trợ GSM ${g.dmsGsmNo}` },
+        ],
+        payload: { dmsGsmNo: g.dmsGsmNo },
+      },
+      tx,
+    );
+    const [r] = await tx.insert(gsmBookings).values({ dmsGsmNo: g.dmsGsmNo, branchId: p.branchId, amount: amount.toFixed(0), docId: doc.doc.id, bookedBy: p.userId }).returning();
+    await audit(tx, { actor: p.actor, action: 'book', entity: 'gsm_bookings', entityId: g.dmsGsmNo, after: { docNo: doc.doc.docNo, amount: amount.toFixed(0) } });
+    return { booking: r!, duplicate: false, docNo: doc.doc.docNo };
+  });
+}
+

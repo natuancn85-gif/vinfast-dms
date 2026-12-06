@@ -34,7 +34,7 @@ apps/api           NestJS, tiền tố /api/v1. modules/<m>/{controllers,service
                    đang có: platform (đăng nhập, quyền @Can + header X-Branch-Id, lỗi {code,message}, nhật ký), ledger (bộ ghi sổ),
                    alerts (trung tâm cảnh báo), dms-gateway (POST /api/v1/dms-imports),
                    workshop (xưởng W1: lệnh, xuất/trả phụ tùng theo lệnh, đóng lệnh thu tiền, bảng chép DMS, bộ ghép LSC; chứng từ XL, TL, DV),
-                   claims (GET /api/v1/vf-receivables: bảng tiền VinFast còn nợ),
+                   claims (GET /api/v1/vf-receivables: bảng tiền VinFast còn nợ; chính sách, đợt claim DC tuần, bộ hồ sơ PDF, GSM; chứng từ CL, GS),
                    catalog (danh mục hàng, bảng giá; tự lấy mã từ file DMS; pricesAt cho bán hàng, xưởng),
                    inventory (thẻ xe/pin, chuyển kho, kiểm kê, so tồn với DMS; header Idempotency-Key),
                    receiving (nhận xe quét số khung, nhận DO phụ tùng một chạm, hàng ngoài; chứng từ GRN, GRV),

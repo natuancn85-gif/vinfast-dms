@@ -25,6 +25,7 @@ export const PERMISSIONS = {
   'stock.count': 'Kiểm kê (đếm, quét)',
   'purchase.manage': 'Gợi ý đặt, tạo file đặt phụ tùng',
   'workshop.tech': 'KTV bấm bắt đầu / kết thúc công việc, chụp ảnh',
+  'claims.manage': 'Làm claim VinFast: chính sách, đợt claim DC, hồ sơ, GSM',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -36,7 +37,7 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: (Permissi
   {
     code: 'manager',
     name: 'Quản lý cửa hàng',
-    permissions: ['alerts.view', 'alerts.resolve', 'audit.view', 'docs.view', 'docs.cancel', 'stock.view', 'cost.view', 'money.view', 'approve.manager', 'dms.import', 'catalog.manage', 'price.manage', 'stock.transfer', 'stock.count', 'purchase.manage'],
+    permissions: ['alerts.view', 'alerts.resolve', 'audit.view', 'docs.view', 'docs.cancel', 'stock.view', 'cost.view', 'money.view', 'approve.manager', 'dms.import', 'catalog.manage', 'price.manage', 'stock.transfer', 'stock.count', 'purchase.manage', 'claims.manage'],
   },
   { code: 'dms_clerk', name: 'Người khai DMS', permissions: ['dms.import', 'alerts.view', 'docs.view'] },
   { code: 'warehouse', name: 'Thủ kho', permissions: ['stock.view', 'workshop.parts.issue', 'docs.view', 'alerts.view', 'catalog.manage', 'stock.transfer', 'stock.count', 'purchase.manage'] },
@@ -44,7 +45,7 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: (Permissi
   { code: 'cashier', name: 'Thu ngân', permissions: ['cash.collect', 'sales.manage', 'docs.view'] },
   { code: 'service_advisor', name: 'Cố vấn dịch vụ', permissions: ['workshop.ro.manage', 'workshop.tech', 'stock.view', 'docs.view', 'alerts.view', 'purchase.manage'] },
   { code: 'technician', name: 'Kỹ thuật viên', permissions: ['docs.view', 'workshop.tech'] },
-  { code: 'accountant', name: 'Kế toán', permissions: ['money.view', 'cost.view', 'docs.view', 'alerts.view', 'dms.import'] },
+  { code: 'accountant', name: 'Kế toán', permissions: ['money.view', 'cost.view', 'docs.view', 'alerts.view', 'dms.import', 'claims.manage'] },
 ];
 
 export function hasPermission(granted: readonly string[], need: string): boolean {
