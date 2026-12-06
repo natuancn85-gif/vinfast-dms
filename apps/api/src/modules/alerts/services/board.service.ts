@@ -1,0 +1,182 @@
+/**
+ * T14 — Bảng lệch tập trung: mọi cảnh báo của chi nhánh, theo nhóm / mức; ghi chú, giao việc, tạm ẩn, đóng tay;
+ * "Việc của tôi" theo vai trò + việc được giao + hộp duyệt; số liệu cho báo sáng.
+ * Cảnh báo vẫn do từng module mở / đóng qua `syncAlerts`; ở đây chỉ đọc và thêm thao tác của người.
+ */
+import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
+import { alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { ALERT_AREAS, alertDef, APPROVAL_LEVELS, Decimal, vnDay, type AlertArea, type ApprovalKind } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+
+type Q = Db | Tx;
+
+export interface BoardFilter {
+  area?: string;
+  severity?: string;
+  code?: string;
+  /** Gồm cả cảnh báo đang tạm ẩn. */
+  includeSnoozed?: boolean;
+  status?: 'open' | 'resolved';
+}
+
+const days = (from: Date, now: Date) => Math.max(0, Math.round((Date.parse(vnDay(now)) - Date.parse(vnDay(from))) / 86_400_000));
+
+function decorate<T extends { code: string; openedAt: Date }>(a: T, now: Date) {
+  const d = alertDef(a.code);
+  return { ...a, title: d.title, area: d.area, areaName: ALERT_AREAS[d.area], severity: d.severity, owners: d.owners, todo: d.todo, manual: !!d.manual, ageDays: days(a.openedAt, now) };
+}
+
+/** Đỏ trước, rồi lâu nhất trước. */
+const order = (a: { severity: string; ageDays: number }, b: { severity: string; ageDays: number }) => (a.severity === b.severity ? b.ageDays - a.ageDays : a.severity === 'red' ? -1 : 1);
+
+export async function board(q: Q, branchId: string, f: BoardFilter, now: Date) {
+  const where = [eq(alerts.branchId, branchId), f.status === 'resolved' ? isNotNull(alerts.resolvedAt) : isNull(alerts.resolvedAt)];
+  if (f.code) where.push(eq(alerts.code, f.code));
+  if (f.status === 'resolved') where.push(gte(alerts.resolvedAt, new Date(now.getTime() - 30 * 86_400_000)));
+  const rows = await q
+    .select({ a: alerts, assignee: users.username })
+    .from(alerts)
+    .leftJoin(users, eq(users.id, alerts.assignedTo))
+    .where(and(...where))
+    .orderBy(desc(alerts.openedAt))
+    .limit(2000);
+  const items = rows
+    .map((r) => ({ ...decorate(r.a, now), assignee: r.assignee, snoozed: !!r.a.snoozedUntil && r.a.snoozedUntil > now }))
+    .filter((a) => (!f.area || a.area === f.area) && (!f.severity || a.severity === f.severity) && (f.includeSnoozed || f.status === 'resolved' || !a.snoozed))
+    .sort(order);
+  return { items, summary: summarize(items) };
+}
+
+export function summarize(items: { area: AlertArea; severity: string; snoozed?: boolean }[]) {
+  const by = new Map<AlertArea, { red: number; yellow: number }>();
+  for (const a of items) {
+    if (a.snoozed) continue;
+    const x = by.get(a.area) ?? { red: 0, yellow: 0 };
+    a.severity === 'red' ? x.red++ : x.yellow++;
+    by.set(a.area, x);
+  }
+  const areas = [...by.entries()].map(([area, c]) => ({ area, name: ALERT_AREAS[area], ...c })).sort((a, b) => b.red - a.red || b.yellow - a.yellow);
+  return { red: areas.reduce((s, a) => s + a.red, 0), yellow: areas.reduce((s, a) => s + a.yellow, 0), areas };
+}
+
+async function openAlert(tx: Tx, branchId: string, id: string) {
+  const [a] = await tx.select().from(alerts).where(eq(alerts.id, id)).for('update');
+  if (!a || a.branchId !== branchId) throw new DomainError('ALERT_NOT_FOUND', 'Không tìm thấy cảnh báo.', 404);
+  if (a.resolvedAt) throw new DomainError('ALERT_RESOLVED', 'Cảnh báo này đã đóng.');
+  return a;
+}
+
+export async function alertView(q: Q, branchId: string, id: string, now: Date) {
+  const [a] = await q.select().from(alerts).where(eq(alerts.id, id));
+  if (!a || a.branchId !== branchId) throw new DomainError('ALERT_NOT_FOUND', 'Không tìm thấy cảnh báo.', 404);
+  const notes = await q
+    .select({ n: alertNotes, by: users.username })
+    .from(alertNotes)
+    .leftJoin(users, eq(users.id, alertNotes.createdBy))
+    .where(eq(alertNotes.alertId, id))
+    .orderBy(asc(alertNotes.createdAt));
+  return { alert: decorate(a, now), notes: notes.map((x) => ({ ...x.n, by: x.by })) };
+}
+
+export async function noteAlert(db: Db, p: { branchId: string; id: string; userId: string; text: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const a = await openAlert(tx, p.branchId, p.id);
+    await tx.insert(alertNotes).values({ alertId: a.id, kind: 'note', text: p.text, createdBy: p.userId });
+    return alertView(tx, p.branchId, a.id, p.now);
+  });
+}
+
+export async function assignAlert(db: Db, p: { branchId: string; id: string; userId: string; assignee: string; text?: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const a = await openAlert(tx, p.branchId, p.id);
+    const [ok] = await tx.select({ u: userBranchRoles.userId }).from(userBranchRoles).where(and(eq(userBranchRoles.userId, p.assignee), eq(userBranchRoles.branchId, p.branchId)));
+    if (!ok) throw new DomainError('ALERT_ASSIGNEE_INVALID', 'Người được giao không làm ở chi nhánh này.');
+    await tx.update(alerts).set({ assignedTo: p.assignee }).where(eq(alerts.id, a.id));
+    await tx.insert(alertNotes).values({ alertId: a.id, kind: 'assign', assignedTo: p.assignee, text: p.text ?? null, createdBy: p.userId });
+    return alertView(tx, p.branchId, a.id, p.now);
+  });
+}
+
+/** Tạm ẩn tối đa 7 ngày, phải ghi lý do (đang chờ VinFast, khách hẹn...). */
+export async function snoozeAlert(db: Db, p: { branchId: string; id: string; userId: string; days: number; text: string; now: Date }) {
+  if (p.days < 1 || p.days > 7) throw new DomainError('ALERT_SNOOZE_DAYS', 'Tạm ẩn từ 1 đến 7 ngày.');
+  return db.transaction(async (tx) => {
+    const a = await openAlert(tx, p.branchId, p.id);
+    if (alertDef(a.code).severity === 'red' && p.days > 3) throw new DomainError('ALERT_SNOOZE_DAYS', 'Cảnh báo đỏ chỉ tạm ẩn tối đa 3 ngày.');
+    const until = new Date(p.now.getTime() + p.days * 86_400_000);
+    await tx.update(alerts).set({ snoozedUntil: until }).where(eq(alerts.id, a.id));
+    await tx.insert(alertNotes).values({ alertId: a.id, kind: 'snooze', until, text: p.text, createdBy: p.userId });
+    return alertView(tx, p.branchId, a.id, p.now);
+  });
+}
+
+/**
+ * Đóng tay. Mã tự kiểm (manual = false) cũng đóng được, nhưng lần kiểm sau còn lệch thì mở lại — trả `willReopen` để màn hình báo.
+ */
+export async function resolveAlert(db: Db, p: { branchId: string; id: string; userId: string; username: string; text: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const a = await openAlert(tx, p.branchId, p.id);
+    await tx.update(alerts).set({ resolvedAt: p.now, resolvedBy: p.username }).where(eq(alerts.id, a.id));
+    await tx.insert(alertNotes).values({ alertId: a.id, kind: 'resolve', text: p.text, createdBy: p.userId });
+    return { ...(await alertView(tx, p.branchId, a.id, p.now)), willReopen: !alertDef(a.code).manual };
+  });
+}
+
+// ---------------------------------------------------------------- hộp duyệt, việc của tôi
+
+const levelFor = (kind: ApprovalKind, amount: Decimal) => (amount.abs().lte(APPROVAL_LEVELS[kind].managerUpTo) ? 'manager' : 'owner');
+
+/** Việc chờ duyệt ở chi nhánh: ca lệch tiền, ưu đãi bán xe vượt ngưỡng, kiểm kê lệch. `level` = ai cần duyệt theo mức (TẠM). */
+export async function approvalsInbox(q: Q, branchId: string, now: Date) {
+  const shifts = await q
+    .select({ s: cashShifts, who: users.username })
+    .from(cashShifts)
+    .innerJoin(users, eq(users.id, cashShifts.userId))
+    .where(and(eq(cashShifts.branchId, branchId), eq(cashShifts.status, 'pending_approval')));
+  const sales = await q
+    .select()
+    .from(vehicleSales)
+    .where(and(eq(vehicleSales.branchId, branchId), eq(vehicleSales.needsApproval, true), isNull(vehicleSales.approvedBy), sql`${vehicleSales.status} <> 'cancelled'`));
+  const counts = await q
+    .select({ c: stockCounts, diffLines: sql<number>`count(${stockCountLines.id}) filter (where ${stockCountLines.countedQty} is distinct from ${stockCountLines.expectedQty})::int` })
+    .from(stockCounts)
+    .leftJoin(stockCountLines, eq(stockCountLines.countId, stockCounts.id))
+    .where(and(eq(stockCounts.branchId, branchId), eq(stockCounts.status, 'submitted')))
+    .groupBy(stockCounts.id);
+  const items = [
+    ...shifts.map(({ s, who }) => ({ kind: 'shift_cash_diff' as const, id: s.id, title: `Ca của ${who} lệch tiền mặt ${new Decimal(s.diff ?? 0).toFixed(0)}đ`, amount: s.diff, level: levelFor('shift_cash_diff', new Decimal(s.diff ?? 0)), since: s.closedAt ?? s.openedAt, action: `POST /cash/shifts/${s.id}/approve` })),
+    ...sales.map((s) => ({ kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${new Decimal(s.discount).toFixed(0)}đ đơn xe ${s.model}`, amount: s.discount, level: levelFor('vehicle_discount', new Decimal(s.discount)), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` })),
+    ...counts.map(({ c, diffLines }) => ({ kind: 'count_diff' as const, id: c.id, title: `Kiểm kê lệch ${diffLines} dòng`, amount: null, level: 'manager' as const, since: c.submittedAt ?? c.createdAt, action: `POST /inventory/counts/${c.id}/decision` })),
+  ];
+  return items.map((i) => ({ ...i, ageDays: days(i.since, now) })).sort((a, b) => b.ageDays - a.ageDays);
+}
+
+export async function rolesOf(q: Q, userId: string, branchId: string) {
+  const r = await q.select({ code: roles.code, perms: roles.permissions }).from(userBranchRoles).innerJoin(roles, eq(roles.id, userBranchRoles.roleId)).where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
+  return { codes: r.map((x) => x.code), perms: [...new Set(r.flatMap((x) => x.perms))] };
+}
+
+/** Việc của tôi: cảnh báo đúng vai trò mình (chủ đại lý: tất cả), cảnh báo được giao cho mình, việc chờ mình duyệt. */
+export async function myWork(q: Q, p: { branchId: string; userId: string; now: Date }) {
+  const { codes, perms } = await rolesOf(q, p.userId, p.branchId);
+  const all = (await board(q, p.branchId, {}, p.now)).items;
+  const isOwner = codes.includes('owner') || perms.includes('*');
+  const mine = all.filter((a) => a.assignedTo === p.userId || (!a.assignedTo && (isOwner || a.owners.some((o) => codes.includes(o)))));
+  const canApprove = isOwner || perms.includes('approve.manager');
+  const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => isOwner || x.level === 'manager') : [];
+  return { roles: codes, alerts: mine, summary: summarize(mine), approvals };
+}
+
+/** Thống kê cho báo sáng / báo cáo quản lý: mới mở trong 24 giờ, đã đóng trong 24 giờ, đang mở theo nhóm, đóng trung bình mất bao lâu (30 ngày). */
+export async function alertStats(q: Q, branchId: string, now: Date) {
+  const since = new Date(now.getTime() - 86_400_000);
+  const open = await board(q, branchId, { includeSnoozed: true }, now);
+  const [r] = (await q.execute(sql`
+    select count(*) filter (where created_at >= ${since})::int "opened24h",
+           count(*) filter (where resolved_at >= ${since})::int "resolved24h",
+           coalesce(round(avg(extract(epoch from resolved_at - created_at) / 86400) filter (where resolved_at >= ${new Date(now.getTime() - 30 * 86_400_000)}), 1), 0)::text "avgDaysToResolve"
+    from alerts where branch_id = ${branchId}`)).rows as { opened24h: number; resolved24h: number; avgDaysToResolve: string }[];
+  const newRed = open.items.filter((a) => a.severity === 'red' && a.openedAt >= since).slice(0, 10);
+  return { ...r!, open: open.summary, newRed: newRed.map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message })) };
+}
+

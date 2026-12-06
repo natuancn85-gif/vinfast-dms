@@ -1,0 +1,110 @@
+/**
+ * Danh mục cảnh báo cho Bảng lệch (T14). BẢN TẠM tự đặt theo 06 (ai làm việc gì) và các mã các việc trước đã dùng —
+ * đối chiếu lại với `04-danh-muc-canh-bao.md` khi có. Mã chưa có ở đây vẫn hiện trên Bảng lệch (nhóm "Khác", người xử lý: quản lý).
+ *
+ * - area: nhóm trên Bảng lệch.
+ * - severity: red = mất tiền / mất hàng / sai với VinFast, xử lý trong ngày; yellow = cần làm, chưa gấp.
+ * - owners: mã vai trò (DEFAULT_ROLES) thấy cảnh báo này trong "Việc của tôi". Chủ đại lý thấy hết.
+ * - manual: được bấm "Đã xử lý" bằng tay (mã tự đóng khi hết lệch thì không cần: bấm tay sẽ bị mở lại ở lần kiểm sau nếu vẫn lệch).
+ */
+export const ALERT_AREAS = {
+  dms: 'File DMS',
+  stock: 'Kho',
+  receiving: 'Nhận hàng',
+  purchasing: 'Đặt phụ tùng',
+  sales: 'Bán xe',
+  cash: 'Thu tiền, kết ca',
+  workshop: 'Xưởng',
+  warranty: 'Bảo hành',
+  claims: 'Claim VinFast',
+  vf: 'Công nợ VinFast',
+  other: 'Khác',
+} as const;
+export type AlertArea = keyof typeof ALERT_AREAS;
+export type AlertSeverity = 'red' | 'yellow';
+
+export interface AlertDef {
+  title: string;
+  area: AlertArea;
+  severity: AlertSeverity;
+  owners: string[];
+  /** Việc cần làm, một câu. */
+  todo: string;
+  manual?: boolean;
+}
+
+const A = (area: AlertArea, severity: AlertSeverity, owners: string[], title: string, todo: string, manual = false): AlertDef => ({ area, severity, owners, title, todo, manual });
+
+export const ALERT_CATALOG: Record<string, AlertDef> = {
+  // Kho
+  VEH_DMS_NOT_IN_STOCK: A('stock', 'red', ['warehouse', 'manager'], 'Xe có trên DMS, không có trong kho PM', 'Quét lại xe; nhận hàng nếu xe đã về.'),
+  VEH_STOCK_NOT_IN_DMS: A('stock', 'red', ['warehouse', 'manager'], 'Xe có trong kho PM, DMS không có', 'Kiểm xe đã bán / chuyển trên DMS chưa.'),
+  VEH_DEALER_MISMATCH: A('stock', 'yellow', ['warehouse', 'manager'], 'Xe khác Mã đại lý giữa PM và DMS', 'Làm điều chuyển trên DMS hoặc chuyển kho trên PM.'),
+  PART_STOCK_MISMATCH: A('stock', 'yellow', ['warehouse'], 'Tồn phụ tùng khác DMS', 'Đếm lại mã này; lệch thật thì điều chỉnh.'),
+  COUNT_DIFF_PENDING: A('stock', 'yellow', ['manager'], 'Kiểm kê lệch chờ duyệt', 'Quản lý duyệt hoặc cho đếm lại.'),
+  TRANSFER_STUCK: A('stock', 'yellow', ['warehouse'], 'Phiếu chuyển kho chưa nhận', 'Bên nhận quét nhận hàng.'),
+  TRANSFER_SCAN_MISMATCH: A('stock', 'red', ['warehouse', 'manager'], 'Nhận chuyển kho thiếu / sai', 'Kiểm hàng hai đầu.'),
+  // Nhận hàng
+  DO_NOT_RECEIVED: A('receiving', 'yellow', ['warehouse'], 'DO VinFast đã giao, chưa nhận trên PM', 'Nhận hàng trên PM.'),
+  DO_NOT_CONFIRMED_DMS: A('receiving', 'yellow', ['warehouse', 'dms_clerk'], 'Đã nhận trên PM, chưa xác nhận trên DMS', 'Xác nhận nhận hàng trên app DMS.'),
+  RECEIPT_QTY_DIFF: A('receiving', 'red', ['warehouse', 'manager'], 'Nhận hàng lệch số lượng DO', 'Báo VinFast; kiểm lại thùng.'),
+  VEH_STUB_PENDING: A('receiving', 'yellow', ['warehouse', 'accountant'], 'Xe nhận tạm chưa có giá vốn', 'Thả file DO để bổ sung giá vốn.'),
+  // Đặt phụ tùng
+  PO_SHORT_CONFIRMED: A('purchasing', 'yellow', ['warehouse'], 'VinFast xác nhận thiếu so với đặt', 'Đặt bù hoặc báo khách chờ.'),
+  PO_NOT_CONFIRMED: A('purchasing', 'yellow', ['warehouse'], 'Đơn đặt chưa được VinFast xác nhận', 'Kiểm đơn trên DMS.'),
+  PO_LATE: A('purchasing', 'yellow', ['warehouse'], 'Đơn đặt quá hạn chưa về', 'Hỏi VinFast.'),
+  PR_NO_PO: A('purchasing', 'yellow', ['warehouse'], 'File đặt đã tạo, DMS chưa có đơn', 'Tải file đặt lên DMS.'),
+  // Bán xe
+  SALE_NOT_IN_DMS: A('sales', 'red', ['sales', 'dms_clerk'], 'Đơn bán trên PM chưa có trên DMS', 'Tạo đơn trên DMS theo bảng chép.'),
+  DMS_SALE_NOT_IN_APP: A('sales', 'red', ['sales', 'manager'], 'Đơn trên DMS chưa có trên PM', 'Tạo đơn trên PM (thu tiền đúng chỗ).'),
+  SALE_DMS_MISMATCH: A('sales', 'yellow', ['sales'], 'Đơn bán khác DMS (giá, xe, khách)', 'Sửa bên sai.'),
+  MAX_ADJ_NOT_APPROVED: A('sales', 'yellow', ['manager'], 'Ưu đãi vượt ngưỡng chờ duyệt', 'Quản lý duyệt hoặc từ chối.'),
+  DEPOSIT_DUE: A('sales', 'yellow', ['sales', 'cashier'], 'Khách đặt cọc quá hạn chưa trả đủ', 'Gọi khách.'),
+  PAID_NOT_DELIVERED: A('sales', 'yellow', ['sales'], 'Khách trả đủ chưa giao xe', 'Hẹn giao xe.'),
+  // Tiền
+  SHIFT_CASH_DIFF: A('cash', 'red', ['manager'], 'Kết ca lệch tiền mặt', 'Quản lý duyệt ca.'),
+  // Xưởng
+  RO_LATE: A('workshop', 'yellow', ['service_advisor'], 'Lệnh sửa chữa quá hẹn', 'Báo khách, đẩy KTV.'),
+  WS_DEBT_OPEN: A('workshop', 'yellow', ['service_advisor', 'cashier'], 'Khách nợ tiền xưởng', 'Thu nợ.'),
+  RO_NOT_IN_DMS: A('workshop', 'red', ['service_advisor', 'dms_clerk'], 'Lệnh trên PM chưa có LSC trên DMS', 'Mở LSC trên DMS theo bảng chép.'),
+  DMS_RO_NOT_IN_APP: A('workshop', 'red', ['service_advisor', 'manager'], 'LSC trên DMS không có lệnh PM', 'Lập lệnh trên PM (kho chưa trừ).'),
+  RO_DMS_NOT_CLOSED: A('workshop', 'yellow', ['service_advisor', 'dms_clerk'], 'Lệnh đã trả xe, LSC DMS chưa quyết toán', 'Quyết toán LSC trên DMS.'),
+  RO_DMS_MISMATCH: A('workshop', 'yellow', ['service_advisor'], 'Lệnh khác LSC DMS', 'Sửa bên sai.'),
+  // Bảo hành
+  WTY_NO_CLAIM: A('warranty', 'red', ['service_advisor'], 'Lệnh bảo hành chưa có ĐXBH', 'Tạo ĐXBH trên DMS theo hồ sơ PM.'),
+  SCRAP_MISSING: A('warranty', 'red', ['service_advisor', 'warehouse'], 'Thiếu phụ tùng cũ bảo hành', 'Quét phụ tùng cũ vào kho xác.'),
+  SCRAP_AGING: A('warranty', 'yellow', ['warehouse'], 'Phụ tùng xác để quá lâu', 'Trả VinFast / hủy theo hướng dẫn.'),
+  APV_WTY_DIFF: A('warranty', 'yellow', ['manager'], 'Duyệt bảo hành ngoài điều kiện', 'Theo dõi kết quả VinFast.'),
+  WTY_REJECTED: A('warranty', 'red', ['manager', 'service_advisor'], 'ĐXBH bị từ chối / khóa', 'Quyết: khách trả hay đại lý chịu.'),
+  WTY_NOT_IN_WCS: A('warranty', 'yellow', ['service_advisor', 'accountant'], 'ĐXBH đã duyệt chưa vào WCS', 'Đưa vào yêu cầu thanh toán.'),
+  WTY_APPROVED_LESS: A('warranty', 'yellow', ['manager'], 'ĐXBH duyệt thiếu', 'Quyết phần thiếu.'),
+  WCS_OPEN_LATE: A('warranty', 'yellow', ['accountant'], 'WCS chưa có tiền', 'Hỏi VinFast.'),
+  // Claim
+  DC_REJECTED: A('claims', 'red', ['accountant'], 'Đề nghị hỗ trợ bán xe bị từ chối', 'Mở lại đợt claim, sửa theo lý do, gửi lại.'),
+  DC_WAITING_LONG: A('claims', 'yellow', ['accountant'], 'Đề nghị hỗ trợ chờ duyệt lâu', 'Hỏi VinFast.'),
+  DC_OCR_MISMATCH: A('claims', 'yellow', ['accountant'], 'AI DMS báo hồ sơ không khớp', 'Kiểm thứ tự hóa đơn, chứng từ.'),
+  CLAIM_ORDER_NO_DC: A('claims', 'yellow', ['accountant'], 'Xe đã xuất hóa đơn chưa claim', 'Đưa vào đợt claim tuần.'),
+  CLAIM_AMOUNT_DIFF: A('claims', 'yellow', ['accountant'], 'Tiền hỗ trợ DMS khác chính sách PM', 'Kiểm chính sách.'),
+  GSM_NO_INVOICE: A('claims', 'yellow', ['accountant'], 'GSM đã duyệt chưa xuất hóa đơn cho VinFast', 'Xuất hóa đơn, ghi số trên DMS.'),
+  // Công nợ VinFast
+  RECON_DUE: A('vf', 'yellow', ['accountant'], 'Đối soát chưa trả lời', 'Bấm Đồng ý / Không đồng ý trên DMS.'),
+  RECON_RECHECK: A('vf', 'yellow', ['accountant'], 'Đối soát chờ kiểm lại', 'Khi VinFast gửi lại, dán lại.'),
+  RECON_VF_ONLY: A('vf', 'red', ['accountant'], 'VinFast ghi khoản sổ đại lý không có', 'Kiểm đã nhận hàng / ghi nhận chưa.'),
+};
+
+const FALLBACK: AlertDef = { area: 'other', severity: 'yellow', owners: ['manager'], title: 'Cảnh báo khác', todo: 'Xem nội dung.', manual: true };
+export const alertDef = (code: string): AlertDef => ALERT_CATALOG[code] ?? { ...FALLBACK, title: code };
+
+/**
+ * Duyệt theo mức (T14, TẠM): số tiền tới ngưỡng thì quản lý duyệt, vượt thì chủ đại lý. Hiện mới để hiển thị "cần ai duyệt"
+ * trong hộp duyệt; chặn theo mức ở từng màn hình khi anh chốt ngưỡng.
+ */
+export const APPROVAL_LEVELS = {
+  /** Lệch tiền mặt kết ca (đồng). */
+  shift_cash_diff: { managerUpTo: '2000000' },
+  /** Ưu đãi bán xe (đồng). */
+  vehicle_discount: { managerUpTo: '5000000' },
+  /** Giá trị lệch kiểm kê (đồng, giá vốn). */
+  count_diff: { managerUpTo: '5000000' },
+} as const;
+export type ApprovalKind = keyof typeof APPROVAL_LEVELS;
