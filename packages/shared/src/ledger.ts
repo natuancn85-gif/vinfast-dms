@@ -50,6 +50,8 @@ export const DOC_TYPES = {
   XL: 'Xuất phụ tùng theo lệnh sửa chữa',
   TL: 'Trả phụ tùng thừa từ lệnh về kho',
   DV: 'Đóng lệnh sửa chữa: thu tiền, doanh thu xưởng',
+  XC: 'Nhập kho xác phụ tùng bảo hành cũ',
+  QB: 'Quyết định khi bảo hành bị từ chối / duyệt thiếu',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';

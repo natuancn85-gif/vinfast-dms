@@ -85,6 +85,13 @@
       "when": 1796556896034,
       "tag": "0011_dau_ky",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796557433053,
+      "tag": "0012_bao_hanh",
+      "breakpoints": true
     }
   ]
 }
