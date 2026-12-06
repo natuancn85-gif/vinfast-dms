@@ -15,6 +15,7 @@
     "migrate": "node dist/migrate.js"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
     "@vin/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1"

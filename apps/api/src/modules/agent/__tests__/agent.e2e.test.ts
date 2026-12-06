@@ -20,6 +20,7 @@ describe.skipIf(!TEST_DB_URL)('T15C: trợ lý, lệnh nội bộ có duyệt', 
     pool = env.pool;
     process.env.DATABASE_URL = TEST_DB_URL;
     process.env.AUTH_SECRET = 's'.repeat(40);
+    delete process.env.ANTHROPIC_API_KEY;
     const h = await hashPassword('matkhau-gia-1');
     for (const [user, role] of [
       ['ketoangia', 'accountant'],
@@ -54,6 +55,11 @@ describe.skipIf(!TEST_DB_URL)('T15C: trợ lý, lệnh nội bộ có duyệt', 
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
+
+  it('chưa đặt khóa Claude: hỏi AI báo chưa bật, sổ lệnh vẫn chạy', async () => {
+    const r = await call('ketoangia', 'POST', '/agent/ask', { question: 'VinFast còn nợ bao nhiêu?' });
+    expect([r.status, r.body.code]).toEqual([503, 'AI_NOT_CONFIGURED']);
+  });
 
   it('lệnh đọc chạy ngay; sai loại, sai tham số bị chặn; không có quyền thì không gửi được', async () => {
     expect((await call('ketoangia', 'GET', '/agent/kinds')).body.find((k: any) => k.kind === 'gsm.book').needsApproval).toBe(true);

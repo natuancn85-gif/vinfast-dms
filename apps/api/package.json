@@ -11,6 +11,7 @@
     "nguoi-dung": "node dist/cli/nguoi-dung.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",

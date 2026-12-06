@@ -1,0 +1,145 @@
+/**
+ * T15C (nối AI) — Trợ lý hỏi đáp bằng Claude, theo lựa chọn của anh 06/12/2026: "Cho, che tên và SĐT khách".
+ *
+ * - Vòng gọi công cụ chạy trên máy chủ cửa hàng (Messages API, vòng tự viết): AI chỉ "gọi" các loại lệnh của sổ lệnh
+ *   (AGENT_KINDS). Mỗi lần gọi đi qua `submitCommand` với nguồn `ai` → có nhật ký, kiểm tham số, kiểm quyền như người gõ.
+ * - Lệnh đọc chạy ngay; kết quả được CHE (tên, SĐT, CCCD, địa chỉ, email khách) trước khi gửi cho AI.
+ * - Lệnh ghi KHÔNG chạy: chỉ tạo lệnh chờ duyệt; người duyệt phải khác người hỏi (luật bốn mắt có sẵn).
+ * - Không có công cụ nào chạm DMS VinFast.
+ * - Câu người dùng gõ cũng được che SĐT / CCCD / email trước khi gửi.
+ */
+import { randomUUID } from 'node:crypto';
+import type Anthropic from '@anthropic-ai/sdk';
+import type { Db } from '@vin/db';
+import { z } from 'zod';
+import { DomainError } from '../../../common/domain-error.js';
+import type { PostingEngine } from '../../ledger/index.js';
+import { audit, type AuthService } from '../../platform/index.js';
+import { AGENT_KINDS, submitCommand } from './agent.service.js';
+import { maskPii, maskText } from './pii-mask.js';
+
+type CreateParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
+type BetaMessage = Anthropic.Beta.Messages.BetaMessage;
+/** Chỉ phần SDK dùng tới — test thay bằng bản giả. */
+export interface ClaudeClient {
+  create: (p: CreateParams) => Promise<BetaMessage>;
+}
+
+export const AI_MODEL_DEFAULT = 'claude-opus-5-5';
+const MAX_ROUNDS = 8;
+
+const SYSTEM = `Bạn là trợ lý nội bộ của một đại lý xe máy điện VinFast, trả lời nhân viên cửa hàng.
+- Trả lời bằng tiếng Việt, ngắn, rõ, ít thuật ngữ. Tiền ghi dạng 1.234.567 ₫. Ngày dd/mm/yyyy.
+- Chỉ nói điều có trong kết quả công cụ. Không đoán số liệu. Thiếu dữ liệu thì nói thiếu gì.
+- Dữ liệu khách (tên, số điện thoại, CCCD, địa chỉ) đã được che bằng nhãn như [tên khách đã che]. Giữ nguyên nhãn, không đoán lại.
+- Công cụ có ghi "CẦN DUYỆT" không chạy ngay: gọi nó chỉ tạo một lệnh chờ người khác duyệt. Khi gọi, nói rõ "đã tạo lệnh chờ duyệt", không nói là đã làm xong.
+- Chỉ tạo lệnh ghi khi người hỏi yêu cầu rõ việc đó.
+- Bạn không thao tác được trên DMS VinFast. Việc trên DMS thì hướng dẫn người làm.`;
+
+const toolName = (kind: string) => kind.replace(/\./g, '_');
+
+export function buildTools(): Anthropic.Beta.Messages.BetaTool[] {
+  return Object.entries(AGENT_KINDS).map(([kind, d]) => {
+    const schema = z.toJSONSchema(d.params as z.ZodType) as Record<string, unknown>;
+    delete schema.$schema;
+    return {
+      name: toolName(kind),
+      description: `${d.title}.${d.writes ? ' CẦN DUYỆT: chỉ tạo lệnh chờ người khác duyệt, không chạy ngay.' : ' Chỉ đọc.'}`,
+      input_schema: { type: 'object', ...schema } as Anthropic.Beta.Messages.BetaTool.InputSchema,
+    };
+  });
+}
+
+const kindOf = (name: string) => Object.keys(AGENT_KINDS).find((k) => toolName(k) === name);
+
+export interface AskTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export async function askAssistant(
+  deps: { db: Db; engine: PostingEngine; auth: AuthService; claude: ClaudeClient | null; model?: string },
+  p: { branchId: string; userId: string; actor: string; question: string; history?: AskTurn[]; now: Date },
+) {
+  if (!deps.claude) throw new DomainError('AI_NOT_CONFIGURED', 'Trợ lý AI chưa được bật trên máy chủ (thiếu khóa dịch vụ Claude).', 503);
+  const question = maskText(p.question);
+  const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
+    ...(p.history ?? []).slice(-10).map((t) => ({ role: t.role, content: maskText(t.text) })),
+    { role: 'user', content: question },
+  ];
+  const tools = buildTools();
+  const commands: { id: string; kind: string; status: string }[] = [];
+  let answer = '';
+  let stop: string | null = null;
+
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const res = await deps.claude.create({
+      model: deps.model ?? AI_MODEL_DEFAULT,
+      max_tokens: 16000,
+      system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+      tools,
+      messages,
+      output_config: { effort: 'medium' },
+      // AI từ chối giữa chừng (bộ lọc an toàn) thì máy chủ Claude tự chuyển sang mẫu dự phòng.
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+    });
+    stop = res.stop_reason;
+    messages.push({ role: 'assistant', content: res.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
+    if (res.stop_reason === 'pause_turn') continue;
+    if (res.stop_reason === 'refusal') {
+      answer = 'Trợ lý không trả lời câu này. Anh/chị hỏi cách khác hoặc xem trực tiếp trên màn hình.';
+      break;
+    }
+    const uses = res.content.filter((b): b is Anthropic.Beta.Messages.BetaToolUseBlock => b.type === 'tool_use');
+    if (res.stop_reason !== 'tool_use' || !uses.length) {
+      answer = res.content
+        .filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === 'text')
+        .map((b) => b.text)
+        .join('\n')
+        .trim();
+      if (res.stop_reason === 'max_tokens') answer += '\n(Câu trả lời bị cắt vì quá dài.)';
+      break;
+    }
+    const results: Anthropic.Beta.Messages.BetaToolResultBlockParam[] = [];
+    for (const u of uses) {
+      const kind = kindOf(u.name);
+      if (!kind) {
+        results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: 'Không có công cụ này.' });
+        continue;
+      }
+      try {
+        const r = await submitCommand(deps.db, deps.engine, deps.auth, {
+          key: randomUUID(),
+          branchId: p.branchId,
+          userId: p.userId,
+          actor: p.actor,
+          kind,
+          params: u.input ?? {},
+          source: 'ai',
+          prompt: question.slice(0, 1000),
+          now: p.now,
+        });
+        const c = r.command;
+        commands.push({ id: c.id, kind, status: c.status });
+        const body =
+          c.status === 'pending'
+            ? { status: 'cho_duyet', commandId: c.id, note: 'Đã tạo lệnh chờ người khác duyệt. Chưa chạy.' }
+            : c.status === 'failed'
+              ? { status: 'loi', error: c.error }
+              : { status: 'xong', result: c.result };
+        results.push({ type: 'tool_result', tool_use_id: u.id, is_error: c.status === 'failed', content: JSON.stringify(maskPii(body)) });
+      } catch (e) {
+        const msg = e instanceof DomainError ? e.message : 'Lỗi khi chạy lệnh.';
+        results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: maskText(msg) });
+      }
+    }
+    messages.push({ role: 'user', content: results });
+    if (round === MAX_ROUNDS - 1) answer = 'Trợ lý cần quá nhiều bước cho câu này. Anh/chị hỏi gọn hơn.';
+  }
+
+  await deps.db.transaction((tx) =>
+    audit(tx, { actor: p.actor, action: 'agent_ask', entity: 'agent_commands', entityId: commands[0]?.id ?? null, after: { question, commands: commands.map((c) => c.id), stop } }),
+  );
+  return { answer, commands, model: deps.model ?? AI_MODEL_DEFAULT };
+}
