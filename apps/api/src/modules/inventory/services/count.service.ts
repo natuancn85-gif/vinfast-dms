@@ -185,6 +185,13 @@ export async function countDetail(db: Db, id: string, branchId: string) {
   };
 }
 
+/** Phiên kiểm kê gần đây của chi nhánh (mở tiếp phiên đang đếm dở). */
+export async function listCounts(db: Db, branchId: string, status?: string) {
+  const where = [eq(stockCounts.branchId, branchId)];
+  if (status === 'open' || status === 'submitted' || status === 'approved' || status === 'rejected') where.push(eq(stockCounts.status, status));
+  return db.select().from(stockCounts).where(and(...where)).orderBy(desc(stockCounts.createdAt)).limit(50);
+}
+
 /** Việc đếm hôm nay của một kho: kệ đến lượt + mã bán chạy chưa đếm gần đây. */
 export async function countsDue(db: Db, branchId: string, warehouseId: string, now: Date) {
   const wh = await warehouseOf(db, warehouseId);

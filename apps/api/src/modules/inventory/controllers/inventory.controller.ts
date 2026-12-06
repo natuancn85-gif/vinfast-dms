@@ -10,8 +10,8 @@ import { DB } from '../../../db.provider.js';
 import { companyOf } from '../../catalog/index.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { countDetail, countsDue, decideCount, openCount, recordCount, submitCount } from '../services/count.service.js';
-import { serialCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
+import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
+import { companyWarehouses, serialCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
 import { createTransfer, listTransfers, receiveTransfer } from '../services/transfer.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
@@ -30,6 +30,20 @@ export class InventoryController {
     const bs = await this.auth.branchesOf(req.user.id);
     const b = bs.find((x) => x.branchId === req.branchId);
     return !!b && hasPermission(b.permissions, 'cost.view');
+  }
+
+  /** GET /api/v1/inventory/warehouses — kho cả công ty (kho chi nhánh đang chọn trước), kèm kệ. */
+  @Get('warehouses')
+  @Can('stock.view')
+  async warehouses(@Req() req: Req) {
+    return companyWarehouses(this.db, await companyOf(this.db, req.branchId), req.branchId);
+  }
+
+  /** GET /api/v1/inventory/counts?status= — phiên kiểm kê của chi nhánh. */
+  @Get('counts')
+  @Can('stock.count')
+  counts(@Req() req: Req, @Query('status') status?: string) {
+    return listCounts(this.db, req.branchId, status);
   }
 
   /** GET /api/v1/inventory/stock?warehouseId=&q= — tồn theo mã, kèm số khung/serial; giá trị chỉ khi có quyền xem giá vốn. */

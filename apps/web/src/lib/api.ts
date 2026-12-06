@@ -45,6 +45,8 @@ export interface ApiOptions {
   signal?: AbortSignal;
   /** Nhận file (xlsx, pdf) thay vì JSON. */
   blob?: boolean;
+  /** Gửi theo chi nhánh khác chi nhánh đang chọn (hàng đợi gửi lại lệnh tạo lúc trước). */
+  branchId?: string;
 }
 
 export const newKey = (): string => crypto.randomUUID();
@@ -60,7 +62,7 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   const headers: Record<string, string> = { Accept: 'application/json' };
   const token = store.token;
   if (token) headers.Authorization = `Bearer ${token}`;
-  const branch = store.branchId;
+  const branch = opts.branchId ?? store.branchId;
   if (branch) headers['X-Branch-Id'] = branch;
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   let body: BodyInit | undefined;
