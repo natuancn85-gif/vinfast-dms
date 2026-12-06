@@ -21,6 +21,10 @@ import { Pos } from './screens/Pos';
 import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
 import { NewRepairOrder, RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
 import { Warranty, WarrantyClaim } from './screens/Warranty';
+import { ClaimBatch, Claims } from './screens/Claims';
+import { DailyReport, Money } from './screens/Money';
+import { VfLedger } from './screens/VfLedger';
+import { Purchasing, Stock } from './screens/Stock';
 import { Home } from './screens/Home';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
@@ -52,6 +56,13 @@ export const ROUTES: { pattern: string; perm?: string; render: (p: Record<string
   { pattern: '/workshop/tech', perm: 'workshop.tech', render: () => <WorkshopJobs mode="tech" /> },
   { pattern: '/workshop/parts', perm: 'workshop.parts.issue', render: () => <WorkshopJobs mode="parts" /> },
   { pattern: '/workshop/:id', perm: 'docs.view', render: (p) => <RepairOrder id={p.id!} /> },
+  { pattern: '/stock', perm: 'stock.view', render: () => <Stock /> },
+  { pattern: '/purchasing', perm: 'stock.view', render: () => <Purchasing /> },
+  { pattern: '/claims', perm: 'claims.manage', render: () => <Claims /> },
+  { pattern: '/claims/:id', perm: 'claims.manage', render: (p) => <ClaimBatch id={p.id!} /> },
+  { pattern: '/vf-ledger', perm: 'money.view', render: () => <VfLedger /> },
+  { pattern: '/money', perm: 'money.view', render: () => <Money /> },
+  { pattern: '/reports/daily', perm: 'money.view', render: () => <DailyReport /> },
   { pattern: '/warranty', perm: 'workshop.ro.manage', render: () => <Warranty /> },
   { pattern: '/warranty/:roId', perm: 'workshop.ro.manage', render: (p) => <WarrantyClaim roId={p.roId!} /> },
 ];

@@ -118,6 +118,9 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
     expect((await call('thungangia', 'POST', '/cash/vouchers', { kind: 'debt', amount: '300000', customerId }, randomUUID())).body.code).toBe('DEBT_OVERPAID');
     expect((await call('thungangia', 'POST', '/cash/vouchers', { kind: 'debt', amount: '50000', customerId }, randomUUID())).status).toBe(201);
     expect((await call('thungangia', 'GET', `/customers/${customerId}`)).body.debt).toBe('150000');
+    const debts = (await call('quanlygia', 'GET', '/cash/customer-debts')).body;
+    expect(debts.find((d: any) => d.customerId === customerId)?.balance).toBe('150000');
+    expect((await call('thungangia', 'GET', '/cash/customer-debts')).status).toBe(403);
     const day = (await call('thungangia', 'GET', '/pos/sales')).body;
     expect(day.find((s: any) => s.id === saleId).invoicePending).toBe(true);
   });
