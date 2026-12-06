@@ -57,6 +57,13 @@
       "when": 1796555256456,
       "tag": "0007_dat_hang",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796555534105,
+      "tag": "0008_quy_ban_quay",
+      "breakpoints": true
     }
   ]
 }

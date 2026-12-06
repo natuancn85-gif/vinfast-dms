@@ -1,0 +1,133 @@
+/**
+ * T09 Quỹ và bán quầy: khách hàng, ca thu ngân, phiếu thu/chi, đơn bán lẻ.
+ * Tiền và kho chỉ ghi qua bộ ghi sổ; bảng ở đây là phiếu và thông tin để kết ca, tra cứu.
+ */
+import { sql } from 'drizzle-orm';
+import { boolean, check, index, integer, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { branches, companies, created, money, ts, warehouses } from './core.js';
+import { documents, users } from './ledger.js';
+
+/** Khách hàng (dùng chung bán quầy, xưởng, bán xe). Dữ liệu thật chỉ ở máy chủ, không vào repo. */
+export const customers = pgTable(
+  'customers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    name: text('name').notNull(),
+    /** SĐT đã chuẩn hóa (0xxxxxxxxx). */
+    phone: text('phone'),
+    taxCode: text('tax_code'),
+    address: text('address'),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex('customers_company_phone_uq').on(t.companyId, t.phone).where(sql`${t.phone} is not null`)],
+);
+
+export const shiftStatus = pgEnum('shift_status', ['open', 'pending_approval', 'closed']);
+
+/** Ca thu ngân: mọi khoản thu/chi trên PM của người đó vào ca đang mở. */
+export const cashShifts = pgTable(
+  'cash_shifts',
+  {
+    id: uuid('id').primaryKey(),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    status: shiftStatus('status').notNull().default('open'),
+    openingCash: money('opening_cash').notNull(),
+    openedAt: ts('opened_at').notNull(),
+    closedAt: ts('closed_at'),
+    expectedCash: money('expected_cash'),
+    countedCash: money('counted_cash'),
+    diff: money('diff'),
+    diffDocId: uuid('diff_doc_id').references(() => documents.id),
+    approvedBy: uuid('approved_by').references(() => users.id),
+    note: text('note'),
+  },
+  (t) => [uniqueIndex('cash_shifts_one_open_uq').on(t.branchId, t.userId).where(sql`${t.status} = 'open'`), index('cash_shifts_branch_idx').on(t.branchId, t.openedAt)],
+);
+
+export const paymentDirection = pgEnum('payment_direction', ['in', 'out']);
+export const paymentMethod = pgEnum('payment_method', ['cash', 'bank']);
+
+/** Phiếu thu / chi (mỗi dòng một hình thức). Thu chuyển khoản, quẹt thẻ = `bank`. */
+export const payments = pgTable(
+  'payments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id),
+    shiftId: uuid('shift_id').references(() => cashShifts.id),
+    direction: paymentDirection('direction').notNull(),
+    method: paymentMethod('method').notNull(),
+    amount: money('amount').notNull(),
+    /** Nguồn: pos (bán quầy), debt (thu nợ khách), refund (trả lại khi hủy), expense (chi phí), deposit_bank (nộp tiền mặt vào ngân hàng)... */
+    source: text('source').notNull(),
+    refId: uuid('ref_id'),
+    customerId: uuid('customer_id').references(() => customers.id),
+    docId: uuid('doc_id')
+      .notNull()
+      .references(() => documents.id),
+    note: text('note'),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [index('payments_shift_idx').on(t.shiftId), index('payments_doc_idx').on(t.docId), check('payments_amount_ck', sql`${t.amount} > 0`)],
+);
+
+export const saleStatus = pgEnum('sale_status', ['posted', 'cancelled']);
+
+/** Đơn bán lẻ tại quầy (phụ tùng, phụ kiện, hàng ngoài). `id` = id chứng từ BL = Idempotency-Key. */
+export const retailSales = pgTable(
+  'retail_sales',
+  {
+    id: uuid('id').primaryKey(),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id),
+    shiftId: uuid('shift_id').references(() => cashShifts.id),
+    customerId: uuid('customer_id').references(() => customers.id),
+    status: saleStatus('status').notNull().default('posted'),
+    total: money('total').notNull(),
+    discount: money('discount').notNull(),
+    paid: money('paid').notNull(),
+    debt: money('debt').notNull(),
+    /** Khách lấy hóa đơn: số HĐĐT nhập tay tới khi chốt nơi xuất (Q3). */
+    invoiceRequested: boolean('invoice_requested').notNull().default(false),
+    invoiceNo: text('invoice_no'),
+    docId: uuid('doc_id').references(() => documents.id),
+    cancelReason: text('cancel_reason'),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [index('retail_sales_branch_idx').on(t.branchId, t.createdAt)],
+);
+
+export const retailSaleLines = pgTable(
+  'retail_sale_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    saleId: uuid('sale_id')
+      .notNull()
+      .references(() => retailSales.id),
+    productCode: text('product_code').notNull(),
+    name: text('name').notNull(),
+    qty: numeric('qty', { precision: 18, scale: 3 }).notNull(),
+    /** Giá niêm yết lúc bán (bảng giá T03). */
+    listPrice: money('list_price').notNull(),
+    discount: money('discount').notNull(),
+    amount: money('amount').notNull(),
+    vatRate: integer('vat_rate').notNull(),
+    cost: money('cost').notNull(),
+  },
+  (t) => [index('retail_sale_lines_sale_idx').on(t.saleId)],
+);

@@ -1,0 +1,47 @@
+/**
+ * T09 — luật thuần quỹ, bán quầy.
+ * TỰ ĐẶT (chờ file T09, 04): lệch kết ca quá 50.000đ phải quản lý duyệt; giảm giá quá 10% một dòng phải có quyền duyệt;
+ * thuế GTGT mặc định 10% khi mã chưa ghi; giá bán lẻ là giá đã gồm thuế.
+ */
+import { Decimal } from '@vin/shared';
+
+export const CASH_THRESHOLDS = { shiftDiff: new Decimal(50_000), discountPct: new Decimal(10), defaultVat: 10 };
+
+/** Tách thuế khỏi số tiền đã gồm thuế. */
+export function splitVat(amount: Decimal, vatRate: number): { net: Decimal; vat: Decimal } {
+  const net = amount.mul(100).div(100 + vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+  return { net, vat: amount.minus(net) };
+}
+
+export interface PayRow {
+  direction: 'in' | 'out';
+  method: 'cash' | 'bank';
+  amount: Decimal;
+}
+
+/** Tiền mặt phải có trong két cuối ca. */
+export function expectedCash(opening: Decimal, rows: readonly PayRow[]): Decimal {
+  return rows.filter((r) => r.method === 'cash').reduce((s, r) => (r.direction === 'in' ? s.plus(r.amount) : s.minus(r.amount)), opening);
+}
+
+export interface SaleLineIn {
+  productCode: string;
+  qty: Decimal;
+  listPrice: Decimal;
+  discount: Decimal;
+  vatRate: number;
+}
+
+/** Tiền từng dòng; giảm giá không vượt thành tiền; trả về dòng cần duyệt (giảm quá ngưỡng). */
+export function priceSale(lines: readonly SaleLineIn[]) {
+  const out = lines.map((l) => {
+    const gross = l.listPrice.mul(l.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    if (l.discount.isNeg() || l.discount.gt(gross)) throw new RangeError(`Mã ${l.productCode}: giảm giá không hợp lệ.`);
+    const amount = gross.minus(l.discount);
+    const pct = gross.isZero() ? new Decimal(0) : l.discount.mul(100).div(gross);
+    return { ...l, gross, amount, needsApproval: pct.gt(CASH_THRESHOLDS.discountPct), ...splitVat(amount, l.vatRate) };
+  });
+  const total = out.reduce((s, l) => s.plus(l.amount), new Decimal(0));
+  const discount = out.reduce((s, l) => s.plus(l.discount), new Decimal(0));
+  return { lines: out, total, discount };
+}
