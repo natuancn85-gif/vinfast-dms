@@ -8,6 +8,7 @@ Trả lời anh (chủ đại lý) bằng **tiếng Việt, ngắn, ít thuật 
 Bộ kế hoạch nằm ở thư mục dự án `/mnt/project-files/vin-dms/ke-hoach/` (không chép vào repo):
 `00-doc-truoc.md` → `06-quy-trinh-chuan.md` (phần QT của việc) → `Txx-...md` → `01`…`05`.
 Khi mâu thuẫn: lời anh mới nhất > 06 > 00 + thẻ Quy chuẩn > tài liệu khung cũ.
+**Việc vượt ngưỡng** (W9): dùng `requireApproval` (modules/approvals), không tự viết `canApprove` mới; chuyển khoản luôn có `bankRef`.
 **Xong mỗi phần**: chạy `scripts/doc-cho-ai.sh /mnt/project-files/vin-dms/doc-cho-ai /mnt/project-files/vin-dms/KIEM-TRA.md` và gửi anh `tat-ca.txt` + các `phan-*.txt` (anh dặn).
 Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `docs/khac-file-06.md` (DMS thật khác 06).
 

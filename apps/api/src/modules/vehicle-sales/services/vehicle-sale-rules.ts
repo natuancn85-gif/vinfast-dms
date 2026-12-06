@@ -8,6 +8,8 @@ import { splitVat } from '../../cash/index.js';
 export const VEHICLE_SALE_THRESHOLDS = {
   /** Ưu đãi đại lý quá % giá xe → quản lý duyệt. */
   discountPct: 5,
+  /** TẠM: lấy giá lùi quá số ngày này (và giá cũ thấp hơn) thì cần quản lý duyệt. */
+  priceDateBackDays: 3,
   /** Đơn PM quá số giờ chưa thấy trên file DMS → SALE_NOT_IN_DMS. */
   notInDmsHours: 36,
   /** Ghép đơn theo SĐT + mẫu xe: ngày tạo trên DMS lệch ngày chốt đơn PM tối đa (ngày). */

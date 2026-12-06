@@ -7,10 +7,11 @@ import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm';
 import { items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { CASH_THRESHOLDS, companyOfBranch, customerCard, priceSale, recordPayments, type PaymentIn } from '../../cash/index.js';
+import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, priceSale, recordPayments, splitVat, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { issueLines, warehouseOf } from '../../inventory/index.js';
+import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
+import { requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 
 const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
@@ -19,8 +20,9 @@ export interface SaleIn {
   warehouseId: string;
   customerId?: string;
   lines: { productCode: string; qty: string; discount?: string }[];
-  payments: { method: 'cash' | 'bank'; amount: string }[];
+  payments: { method: 'cash' | 'bank'; amount: string; ref?: string }[];
   invoiceRequested?: boolean;
+  approvalId?: string;
 }
 
 export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
@@ -58,10 +60,10 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       throw e;
     }
     const over = priced.lines.filter((l) => l.needsApproval);
-    if (over.length && !p.canApprove) throw new DomainError('DISCOUNT_NEEDS_APPROVAL', `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${over.map((l) => l.productCode).join(', ')}): cần quản lý.`, 403);
 
     const stock: StockLine[] = [];
     const costs: Decimal[] = [];
+    await lockStocks(tx, wh.id, priced.lines.map((l) => l.productCode));
     for (const l of priced.lines) {
       const r = await issueLines(tx, wh.id, l.productCode, l.qty);
       stock.push(...r.lines);
@@ -72,6 +74,23 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     if (paid.gt(priced.total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn tiền hàng ${priced.total.toFixed(0)}đ. Tiền thối không ghi vào phiếu.`);
     const debt = priced.total.minus(paid);
     if (debt.gt(0) && !p.dto.customerId) throw new DomainError('DEBT_NEEDS_CUSTOMER', 'Khách nợ phải chọn khách hàng.');
+    // Giảm giá quá ngưỡng hoặc cho khách nợ: quản lý duyệt (chống thu tiền thật rồi ghi giảm giá / ghi nợ để lấy tiền).
+    if (over.length || debt.gt(0)) {
+      const overDiscount = over.reduce((s, l) => s.plus(l.discount), new Decimal(0));
+      const why = [over.length ? `giảm ${overDiscount.toFixed(0)}đ (${over.map((l) => l.productCode).join(', ')})` : '', debt.gt(0) ? `khách nợ ${debt.toFixed(0)}đ` : ''].filter(Boolean).join(', ');
+      await requireApproval(tx, {
+        branchId: p.branchId,
+        userId: p.userId,
+        canApprove: p.canApprove,
+        approvalId: p.dto.approvalId,
+        kind: 'pos_sale',
+        amount: overDiscount.plus(debt),
+        summary: `Bán quầy ${priced.total.toFixed(0)}đ: ${why}`,
+        code: over.length ? 'DISCOUNT_NEEDS_APPROVAL' : 'DEBT_NEEDS_APPROVAL',
+        message: over.length ? `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${over.map((l) => l.productCode).join(', ')}): cần quản lý.` : `Khách nợ ${debt.toFixed(0)}đ: cần quản lý duyệt.`,
+        now: p.now,
+      });
+    }
 
     const totalCost = costs.reduce((s, c) => s.plus(c), new Decimal(0));
     const net = priced.lines.reduce((s, l) => s.plus(l.net), new Decimal(0));
@@ -91,7 +110,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       branchId: p.branchId,
       userId: p.userId,
       docId: doc.doc.id,
-      rows: p.dto.payments.map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'pos', refId: p.id, customerId: p.dto.customerId ?? null })),
+      rows: p.dto.payments.map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'pos', refId: p.id, customerId: p.dto.customerId ?? null, bankRef: x.ref })),
     });
     const [sale] = await tx
       .insert(retailSales)
@@ -136,9 +155,11 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
     if (s.invoiceNo) throw new DomainError('SALE_INVOICED', `Đơn đã xuất hóa đơn ${s.invoiceNo}: hủy hóa đơn trước.`);
+    const lines = await tx.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id));
+    if (lines.some((l) => new Decimal(l.returnedQty).gt(0))) throw new DomainError('SALE_HAS_RETURNS', 'Đơn đã có hàng trả lại: làm "Trả lại hàng" cho phần còn lại thay vì hủy cả đơn.');
     const rev = await engine.cancel({ id: p.key, docId: s.docId!, reason: p.reason, by: p.userId }, tx);
     const paid = await tx.select().from(payments).where(and(eq(payments.docId, s.docId!), eq(payments.direction, 'in')));
-    const refunds: PaymentIn[] = paid.map((x) => ({ direction: 'out', method: x.method, amount: new Decimal(x.amount), source: 'refund', refId: s.id, customerId: s.customerId, note: p.reason }));
+    const refunds: PaymentIn[] = paid.map((x) => ({ direction: 'out', method: x.method, amount: new Decimal(x.amount), source: 'refund', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: x.bankRef }));
     await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: rev.doc.id, rows: refunds });
     await tx.update(retailSales).set({ status: 'cancelled', cancelReason: p.reason }).where(eq(retailSales.id, s.id));
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'retail_sales', entityId: s.id, after: { reason: p.reason, reversal: rev.doc.docNo } });
@@ -146,12 +167,96 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
   });
 }
 
-/** Ghi số hóa đơn điện tử (xuất ở nơi khác tới khi chốt Q3). */
-export async function setInvoice(db: Db, p: { saleId: string; branchId: string; invoiceNo: string; actor: string }) {
+/**
+ * Khách trả lại một phần đơn quầy (phiếu TH): hàng về kho theo giá vốn lúc bán, giảm doanh thu và thuế theo tỷ lệ,
+ * trừ vào nợ của khách trước (nếu đơn có nợ), phần còn lại trả tiền ra ca người làm. Nhân viên cần quản lý duyệt.
+ */
+export async function returnSale(
+  db: Db,
+  engine: PostingEngine,
+  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank'; bankRef?: string; reason: string; approvalId?: string }; now: Date },
+) {
+  return db.transaction(async (tx) => {
+    const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
+    if (old) return { docNo: old.docNo, duplicate: true };
+    const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
+    if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
+    if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
+    const lines = await tx.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id)).orderBy(asc(retailSaleLines.productCode));
+    const companyId = await companyOfBranch(tx, p.branchId);
+    const kinds = new Map((await tx.select({ c: items.productCode, k: items.kind }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, [...new Set(lines.map((l) => l.productCode))])))).map((x) => [x.c, x.k]));
+    const stock: StockLine[] = [];
+    const updates: { id: string; returned: Decimal }[] = [];
+    let refund = new Decimal(0);
+    let net = new Decimal(0);
+    let vat = new Decimal(0);
+    let cost = new Decimal(0);
+    for (const want of p.dto.lines) {
+      let left = new Decimal(want.qty);
+      if (left.lte(0)) throw new DomainError('VALIDATION_FAILED', 'Số lượng trả phải lớn hơn 0.');
+      for (const l of lines.filter((x) => x.productCode === want.productCode)) {
+        const done = updates.find((u) => u.id === l.id)?.returned ?? new Decimal(l.returnedQty);
+        const can = new Decimal(l.qty).minus(done);
+        if (can.lte(0) || left.lte(0)) continue;
+        const q = Decimal.min(can, left);
+        const part = (v: string) => new Decimal(v).mul(q).div(l.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        const amt = part(l.amount);
+        const c = part(l.cost);
+        const sv = splitVat(amt, l.vatRate);
+        refund = refund.plus(amt);
+        net = net.plus(sv.net);
+        vat = vat.plus(sv.vat);
+        cost = cost.plus(c);
+        stock.push({ warehouseId: s.warehouseId, itemKind: (kinds.get(l.productCode) ?? 'part') as StockLine['itemKind'], productCode: l.productCode, qty: q, value: c });
+        const u = updates.find((x) => x.id === l.id);
+        if (u) u.returned = done.plus(q);
+        else updates.push({ id: l.id, returned: done.plus(q) });
+        left = left.minus(q);
+      }
+      if (left.gt(0)) throw new DomainError('RETURN_TOO_MUCH', `Mã ${want.productCode}: trả nhiều hơn số đã bán (còn trả được ít hơn ${want.qty}).`);
+    }
+    const bankRef = p.dto.bankRef?.trim() || null;
+    await requireApproval(tx, {
+      branchId: p.branchId,
+      userId: p.userId,
+      canApprove: p.canApprove,
+      approvalId: p.dto.approvalId,
+      kind: 'pos_return',
+      amount: refund,
+      summary: `Khách trả lại hàng đơn quầy, hoàn ${refund.toFixed(0)}đ: ${p.dto.reason}`,
+      code: 'RETURN_NEEDS_APPROVAL',
+      message: 'Trả lại hàng cần quản lý duyệt.',
+      now: p.now,
+    });
+    // Đơn có nợ: trừ nợ khách trước, còn lại mới trả tiền.
+    const owed = s.customerId && new Decimal(s.debt).gt(0) ? Decimal.max(0, await customerDebt(tx, s.customerId)) : new Decimal(0);
+    const offDebt = Decimal.min(owed, new Decimal(s.debt), refund);
+    const cashBack = refund.minus(offDebt);
+    if (cashBack.gt(0) && p.dto.method === 'bank' && !bankRef) throw new DomainError('BANK_REF_REQUIRED', 'Trả bằng chuyển khoản phải ghi mã giao dịch.');
+    const money_: MoneyLine[] = [];
+    if (net.gt(0)) money_.push({ account: 'revenue_retail', amount: net, memo: 'Khách trả lại hàng' });
+    if (vat.gt(0)) money_.push({ account: 'vat_output', amount: vat, memo: 'Khách trả lại hàng' });
+    if (offDebt.gt(0)) money_.push({ account: 'ar_customer', partner: s.customerId!, amount: offDebt.neg(), memo: 'Trả hàng trừ nợ' });
+    if (cashBack.gt(0)) money_.push({ account: p.dto.method, amount: cashBack.neg(), memo: 'Trả tiền khách trả hàng' });
+    if (cost.gt(0)) {
+      money_.push({ account: 'inventory', amount: cost, memo: 'Hàng trả lại về kho' });
+      money_.push({ account: 'cogs', amount: cost.neg(), memo: 'Hàng trả lại về kho' });
+    }
+    const doc = await engine.post({ id: p.key, docType: 'TH', branchId: p.branchId, createdBy: p.userId, stock, money: money_, payload: { saleId: s.id, reason: p.dto.reason } }, tx);
+    await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef }] });
+    for (const u of updates) await tx.update(retailSaleLines).set({ returnedQty: u.returned.toString() }).where(eq(retailSaleLines.id, u.id));
+    await audit(tx, { actor: p.actor, action: 'return', entity: 'retail_sales', entityId: s.id, after: { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), lines: p.dto.lines, reason: p.dto.reason } });
+    return { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), cashBack: cashBack.toFixed(0), duplicate: false };
+  });
+}
+
+/** Ghi số hóa đơn điện tử (xuất ở nơi khác tới khi chốt Q3). `null` = gỡ số (hóa đơn đã hủy bên nơi xuất), chỉ quản lý. */
+export async function setInvoice(db: Db, p: { saleId: string; branchId: string; invoiceNo: string | null; canManage: boolean; actor: string }) {
   return db.transaction(async (tx) => {
     const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId));
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
+    if (s.invoiceNo && s.invoiceNo !== p.invoiceNo && !p.canManage) throw new DomainError('INVOICE_LOCKED', `Đơn đã ghi hóa đơn ${s.invoiceNo}: chỉ quản lý sửa hoặc gỡ được.`, 403);
     const [r] = await tx.update(retailSales).set({ invoiceNo: p.invoiceNo, invoiceRequested: true }).where(eq(retailSales.id, s.id)).returning();
     await audit(tx, { actor: p.actor, action: 'invoice', entity: 'retail_sales', entityId: s.id, before: { invoiceNo: s.invoiceNo }, after: { invoiceNo: p.invoiceNo } });
     return r!;

@@ -20,6 +20,7 @@ import { PurchasingModule } from './modules/purchasing/index.js';
 import { ReceivingModule } from './modules/receiving/index.js';
 import { PhotosModule } from './modules/photos/index.js';
 import { WorkshopModule } from './modules/workshop/index.js';
+import { ApprovalsModule } from './modules/approvals/index.js';
 
-@Module({ imports: [DbModule, PlatformModule, AlertsModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule, ReceivingModule, PurchasingModule, CashModule, PosModule, VehicleSalesModule, OpeningModule, ReportsModule, VfLedgerModule, AgentModule, ShopModule, PhotosModule] })
+@Module({ imports: [DbModule, PlatformModule, AlertsModule, LedgerModule, DmsEventsModule, DmsGatewayModule, WorkshopModule, ClaimsModule, CatalogModule, InventoryModule, ReceivingModule, PurchasingModule, CashModule, PosModule, VehicleSalesModule, OpeningModule, ReportsModule, VfLedgerModule, AgentModule, ShopModule, PhotosModule, ApprovalsModule] })
 export class AppModule {}

@@ -12,7 +12,7 @@ import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { stuckTransfers } from './inventory-rules.js';
-import { issueLines, transitWarehouse, warehouseOf, whereIsSerial } from './stock.service.js';
+import { issueLines, lockStocks, transitWarehouse, warehouseOf, whereIsSerial } from './stock.service.js';
 
 export interface TransferLineSaved {
   itemKind: string;
@@ -56,6 +56,7 @@ export async function createTransfer(
     const inn: StockLine[] = [];
     const saved: TransferLineSaved[] = [];
     const seenSerial = new Set<string>();
+    await lockStocks(tx, from.id, p.dto.lines.flatMap((l) => ('productCode' in l ? [l.productCode] : [])));
     for (const l of p.dto.lines) {
       if ('serial' in l) {
         const serial = l.serial.toUpperCase();

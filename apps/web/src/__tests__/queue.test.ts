@@ -1,15 +1,19 @@
 import { afterEach, describe, expect, it, vi as v } from 'vitest';
-import { flushQueue, queued, sendOrQueue } from '../lib/offline-queue';
+import { flushQueue, queued, sendOrQueue, setQueueUser } from '../lib/offline-queue';
 
 afterEach(() => {
   v.unstubAllGlobals();
   localStorage.clear();
+  setQueueUser(null);
 });
+const A = { id: 'u-a', username: 'thukhoA' };
+const B = { id: 'u-b', username: 'nguoiB' };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 const cmd = { path: '/receiving/vehicles', key: 'k1', label: 'Nhận 2 xe', branchId: 'b1', body: { a: 1 } };
 
 describe('Hàng đợi khi mất mạng', () => {
   it('mất mạng → lưu; có mạng → gửi lại cùng khóa và chi nhánh lúc tạo', async () => {
+    setQueueUser(A);
     v.stubGlobal('fetch', async () => {
       throw new TypeError('offline');
     });
@@ -24,6 +28,7 @@ describe('Hàng đợi khi mất mạng', () => {
     expect([h['Idempotency-Key'], h['X-Branch-Id']]).toEqual(['k1', 'b1']);
   });
   it('lỗi nghiệp vụ lúc gửi ngay → báo lỗi, không lưu; lúc gửi lại → giữ lại kèm lỗi', async () => {
+    setQueueUser(A);
     v.stubGlobal('fetch', async () => json({ code: 'VEH_SOLD', message: 'Xe đã bán' }, 409));
     await expect(sendOrQueue(cmd)).rejects.toMatchObject({ code: 'VEH_SOLD' });
     expect(queued()).toHaveLength(0);
@@ -35,5 +40,24 @@ describe('Hàng đợi khi mất mạng', () => {
     v.stubGlobal('fetch', async (_u: string, i?: RequestInit) => ((i!.headers as Record<string, string>)['Idempotency-Key'] === 'k1' ? json({ code: 'X', message: 'Không nhận' }, 400) : json({})));
     expect(await flushQueue()).toEqual({ sent: 1, left: 1 });
     expect(queued()[0]).toMatchObject({ key: 'k1', error: 'Không nhận' });
+  });
+  it('máy dùng chung: lệnh của A không gửi dưới tên B; A đăng nhập lại thì gửi', async () => {
+    setQueueUser(A);
+    v.stubGlobal('fetch', async () => {
+      throw new TypeError('offline');
+    });
+    await sendOrQueue(cmd);
+    expect(queued()[0]).toMatchObject({ owner: 'u-a', ownerName: 'thukhoA' });
+    setQueueUser(B);
+    const f = v.fn(async (_u: string, _i?: RequestInit) => json({ ok: 1 }));
+    v.stubGlobal('fetch', f);
+    expect(await flushQueue()).toEqual({ sent: 0, left: 1 });
+    expect(f).not.toHaveBeenCalled();
+    setQueueUser(null);
+    expect(await flushQueue()).toEqual({ sent: 0, left: 1 });
+    setQueueUser(A);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(queued()).toHaveLength(0);
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });

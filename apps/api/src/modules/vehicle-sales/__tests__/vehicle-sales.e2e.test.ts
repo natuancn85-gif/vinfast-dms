@@ -144,7 +144,7 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     // Đơn 2: ưu đãi 2 triệu (> 5% của 30 triệu) → chờ duyệt; chốt cùng lúc với xe có sẵn.
     sale2 = randomUUID();
     expect((await call('tvbhgia', 'POST', '/vehicle-sales', order({ discount: '2000000', vin: VIN1 }), randomUUID())).body.code).toBe('VIN_TAKEN');
-    const s2 = await call('tvbhgia', 'POST', '/vehicle-sales', order({ discount: '2000000', vin: VIN2, payments: [{ method: 'bank', amount: '3000000' }] }), sale2);
+    const s2 = await call('tvbhgia', 'POST', '/vehicle-sales', order({ discount: '2000000', vin: VIN2, payments: [{ method: 'bank', amount: '3000000', ref: 'FT-GIA-001' }] }), sale2);
     expect([s2.body.sale.status, s2.body.pendingApproval]).toEqual(['vin_matched', true]);
   });
 
@@ -155,10 +155,10 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/approve`)).body.approvedBy).toBeTruthy();
 
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, ho, randomUUID())).body.code).toBe('VEHICLE_SALE_NOT_PAID');
-    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500001' }] }, randomUUID())).body.code).toBe('PAID_TOO_MUCH');
+    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500001', ref: 'FT-GIA-001' }] }, randomUUID())).body.code).toBe('PAID_TOO_MUCH');
     const payKey = randomUUID();
-    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500000' }] }, payKey)).status).toBe(201);
-    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500000' }] }, payKey)).body.duplicate).toBe(true);
+    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500000', ref: 'FT-GIA-001' }] }, payKey)).status).toBe(201);
+    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500000', ref: 'FT-GIA-001' }] }, payKey)).body.duplicate).toBe(true);
     const key = randomUUID();
     const d = await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, ho, key);
     expect([d.status, d.body.sale.status, d.body.docNo.slice(0, 3), d.body.sale.cost]).toEqual([201, 'delivered', 'BX-', '25000000']);

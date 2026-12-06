@@ -91,7 +91,7 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
 
   it('bán quầy: giá tự ra theo bảng giá, giá vốn bình quân, tách thuế; gửi lại không bán 2 lần', async () => {
     const key = randomUUID();
-    const r = await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '2', discount: '20000' }], payments: [{ method: 'cash', amount: '100000' }, { method: 'bank', amount: '100000' }] }, key);
+    const r = await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '2', discount: '20000' }], payments: [{ method: 'cash', amount: '100000' }, { method: 'bank', amount: '100000', ref: 'FT-GIA-001' }] }, key);
     expect(r.status).toBe(201);
     expect([r.body.sale.total, r.body.sale.paid, r.body.sale.debt, r.body.docNo.slice(0, 10)]).toEqual(['200000', '200000', '0', 'BL-N64703-']);
     expect((await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '2' }], payments: [] }, key)).body.duplicate).toBe(true);
@@ -112,8 +112,18 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
     customerId = c.body.id;
     const key = randomUUID();
     saleId = key;
-    const r = await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, customerId, lines: [{ productCode: 'NGOAI-MU-01', qty: '2' }], payments: [{ method: 'cash', amount: '100000' }], invoiceRequested: true }, key);
+    const body = { warehouseId: wh, customerId, lines: [{ productCode: 'NGOAI-MU-01', qty: '2' }], payments: [{ method: 'cash', amount: '100000' }], invoiceRequested: true };
+    // Bán nợ: thu ngân xin duyệt → quản lý duyệt trên máy của mình → thu ngân bấm lại (phiếu duyệt dùng một lần).
+    const need = await call('thungangia', 'POST', '/pos/sales', body, key);
+    expect([need.status, need.body.code, need.body.approval.kind, need.body.approval.amount]).toEqual([403, 'DEBT_NEEDS_APPROVAL', 'pos_sale', '200000']);
+    const ask = await call('thungangia', 'POST', '/approvals/requests', need.body.approval, randomUUID());
+    expect((await call('thungangia', 'POST', '/pos/sales', { ...body, approvalId: ask.body.id }, key)).body.code).toBe('APPROVAL_PENDING');
+    expect((await call('thungangia', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).status).toBe(403);
+    expect((await call('quanlygia', 'GET', '/approvals')).body.some((i: any) => i.kind === 'request' && i.id === ask.body.id)).toBe(true);
+    expect((await call('quanlygia', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).body.status).toBe('approved');
+    const r = await call('thungangia', 'POST', '/pos/sales', { ...body, approvalId: ask.body.id }, key);
     expect(r.body.sale.debt).toBe('200000');
+    expect((await call('thungangia', 'POST', '/pos/sales', { ...body, approvalId: ask.body.id }, randomUUID())).body.code).toBe('APPROVAL_INVALID');
     expect((await call('thungangia', 'GET', `/customers/${customerId}`)).body.debt).toBe('200000');
     expect((await call('thungangia', 'POST', '/cash/vouchers', { kind: 'debt', amount: '300000', customerId }, randomUUID())).body.code).toBe('DEBT_OVERPAID');
     expect((await call('thungangia', 'POST', '/cash/vouchers', { kind: 'debt', amount: '50000', customerId }, randomUUID())).status).toBe(201);

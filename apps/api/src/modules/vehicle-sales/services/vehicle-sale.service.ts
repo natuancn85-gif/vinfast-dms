@@ -13,12 +13,13 @@ import { companyOfBranch, customerCard, recordPayments, type PaymentIn } from '.
 import { pricesAt } from '../../catalog/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
+import { requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHOLDS, vehicleSaleAlerts } from './vehicle-sale-rules.js';
 
 type Q = Db | Tx;
 type Sale = typeof vehicleSales.$inferSelect;
-type Pay = { method: 'cash' | 'bank'; amount: string };
+type Pay = { method: 'cash' | 'bank'; amount: string; ref?: string };
 
 export interface VehicleSaleIn {
   customerId: string;
@@ -32,6 +33,7 @@ export interface VehicleSaleIn {
   dueDate?: string;
   vin?: string;
   payments: Pay[];
+  approvalId?: string;
 }
 
 const endOfVnDay = (d: string) => {
@@ -72,6 +74,25 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
     if (!listPrice) throw new DomainError('PRICE_MISSING', `Mã ${veh.productCode} chưa có giá bán ngày ${priceDate}.`);
     const batteryPrice = bat ? prices.get(bat.id) : new Decimal(0);
     if (!batteryPrice) throw new DomainError('PRICE_MISSING', `Pin ${bat!.productCode} chưa có giá bán ngày ${priceDate}.`);
+    // Lấy giá ngày cũ (lùi quá vài ngày) mà giá đó thấp hơn hôm nay: phần chênh như một khoản ưu đãi, cần quản lý duyệt.
+    if (priceDate < vnDay(new Date(p.now.getTime() - VEHICLE_SALE_THRESHOLDS.priceDateBackDays * 86_400_000))) {
+      const nowPrices = await pricesAt(tx, found.map((i) => i.id), { branchId: p.branchId, at: p.now });
+      const nowTotal = (nowPrices.get(veh.id) ?? listPrice).plus(bat ? (nowPrices.get(bat.id) ?? batteryPrice) : 0);
+      const gap = nowTotal.minus(listPrice.plus(batteryPrice));
+      if (gap.gt(0))
+        await requireApproval(tx, {
+          branchId: p.branchId,
+          userId: p.userId,
+          canApprove: p.canApprove,
+          approvalId: p.dto.approvalId,
+          kind: 'price_date',
+          amount: gap,
+          summary: `Bán xe ${veh.productCode} lấy giá ngày ${priceDate}, thấp hơn giá hôm nay ${gap.toFixed(0)}đ`,
+          code: 'PRICE_DATE_NEEDS_APPROVAL',
+          message: `Giá ngày ${priceDate} thấp hơn giá hôm nay ${gap.toFixed(0)}đ: cần quản lý duyệt.`,
+          now: p.now,
+        });
+    }
     const vatRate = veh.vatRate ?? VEHICLE_SALE_THRESHOLDS.defaultVat;
     let priced;
     try {
@@ -135,7 +156,7 @@ async function collect(tx: Tx, engine: PostingEngine, p: { docId: string; sale: 
     branchId: p.sale.branchId,
     userId: p.userId,
     docId: doc.doc.id,
-    rows: rows.map((r) => ({ direction: 'in', method: r.method, amount: money(r.amount), source: 'vehicle_sale', refId: p.sale.id, customerId: p.sale.customerId })),
+    rows: rows.map((r) => ({ direction: 'in', method: r.method, amount: money(r.amount), source: 'vehicle_sale', refId: p.sale.id, customerId: p.sale.customerId, bankRef: r.ref })),
   });
   const [s] = await tx.update(vehicleSales).set({ paid: paid.toFixed(0), updatedAt: new Date() }).where(eq(vehicleSales.id, p.sale.id)).returning();
   return { sale: s!, docNo: doc.doc.docNo, duplicate: false };
@@ -206,7 +227,7 @@ export async function approveVehicleSale(db: Db, p: { saleId: string; branchId: 
 export async function deliverVehicleSale(
   db: Db,
   engine: PostingEngine,
-  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; handover: { checklist: string[]; photos: string[]; signature: string }; now: Date },
+  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; handover: { checklist: string[]; photos: string[]; signature: string }; now: Date },
 ) {
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
@@ -216,7 +237,19 @@ export async function deliverVehicleSale(
     const total = new Decimal(s.total);
     const paid = new Decimal(s.paid);
     const due = total.minus(paid);
-    if (due.gt(0) && !p.canApprove) throw new DomainError('VEHICLE_SALE_NOT_PAID', `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`, 403);
+    if (due.gt(0))
+      await requireApproval(tx, {
+        branchId: p.branchId,
+        userId: p.userId,
+        canApprove: p.canApprove,
+        approvalId: p.approvalId,
+        kind: 'vehicle_debt',
+        amount: due,
+        summary: `Giao xe ${s.vin} khi khách còn nợ ${due.toFixed(0)}đ`,
+        code: 'VEHICLE_SALE_NOT_PAID',
+        message: `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`,
+        now: p.now,
+      });
     const at = await whereIsSerial(tx, s.vin);
     if (!at || at.branchId !== s.branchId) throw new DomainError('VIN_NOT_IN_STOCK', `Xe ${s.vin} không còn trong kho chi nhánh.`);
 

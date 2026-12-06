@@ -57,6 +57,11 @@ export async function lockStock(q: Q, warehouseId: string, productCode: string) 
   await q.execute(sql`select pg_advisory_xact_lock(hashtext(${'stock:' + warehouseId + ':' + productCode}))`);
 }
 
+/** Khóa nhiều mã một lần theo thứ tự cố định (tránh hai đơn ghi mã đảo thứ tự kẹt khóa nhau). Gọi trước khi xuất từng dòng. */
+export async function lockStocks(q: Q, warehouseId: string, productCodes: readonly string[]) {
+  for (const c of [...new Set(productCodes)].sort()) await lockStock(q, warehouseId, c);
+}
+
 export async function issueLines(q: Q, warehouseId: string, productCode: string, qty: Decimal): Promise<{ lines: StockLine[]; value: Decimal; itemKind: StockItemKind }> {
   await lockStock(q, warehouseId, productCode);
   const s = await stockByLocation(q, warehouseId, productCode);

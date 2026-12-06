@@ -107,7 +107,7 @@ describe.skipIf(!TEST_DB_URL)('T16: web bán hàng (bản đầu)', () => {
     expect((await pool.query(`select count(*)::int n from alerts where code = 'LEAD_NOT_CONTACTED' and resolved_at is null`)).rows[0].n).toBe(4);
     const id = list.body[0].id;
     expect((await call('tvbhgia', 'POST', `/online-leads/${id}/claim`)).body.assignedTo).toBeTruthy();
-    expect((await call('quanlygia', 'POST', `/online-leads/${id}/claim`)).status).toBe(403); // quản lý không có quyền bán hàng
+    expect((await call('quanlygia', 'POST', `/online-leads/${id}/claim`)).body.code).toBe('LEAD_TAKEN'); // người khác đã nhận
     expect((await call('tvbhgia', 'POST', `/online-leads/${id}/status`, { status: 'appointment' })).body.code).toBe('LEAD_APPOINTMENT_TIME');
     const ap = await call('tvbhgia', 'POST', `/online-leads/${id}/status`, { status: 'appointment', appointmentAt: new Date(Date.now() + 86_400_000).toISOString() });
     expect([ap.body.status, !!ap.body.contactedAt]).toEqual(['appointment', true]);

@@ -4,7 +4,8 @@
  */
 import { useState } from 'react';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
-import { MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
+import { AskApproval } from '../components/AskApproval';
+import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Notice, Page } from '../components/ui';
 import { api } from '../lib/api';
@@ -36,7 +37,59 @@ interface RetailSale {
   invoiceNo: string | null;
   invoicePending: boolean;
   createdAt: string;
-  lines: { productCode: string; name: string; qty: string; amount: string }[];
+  lines: { productCode: string; name: string; qty: string; amount: string; returnedQty?: string }[];
+}
+
+/** Khách trả lại một phần đơn (W9): chọn số lượng trả từng mã, lý do, trả tiền mặt hay chuyển khoản. Nhân viên cần quản lý duyệt. */
+function ReturnPanel({ sale, onDone }: { sale: RetailSale; onDone: () => void }) {
+  const left = sale.lines.map((l) => ({ code: l.productCode, max: Number(l.qty) - Number(l.returnedQty ?? '0') }));
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const [reason, setReason] = useState('');
+  const [method, setMethod] = useState<'cash' | 'bank'>('cash');
+  const [ref, setRef] = useState('');
+  const [key] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const lines = left.filter((l) => Number(qty[l.code] || '0') > 0).map((l) => ({ productCode: l.code, qty: qty[l.code]! }));
+  const go = async (approvalId?: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api<{ docNo: string; refund: string }>(`/pos/sales/${sale.id}/return`, { body: { lines, reason, method, bankRef: method === 'bank' ? ref : undefined, approvalId }, idempotencyKey: key });
+      setOk(`Đã ghi phiếu trả hàng ${r.docNo}, hoàn ${fmtMoney(r.refund)}.`);
+      onDone();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (ok) return <Notice tone="ok">{ok}</Notice>;
+  return (
+    <div className="card stack">
+      <h3>Khách trả lại hàng</h3>
+      {left.map((l) => (
+        <label key={l.code} className="row">
+          <span style={{ flex: 1 }}>
+            {l.code} (trả được {fmtQty(String(l.max))})
+          </span>
+          <Input aria-label={`Trả ${l.code}`} inputMode="decimal" style={{ width: 80 }} value={qty[l.code] ?? ''} onChange={(e) => setQty({ ...qty, [l.code]: e.target.value.replace(/[^\d.]/g, '') })} />
+        </label>
+      ))}
+      <Input placeholder="Lý do (bắt buộc)" aria-label="Lý do trả" value={reason} onChange={(e) => setReason(e.target.value)} />
+      <select className="input" aria-label="Trả tiền bằng" value={method} onChange={(e) => setMethod(e.target.value as 'cash' | 'bank')}>
+        <option value="cash">Trả tiền mặt</option>
+        <option value="bank">Chuyển khoản</option>
+      </select>
+      {method === 'bank' && <Input placeholder="Mã giao dịch" aria-label="Mã giao dịch trả" value={ref} onChange={(e) => setRef(e.target.value)} />}
+      <ErrorBox error={err} />
+      <AskApproval error={err} onApproved={(id) => void go(id)} />
+      <Button busy={busy} disabled={!lines.length || reason.trim().length < 3 || (method === 'bank' && ref.trim().length < 3)} onClick={() => go()}>
+        Ghi trả hàng
+      </Button>
+    </div>
+  );
 }
 
 /** Tiền một dòng (xem trước): giá × số lượng − giảm, làm tròn đồng. */
@@ -98,6 +151,17 @@ function TodaySales({ tick }: { tick: number }) {
   const { can } = useSession();
   const r = useApi<RetailSale[]>('/pos/sales', { t: tick });
   const [err, setErr] = useState<Error | null>(null);
+  const [returning, setReturning] = useState<string | null>(null);
+  const clearInvoice = async (s: RetailSale) => {
+    if (!window.confirm(`Gỡ số hóa đơn ${s.invoiceNo} (hóa đơn đã hủy bên nơi xuất)?`)) return;
+    setErr(null);
+    try {
+      await api(`/pos/sales/${s.id}/invoice`, { method: 'PATCH', body: { invoiceNo: null } });
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
   const cancel = async (s: RetailSale) => {
     const reason = window.prompt('Lý do hủy phiếu?');
     if (!reason?.trim()) return;
@@ -148,6 +212,16 @@ function TodaySales({ tick }: { tick: number }) {
                     ) : (
                       (s.invoiceNo ?? 'Đã bán')
                     )}
+                    {s.invoiceNo && can('docs.cancel') && (
+                      <Button kind="ghost" onClick={() => clearInvoice(s)}>
+                        Gỡ HĐ
+                      </Button>
+                    )}
+                    {can('cash.collect') && (
+                      <Button kind="ghost" onClick={() => setReturning(returning === s.id ? null : s.id)}>
+                        Trả lại
+                      </Button>
+                    )}
                     {can('docs.cancel') && (
                       <Button kind="ghost" onClick={() => cancel(s)}>
                         Hủy
@@ -159,6 +233,7 @@ function TodaySales({ tick }: { tick: number }) {
           ]}
         />
       )}
+      {returning && r.data?.some((s) => s.id === returning) && <ReturnPanel key={returning} sale={r.data.find((s) => s.id === returning)!} onDone={r.reload} />}
     </>
   );
 }
@@ -199,7 +274,7 @@ export function Pos() {
   const paid = sumMoney(pays.map((p) => p.amount));
   const debt = BigInt(total) - BigInt(paid);
 
-  const submit = async () => {
+  const submit = async (approvalId?: string) => {
     setBusy(true);
     setErr(null);
     try {
@@ -210,6 +285,7 @@ export function Pos() {
           lines: lines.map((l) => ({ productCode: l.item.productCode, qty: l.qty || '0', discount: l.discount || undefined })),
           payments: pays,
           invoiceRequested,
+          approvalId,
         },
         idempotencyKey: key,
       });
@@ -231,6 +307,7 @@ export function Pos() {
     <Page title="Bán quầy">
       {done && <Notice tone="ok">{done}</Notice>}
       <ErrorBox error={err} />
+      <AskApproval error={err} onApproved={(id) => void submit(id)} />
       <div className="card stack">
         {w.mine.length > 1 && (
           <Field label="Xuất từ kho">
@@ -281,7 +358,7 @@ export function Pos() {
           <label className="row">
             <input type="checkbox" checked={invoiceRequested} onChange={(e) => setInvoice(e.target.checked)} /> Khách lấy hóa đơn
           </label>
-          <Button busy={busy} disabled={!whId || (debt > 0n && !cust) || debt < 0n} onClick={submit}>
+          <Button busy={busy} disabled={!whId || (debt > 0n && !cust) || debt < 0n || missingRef(pays)} onClick={() => submit()}>
             Chốt phiếu bán
           </Button>
         </div>

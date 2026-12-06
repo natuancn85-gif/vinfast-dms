@@ -6,7 +6,8 @@ import { PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
-import { MoneyInput, PaymentsInput, type PayRow } from '../components/Payments';
+import { AskApproval } from '../components/AskApproval';
+import { missingRef, MoneyInput, PaymentsInput, type PayRow } from '../components/Payments';
 import { PhotoInput } from '../components/Photos';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
@@ -159,7 +160,7 @@ export function NewRepairOrder() {
       setErr(e as Error);
     }
   };
-  const create = async () => {
+  const create = async (approvalId?: string) => {
     if (!rec || !cust) return;
     setBusy(true);
     setErr(null);
@@ -175,6 +176,7 @@ export function NewRepairOrder() {
           promisedAt: promised ? new Date(promised).toISOString() : undefined,
           note: note || undefined,
           lines: [],
+          approvalId,
         },
         idempotencyKey: key,
       });
@@ -189,6 +191,7 @@ export function NewRepairOrder() {
   return (
     <Page title="Tiếp nhận xe" actions={<Link to="/workshop">← Danh sách</Link>}>
       <ErrorBox error={err} />
+      <AskApproval error={err} onApproved={(id) => void create(id)} />
       <div className="card stack">
         <ScanInput mode="raw" continuous={false} label="Quét số khung hoặc gõ biển số" onScan={lookup} />
       </div>
@@ -247,7 +250,7 @@ export function NewRepairOrder() {
               <Input type="datetime-local" value={promised} onChange={(e) => setPromised(e.target.value)} />
             </Field>
             <Textarea placeholder="Khách báo bệnh / ghi chú" value={note} onChange={(e) => setNote(e.target.value)} />
-            <Button busy={busy} disabled={!cust} onClick={create}>
+            <Button busy={busy} disabled={!cust} onClick={() => create()}>
               Lập lệnh
             </Button>
           </div>
@@ -316,7 +319,7 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const patch = (i: number, p: Partial<EditLine>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...p } : r)));
-  const save = async () => {
+  const save = async (approvalId?: string) => {
     setBusy(true);
     setErr(null);
     try {
@@ -331,6 +334,7 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
             unitPrice: r.lineType === 'labor' && r.unitPrice ? r.unitPrice : undefined,
             discount: r.discount || undefined,
           })),
+          approvalId,
         },
       });
       onSaved();
@@ -370,7 +374,8 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
         }
       />
       <ErrorBox error={err} />
-      <Button busy={busy} onClick={save}>
+      <AskApproval error={err} onApproved={(id) => void save(id)} />
+      <Button busy={busy} onClick={() => save()}>
         Lưu dòng lệnh
       </Button>
     </div>
@@ -481,11 +486,13 @@ export function RepairOrder({ id }: { id: string }) {
   const manage = can('workshop.ro.manage');
   const editable = manage && (ro.status === 'draft' || ro.status === 'quoted' || ro.status === 'in_progress');
   const post = (path: string, body?: unknown) => api(`/workshop/repair-orders/${ro.id}${path}`, { method: 'POST', body });
+  const closeRo = (approvalId?: string) => run('Đã đóng lệnh, thu tiền vào ca.', () => api(`/workshop/repair-orders/${ro.id}/close`, { body: { payments: pays, approvalId }, idempotencyKey: closeKey }));
 
   return (
     <Page title={`Lệnh ${ro.roNo}`} actions={<Link to="/workshop">← Danh sách</Link>}>
       {ok && <Notice tone="ok">{ok}</Notice>}
       <ErrorBox error={err} />
+      <AskApproval error={err} onApproved={(id) => void closeRo(id)} />
       <div className="card stack">
         <div className="status-steps">
           {(['draft', 'quoted', 'in_progress', 'done', 'closed'] as const).map((s) => (
@@ -576,7 +583,7 @@ export function RepairOrder({ id }: { id: string }) {
             Khách trả <strong>{fmtMoney(ro.customerTotal)}</strong>. Thu thiếu thì phần còn lại ghi khách nợ.
           </p>
           <PaymentsInput value={pays} onChange={setPays} />
-          <Button busy={busy} disabled={!ro.canClose} onClick={() => run('Đã đóng lệnh, thu tiền vào ca.', () => api(`/workshop/repair-orders/${ro.id}/close`, { body: { payments: pays }, idempotencyKey: closeKey }))}>
+          <Button busy={busy} disabled={!ro.canClose || missingRef(pays)} onClick={() => closeRo()}>
             Đóng lệnh
           </Button>
         </div>

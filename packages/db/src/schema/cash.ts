@@ -82,6 +82,11 @@ export const payments = pgTable(
       .notNull()
       .references(() => documents.id),
     note: text('note'),
+    /** Mã giao dịch ngân hàng (bắt buộc với chuyển khoản, nộp tiền vào ngân hàng) để đối chiếu sao kê. */
+    bankRef: text('bank_ref'),
+    /** Đã khớp với một dòng sao kê ngân hàng. */
+    reconciledAt: ts('reconciled_at'),
+    reconciledBy: uuid('reconciled_by').references(() => users.id),
     createdBy: uuid('created_by').references(() => users.id),
     createdAt: created(),
   },
@@ -135,6 +140,40 @@ export const retailSaleLines = pgTable(
     amount: money('amount').notNull(),
     vatRate: integer('vat_rate').notNull(),
     cost: money('cost').notNull(),
+    /** Số lượng khách đã trả lại (phiếu TH). */
+    returnedQty: numeric('returned_qty', { precision: 18, scale: 3 }).notNull().default('0'),
   },
   (t) => [index('retail_sale_lines_sale_idx').on(t.saleId)],
+);
+
+export const approvalStatus = pgEnum('approval_status', ['pending', 'approved', 'rejected', 'used']);
+
+/**
+ * Xin duyệt (W9): việc vượt ngưỡng của nhân viên (chi quá mức, bán nợ, giảm giá, giá xưởng, ngày lấy giá…).
+ * Nhân viên gửi → quản lý duyệt trên điện thoại → nhân viên bấm lại, lệnh mang `approvalId` và dùng một lần.
+ * Quản lý tự làm việc vượt ngưỡng cũng ghi một dòng `self = true` để chủ đại lý xem lại.
+ */
+export const approvalRequests = pgTable(
+  'approval_requests',
+  {
+    id: uuid('id').primaryKey(),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id),
+    kind: text('kind').notNull(),
+    /** Số tiền cần duyệt (đồng), nếu có. Duyệt cho số này thì dùng được cho số nhỏ hơn hoặc bằng. */
+    amount: money('amount'),
+    summary: text('summary').notNull(),
+    status: approvalStatus('status').notNull().default('pending'),
+    self: boolean('self').notNull().default(false),
+    requestedBy: uuid('requested_by')
+      .notNull()
+      .references(() => users.id),
+    decidedBy: uuid('decided_by').references(() => users.id),
+    decidedAt: ts('decided_at'),
+    decisionNote: text('decision_note'),
+    usedAt: ts('used_at'),
+    createdAt: created(),
+  },
+  (t) => [index('approval_requests_branch_idx').on(t.branchId, t.status, t.createdAt)],
 );

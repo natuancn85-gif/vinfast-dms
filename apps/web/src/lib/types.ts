@@ -17,7 +17,7 @@ export interface Board {
   summary: AlertSummary;
 }
 export interface ApprovalItem {
-  kind: 'shift_cash_diff' | 'vehicle_discount' | 'count_diff';
+  kind: 'shift_cash_diff' | 'vehicle_discount' | 'count_diff' | 'request';
   id: string;
   title: string;
   amount: string | null;

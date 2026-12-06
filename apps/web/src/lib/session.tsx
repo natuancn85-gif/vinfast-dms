@@ -2,6 +2,7 @@
 import { hasPermission } from '@vin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, onUnauthorized, store } from './api';
+import { setQueueUser } from './offline-queue';
 
 export interface BranchAccess {
   branchId: string;
@@ -61,6 +62,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .catch(() => (store.token = null))
       .finally(() => setLoading(false));
   }, []);
+
+  // Hàng đợi mất mạng chỉ gửi lệnh của người đang đăng nhập.
+  useEffect(() => setQueueUser(user ? { id: user.id, username: user.username } : null), [user]);
 
   // Chỉ một chi nhánh: chọn luôn. Chi nhánh đã lưu không còn quyền: bỏ.
   useEffect(() => {

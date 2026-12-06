@@ -13,11 +13,14 @@ export function PasteTable<K extends string>({
   required,
   onParsed,
   placeholder,
+  hint,
 }: {
   want: Record<K, string[]>;
   required: NoInfer<K>[];
   onParsed: (r: PasteResult<K> | null) => void;
   placeholder?: string;
+  /** Câu hướng dẫn thay câu mặc định (dán từ DMS). */
+  hint?: string;
 }) {
   const [text, setText] = useState('');
   const [info, setInfo] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -42,7 +45,7 @@ export function PasteTable<K extends string>({
 
   return (
     <div className="paste-table">
-      <p className="muted">{vi.paste.hint}</p>
+      <p className="muted">{hint ?? vi.paste.hint}</p>
       <textarea className="input mono" rows={8} value={text} placeholder={placeholder} onChange={(e) => read(e.target.value)} aria-label="Dán bảng" />
       {info && <p className={info.ok ? 'ok' : 'error'}>{info.msg}</p>}
     </div>

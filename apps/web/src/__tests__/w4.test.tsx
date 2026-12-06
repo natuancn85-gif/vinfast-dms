@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PaymentsInput, dots, onlyDigits, sumMoney, type PayRow } from '../components/Payments';
+import { missingRef, PaymentsInput, dots, onlyDigits, sumMoney, type PayRow } from '../components/Payments';
 import { lineAmount } from '../screens/Pos';
 import { useState } from 'react';
 
@@ -33,10 +33,14 @@ describe('Tiền ở màn bán hàng', () => {
     fireEvent.change(screen.getByLabelText('Chuyển khoản'), { target: { value: '200000' } });
     expect(last).toEqual([
       { method: 'cash', amount: '5000000' },
-      { method: 'bank', amount: '200000' },
+      { method: 'bank', amount: '200000', ref: '' },
     ]);
+    // Chuyển khoản phải ghi mã giao dịch (đối chiếu sao kê).
+    expect(missingRef(last)).toBe(true);
+    fireEvent.change(screen.getByLabelText('Mã giao dịch'), { target: { value: 'FT26340001' } });
+    expect(missingRef(last)).toBe(false);
     expect((screen.getByLabelText('Tiền mặt') as HTMLInputElement).value).toBe('5.000.000');
     fireEvent.change(screen.getByLabelText('Tiền mặt'), { target: { value: '' } });
-    expect(last).toEqual([{ method: 'bank', amount: '200000' }]);
+    expect(last).toEqual([{ method: 'bank', amount: '200000', ref: 'FT26340001' }]);
   });
 });

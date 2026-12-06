@@ -75,6 +75,7 @@ const tail = String(Date.now()).slice(-6);
     // 4. Thu nốt, ghép số khung, giao xe.
     const due = (await p.locator('.kv strong').nth(1).textContent()).replace(/\D/g, '');
     await p.getByLabel('Chuyển khoản').fill(due);
+    await p.getByLabel('Mã giao dịch').fill(`FT-E2E-${tail}`);
     await p.getByRole('button', { name: 'Thu tiền' }).click();
     await p.getByText('Đã thu tiền vào ca.').waitFor();
     const box = p.getByPlaceholder(/Gõ hoặc dán mã/).first();
