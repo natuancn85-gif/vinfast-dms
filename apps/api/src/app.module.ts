@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 import { DbModule } from './db.provider.js';
+import { DmsEventsModule } from './common/dms-events.provider.js';
+import { DmsGatewayModule } from './modules/dms-gateway/index.js';
+import { WorkshopModule } from './modules/workshop/index.js';
 
-@Module({ imports: [DbModule] })
+@Module({ imports: [DbModule, DmsEventsModule, DmsGatewayModule, WorkshopModule] })
 export class AppModule {}

@@ -1,0 +1,29 @@
+import { BadRequestException, Controller, Inject, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { DmsImportError, DmsImportService } from '../services/dms-import.service.js';
+import { Can } from '../../../common/can.decorator.js';
+
+/** Giới hạn một file DMS (file xuất DMS thường dưới vài MB). */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+@Controller('dms-imports')
+export class DmsGatewayController {
+  constructor(@Inject(DmsImportService) private readonly imports: DmsImportService) {}
+
+  /** Thả file DMS (bấm Xuất dữ liệu trên DMS rồi kéo vào đây). POST /api/v1/dms-imports */
+  @Post()
+  @Can('dms.import')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES, files: 1 } }))
+  async import(@UploadedFile() file: Express.Multer.File | undefined) {
+    if (!file) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chưa chọn file' });
+    try {
+      // Tên file từ trình duyệt có thể bị mã hóa latin1.
+      const name = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      const r = await this.imports.importFile(name, new Uint8Array(file.buffer));
+      return r;
+    } catch (e) {
+      if (e instanceof DmsImportError) throw new BadRequestException({ code: e.code, message: e.message });
+      throw e;
+    }
+  }
+}
