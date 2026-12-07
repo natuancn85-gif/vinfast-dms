@@ -12,7 +12,7 @@ import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
 import { companyWarehouses, serialCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
-import { createTransfer, listTransfers, receiveTransfer } from '../services/transfer.service.js';
+import { createTransfer, listTransfers, receiveTransfer, tidyWarehouses } from '../services/transfer.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]), partial: z.object({ reason: z.string().trim().max(300) }).optional(),
@@ -77,6 +77,13 @@ export class InventoryController {
   @Can('stock.transfer')
   createTransfer(@Req() req: Req, @Body() body: unknown) {
     return createTransfer(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createTransferDto, body), userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/inventory/tidy (Idempotency-Key) — W26: xếp xe về Kho xe, quà về Kho quà tặng (phiếu chuyển). */
+  @Post('tidy')
+  @Can('stock.transfer')
+  tidy(@Req() req: Req) {
+    return tidyWarehouses(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** POST /api/v1/inventory/transfers/:id/receive (Idempotency-Key) — bên nhận quét nhận. */

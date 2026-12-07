@@ -122,8 +122,9 @@ describe.skipIf(!TEST_DB_URL)('W25: bán xe theo dòng xe, màu, chương trình
     const copy = (await call('banhang', 'GET', `/vehicle-sales/${r.body.sale.id}/dms-copy`)).body;
     const money = copy.steps[2];
     expect(money.title).toContain('Giảm Feliz tháng này');
-    expect(money.fields.find((f: any) => f.key === 'totalAmount').value).toBe('29500000');
-    expect(money.fields.find((f: any) => f.key === 'dealerDiscount').value).toBe('500000');
+    // W26: khai giá bán xe cố định, chưa trừ giảm VinFast lẫn giảm cửa hàng.
+    expect(money.fields.find((f: any) => f.key === 'totalAmount').value).toBe('30000000');
+    expect(money.fields.find((f: any) => f.key === 'dealerDiscount')).toBeUndefined();
     // Xe đã chọn không còn trong danh sách bán được.
     expect((await call('banhang', 'GET', '/vehicle-sales/stock?productCode=ESMFGIA1GNW')).body).toEqual([]);
     const pol = (await pool.query(`select vf_policy_id from vehicle_sales where id = $1`, [r.body.sale.id])).rows[0].vf_policy_id;

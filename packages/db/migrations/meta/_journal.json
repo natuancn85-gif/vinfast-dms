@@ -169,6 +169,20 @@
       "when": 1796638139997,
       "tag": "0023_w25_ban_xe_khach",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796643726898,
+      "tag": "0024_w26_ba_kho_tai_khoan",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796643727764,
+      "tag": "0025_w26_tao_kho_qua",
+      "breakpoints": true
     }
   ]
 }

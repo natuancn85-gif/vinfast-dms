@@ -20,7 +20,7 @@ export interface SaleIn {
   warehouseId: string;
   customerId?: string;
   lines: { productCode: string; qty: string; discount?: string }[];
-  payments: { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string }[];
+  payments: { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string }[];
   invoiceRequested?: boolean;
   approvalId?: string;
 }
@@ -113,7 +113,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       branchId: p.branchId,
       userId: p.userId,
       docId: doc.doc.id,
-      rows: tillRows(p.dto.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'pos', refId: p.id, customerId: p.dto.customerId ?? null, bankRef: x.ref })),
+      rows: tillRows(p.dto.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'pos', refId: p.id, customerId: p.dto.customerId ?? null, bankRef: x.ref, bankAccountId: x.bankAccountId })),
     });
     const [sale] = await tx
       .insert(retailSales)

@@ -158,6 +158,8 @@ export const createCustomerDto = z.object({
   ward: z.string().trim().max(100).optional(),
   source: z.string().trim().max(100).optional(),
   note: z.string().trim().max(2000).optional(),
+  /** W26: nhóm khách. */
+  groupName: z.string().trim().max(60).optional(),
 });
 /** W25: sửa thông tin khách (bổ sung sau). Ô gửi chuỗi rỗng = xóa ô đó. */
 export const updateCustomerDto = createCustomerDto.partial();
@@ -168,7 +170,7 @@ const bankRef = z.string().trim().min(3).max(60);
 const approvalId = z.string().uuid().optional();
 /** Một dòng thu/chi: chuyển khoản phải ghi mã giao dịch. `deposit` = trừ tiền cọc khách còn lại (W10, không vào két). */
 export const payLineDto = z
-  .object({ method: z.enum(['cash', 'bank', 'deposit']), amount: moneyStr9, ref: bankRef.optional() })
+  .object({ method: z.enum(['cash', 'bank', 'deposit']), amount: moneyStr9, ref: bankRef.optional(), bankAccountId: z.string().uuid().optional() })
   .refine((p) => p.method !== 'bank' || !!p.ref, { message: 'Chuyển khoản phải ghi mã giao dịch ngân hàng.', path: ['ref'] });
 export const openShiftDto = z.object({
   openingCash: moneyStr9,
@@ -428,4 +430,15 @@ export const leadUpdateDto = z.object({
   appointmentAt: z.string().datetime({ offset: true }).optional(),
   reason: z.string().trim().max(300).optional(),
   vehicleSaleId: z.string().uuid().optional(),
+});
+
+/** W26: tài khoản ngân hàng của cửa hàng (Kế toán → Tài khoản ngân hàng). */
+export const bankAccountDto = z.object({
+  bankName: z.string().trim().min(2).max(100),
+  accountNo: z.string().trim().regex(/^[0-9A-Za-z.\- ]{4,30}$/, { error: 'Số tài khoản 4–30 chữ số.' }),
+  accountName: z.string().trim().min(2).max(120),
+  /** Trống = dùng cho mọi chi nhánh. */
+  branchId: z.string().uuid().optional(),
+  isDefault: z.boolean().default(false),
+  active: z.boolean().default(true),
 });

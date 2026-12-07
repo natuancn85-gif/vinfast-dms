@@ -9,8 +9,9 @@ import { DEFAULT_ROLES } from '@vin/shared';
 import { branches, companies, roles, warehouses } from './schema/index.js';
 
 const KINDS = [
-  ['main', 'Kho chính'],
-  ['showroom', 'Trưng bày'],
+  ['main', 'Kho phụ tùng'],
+  ['showroom', 'Kho xe'],
+  ['gift', 'Kho quà tặng'],
   ['scrap', 'Kho xác'],
   ['in_transit', 'Đi đường'],
   ['consignment', 'Ký gửi'],

@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { bankReconcileDto, closeShiftDto, createCustomerDto, updateCustomerDto, hasPermission, openShiftDto, paymentFixDto, vnDay, voucherDto } from '@vin/shared';
+import { bankAccountDto, bankReconcileDto, closeShiftDto, createCustomerDto, updateCustomerDto, hasPermission, openShiftDto, paymentFixDto, vnDay, voucherDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -47,6 +47,26 @@ export class CashController {
     return createCustomer(this.db, req.branchId, parseBody(createCustomerDto, body), req.user.username);
   }
 
+  /** GET /api/v1/customers/list?q=&group= — W26: màn Khách hàng (kèm số xe, tổng mua, nợ). */
+  @Get('customers/list')
+  @Can('sales.manage')
+  customerList(@Req() req: Req, @Query('q') q?: string, @Query('group') group?: string) {
+    return listCustomers(this.db, req.branchId, { text: q, group: group || undefined });
+  }
+
+  @Get('customers/groups')
+  @Can('sales.manage')
+  groups(@Req() req: Req) {
+    return customerGroups(this.db, req.branchId);
+  }
+
+  /** GET /api/v1/customers/:id/history — W26: lịch sử mua xe, hàng, sửa chữa. */
+  @Get('customers/:id/history')
+  @Can('sales.manage')
+  history(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return customerHistory(this.db, req.branchId, id);
+  }
+
   /** POST /api/v1/customers/cccd — đọc QR CCCD gắn chip (T08): tên, số, ngày sinh, địa chỉ 2 cấp; khách cũ nếu có. */
   @Post('customers/cccd')
   @Can('sales.manage')
@@ -66,6 +86,33 @@ export class CashController {
   @Can('sales.manage')
   customer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return customerCard(this.db, req.branchId, id);
+  }
+
+  /** GET /api/v1/bank-accounts — W26: tài khoản ngân hàng nhận tiền dùng được ở chi nhánh (ô chọn khi thu chuyển khoản). */
+  @Get('bank-accounts')
+  @Can('docs.view')
+  bankAccounts(@Req() req: Req) {
+    return usableBankAccounts(this.db, req.branchId);
+  }
+
+  /** GET /api/v1/bank-accounts/summary — W26: mọi tài khoản kèm tiền vào / ra (Kế toán). */
+  @Get('bank-accounts/summary')
+  @Can('money.view')
+  bankSummary(@Req() req: Req) {
+    return listBankAccounts(this.db, req.branchId);
+  }
+
+  /** POST /api/v1/bank-accounts, PUT /api/v1/bank-accounts/:id — W26: thêm / sửa tài khoản (quản lý công ty). */
+  @Post('bank-accounts')
+  @Can('org.manage')
+  addBankAccount(@Req() req: Req, @Body() body: unknown) {
+    return saveBankAccount(this.db, { branchId: req.branchId, actor: req.user.username, dto: parseBody(bankAccountDto, body) });
+  }
+
+  @Put('bank-accounts/:id')
+  @Can('org.manage')
+  editBankAccount(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return saveBankAccount(this.db, { branchId: req.branchId, id, actor: req.user.username, dto: parseBody(bankAccountDto, body) });
   }
 
   @Get('cash/shifts/mine')

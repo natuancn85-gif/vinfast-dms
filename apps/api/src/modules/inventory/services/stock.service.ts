@@ -160,7 +160,36 @@ export async function serialCard(q: Q, companyId: string, serial: string) {
 }
 
 /** Kho của cả công ty (chọn kho nhận khi chuyển), kèm kệ đang dùng (đếm xoay vòng). Kho chi nhánh đang chọn lên trước. */
+/** W26: mỗi chi nhánh có Kho quà tặng (tạo lần đầu cần dùng). Trả id kho quà của chi nhánh. */
+export async function ensureGiftWarehouses(q: Q, companyId: string) {
+  await q.execute(sql`
+    insert into warehouses (branch_id, kind, name)
+    select b.id, 'gift', 'Kho quà tặng' from branches b
+    where b.company_id = ${companyId} and not exists (select 1 from warehouses w where w.branch_id = b.id and w.kind = 'gift')
+    on conflict do nothing`);
+}
+
+/** W26: kho theo mục đích của chi nhánh: 'showroom' = Kho xe, 'main' = Kho phụ tùng, 'gift' = Kho quà tặng. */
+export async function branchWarehouse(q: Q, branchId: string, kind: 'main' | 'showroom' | 'gift') {
+  const pick = async () => (await q.select({ id: warehouses.id }).from(warehouses).where(and(eq(warehouses.branchId, branchId), eq(warehouses.kind, kind))).orderBy(asc(warehouses.createdAt)).limit(1))[0];
+  let w = await pick();
+  if (!w && kind === 'gift') {
+    const [b] = await q.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
+    if (b) await ensureGiftWarehouses(q, b.companyId);
+    w = await pick();
+  }
+  if (!w) throw new DomainError('WAREHOUSE_NOT_FOUND', `Chi nhánh chưa có ${kind === 'showroom' ? 'Kho xe' : kind === 'gift' ? 'Kho quà tặng' : 'Kho phụ tùng'}.`);
+  return w.id;
+}
+
+/** Tồn một mã (không serial) trong một kho. */
+export async function qtyIn(q: Q, warehouseId: string, productCode: string) {
+  const [r] = await q.select({ s: sql<string>`coalesce(sum(${stockLedger.qty}), 0)` }).from(stockLedger).where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode), isNull(stockLedger.serial)));
+  return new Decimal(r!.s);
+}
+
 export async function companyWarehouses(q: Q, companyId: string, branchId: string) {
+  await ensureGiftWarehouses(q, companyId);
   const ws = await q
     .select({ id: warehouses.id, branchId: warehouses.branchId, branchName: branches.name, dealerCode: branches.dmsDealerCode, kind: warehouses.kind, name: warehouses.name })
     .from(warehouses)

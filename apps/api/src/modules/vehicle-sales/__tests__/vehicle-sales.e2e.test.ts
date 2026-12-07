@@ -131,7 +131,8 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
       'Xã Hai',
       'Tỉnh Bốn',
     ]);
-    expect([get('totalAmount').value, get('deposit').value, get('batterySaleAmount').value]).toEqual(['35500000', '5000000', '6000000']);
+    // W26: khai DMS giá bán xe cố định (xe + pin), chưa trừ ưu đãi 500.000; không khai ô ưu đãi.
+    expect([get('totalAmount').value, get('deposit').value, get('batterySaleAmount').value, get('dealerDiscount')]).toEqual(['36000000', '5000000', '6000000', undefined]);
     const one = (await call('tvbhgia', 'GET', `/vehicle-sales/${sale1}`)).body;
     expect([one.id, one.customerPhone, one.due]).toEqual([sale1, '0900000001', '30500000']);
   });
@@ -177,8 +178,8 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Sheet1');
     ws.addRow(screen.fields.map((f) => dmsLabel(f.key as DmsFieldKey)));
-    ws.addRow(row({ dealerCode: 'N64703', dmsSoCode: 'N64703VSO26120001', dmsStatus: 'Đã giao xe', createdAt: `${dd} 08:00`, customerPhone: '0900000001', model: 'EH9M_2026', vin: VIN1, batteryService: 'Mua pin', totalAmount: '35.500.000', dealerDiscount: '500.000', invoicedAt: dd, deliveredAt: dd }));
-    ws.addRow(row({ dealerCode: 'N64703', dmsSoCode: 'N64703VSO26120002', dmsStatus: 'Mới', createdAt: `${dd} 09:00`, customerPhone: '0900000001', model: 'EH9M_2026', vin: VIN2, batteryService: 'Thuê 1 Pin', totalAmount: '27.000.000', dealerDiscount: '2.000.000' }));
+    ws.addRow(row({ dealerCode: 'N64703', dmsSoCode: 'N64703VSO26120001', dmsStatus: 'Đã giao xe', createdAt: `${dd} 08:00`, customerPhone: '0900000001', model: 'EH9M_2026', vin: VIN1, batteryService: 'Mua pin', totalAmount: '36.000.000', invoicedAt: dd, deliveredAt: dd }));
+    ws.addRow(row({ dealerCode: 'N64703', dmsSoCode: 'N64703VSO26120002', dmsStatus: 'Mới', createdAt: `${dd} 09:00`, customerPhone: '0900000001', model: 'EH9M_2026', vin: VIN2, batteryService: 'Thuê 1 Pin', totalAmount: '27.000.000' }));
     ws.addRow(row({ dealerCode: 'N64703', dmsSoCode: 'N64703VSO26120003', dmsStatus: 'Mới', createdAt: `${dd} 10:00`, customerPhone: '0900000099', model: 'EH9M_2026', batteryService: 'Thuê 1 Pin', totalAmount: '30.000.000' }));
     const fd = new FormData();
     fd.append('file', new Blob([(await wb.xlsx.writeBuffer()) as ArrayBuffer]), 'sales_orders_scooter_N64703_GIA.xlsx');
@@ -188,7 +189,7 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     const list = (await call('tvbhgia', 'GET', '/vehicle-sales')).body;
     const s1 = list.find((x: any) => x.id === sale1);
     expect([s1.dmsSoCode, s1.dmsStatus, !!s1.dmsInvoicedAt]).toEqual(['N64703VSO26120001', 'Đã giao xe', true]);
-    expect(await alerts('SALE_DMS_MISMATCH')).toEqual([sale2]); // PM 28.000.000, DMS 27.000.000
+    expect(await alerts('SALE_DMS_MISMATCH')).toEqual([sale2]); // PM giá bán cố định khác DMS 27.000.000
     expect(await alerts('DMS_SALE_NOT_IN_APP')).toEqual(['N64703VSO26120003']);
   });
 

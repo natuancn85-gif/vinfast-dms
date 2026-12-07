@@ -11,7 +11,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch, customerCard, depositLines, recordPayments, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { issueLines, lockStocks, warehouseOf, whereIsSerial } from '../../inventory/index.js';
+import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
@@ -19,7 +19,7 @@ import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHO
 
 type Q = Db | Tx;
 type Sale = typeof vehicleSales.$inferSelect;
-type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string };
+type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string };
 
 export interface VehicleSaleIn {
   customerId: string;
@@ -133,8 +133,8 @@ async function lockSale(tx: Tx, branchId: string, id: string): Promise<Sale> {
   return s;
 }
 
-/** W25: tổng khai DMS = giá gốc VinFast (xe + pin) − giảm của cửa hàng; không có hàng bán kèm, chưa trừ chương trình VinFast. */
-const dmsTotal = (s: Sale) => new Decimal(s.total).minus(s.extrasTotal).plus(s.vfDiscount);
+/** W26 (anh dặn): số khai lên VinFast là giá bán xe cố định (xe + pin), CHƯA trừ khoản giảm nào; không có hàng bán kèm. */
+const dmsTotal = (s: Sale) => new Decimal(s.listPrice).plus(s.batteryPrice);
 
 const pendingApproval = (s: Sale) => s.needsApproval && !s.approvedBy;
 
@@ -259,7 +259,7 @@ async function collect(tx: Tx, engine: PostingEngine, p: { docId: string; sale: 
     branchId: p.sale.branchId,
     userId: p.userId,
     docId: doc.doc.id,
-    rows: tillRows(rows).map((r) => ({ direction: 'in', method: r.method, amount: money(r.amount), source: 'vehicle_sale', refId: p.sale.id, customerId: p.sale.customerId, bankRef: r.ref })),
+    rows: tillRows(rows).map((r) => ({ direction: 'in', method: r.method, amount: money(r.amount), source: 'vehicle_sale', refId: p.sale.id, customerId: p.sale.customerId, bankRef: r.ref, bankAccountId: r.bankAccountId })),
   });
   const [s] = await tx.update(vehicleSales).set({ paid: paid.toFixed(0), updatedAt: new Date() }).where(eq(vehicleSales.id, p.sale.id)).returning();
   return { sale: s!, docNo: doc.doc.docNo, duplicate: false };
@@ -374,16 +374,19 @@ export async function deliverVehicleSale(
     const at = await whereIsSerial(tx, s.vin);
     if (!at || at.branchId !== s.branchId) throw new DomainError('VIN_NOT_IN_STOCK', `Xe ${s.vin} không còn trong kho chi nhánh.`);
 
-    // W24: hàng bán kèm và quà xuất từ Kho chính của chi nhánh. Bán kèm: doanh thu bán quầy + giá vốn; quà: chi phí đại lý chịu.
+    // W24/W26: hàng bán kèm xuất từ Kho phụ tùng; quà xuất từ Kho quà tặng (còn đủ), không thì từ Kho phụ tùng (quà nhập trước khi có Kho quà).
+    // Bán kèm: doanh thu bán quầy + giá vốn; quà: chi phí đại lý chịu.
     const extras = (s.extras ?? []) as SaleExtra[];
     const extraStock: StockLine[] = [];
     const extraMoney: MoneyLine[] = [];
     if (extras.length) {
-      const [main] = await tx.select({ id: warehouses.id }).from(warehouses).where(and(eq(warehouses.branchId, s.branchId), eq(warehouses.kind, 'main')));
-      if (!main) throw new DomainError('WAREHOUSE_NOT_FOUND', 'Chi nhánh chưa có Kho chính.');
-      await lockStocks(tx, main.id, [...new Set(extras.map((e) => e.productCode))].sort());
+      const partsWh = await branchWarehouse(tx, s.branchId, 'main');
+      const giftWh = await branchWarehouse(tx, s.branchId, 'gift');
+      await lockStocks(tx, partsWh, [...new Set(extras.map((e) => e.productCode))].sort());
+      await lockStocks(tx, giftWh, [...new Set(extras.filter((e) => e.kind === 'gift').map((e) => e.productCode))].sort());
       for (const e of extras) {
-        const r = await issueLines(tx, main.id, e.productCode, new Decimal(e.qty));
+        const from = e.kind === 'gift' && (await qtyIn(tx, giftWh, e.productCode)).gte(e.qty) ? giftWh : partsWh;
+        const r = await issueLines(tx, from, e.productCode, new Decimal(e.qty));
         extraStock.push(...r.lines);
         const memo = e.kind === 'gift' ? `Quà tặng kèm xe: ${e.productCode}` : `Bán kèm xe: ${e.productCode}`;
         if (r.value.gt(0)) extraMoney.push({ account: e.kind === 'gift' ? 'dealer_expense' : 'cogs', amount: r.value, memo }, { account: 'inventory', amount: r.value.neg(), memo });
@@ -544,8 +547,8 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
     },
     {
       title: vfName ? `Bước 3: Tiền (chương trình VinFast: ${vfName}, giảm ${new Decimal(s.vfDiscount).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}đ — chọn đúng chương trình này trên DMS)` : 'Bước 3: Tiền',
-      // W25: số khai lên DMS là giá gốc VinFast (chưa trừ chương trình VinFast); chương trình chọn trên DMS, VinFast trả lại qua claim.
-      fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('dealerDiscount', new Decimal(s.discount).toFixed(0)), f('totalAmount', dmsTotal(s).toFixed(0))],
+      // W26: khai giá bán xe cố định, chưa trừ giảm giá (giảm VinFast, giảm cửa hàng chỉ ghi ở PM).
+      fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('totalAmount', dmsTotal(s).toFixed(0))],
     },
   ];
   const later = s.batteryPrice !== '0' ? [{ title: 'Sau khi Ghép xe: Điều chỉnh hóa đơn (xe bán kèm pin), Gửi đến VF', fields: [f('batterySaleAmount', new Decimal(s.batteryPrice).toFixed(0))] }] : [];
@@ -661,7 +664,8 @@ export async function syncVehicleSaleAlerts(tx: Tx, branchId: string, now: Date)
         vin: s.vin,
         // W24: tổng trên DMS chỉ có xe + pin, không có hàng bán kèm. W25: và chưa trừ chương trình VinFast.
         total: dmsTotal(s),
-        discount: new Decimal(s.discount),
+        // W26: không khai ưu đãi lên DMS.
+        discount: new Decimal(0),
         batteryService: s.batteryService,
         paid: new Decimal(s.paid),
         dueDate: s.dueDate,

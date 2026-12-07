@@ -21,7 +21,7 @@ import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP
 type Q = Db | Tx;
 type Ro = typeof repairOrders.$inferSelect;
 type Line = typeof repairOrderLines.$inferSelect;
-type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string };
+type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string };
 
 export interface RoLineIn {
   lineType: 'labor' | 'part';
@@ -507,7 +507,7 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
       branchId: p.branchId,
       userId: p.userId,
       docId: doc.doc.id,
-      rows: tillRows(p.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId, bankRef: x.ref })),
+      rows: tillRows(p.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId, bankRef: x.ref, bankAccountId: x.bankAccountId })),
     });
     const [r] = await tx
       .update(repairOrders)

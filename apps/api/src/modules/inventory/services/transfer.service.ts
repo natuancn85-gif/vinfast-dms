@@ -12,7 +12,8 @@ import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { costOf, stuckTransfers } from './inventory-rules.js';
-import { issueLines, lockStocks, transitWarehouse, warehouseOf, whereIsSerial } from './stock.service.js';
+import { branchWarehouse, issueLines, lockStocks, transitWarehouse, warehouseOf, whereIsSerial } from './stock.service.js';
+import { createHash } from 'node:crypto';
 
 export interface TransferLineSaved {
   itemKind: string;
@@ -231,4 +232,38 @@ export async function listTransfers(q: Db, branchId: string, status?: 'in_transi
     out.push({ ...r, shipDocNo: r.shipDocId ? no.get(r.shipDocId) : null, receiveDocNo: r.receiveDocId ? no.get(r.receiveDocId) : null, receivedSerials: received, partsLeft });
   }
   return out;
+}
+
+/**
+ * W26: xếp hàng về đúng 3 kho của chi nhánh (anh dặn: Kho xe, Kho phụ tùng, Kho quà tặng).
+ * Xe đang ở Kho phụ tùng (kho chính cũ) → Kho xe; mã đánh dấu quà tặng đang ở Kho phụ tùng → Kho quà tặng.
+ * Mỗi chiều là một phiếu chuyển cùng chi nhánh (chứng từ TRF). Không có gì để chuyển thì thôi.
+ */
+export async function tidyWarehouses(db: Db, engine: PostingEngine, p: { key: string; branchId: string; userId: string; actor: string; now: Date }) {
+  const main = await branchWarehouse(db, p.branchId, 'main');
+  const veh = await branchWarehouse(db, p.branchId, 'showroom');
+  const gift = await branchWarehouse(db, p.branchId, 'gift');
+  const vins = await db.execute<{ serial: string }>(sql`
+    select serial from stock_ledger where warehouse_id = ${main} and item_kind = 'vehicle' and serial is not null
+    group by serial having sum(qty) > 0 order by serial`);
+  const gifts = await db.execute<{ product_code: string; qty: string }>(sql`
+    select sl.product_code, sum(sl.qty)::text as qty from stock_ledger sl
+    join warehouses w on w.id = sl.warehouse_id join branches b on b.id = w.branch_id
+    join items i on i.company_id = b.company_id and i.product_code = sl.product_code and i.is_gift
+    where sl.warehouse_id = ${main} and sl.serial is null
+    group by sl.product_code having sum(sl.qty) > 0 order by sl.product_code`);
+  const sub = (n: string) => {
+    const h = createHash('sha256').update(`${p.key}:${n}`).digest('hex');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  };
+  const out: { what: string; count: number; docNo?: string }[] = [];
+  if (vins.rows.length) {
+    const r = await createTransfer(db, engine, { id: sub('xe'), branchId: p.branchId, userId: p.userId, actor: p.actor, now: p.now, dto: { fromWarehouseId: main, toWarehouseId: veh, note: 'Xếp xe về Kho xe', lines: vins.rows.map((v) => ({ serial: v.serial })) } });
+    out.push({ what: 'xe', count: vins.rows.length, docNo: r.docNo });
+  }
+  if (gifts.rows.length) {
+    const r = await createTransfer(db, engine, { id: sub('qua'), branchId: p.branchId, userId: p.userId, actor: p.actor, now: p.now, dto: { fromWarehouseId: main, toWarehouseId: gift, note: 'Xếp quà tặng về Kho quà tặng', lines: gifts.rows.map((g) => ({ productCode: g.product_code, qty: g.qty })) } });
+    out.push({ what: 'quà tặng', count: gifts.rows.length, docNo: r.docNo });
+  }
+  return { moved: out };
 }

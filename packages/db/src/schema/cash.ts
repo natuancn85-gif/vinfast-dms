@@ -35,6 +35,8 @@ export const customers = pgTable(
     /** Khách biết cửa hàng qua đâu (Đi ngang, Facebook, Người quen giới thiệu…). */
     source: text('source'),
     note: text('note'),
+    /** W26: nhóm khách (Khách lẻ, Khách quen, Đại lý con…), như app kiot-dvnn. */
+    groupName: text('group_name'),
     createdAt: created(),
   },
   (t) => [
@@ -73,6 +75,26 @@ export const cashShifts = pgTable(
 export const paymentDirection = pgEnum('payment_direction', ['in', 'out']);
 export const paymentMethod = pgEnum('payment_method', ['cash', 'bank']);
 
+/** W26: tài khoản ngân hàng của cửa hàng (nhiều tài khoản; quản lý thêm / sửa ở Kế toán → Tài khoản ngân hàng). */
+export const bankAccounts = pgTable(
+  'bank_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    /** Trống = dùng cho mọi chi nhánh. */
+    branchId: uuid('branch_id').references(() => branches.id),
+    bankName: text('bank_name').notNull(),
+    accountNo: text('account_no').notNull(),
+    accountName: text('account_name').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex('bank_accounts_no_uq').on(t.companyId, t.bankName, t.accountNo)],
+);
+
 /** Phiếu thu / chi (mỗi dòng một hình thức). Thu chuyển khoản, quẹt thẻ = `bank`. */
 export const payments = pgTable(
   'payments',
@@ -95,6 +117,8 @@ export const payments = pgTable(
     note: text('note'),
     /** Mã giao dịch ngân hàng (bắt buộc với chuyển khoản, nộp tiền vào ngân hàng) để đối chiếu sao kê. */
     bankRef: text('bank_ref'),
+    /** W26: tài khoản ngân hàng nhận / chi (cửa hàng có nhiều tài khoản). */
+    bankAccountId: uuid('bank_account_id').references(() => bankAccounts.id),
     /** Đã khớp với một dòng sao kê ngân hàng. */
     reconciledAt: ts('reconciled_at'),
     reconciledBy: uuid('reconciled_by').references(() => users.id),
