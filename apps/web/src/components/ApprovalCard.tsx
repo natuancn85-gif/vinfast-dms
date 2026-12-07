@@ -25,7 +25,8 @@ export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; 
     setErr(null);
     try {
       // W14: ca kết lệch: "Cho đếm lại" mở lại ca để thu ngân đếm lại (thay vì ghi lệch vào chi phí).
-      if (!approve && item.kind === 'shift_cash_diff') await api(`/cash/shifts/${item.id}/recount`, { body: { reason: note.trim() || 'Đếm lại két' } });
+      // W19: cho đếm lại ca lệch phải ghi lý do cụ thể (không tự điền chữ chung chung).
+      if (!approve && item.kind === 'shift_cash_diff') await api(`/cash/shifts/${item.id}/recount`, { body: { reason: note.trim() } });
       else await api(PATH[item.kind](item.id), { body: CAN_REJECT.has(item.kind) ? { approve, note: note.trim() || undefined } : {} });
       onDone();
     } catch (e) {
@@ -46,7 +47,7 @@ export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; 
       </div>
       <strong>{item.title}</strong>
       {item.amount && <span>{fmtMoney(item.amount)}</span>}
-      {CAN_REJECT.has(item.kind) && canDecide && <Input placeholder="Ghi chú (không bắt buộc)" value={note} onChange={(e) => setNote(e.target.value)} />}
+      {CAN_REJECT.has(item.kind) && canDecide && <Input placeholder={item.kind === 'shift_cash_diff' ? 'Lý do (bắt buộc khi cho đếm lại: lệch ở khoản nào)' : 'Ghi chú (không bắt buộc)'} value={note} onChange={(e) => setNote(e.target.value)} />}
       <ErrorBox error={err} />
       {canDecide && (
         <div className="row">
@@ -54,7 +55,7 @@ export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; 
             Duyệt
           </Button>
           {CAN_REJECT.has(item.kind) && (
-            <Button kind="secondary" busy={busy} onClick={() => go(false)}>
+            <Button kind="secondary" busy={busy} disabled={item.kind === 'shift_cash_diff' && note.trim().length < 5} onClick={() => go(false)}>
               {item.kind === 'count_diff' || item.kind === 'shift_cash_diff' ? 'Không duyệt (đếm lại)' : 'Không duyệt'}
             </Button>
           )}
