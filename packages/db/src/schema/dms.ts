@@ -25,7 +25,7 @@ export const dmsImportBatches = pgTable(
     uploadedBy: text('uploaded_by'),
     createdAt: created(),
   },
-  (t) => [uniqueIndex('dms_import_batches_sha_uq').on(t.fileSha256), index('dms_import_batches_screen_idx').on(t.screen, t.createdAt)],
+  (t) => [uniqueIndex('dms_import_batches_sha_branch_uq').on(t.fileSha256, sql`coalesce(${t.branchId}, '00000000-0000-0000-0000-000000000000'::uuid)`), index('dms_import_batches_screen_idx').on(t.screen, t.createdAt)],
 );
 
 /** Từng dòng file DMS, giữ nguyên dữ liệu gốc để tra khi có lệch. */

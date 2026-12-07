@@ -176,10 +176,50 @@ export interface PaymentIn {
 }
 
 /** Ghi các dòng thu/chi vào ca đang mở của người làm (bắt buộc có ca). Gọi trong cùng giao dịch với chứng từ. */
+/**
+ * Một mã giao dịch ngân hàng chỉ dùng cho một khoản thu (W10b): chặn lấy mã chuyển khoản của khách này ghi cho phiếu khác
+ * (thu tiền mặt rồi bỏ túi). Phiếu đã hủy / đã sửa hình thức (có dòng chi đảo cùng mã) thì mã dùng lại được.
+ */
+export async function assertBankRefFree(tx: Tx, branchId: string, ref: string, split?: { customerId: string | null | undefined; now: Date }) {
+  const key = ref.trim().toUpperCase();
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bankref:' + branchId + ':' + key}))`);
+  // W11b: mỗi dòng thu / chi chuyển khoản tính +1; chỉ dòng ĐẢO của chính phiếu đó (hủy phiếu, sửa hình thức) tính −1.
+  // Phiếu trả hàng, trả cọc, chi phí là giao dịch mới: gõ lại mã cũ không "mở khóa" mã đó.
+  const [r] = await tx
+    .select({
+      s: sql<string>`coalesce(sum(case when ${payments.source} = 'cancel' or (${payments.source} = 'method_fix' and ${payments.direction} <> (select o.direction from payments o where o.id = ${payments.refId})) then -1 else 1 end), 0)`,
+    })
+    .from(payments)
+    .where(and(eq(payments.branchId, branchId), eq(payments.method, 'bank'), sql`upper(trim(${payments.bankRef})) = ${key}`, sql`${payments.source} <> 'deposit_bank'`));
+  if (Number(r!.s) <= 0) return;
+  // W11b: khách chuyển MỘT lần trả cho nhiều phiếu thu của CHÍNH khách đó trong 24 giờ → cho ghi cùng mã.
+  // Đối chiếu sao kê khớp tổng các phiếu cùng mã với một dòng sao kê; dùng mã cũ của khách khác vẫn bị chặn.
+  if (split?.customerId) {
+    const [o] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.branchId, branchId),
+          eq(payments.method, 'bank'),
+          sql`upper(trim(${payments.bankRef})) = ${key}`,
+          sql`${payments.source} not in ('deposit_bank', 'cancel', 'method_fix')`,
+          sql`(${payments.direction} <> 'in' or ${payments.customerId} is distinct from ${split.customerId} or ${payments.createdAt} < ${new Date(split.now.getTime() - 86_400_000)})`,
+        ),
+      );
+    if (o!.n === 0) return;
+  }
+  throw new DomainError('BANK_REF_USED', `Mã giao dịch ${ref.trim()} đã ghi cho một khoản thu / chi khác. Mỗi lần chuyển khoản có một mã riêng; kiểm lại mã trên điện thoại khách hoặc tin nhắn ngân hàng.`);
+}
+
+/** Dòng tiền là phần đảo của một phiếu cũ (hủy, sửa hình thức): mang lại mã giao dịch cũ, không kiểm trùng. */
+const isReversal = (r: PaymentIn) => r.source === 'cancel' || r.source === 'method_fix';
+
 export async function recordPayments(tx: Tx, p: { branchId: string; userId: string; docId: string; rows: PaymentIn[] }) {
   const rows = p.rows.filter((r) => !r.amount.isZero());
   if (!rows.length) return null;
   for (const r of rows) if (r.direction === 'in' && r.method === 'bank' && !r.bankRef?.trim()) throw new DomainError('BANK_REF_REQUIRED', 'Chuyển khoản phải ghi mã giao dịch ngân hàng (để đối chiếu sao kê).');
+  for (const r of rows) if (r.method === 'bank' && r.bankRef?.trim() && !isReversal(r) && r.source !== 'deposit_bank') await assertBankRefFree(tx, p.branchId, r.bankRef, r.direction === 'in' ? { customerId: r.customerId, now: new Date() } : undefined);
   const shift = await openShiftOf(tx, p.branchId, p.userId, true);
   if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân. Mở ca rồi thu tiền.');
   await tx.insert(payments).values(
@@ -513,6 +553,7 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     if (!shift || shift.status !== 'open') throw new DomainError('SHIFT_NOT_OPEN', 'Ca của dòng này đã kết: chỉ sửa được khi ca còn mở.');
     const bankRef = p.bankRef?.trim() || null;
     if (p.method === 'bank' && !bankRef) throw new DomainError('BANK_REF_REQUIRED', 'Ghi mã giao dịch ngân hàng.');
+    if (p.method === 'bank' && pay.direction === 'in') await assertBankRefFree(tx, p.branchId, bankRef!, { customerId: pay.customerId, now: new Date() });
     const amt = new Decimal(pay.amount);
     const sign = pay.direction === 'in' ? 1 : -1;
     const memo = `Sửa hình thức: ${p.reason}`;
@@ -562,7 +603,21 @@ export async function reconcileBank(db: Db, p: { branchId: string; userId: strin
       if (hit) {
         used.add(hit.id);
         matched.push({ line: i + 1, paymentId: hit.id, amount: amt.toFixed(0), bankRef: hit.bankRef });
-      } else unmatched.push({ line: i + 1, amount: amt.toFixed(0), text: l.text });
+        return;
+      }
+      // Một lần chuyển trả nhiều phiếu (W11b): các dòng PM cùng mã cộng lại đúng số trên sao kê.
+      const refs = [...new Set(cands.filter((c) => !used.has(c.id) && c.method === 'bank' && !!c.bankRef && norm(c.bankRef).length >= 3 && text.includes(norm(c.bankRef))).map((c) => norm(c.bankRef!)))];
+      for (const ref of refs) {
+        const group = cands.filter((c) => !used.has(c.id) && c.method === 'bank' && norm(c.bankRef ?? '') === ref);
+        if (group.length > 1 && group.reduce((a, c) => a.plus(c.signed), new Decimal(0)).eq(amt)) {
+          for (const c of group) {
+            used.add(c.id);
+            matched.push({ line: i + 1, paymentId: c.id, amount: c.signed.toFixed(0), bankRef: c.bankRef });
+          }
+          return;
+        }
+      }
+      unmatched.push({ line: i + 1, amount: amt.toFixed(0), text: l.text });
     });
     if (used.size) await tx.update(payments).set({ reconciledAt: p.now, reconciledBy: p.userId }).where(inArray(payments.id, [...used]));
     await audit(tx, { actor: p.actor, action: 'bank_reconcile', entity: 'payments', entityId: null, after: { lines: p.lines.length, matched: matched.length } });

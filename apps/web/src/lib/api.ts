@@ -17,6 +17,8 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly approval?: ApprovalNeed,
+    /** Lỗi từng dòng (ví dụ dán bảng giá): máy chủ trả kèm `errors`. */
+    readonly rowErrors?: { line: number; productCode?: string; message: string }[],
   ) {
     super(message);
     this.name = 'ApiError';
@@ -93,16 +95,18 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
     let code = 'HTTP_' + res.status;
     let message = 'Có lỗi xảy ra, thử lại sau.';
     let approval: ApprovalNeed | undefined;
+    let rowErrors: ApiError['rowErrors'];
     try {
-      const j = (await res.json()) as { code?: string; message?: string | string[]; approval?: ApprovalNeed };
+      const j = (await res.json()) as { code?: string; message?: string | string[]; approval?: ApprovalNeed; errors?: unknown };
       if (j.code) code = j.code;
       if (j.approval) approval = j.approval;
+      if (Array.isArray(j.errors)) rowErrors = j.errors as NonNullable<ApiError['rowErrors']>;
       if (typeof j.message === 'string') message = j.message;
       else if (Array.isArray(j.message)) message = j.message.join('; ');
     } catch {
       /* không phải JSON */
     }
-    throw new ApiError(code, message, res.status, approval);
+    throw new ApiError(code, message, res.status, approval, rowErrors);
   }
   if (opts.blob) return (await res.blob()) as T;
   if (res.status === 204) return undefined as T;

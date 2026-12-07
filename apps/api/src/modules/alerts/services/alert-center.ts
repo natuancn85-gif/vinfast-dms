@@ -24,7 +24,8 @@ export async function syncAlerts(tx: Tx, p: { branchId: string; codes: readonly 
   }
   for (const a of p.current) {
     if (have.has(keyOf(a))) continue;
-    await tx.insert(alerts).values({ code: a.code, branchId: p.branchId, refId: a.refId ?? null, dmsRef: a.dmsRef ?? null, message: a.message });
+    // Hai lần đồng bộ cùng lúc: chỉ mục alerts_open_key_uq chặn trùng, lần sau bỏ qua (W10b).
+    await tx.insert(alerts).values({ code: a.code, branchId: p.branchId, refId: a.refId ?? null, dmsRef: a.dmsRef ?? null, message: a.message }).onConflictDoNothing();
     have.add(keyOf(a));
     opened++;
   }

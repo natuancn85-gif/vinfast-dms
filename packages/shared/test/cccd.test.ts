@@ -11,6 +11,8 @@ describe('CCCD', () => {
   it('địa chỉ 3 cấp → 2 cấp', () => {
     expect(toTwoLevelAddress('Thôn Một, Xã Hai, Huyện Ba, Tỉnh Bốn')).toEqual({ street: 'Thôn Một', ward: 'Xã Hai', province: 'Tỉnh Bốn', full: 'Thôn Một, Xã Hai, Tỉnh Bốn', needsCheck: true });
     expect(toTwoLevelAddress('Số 5 ngõ 6, Phường Bảy, Thành phố Tám').needsCheck).toBe(false);
+    // W10b: thẻ ghi gọn không có chữ "Phường/Xã": vẫn bỏ cấp huyện, để cần kiểm.
+    expect(toTwoLevelAddress('Tổ 5, Tân Thịnh, Thành phố Chín, Tỉnh Mười')).toEqual({ street: 'Tổ 5', ward: 'Tân Thịnh', province: 'Tỉnh Mười', full: 'Tổ 5, Tân Thịnh, Tỉnh Mười', needsCheck: true });
     expect(toTwoLevelAddress('Số 5').needsCheck).toBe(true);
   });
 });

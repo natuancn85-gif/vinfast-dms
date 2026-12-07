@@ -8,6 +8,13 @@ describe('money (tiền là số nguyên đồng, bigint)', () => {
     expect(money('1,234,567')?.toString()).toBe('1234567');
     expect(money('185.000.000 đ')?.toString()).toBe('185000000');
     expect(money('1.000,00')?.toString()).toBe('1000');
+    // W10b: 3 số lẻ sau dấu khác loại không bị coi là nhóm nghìn.
+    expect(money('28.500.000,000')?.toString()).toBe('28500000');
+    expect(money('28,500,000.000')?.toString()).toBe('28500000');
+    expect(money('1.000,000')?.toString()).toBe('1000');
+    expect(() => money('28.500.000,500')).toThrow(/số lẻ/);
+    expect(() => money('1.000.00')).toThrow();
+    expect(() => money('1.23.456')).toThrow();
     expect(money('-50.000')?.toString()).toBe('-50000');
     expect(money('')).toBeNull();
   });
@@ -34,6 +41,11 @@ describe('mã và số khung', () => {
   it('số lượng nguyên', () => {
     expect(qty('3')).toBe(3);
     expect(() => qty('1,5')).toThrow();
+    // W10b: dấu cuối khác loại là dấu thập phân; không nhân 1.000 lần.
+    expect(qty('1.500')).toBe(1500);
+    expect(qty('1.500,000')).toBe(1500);
+    expect(() => qty('1.500,5')).toThrow();
+    expect(() => qty('1,500.5')).toThrow();
   });
 });
 

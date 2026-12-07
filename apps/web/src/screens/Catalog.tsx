@@ -4,9 +4,10 @@
  * Mã VinFast (xe, pin, phụ tùng) tự vào danh mục khi thả file DMS; ở đây chủ yếu đặt giá và thêm mã ngoài VinFast.
  */
 import { useState } from 'react';
-import { ITEM_KIND_LABEL, ITEM_KINDS, type ItemKind } from '@vin/shared';
+import { ITEM_KIND_LABEL, ITEM_KINDS, parseVnMoney, type ItemKind } from '@vin/shared';
+import { PasteTable, type PasteResult } from '../components/PasteTable';
 import { Button, DataTable, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney } from '../lib/format';
 import { useApi } from '../lib/use-api';
 
@@ -193,6 +194,91 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
   );
 }
 
+type PriceKey = 'code' | 'price';
+/** Bằng giới hạn của máy chủ (`bulkPriceDto`). */
+export const BULK_MAX = 2000;
+
+/** Đọc bảng dán: mỗi dòng mã + giá. Dòng giá đọc không được thì báo, không gửi. */
+export function bulkLines(p: PasteResult<PriceKey> | null) {
+  const lines: { productCode: string; price: string }[] = [];
+  const bad: string[] = [];
+  for (const r of p?.rows ?? []) {
+    const code = r.cells.code?.trim();
+    if (!code) continue;
+    const price = parseVnMoney(r.cells.price);
+    if (!price || price === '0') bad.push(`dòng ${r.rowNo} (${code})`);
+    else lines.push({ productCode: code, price });
+  }
+  return { lines, bad };
+}
+
+/** Dán bảng giá nhiều mã một lần (W11): chép từ Excel 2 cột Mã hàng, Giá. Lỗi một dòng thì không lưu dòng nào. */
+function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onCancel: () => void }) {
+  const [paste, setPaste] = useState<PasteResult<PriceKey> | null>(null);
+  const [branchOnly, setBranchOnly] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const { lines, bad } = bulkLines(paste);
+  // Một bảng dán = một khóa chống gửi trùng: bấm hai lần / mạng chập chờn gửi lại vẫn chỉ lưu một lần. Dán bảng khác thì khóa mới.
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const tooMany = lines.length > BULK_MAX;
+  const go = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api<{ saved: number }>('/catalog/items/prices/bulk', { body: { kind: 'retail', branchOnly, note: note.trim() || undefined, lines }, idempotencyKey: key });
+      onSaved(`Đã đặt giá mới cho ${r.saved} mã.`);
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const rowErrs = err instanceof ApiError ? err.rowErrors : undefined;
+  return (
+    <div className="card stack" data-testid="catalog-bulk">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2>Dán bảng giá bán lẻ</h2>
+        <Button kind="ghost" onClick={onCancel}>
+          Đóng
+        </Button>
+      </div>
+      <PasteTable<PriceKey>
+        want={{ code: ['Mã hàng', 'Mã', 'Mã phụ tùng'], price: ['Giá', 'Giá bán', 'Giá bán lẻ', 'Đơn giá'] }}
+        required={['code', 'price']}
+        onParsed={(r) => (setPaste(r), setKey(crypto.randomUUID()))}
+        hint="Trong Excel: bôi đen 2 cột Mã hàng và Giá (kể cả dòng tiêu đề), bấm Ctrl+C, rồi dán vào đây. Giá mới có hiệu lực ngay, giá cũ vẫn giữ trong lịch sử."
+      />
+      {tooMany && (
+        <p className="error" data-testid="bulk-too-many">
+          Bảng có {lines.length} mã, mỗi lần dán tối đa {BULK_MAX} mã. Trong Excel chia bảng thành nhiều phần (mỗi phần giữ dòng tiêu đề) rồi dán từng phần.
+        </p>
+      )}
+      {bad.length > 0 && <p className="error">Không đọc được giá ở {bad.join(', ')}. Sửa rồi dán lại.</p>}
+      <Field label="Ghi chú">
+        <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      <label className="row">
+        <input type="checkbox" checked={branchOnly} onChange={(e) => setBranchOnly(e.target.checked)} /> Chỉ chi nhánh đang chọn (bỏ trống = mọi chi nhánh)
+      </label>
+      <ErrorBox error={err} />
+      {rowErrs && rowErrs.length > 0 && (
+        <ul className="error" data-testid="bulk-errors">
+          {rowErrs.slice(0, 50).map((x, i) => (
+            <li key={i}>
+              Dòng {x.line} {x.productCode}: {x.message}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button busy={busy} disabled={!lines.length || bad.length > 0 || tooMany} onClick={go}>
+        Đặt giá cho {lines.length} mã
+      </Button>
+    </div>
+  );
+}
+
 export function Catalog() {
   const [q, setQ] = useState('');
   const [kind, setKind] = useState('');
@@ -200,28 +286,38 @@ export function Catalog() {
   const [search, setSearch] = useState({ q: '', kind: '', all: false });
   const r = useApi<CatalogRow[]>('/catalog/items', { q: search.q || undefined, kind: search.kind || undefined, all: search.all ? 1 : undefined, limit: 200 });
   const [adding, setAdding] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const [edit, setEdit] = useState<CatalogRow | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const done = (m: string) => {
     setMsg(m);
     setEdit(null);
     setAdding(false);
+    setBulk(false);
     r.reload();
   };
   return (
     <Page
       title="Danh mục hàng, bảng giá"
       actions={
-        !adding && (
-          <Button kind="secondary" onClick={() => (setMsg(null), setEdit(null), setAdding(true))}>
-            + Thêm mã
-          </Button>
-        )
+        <>
+          {!bulk && (
+            <Button kind="secondary" onClick={() => (setMsg(null), setEdit(null), setAdding(false), setBulk(true))}>
+              Dán bảng giá
+            </Button>
+          )}
+          {!adding && (
+            <Button kind="secondary" onClick={() => (setMsg(null), setEdit(null), setBulk(false), setAdding(true))}>
+              + Thêm mã
+            </Button>
+          )}
+        </>
       }
     >
       <Notice>Mã xe, pin, phụ tùng VinFast tự vào danh mục khi thả file DMS. Thêm tay ở đây: hàng ngoài, phụ kiện ngoài, công việc xưởng.</Notice>
       {msg && <Notice tone="ok">{msg}</Notice>}
       {adding && <NewItem onCancel={() => setAdding(false)} onSaved={(it) => done(`Đã thêm ${it.productCode}.`)} />}
+      {bulk && <BulkPrices onCancel={() => setBulk(false)} onSaved={done} />}
       {edit && <EditItem key={edit.id} item={edit} onClose={() => setEdit(null)} onSaved={done} />}
       <form
         className="card row"

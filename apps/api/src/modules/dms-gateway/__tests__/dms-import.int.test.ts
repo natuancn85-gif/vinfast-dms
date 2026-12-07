@@ -137,4 +137,32 @@ describe.skipIf(!url)('Cổng DMS: nhận file', () => {
     const other = await pool.query(`insert into branches (company_id, dms_dealer_code, name) select company_id,'N64702','Khác' from branches limit 1 returning id`);
     expect((await svc.recent(other.rows[0].id)).items).toHaveLength(0);
   });
+
+  it('W11: file có nhiều Mã đại lý thì không nhận, báo lọc từng đại lý', async () => {
+    const f = await xlsx([
+      ['Số LSC', 'Trạng thái', 'Số khung', 'Loại dịch vụ', 'Biển số xe', 'Ngày mở LSC', 'Mã đại lý'],
+      ['N64703-WO-1', 'Phát hành', V1, 'Bảo dưỡng', '', '06/12/2026', 'N64703'],
+      ['N64702-WO-1', 'Phát hành', V2, 'Bảo dưỡng', '', '06/12/2026', 'N64702'],
+    ]);
+    const e = await svc.importFile('x.xlsx', f).catch((x) => x);
+    expect([e.code, e.message]).toEqual(['DMS_FILE_MULTI_DEALER', expect.stringContaining('N64703, N64702')]);
+    expect((await pool.query('select count(*)::int n from dms_import_batches')).rows[0].n).toBe(0);
+  });
+
+  it('W11: cùng một file thả ở chi nhánh khác vẫn nhận (chống trùng theo từng chi nhánh)', async () => {
+    const other = (await pool.query(`insert into branches (company_id, dms_dealer_code, name) select company_id,'N64702','Khác' from branches limit 1 returning id`)).rows[0].id;
+    const f = await xlsx([
+      ['Số đơn giao hàng', 'Số phiếu xuất', 'Mã sản phẩm', 'Số lượng giao', 'Số khung', 'Đơn giá bán buôn', 'Trạng thái'],
+      ['6013069399', '4900012346', 'EH9M_2026_BLK', 1, V2, '28.500.000', 'PGI'],
+    ]);
+    expect((await svc.importFile('DonGiaoHang.xlsx', f, { branchId })).duplicate).toBe(false);
+    expect((await svc.importFile('DonGiaoHang.xlsx', f, { branchId })).duplicate).toBe(true);
+    expect((await svc.importFile('DonGiaoHang.xlsx', f, { branchId: other })).duplicate).toBe(false);
+  });
+
+  it('W11: hai lần đồng bộ cùng lúc không mở trùng một cảnh báo', async () => {
+    const ins = () => pool.query(`insert into alerts (branch_id, code, message, dms_ref) values ($1, 'DMS_RO_NOT_IN_APP', 'thử', 'N64703-WO-X') on conflict do nothing`, [branchId]);
+    await Promise.all([ins(), ins(), ins()]);
+    expect((await pool.query(`select count(*)::int n from alerts where dms_ref = 'N64703-WO-X'`)).rows[0].n).toBe(1);
+  });
 });

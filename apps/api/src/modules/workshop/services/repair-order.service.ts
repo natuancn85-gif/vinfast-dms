@@ -68,8 +68,9 @@ async function priceLines(tx: Tx, p: { branchId: string; userId: string; lines: 
     const listed = it ? prices.get(it.id) : undefined;
     const typed = l.unitPrice !== undefined ? money(l.unitPrice) : undefined;
     // Công việc có giá danh mục mà gõ giá khác: dùng giá gõ nhưng thấp hơn thì phải duyệt. Phụ tùng luôn theo bảng giá.
-    const price = typed && (!listed || l.lineType === 'labor') ? typed : listed;
-    if (!price) throw new DomainError('PRICE_MISSING', `Mã ${l.productCode} chưa có giá: gõ đơn giá.`);
+    // Phụ tùng luôn theo bảng giá, kể cả khi chưa có giá (W10b: không gõ giá phụ tùng trên lệnh; đặt giá ở Danh mục).
+    const price = typed && l.lineType === 'labor' ? typed : listed;
+    if (!price) throw new DomainError('PRICE_MISSING', l.lineType === 'part' ? `Phụ tùng ${l.productCode} chưa có giá bán: nhờ quản lý đặt giá ở Danh mục.` : `Mã ${l.productCode} chưa có giá: gõ đơn giá.`);
     const underList = listed && price.lt(listed) ? listed.minus(price).mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP) : new Decimal(0);
     return { l, qty, name: it?.name ?? l.productCode, price, underList, vatRate: it?.vatRate ?? WORKSHOP_THRESHOLDS.defaultVat };
   });

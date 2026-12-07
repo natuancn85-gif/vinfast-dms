@@ -36,6 +36,7 @@ interface RetailSale {
   invoiceRequested: boolean;
   invoiceNo: string | null;
   invoicePending: boolean;
+  customerId?: string | null;
   createdAt: string;
   lines: { productCode: string; name: string; qty: string; amount: string; returnedQty?: string }[];
 }
@@ -45,7 +46,7 @@ function ReturnPanel({ sale, onDone }: { sale: RetailSale; onDone: () => void })
   const left = sale.lines.map((l) => ({ code: l.productCode, max: Number(l.qty) - Number(l.returnedQty ?? '0') }));
   const [qty, setQty] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
-  const [method, setMethod] = useState<'cash' | 'bank'>('cash');
+  const [method, setMethod] = useState<'cash' | 'bank' | 'deposit'>('cash');
   const [ref, setRef] = useState('');
   const [key] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
@@ -57,7 +58,7 @@ function ReturnPanel({ sale, onDone }: { sale: RetailSale; onDone: () => void })
     setErr(null);
     try {
       const r = await api<{ docNo: string; refund: string }>(`/pos/sales/${sale.id}/return`, { body: { lines, reason, method, bankRef: method === 'bank' ? ref : undefined, approvalId }, idempotencyKey: key });
-      setOk(`Đã ghi phiếu trả hàng ${r.docNo}, hoàn ${fmtMoney(r.refund)}.`);
+      setOk(`Đã ghi phiếu trả hàng ${r.docNo}, ${method === 'deposit' ? 'giữ làm tiền cọc' : 'hoàn'} ${fmtMoney(r.refund)}.`);
       onDone();
     } catch (e) {
       setErr(e as Error);
@@ -78,9 +79,10 @@ function ReturnPanel({ sale, onDone }: { sale: RetailSale; onDone: () => void })
         </label>
       ))}
       <Input placeholder="Lý do (bắt buộc)" aria-label="Lý do trả" value={reason} onChange={(e) => setReason(e.target.value)} />
-      <select className="input" aria-label="Trả tiền bằng" value={method} onChange={(e) => setMethod(e.target.value as 'cash' | 'bank')}>
+      <select className="input" aria-label="Trả tiền bằng" value={method} onChange={(e) => setMethod(e.target.value as 'cash' | 'bank' | 'deposit')}>
         <option value="cash">Trả tiền mặt</option>
         <option value="bank">Chuyển khoản</option>
+        {sale.customerId && <option value="deposit">Giữ làm tiền cọc của khách</option>}
       </select>
       {method === 'bank' && <Input placeholder="Mã giao dịch" aria-label="Mã giao dịch trả" value={ref} onChange={(e) => setRef(e.target.value)} />}
       <ErrorBox error={err} />

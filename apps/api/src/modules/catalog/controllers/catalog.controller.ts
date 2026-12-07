@@ -1,11 +1,12 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import type { Db } from '@vin/db';
-import { createItemDto, ITEM_KINDS, setPriceDto, updateItemDto, type ItemKind } from '@vin/shared';
+import { bulkPriceDto, createItemDto, ITEM_KINDS, setPriceDto, updateItemDto, type ItemKind } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
+import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { createItem, lookupItem, priceHistory, searchItems, setPrice, updateItem } from '../services/catalog.service.js';
+import { bulkSetPrices, createItem, lookupItem, priceHistory, searchItems, setPrice, updateItem } from '../services/catalog.service.js';
 
 type Req = { user: CurrentUser; branchId: string };
 
@@ -27,6 +28,13 @@ export class CatalogController {
   @Can('docs.view')
   lookup(@Req() req: Req, @Param('code') code: string) {
     return lookupItem(this.db, req.branchId, code, new Date());
+  }
+
+  /** POST /api/v1/catalog/items/prices/bulk (Idempotency-Key) — dán bảng giá nhiều mã một lần; dòng nào lỗi thì không lưu dòng nào. */
+  @Post('prices/bulk')
+  @Can('price.manage')
+  bulkPrices(@Req() req: Req & { headers: Record<string, string | string[] | undefined> }, @Body() body: unknown) {
+    return bulkSetPrices(this.db, req.branchId, idempotencyKey(req.headers), parseBody(bulkPriceDto, body), { userId: req.user.id, actor: req.user.username }, new Date());
   }
 
   /** POST /api/v1/catalog/items — thêm mã tay (hàng ngoài, công việc xưởng...). */

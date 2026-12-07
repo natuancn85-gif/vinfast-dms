@@ -141,6 +141,13 @@
       "when": 1796573741068,
       "tag": "0019_xin_duyet_doi_chieu",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796577062523,
+      "tag": "0020_canh_bao_theo_chi_nhanh",
+      "breakpoints": true
     }
   ]
 }

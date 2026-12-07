@@ -113,8 +113,9 @@ export const alerts = pgTable(
     snoozedUntil: ts('snoozed_until'),
   },
   (t) => [
-    uniqueIndex('alerts_open_uq')
-      .on(t.code, t.refId, t.dmsRef)
+    // W10b: theo chi nhánh; cột trống tính như chuỗi rỗng (NULL không chặn trùng trong chỉ mục duy nhất).
+    uniqueIndex('alerts_open_key_uq')
+      .on(sql`coalesce(${t.branchId}, '00000000-0000-0000-0000-000000000000'::uuid)`, t.code, sql`coalesce(${t.refId}, '')`, sql`coalesce(${t.dmsRef}, '')`)
       .where(sql`${t.resolvedAt} is null`),
   ],
 );

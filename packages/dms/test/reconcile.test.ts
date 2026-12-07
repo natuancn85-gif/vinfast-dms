@@ -43,6 +43,17 @@ describe('tự gắn Số LSC vào lệnh phần mềm', () => {
     expect(codes.sort()).toEqual(['DMS_RO_NOT_IN_APP:WO-3', 'RO_DMS_MISMATCH:RO-2', 'RO_DMS_NOT_CLOSED:RO-2', 'RO_NOT_IN_DMS:RO-1']);
   });
 
+  it('W10b: xe vào hai lần, chỉ lần sau có LSC: LSC về lệnh mở gần giờ nhất, lệnh trước báo chưa lên DMS', () => {
+    const pm: PmRepairOrder[] = [
+      { id: 'RO-1', vin: V1, openedAt: d('05/12/2026 08:00'), closedAt: null, dmsRoNo: null, total: null },
+      { id: 'RO-2', vin: V1, openedAt: d('05/12/2026 15:00'), closedAt: null, dmsRoNo: null, total: null },
+    ];
+    const dms: DmsLsc[] = [{ roNo: 'WO-2', vin: V1, openedAt: d('05/12/2026 15:10'), dmsStatus: 'Phát hành', total: null }];
+    const r = reconcileWorkOrders(pm, dms, { now, alertsFrom });
+    expect(r.links).toEqual([{ roId: 'RO-2', roNo: 'WO-2' }]);
+    expect(r.alerts.map((a) => `${a.code}:${a.refId}`)).toEqual(['RO_NOT_IN_DMS:RO-1']);
+  });
+
   it('lệnh mở hôm nay chưa lên DMS thì chưa báo', () => {
     const pm: PmRepairOrder[] = [{ id: 'RO-1', vin: V1, openedAt: d('07/12/2026 07:30'), closedAt: null, dmsRoNo: null, total: null }];
     expect(reconcileWorkOrders(pm, [], { now, alertsFrom }).alerts).toEqual([]);
@@ -58,6 +69,29 @@ describe('tự gắn Mã đơn hàng DMS vào đơn bán xe', () => {
     );
     expect(r.links).toEqual([{ saleId: 'S-1', soCode: 'N64702VSO26120011' }]);
     expect(r.alerts).toEqual([]);
+  });
+});
+
+describe('W10b: khách đặt hai đơn cùng mẫu trong ngày', () => {
+  it('đơn DMS tạo gần giờ nhất về đúng đơn phần mềm', () => {
+    const p = (id: string, at: string) => ({ id, customerPhone: '0912345678', model: 'EH9M_2026', createdAt: d(at), vin: null, dmsSoCode: null, confirmedAt: d(at) });
+    const q = (soCode: string, at: string) => ({ soCode, customerPhone: '0912345678', model: 'EH9M_2026', createdAt: d(at), vin: null, dmsStatus: 'Mới' });
+    const r = reconcileSales([p('S-1', '05/12/2026 09:00'), p('S-2', '05/12/2026 16:00')], [q('SO-B', '05/12/2026 16:05')], { now: d('06/12/2026 08:00'), alertsFrom: d('01/12/2026') });
+    expect(r.links).toEqual([{ saleId: 'S-2', soCode: 'SO-B' }]);
+    expect(r.alerts.map((a) => `${a.code}:${a.refId}`)).toEqual(['SALE_NOT_IN_DMS:S-1']);
+  });
+});
+
+describe('W10b: số khung ở nhiều DO', () => {
+  it('bỏ DO đã hủy, ưu tiên DO chưa nhận', () => {
+    const idx = indexDeliveryVins([
+      { doNo: 'DO-MOI', vin: V1, productCode: 'EH9M', dmsStatus: 'PGI', receivedAt: null },
+      { doNo: 'DO-HUY', vin: V1, productCode: 'EH9M', dmsStatus: 'Đã hủy', receivedAt: null },
+      { doNo: 'DO-CU', vin: V1, productCode: 'EH9M', dmsStatus: 'PGI', receivedAt: d('01/12/2026') },
+      { doNo: 'DO-HUY2', vin: V2, productCode: 'EH9M', dmsStatus: 'Hủy', receivedAt: null },
+    ]);
+    expect(idx.get(V1)?.doNo).toBe('DO-MOI');
+    expect(idx.has(V2)).toBe(false);
   });
 });
 

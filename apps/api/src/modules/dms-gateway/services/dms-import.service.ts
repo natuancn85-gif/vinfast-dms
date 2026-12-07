@@ -46,7 +46,7 @@ export interface ImportSummary {
 
 export class DmsImportError extends Error {
   constructor(
-    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED',
+    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_FILE_MULTI_DEALER',
     message: string,
   ) {
     super(message);
@@ -87,7 +87,9 @@ export class DmsImportService {
 
   async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string } = {}): Promise<ImportSummary> {
     const sha = createHash('sha256').update(buf).digest('hex');
-    const existing = await this.db.query.dmsImportBatches.findFirst({ where: eq(dmsImportBatches.fileSha256, sha) });
+    // Trùng file theo từng chi nhánh (W10b): thả nhầm chi nhánh (file không có cột Mã đại lý) thì vẫn thả lại được ở chi nhánh đúng.
+    const same = await this.db.select().from(dmsImportBatches).where(eq(dmsImportBatches.fileSha256, sha));
+    const existing = same.find((b) => !opts.branchId || b.branchId === null || b.branchId === opts.branchId);
     if (existing) {
       return {
         batchId: existing.id,
@@ -117,6 +119,12 @@ export class DmsImportService {
         'DMS_FILE_MISSING_COLUMNS',
         `File ${parsed.screen.dmsScreen} thiếu cột: ${parsed.missingRequired.join(', ')}. Có thể VinFast đã đổi tên cột — báo người phụ trách phần mềm.`,
       );
+    }
+
+    // File có nhiều Mã đại lý (W10b): không gán cả file cho đại lý ở dòng đầu. Riêng Kho Xe máy điện giữ mã đại lý từng xe.
+    if (parsed.screen.code !== 'warehouse_scooters') {
+      const dealers = [...new Set(parsed.rows.map((r) => r.data.dealerCode).filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim().toUpperCase()))];
+      if (dealers.length > 1) throw new DmsImportError('DMS_FILE_MULTI_DEALER', `File có nhiều Mã đại lý (${dealers.join(', ')}). Trên DMS lọc theo từng đại lý rồi xuất từng file.`);
     }
 
     return this.db.transaction(async (tx) => {

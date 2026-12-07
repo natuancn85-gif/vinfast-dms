@@ -54,7 +54,15 @@ export function parseVnMoney(s: string | undefined): string | null {
     neg = !neg;
     t = t.slice(1);
   }
-  if (!/^\d{1,3}([.,]\d{3})*$|^\d+$/.test(t)) return null;
+  // Có cả '.' và ',': dấu sau cùng là thập phân, phần lẻ phải toàn 0 ("1.500.000,00"); không coi ",000" là nhóm nghìn (W10b).
+  if (t.includes('.') && t.includes(',')) {
+    const dec = t.lastIndexOf('.') > t.lastIndexOf(',') ? '.' : ',';
+    const i = t.lastIndexOf(dec);
+    if (!/^0+$/.test(t.slice(i + 1))) return null;
+    t = t.slice(0, i);
+    if (t.includes(dec)) return null;
+  }
+  if (!/^\d{1,3}(\.\d{3})*$|^\d{1,3}(,\d{3})*$|^\d+$/.test(t)) return null;
   const n = t.replace(/[.,]/g, '').replace(/^0+(?=\d)/, '');
   return neg && n !== '0' ? '-' + n : n;
 }
