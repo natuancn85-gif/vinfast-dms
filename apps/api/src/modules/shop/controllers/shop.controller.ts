@@ -4,7 +4,7 @@ import { leadUpdateDto, SHOP_CONSENT_TEXT, shopLeadDto, shopListingDto } from '@
 import { Can, Public } from '../../../common/can.decorator.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
-import type { CurrentUser } from '../../platform/index.js';
+import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { claimLead, convertLead, listLeads, listListings, publicBranches, publicVehicles, setListing, submitLead, syncLeadAlerts, updateLead } from '../services/shop.service.js';
 
 type Req = { user: CurrentUser; branchId: string; ip?: string };
@@ -13,7 +13,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** T16 (bản đầu) — web bán hàng: phần công khai `/shop/*`, phần nội bộ danh sách đăng web và khách online. */
 @Controller()
 export class ShopController {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(AuthService) private readonly auth: AuthService,
+  ) {}
 
   // ---- công khai (không đăng nhập)
   @Public()
@@ -65,8 +68,9 @@ export class ShopController {
 
   @Post('online-leads/:id/claim')
   @Can('sales.manage')
-  claim(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return claimLead(this.db, { branchId: req.branchId, id, userId: req.user.id, now: new Date() });
+  async claim(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    const manager = await this.auth.can(req.user.id, req.branchId, 'approve.manager');
+    return claimLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, manager, now: new Date() });
   }
 
   @Post('online-leads/:id/status')

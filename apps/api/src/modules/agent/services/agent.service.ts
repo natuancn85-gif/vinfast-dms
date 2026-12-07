@@ -138,7 +138,8 @@ export async function submitCommand(
   const d = def(p.kind);
   const parsed = d.params.safeParse(p.params ?? {});
   if (!parsed.success) throw new DomainError('AGENT_PARAMS_INVALID', `Tham số lệnh không đúng: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
-  if (!d.writes && !(await auth.can(p.userId, p.branchId, d.permission))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền xem việc này.', 403);
+  // W23: lệnh ghi cũng phải có quyền làm việc đó (vd claims.manage), không chỉ agent.use: tránh đẩy lệnh ghi lên hộp duyệt khi không thuộc bộ phận.
+  if (!(await auth.can(p.userId, p.branchId, d.permission))) throw new DomainError('FORBIDDEN', d.writes ? 'Bạn không có quyền làm việc này.' : 'Bạn không có quyền xem việc này.', 403);
   // W16: hai lần gửi cùng khóa đến cùng lúc: lần sau trả lại lệnh đã có (không báo lỗi trùng khóa).
   const [ins] = await db
     .insert(agentCommands)

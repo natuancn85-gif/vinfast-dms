@@ -13,6 +13,9 @@ import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js'
 import { audit } from '../../platform/index.js';
 import { KiotVietFileError, parseCustomers, parseParts, type CustomerRow, type PartRow } from './kiotviet-parse.js';
 
+/** W23: giá vốn xe thấp hơn mức này coi là gõ nhầm (thiếu số không). */
+const VEHICLE_MIN_COST = 1_000_000;
+
 type Q = Db | Tx;
 type Err = { rowNo?: number; vin?: string; message: string };
 interface VehicleRow {
@@ -95,9 +98,16 @@ export async function previewVehicles(db: Db, p: { branchId: string; warehouseId
       continue;
     }
     const [d] = await db.select({ price: dmsDeliveryOrderLines.wholesalePrice }).from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, s.vin)).orderBy(desc(dmsDeliveryOrderLines.updatedAt)).limit(1);
-    const cost = input.get(s.vin) ?? d?.price ?? null;
+    // W23: giá trên DO bằng 0 coi như không có giá (không nhập xe giá vốn 0).
+    const doPrice = d?.price && new Decimal(d.price).gt(0) ? d.price : null;
+    const cost = input.get(s.vin) ?? doPrice;
     if (!cost) {
       errors.push({ vin: s.vin, message: `Xe ${s.vin}: không có giá trên đơn giao hàng DMS, gõ giá vốn.` });
+      continue;
+    }
+    // W23: giá vốn xe dưới 1 triệu gần như chắc là gõ thiếu số (vd "25.000.00"): báo, không nhận.
+    if (new Decimal(cost).lt(VEHICLE_MIN_COST)) {
+      errors.push({ vin: s.vin, message: `Xe ${s.vin}: giá vốn ${new Decimal(cost).toFixed(0)}đ quá thấp, kiểm lại số đã gõ.` });
       continue;
     }
     rows.push({ vin: s.vin, productCode: s.productCode, productName: s.productName, cost: new Decimal(cost).toFixed(0), costFrom: input.has(s.vin) ? 'input' : 'dms_do' });
@@ -156,8 +166,14 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
           created++;
         }
         if (r.retailPrice) {
-          const [pr] = await tx.select({ id: itemPrices.id }).from(itemPrices).where(and(eq(itemPrices.itemId, it!.id), eq(itemPrices.kind, 'retail'))).limit(1);
-          if (!pr) await tx.insert(itemPrices).values({ itemId: it!.id, kind: 'retail', price: r.retailPrice, effectiveFrom: p.now, source: 'manual' });
+          // W23: nhập lại đầu kỳ sau khi hủy: giá bán trong file mới khác giá đang dùng thì ghi giá mới (trước chỉ ghi khi chưa có giá).
+          const [pr] = await tx
+            .select({ price: itemPrices.price })
+            .from(itemPrices)
+            .where(and(eq(itemPrices.itemId, it!.id), eq(itemPrices.kind, 'retail')))
+            .orderBy(desc(itemPrices.effectiveFrom), desc(itemPrices.createdAt))
+            .limit(1);
+          if (!pr || !new Decimal(pr.price).eq(r.retailPrice)) await tx.insert(itemPrices).values({ itemId: it!.id, kind: 'retail', price: r.retailPrice, effectiveFrom: p.now, source: 'manual' });
         }
         const qty = new Decimal(r.qty);
         if (qty.lte(0)) continue;

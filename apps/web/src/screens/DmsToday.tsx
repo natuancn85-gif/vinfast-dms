@@ -98,7 +98,7 @@ export function DmsToday() {
       </div>
 
       {results.map((r) => (
-        <div key={r.name} className={`box ${r.ok ? (r.s.duplicate ? 'box-info' : 'box-ok') : 'box-error'}`}>
+        <div key={r.name} className={`box ${r.ok ? (r.s.duplicate ? 'box-info' : r.s.errorRows.length || r.s.unknownColumns.length ? 'box-warn' : 'box-ok') : 'box-error'}`}>
           <strong>{r.name}</strong>
           {r.ok ? (
             <span>
@@ -109,6 +109,20 @@ export function DmsToday() {
                 <span className="error"> · {r.s.errorRows.length} dòng lỗi (dòng {r.s.errorRows.slice(0, 5).map((x) => x.rowNo).join(', ')}…)</span>
               )}
               {r.s.alerts.length > 0 && <span> · {r.s.alerts.length} cảnh báo mới trên Bảng lệch</span>}
+              {/* W23: cột lạ (VinFast đổi mẫu) và từng dòng lỗi kèm lý do, không chỉ 5 số dòng. */}
+              {r.s.unknownColumns.length > 0 && <div className="error small">Cột lạ, PM chưa đọc (VinFast có thể đã đổi mẫu file): {r.s.unknownColumns.join(', ')}</div>}
+              {r.s.errorRows.length > 0 && (
+                <details>
+                  <summary className="small">Xem {r.s.errorRows.length} dòng lỗi</summary>
+                  <ul className="small">
+                    {r.s.errorRows.map((x) => (
+                      <li key={x.rowNo}>
+                        Dòng {x.rowNo}: {x.errors.map((e) => `${e.field}: ${e.message}`).join('; ')}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </span>
           ) : (
             <span> — {r.error}</span>

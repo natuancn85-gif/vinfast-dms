@@ -55,7 +55,10 @@ export const queued = () => load();
 export async function sendOrQueue<T>(cmd: { method?: 'POST' | 'PUT'; path: string; body: unknown; key: string; label: string; branchId: string }): Promise<{ queued: false; result: T } | { queued: true }> {
   const opts: ApiOptions = { method: cmd.method ?? 'POST', body: cmd.body, idempotencyKey: cmd.key };
   try {
-    return { queued: false, result: await api<T>(cmd.path, opts) };
+    const result = await api<T>(cmd.path, opts);
+    // W23: gửi thẳng được thì bỏ bản cũ cùng khóa còn trong hàng đợi (không để bản cũ gửi sau đè bản mới).
+    if (load().some((x) => x.key === cmd.key && !x.error)) save(load().filter((x) => x.key !== cmd.key || x.error));
+    return { queued: false, result };
   } catch (e) {
     if (e instanceof ApiError && (e.code === 'NETWORK' || e.status >= 500)) {
       const q = load().filter((x) => x.key !== cmd.key);
@@ -74,8 +77,10 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
   flushing = true;
   let sent = 0;
   try {
-    for (const c of load()) {
-      if (c.error) continue;
+    for (const snap of load()) {
+      // W23: đọc lại bản mới nhất của lệnh này (có thể vừa bị thay khi đang gửi lệnh trước).
+      const c = load().find((x) => x.key === snap.key);
+      if (!c || c.error) continue;
       if (!current || (c.owner && c.owner !== current.id)) continue;
       // W19: lệnh cũ không ghi người tạo: không tự gửi dưới tên người đang đăng nhập — để ở mục "Lỗi" cho người xem quyết.
       if (!c.owner) {
@@ -85,7 +90,8 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
       try {
         // Lệnh gửi theo chi nhánh lúc tạo, không theo chi nhánh đang chọn.
         await api(c.path, { method: c.method, body: c.body, idempotencyKey: c.key, branchId: c.branchId });
-        save(load().filter((x) => x.key !== c.key));
+        // W23: chỉ bỏ đúng bản vừa gửi. Trong lúc gửi mà có bản mới hơn cùng khóa thì giữ bản mới để gửi tiếp.
+        save(load().filter((x) => !(x.key === c.key && x.at === c.at && JSON.stringify(x.body) === JSON.stringify(c.body))));
         sent++;
       } catch (e) {
         if (e instanceof ApiError && (e.code === 'NETWORK' || e.status >= 500)) break;

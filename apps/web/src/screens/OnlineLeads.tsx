@@ -30,7 +30,7 @@ export const LEAD_KIND: Record<Lead['kind'], string> = { consult: 'Tư vấn', t
 export const LEAD_STATUS: Record<Lead['status'], string> = { new: 'Mới', contacted: 'Đã gọi', appointment: 'Đã hẹn', won: 'Đã mua', lost: 'Không mua' };
 
 function LeadCard({ lead, onChange }: { lead: Lead; onChange: () => void }) {
-  const { user } = useSession();
+  const { user, can } = useSession();
   const [at, setAt] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -76,6 +76,12 @@ function LeadCard({ lead, onChange }: { lead: Lead; onChange: () => void }) {
       {!closed && !lead.assignedTo && (
         <Button busy={busy} onClick={() => run(() => api(`/online-leads/${lead.id}/claim`, { method: 'POST' }))}>
           Nhận khách này
+        </Button>
+      )}
+      {/* W23: người đã nhận nghỉ / bỏ dở: quản lý nhận lại để làm tiếp. */}
+      {!closed && !!lead.assignedTo && !mine && can('approve.manager') && (
+        <Button kind="secondary" busy={busy} onClick={() => window.confirm(`Nhận lại khách này từ ${lead.assignee ?? 'người khác'}?`) && run(() => api(`/online-leads/${lead.id}/claim`, { method: 'POST' }))}>
+          Quản lý nhận lại
         </Button>
       )}
       {!closed && mine && (

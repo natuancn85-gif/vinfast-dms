@@ -110,6 +110,12 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
     setErr(null);
     try {
       await api(`/catalog/items/${item.id}`, { method: 'PATCH', body: { name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? null : Number(d.vat), active: d.active } });
+      // W23: đã gõ giá mới mà chưa bấm đặt giá: lưu luôn giá (không đóng khung làm mất giá vừa gõ).
+      if (price && price !== '0') {
+        await api(`/catalog/items/${item.id}/prices`, { method: 'POST', body: { kind: 'retail', price, branchOnly, note: note.trim() || undefined } });
+        onSaved(`Đã lưu ${item.productCode} và đặt giá mới ${fmtMoney(price)}.`);
+        return;
+      }
       onSaved(`Đã lưu ${item.productCode}.`);
     } catch (e) {
       setErr(e as Error);

@@ -204,10 +204,11 @@ function VehicleStep({ missing, onPreview }: { missing: number; onPreview: (i: O
     setBusy(true);
     setErr(null);
     try {
-      const list = costs
-        .split('\n')
-        .map(parseVinCost)
-        .filter((x): x is { vin: string; cost: string } => !!x);
+      // W23: dòng không đọc được thì báo, không lặng lẽ bỏ.
+      const lines = costs.split('\n').filter((l) => l.trim());
+      const bad = lines.filter((l) => !parseVinCost(l));
+      if (bad.length) throw new Error(`Không đọc được ${bad.length} dòng (cần "số khung  giá vốn"): ${bad.slice(0, 3).join(' | ')}`);
+      const list = lines.map(parseVinCost).filter((x): x is { vin: string; cost: string } => !!x);
       onPreview(await api<OpeningImport>('/opening/vehicles', { method: 'POST', body: { warehouseId: warehouse, costs: list } }));
     } catch (e) {
       setErr(e as Error);

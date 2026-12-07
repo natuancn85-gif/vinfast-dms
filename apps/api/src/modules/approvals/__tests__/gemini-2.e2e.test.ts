@@ -135,7 +135,7 @@ describe.skipIf(!TEST_DB_URL)('W10: sửa theo kiểm toán Gemini lần 2', () 
   it('8. Kiểm kê lệch tính ra tiền theo giá vốn; lệch lớn phải chủ đại lý duyệt', async () => {
     const c = await call('thukho', 'POST', '/inventory/counts', { warehouseId: wh, kind: 'cycle' }, randomUUID());
     expect((await call('thukho', 'PUT', `/inventory/counts/${c.body.id}/entries`, { counts: [{ productCode: 'PT-A', qty: '50' }] })).status).toBe(200);
-    expect((await call('thukho', 'POST', `/inventory/counts/${c.body.id}/submit`)).status).toBe(201);
+    expect((await call('thukho', 'POST', `/inventory/counts/${c.body.id}/submit`, { blank: 'skip' })).status).toBe(201);
     const item = (await call('quanly', 'GET', '/approvals')).body.find((i: any) => i.id === c.body.id);
     // Thiếu 50 cái × 120.000đ giá vốn = 6.000.000đ > 5 triệu.
     expect([item.amount, item.level]).toEqual(['6000000', 'owner']);

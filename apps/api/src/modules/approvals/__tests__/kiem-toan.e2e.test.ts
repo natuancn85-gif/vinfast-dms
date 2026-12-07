@@ -154,7 +154,7 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
     expect((await call('thukho', 'PUT', `/inventory/counts/${c.body.id}/entries`, { counts: [{ productCode: 'PT-DEM', qty: '7' }] })).status).toBe(200);
     // Bán thêm 1 sau lúc đếm: trên kệ còn 6, sổ 6.
     expect((await call('thungan', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PT-DEM', qty: '1' }], payments: [{ method: 'cash', amount: '100000' }] }, randomUUID())).status).toBe(201);
-    const sub = await call('thukho', 'POST', `/inventory/counts/${c.body.id}/submit`);
+    const sub = await call('thukho', 'POST', `/inventory/counts/${c.body.id}/submit`, { blank: 'skip' });
     expect(sub.body.diffs.filter((d: any) => d.productCode === 'PT-DEM')).toEqual([]);
     expect(await onHand('PT-DEM')).toBe(6);
   });

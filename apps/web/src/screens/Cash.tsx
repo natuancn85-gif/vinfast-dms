@@ -182,7 +182,8 @@ const SOURCE: Record<string, string> = {
  */
 export function stmtMoney(v?: string): string | null {
   const s = (v ?? '').trim();
-  if (!s) return '0';
+  // W23: ô không phát sinh ngân hàng ghi "-" / "—" / "–": coi là 0.
+  if (!s || /^[-–—]+$/.test(s)) return '0';
   const p = parseVnMoney(s) ?? parseVnMoney(s.replace(/[.,]0{1,2}$/, ''));
   return p === null ? null : p.replace(/^-0$/, '0');
 }
@@ -260,7 +261,7 @@ export function Cash() {
   const [opening, setOpening] = useState('');
   const [counted, setCounted] = useState('');
   const [note, setNote] = useState('');
-  const [key] = useState(() => crypto.randomUUID());
+  const [key, setOpenKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [closed, setClosed] = useState<Shift | null>(null);
@@ -274,6 +275,8 @@ export function Cash() {
     setErr(null);
     try {
       await api('/cash/shifts', { body: { openingCash: opening || '0', note: openNote.trim() || undefined, approvalId }, idempotencyKey: key });
+      // W23: mở ca xong thì đổi khóa: kết ca rồi mở ca mới trên cùng trang không nhận lại ca cũ.
+      setOpenKey(crypto.randomUUID());
       mine.reload();
     } catch (e) {
       setErr(e as Error);
