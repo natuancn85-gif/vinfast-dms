@@ -138,7 +138,7 @@ export function customerBody(form: Form, forUpdate = false) {
   return out;
 }
 
-interface CccdScan {
+export interface CccdScan {
   info: { idNo: string; name: string; birthDate: string | null; gender: 'Nam' | 'Nữ' | null; rawAddress: string };
   address: { full: string; needsCheck: boolean };
   existing: Customer | null;

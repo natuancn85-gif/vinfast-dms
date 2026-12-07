@@ -88,7 +88,7 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
 export async function searchItems(
   q: Q,
   branchId: string,
-  o: { text?: string; kind?: ItemKind; kinds?: ItemKind[]; gift?: boolean; includeInactive?: boolean; limit?: number; now: Date; onHandIn?: 'main' | 'gift' },
+  o: { text?: string; kind?: ItemKind; kinds?: ItemKind[]; gift?: boolean; includeInactive?: boolean; limit?: number; now: Date; onHandIn?: 'main' | 'gift' | 'sale' },
 ) {
   const companyId = await companyOf(q, branchId);
   const conds = [eq(items.companyId, companyId)];
@@ -109,11 +109,11 @@ export async function searchItems(
     .limit(Math.min(Math.max(o.limit ?? 50, 1), 200));
   const out = await withPrices(q, rows, branchId, o.now);
   if (!o.onHandIn || !out.length) return out;
-  // W26: tồn ở kho của chi nhánh (main = Kho phụ tùng, gift = Kho quà tặng) để nhân viên thấy còn hàng không.
+  // W26: tồn ở kho của chi nhánh (main = Kho phụ tùng, gift = Kho quà tặng, sale = cả hai: hàng bán được) để nhân viên thấy còn hàng không.
   const codes = sql.join(out.map((x) => sql`${x.productCode}`), sql`, `);
   const qty = await q.execute<{ code: string; n: string }>(sql`
     select sl.product_code code, coalesce(sum(sl.qty), 0)::text n from stock_ledger sl join warehouses w on w.id = sl.warehouse_id
-    where w.branch_id = ${branchId} and w.kind = ${o.onHandIn} and sl.product_code in (${codes}) group by sl.product_code`);
+    where w.branch_id = ${branchId} and ${o.onHandIn === 'sale' ? sql`w.kind in ('main', 'gift')` : sql`w.kind = ${o.onHandIn}`} and sl.product_code in (${codes}) group by sl.product_code`);
   const m = new Map(qty.rows.map((r) => [r.code, r.n]));
   return out.map((x) => ({ ...x, onHand: m.get(x.productCode) ?? '0' }));
 }

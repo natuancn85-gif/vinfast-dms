@@ -8,6 +8,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { DB } from '../../../db.provider.js';
 import { dailyReport } from '../services/daily.service.js';
 import { morningBrief } from '../services/morning.service.js';
+import { invoiceSellers, listInvoices, type InvoiceQuery } from '../services/invoices.service.js';
 
 @Controller('reports')
 export class ReportsController {
@@ -35,6 +36,39 @@ export class ReportsController {
     if (f > t) throw new DomainError('VALIDATION_FAILED', 'Từ ngày phải trước đến ngày.');
     const ids = all === '1' ? (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'money.view')).map((b) => b.branchId) : [req.branchId];
     return dashboard(this.db, { branchIds: ids, from: f, to: t });
+  }
+
+  /** GET /api/v1/reports/invoices — W27: mọi hóa đơn (xe, bán đồ, sửa chữa) của chi nhánh, tìm theo mọi thông tin trên hóa đơn. */
+  @Get('invoices')
+  @Can('sales.manage')
+  invoices(@Req() req: { branchId: string }, @Query() q: Record<string, string | undefined>) {
+    const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
+    const uuid = (s?: string) => (s && /^[0-9a-f-]{36}$/i.test(s) ? s : undefined);
+    const pick = <T extends string>(s: string | undefined, ok: readonly T[]) => (ok.includes(s as T) ? (s as T) : undefined);
+    const p: InvoiceQuery = {
+      branchId: req.branchId,
+      q: q.q?.slice(0, 100),
+      from: day(q.from),
+      to: day(q.to),
+      kind: pick(q.kind, ['vehicle', 'goods', 'workshop'] as const),
+      status: q.status?.slice(0, 20) || undefined,
+      method: pick(q.method, ['cash', 'bank', 'debt'] as const),
+      bankAccountId: uuid(q.bankAccountId),
+      sellerId: uuid(q.sellerId),
+      no: q.no?.slice(0, 60),
+      customer: q.customer?.slice(0, 100),
+      product: q.product?.slice(0, 100),
+      vehicle: q.vehicle?.slice(0, 40),
+      bankRef: q.bankRef?.slice(0, 60),
+      limit: q.limit ? Number(q.limit) || 200 : 200,
+    };
+    return listInvoices(this.db, p);
+  }
+
+  @Get('invoices/sellers')
+  @Can('sales.manage')
+  sellers(@Req() req: { branchId: string }) {
+    return invoiceSellers(this.db, req.branchId);
   }
 
   @Get('morning')

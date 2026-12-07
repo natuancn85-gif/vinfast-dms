@@ -59,11 +59,12 @@ const PARTS = [
   ['accessory', 'GIA-PK-KINHCHAN', 'Kính chắn gió', '380000'],
 ];
 const GIFTS = [
-  ['GIA-QUA-MUBH', 'Mũ bảo hiểm VinFast', 30],
-  ['GIA-QUA-AOMUA', 'Áo mưa bộ', 40],
-  ['GIA-QUA-KHOA', 'Khóa chống trộm', 20],
-  ['GIA-QUA-MOCKHOA', 'Móc khóa VinFast', 50],
-  ['GIA-QUA-BINHNUOC', 'Bình giữ nhiệt', 25],
+  // W27: quà cũng bán được cho khách (bán đồ), nên có giá bán.
+  ['GIA-QUA-MUBH', 'Mũ bảo hiểm VinFast', 30, '350000'],
+  ['GIA-QUA-AOMUA', 'Áo mưa bộ', 40, '120000'],
+  ['GIA-QUA-KHOA', 'Khóa chống trộm', 20, '250000'],
+  ['GIA-QUA-MOCKHOA', 'Móc khóa VinFast', 50, '30000'],
+  ['GIA-QUA-BINHNUOC', 'Bình giữ nhiệt', 25, '150000'],
 ];
 const HO = ['Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Vũ', 'Đặng', 'Bùi', 'Đỗ', 'Ngô'];
 const TEN = ['An', 'Bình', 'Chi', 'Dũng', 'Hà', 'Hải', 'Hoa', 'Hùng', 'Lan', 'Long', 'Mai', 'Minh', 'Nam', 'Ngọc', 'Phúc'];
@@ -221,7 +222,13 @@ for (const [kind, productCode, name, price] of PARTS) {
     await call(`/catalog/items/${it.id}/prices`, { method: 'POST', body: { price } });
   });
 }
-for (const [productCode, name] of GIFTS) await step(`quà ${productCode}`, () => call('/catalog/items', { method: 'POST', body: { kind: 'external', productCode, name: `${name} (giả)`, isGift: true } }));
+for (const [productCode, name, , price] of GIFTS)
+  await step(`quà ${productCode}`, async () => {
+    const it =
+      (await call('/catalog/items', { method: 'POST', body: { kind: 'external', productCode, name: `${name} (giả)`, isGift: true } }).catch(() => null)) ??
+      (await call(`/catalog/items?q=${productCode}`)).find((x) => x.productCode === productCode);
+    if (it) await call(`/catalog/items/${it.id}/prices`, { method: 'POST', body: { price } });
+  });
 out(`  ✓ ${PARTS.length} mã phụ tùng / phụ kiện, ${GIFTS.length} mã quà`);
 mine = await whs();
 await step('nhập Kho phụ tùng', async () => {

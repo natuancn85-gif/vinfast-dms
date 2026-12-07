@@ -9,7 +9,7 @@ import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
+import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
@@ -64,8 +64,12 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     const stock: StockLine[] = [];
     const costs: Decimal[] = [];
     await lockStocks(tx, wh.id, priced.lines.map((l) => l.productCode));
+    // W27 (anh dặn): bán đồ được cả hàng trong Kho quà tặng: kho chọn (Kho phụ tùng) không đủ mà Kho quà tặng đủ thì xuất từ Kho quà tặng.
+    const giftWh = wh.kind === 'main' ? await branchWarehouse(tx, p.branchId, 'gift') : null;
+    if (giftWh) await lockStocks(tx, giftWh, priced.lines.map((l) => l.productCode));
     for (const l of priced.lines) {
-      const r = await issueLines(tx, wh.id, l.productCode, l.qty);
+      const from = giftWh && (await qtyIn(tx, wh.id, l.productCode)).lt(l.qty) && (await qtyIn(tx, giftWh, l.productCode)).gte(l.qty) ? giftWh : wh.id;
+      const r = await issueLines(tx, from, l.productCode, l.qty);
       stock.push(...r.lines);
       costs.push(r.value);
     }
@@ -298,6 +302,15 @@ export async function salesOfDay(db: Db, branchId: string, day: string) {
   const sales = await db.select().from(retailSales).where(and(eq(retailSales.branchId, branchId), gte(retailSales.createdAt, from), lt(retailSales.createdAt, to))).orderBy(asc(retailSales.createdAt));
   const lines = sales.length ? await db.select().from(retailSaleLines).where(inArray(retailSaleLines.saleId, sales.map((s) => s.id))) : [];
   return sales.map((s) => ({ ...s, invoicePending: s.status === 'posted' && s.invoiceRequested && !s.invoiceNo, lines: lines.filter((l) => l.saleId === s.id) }));
+}
+
+/** W27: một hóa đơn bán đồ (màn Hóa đơn bấm vào xem): dòng hàng, tiền thu. */
+export async function saleDetail(db: Db, branchId: string, id: string) {
+  const [s] = await db.select().from(retailSales).where(and(eq(retailSales.id, id), eq(retailSales.branchId, branchId)));
+  if (!s) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy hóa đơn.', 404);
+  const lines = await db.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, id));
+  const pays = await db.select({ method: payments.method, direction: payments.direction, amount: payments.amount, bankRef: payments.bankRef, createdAt: payments.createdAt }).from(payments).where(eq(payments.refId, id));
+  return { ...s, lines, payments: pays };
 }
 
 export const newKey = () => randomUUID();

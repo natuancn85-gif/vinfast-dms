@@ -31,10 +31,8 @@ export const MENU: MenuGroup[] = [
     label: 'Bán hàng',
     icon: '🛵',
     items: [
-      { path: '/sales/vehicles/new', label: 'Bán xe', perm: 'sales.manage', ready: true },
-      { path: '/sales/vehicles', label: 'Đơn bán xe', perm: 'sales.manage', ready: true },
-      { path: '/pos', label: 'Bán lẻ phụ tùng, phụ kiện', perm: 'sales.manage', ready: true },
-      { path: '/cash', label: 'Thu ngân, ca', perm: 'cash.collect', mobile: true, ready: true },
+      { path: '/sales/vehicles/new', label: 'Bán hàng (xe, đồ)', perm: 'sales.manage', ready: true },
+      { path: '/invoices', label: 'Hóa đơn', perm: 'sales.manage', ready: true },
       { path: '/online-leads', label: 'Khách để lại thông tin trên web', perm: 'sales.manage', mobile: true, ready: true },
       { path: '/shop-listings', label: 'Xe đăng web', perm: 'catalog.manage', ready: true },
     ],
@@ -60,6 +58,7 @@ export const MENU: MenuGroup[] = [
     label: 'Kế toán',
     icon: '₫',
     items: [
+      { path: '/cash', label: 'Thu ngân, ca', perm: 'cash.collect', mobile: true, ready: true },
       { path: '/money', label: 'Sổ quỹ, công nợ khách', perm: 'money.view', ready: true },
       { path: '/bank-accounts', label: 'Tài khoản ngân hàng', perm: 'money.view', ready: true },
       { path: '/vf-ledger', label: 'Công nợ VinFast', perm: 'money.view', ready: true },

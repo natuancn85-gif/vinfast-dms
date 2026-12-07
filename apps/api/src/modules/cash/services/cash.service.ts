@@ -113,10 +113,10 @@ export async function findCustomers(q: Q, branchId: string, text: string) {
           ? eq(customers.phone, phone)
           : /^\d{12}$/.test(t)
             ? eq(customers.idNo, t)
-            : // W16: gõ 4–9 số cuối SĐT (khách hay nhớ đuôi số) cũng tìm được.
-              /^\d{4,9}$/.test(t)
-              ? sql`${customers.phone} like ${'%' + t}`
-              : sql`${customers.name} ilike ${'%' + t + '%'}`,
+            : // W16/W27: gõ một đoạn số (đầu, giữa hay đuôi SĐT, CCCD) cũng tìm được, như KiotViet.
+              /^\d{4,11}$/.test(t)
+              ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'} or ${customers.idNo} like ${'%' + t + '%'})`
+              : sql`(${customers.name} ilike ${'%' + t + '%'} or ${customers.companyName} ilike ${'%' + t + '%'})`,
       ),
     )
     .limit(20);

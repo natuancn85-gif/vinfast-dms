@@ -29,7 +29,7 @@ export class CatalogController {
       includeInactive: all === '1',
       limit: limit ? Number(limit) || 50 : 50,
       now: new Date(),
-      onHandIn: onHand === 'main' || onHand === 'gift' ? onHand : undefined,
+      onHandIn: onHand === 'main' || onHand === 'gift' || onHand === 'sale' ? onHand : undefined,
     });
   }
 

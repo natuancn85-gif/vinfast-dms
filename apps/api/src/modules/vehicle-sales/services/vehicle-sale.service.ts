@@ -383,9 +383,12 @@ export async function deliverVehicleSale(
       const partsWh = await branchWarehouse(tx, s.branchId, 'main');
       const giftWh = await branchWarehouse(tx, s.branchId, 'gift');
       await lockStocks(tx, partsWh, [...new Set(extras.map((e) => e.productCode))].sort());
-      await lockStocks(tx, giftWh, [...new Set(extras.filter((e) => e.kind === 'gift').map((e) => e.productCode))].sort());
+      await lockStocks(tx, giftWh, [...new Set(extras.map((e) => e.productCode))].sort());
       for (const e of extras) {
-        const from = e.kind === 'gift' && (await qtyIn(tx, giftWh, e.productCode)).gte(e.qty) ? giftWh : partsWh;
+        // W27: quà ưu tiên Kho quà tặng; hàng bán kèm ưu tiên Kho phụ tùng, không đủ mà Kho quà tặng đủ thì lấy Kho quà tặng.
+        const inGift = (await qtyIn(tx, giftWh, e.productCode)).gte(e.qty);
+        const inParts = (await qtyIn(tx, partsWh, e.productCode)).gte(e.qty);
+        const from = e.kind === 'gift' ? (inGift ? giftWh : partsWh) : !inParts && inGift ? giftWh : partsWh;
         const r = await issueLines(tx, from, e.productCode, new Decimal(e.qty));
         extraStock.push(...r.lines);
         const memo = e.kind === 'gift' ? `Quà tặng kèm xe: ${e.productCode}` : `Bán kèm xe: ${e.productCode}`;

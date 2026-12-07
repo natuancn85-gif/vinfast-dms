@@ -29,6 +29,7 @@ import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
 import { Dashboard } from './screens/Dashboard';
 import { Customers } from './screens/Customers';
+import { Invoices } from './screens/Invoices';
 import { BankAccounts } from './screens/BankAccounts';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
@@ -43,6 +44,7 @@ export const ROUTES: {
 }[] = [
   { pattern: '/', render: () => <Home /> },
   { pattern: '/dashboard', perm: 'money.view', render: () => <Dashboard /> },
+  { pattern: '/invoices', perm: 'sales.manage', render: () => <Invoices /> },
   { pattern: '/customers', perm: 'sales.manage', render: () => <Customers /> },
   { pattern: '/bank-accounts', perm: 'money.view', render: () => <BankAccounts /> },
   { pattern: '/password', render: () => <ChangePassword /> },
@@ -192,8 +194,9 @@ function activeItem(path: string) {
     if ((path === i.path || path.startsWith(`${i.path}/`)) && (!best || i.path.length > best.path.length)) best = i;
   }
   // "/sales/vehicles/<id>" là chi tiết đơn, không phải "Bán xe" mới.
-  if (best?.path === '/sales/vehicles/new' && path !== '/sales/vehicles/new') return ALL_ITEMS.find((i) => i.path === '/sales/vehicles') ?? best;
-  if (path.startsWith('/sales/vehicles/') && path !== '/sales/vehicles/new') return ALL_ITEMS.find((i) => i.path === '/sales/vehicles') ?? best;
+  // Chi tiết đơn xe, danh sách cũ, bán quầy cũ: thuộc mục Hóa đơn / Bán hàng.
+  if (path.startsWith('/sales/vehicles') && !path.startsWith('/sales/vehicles/new')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
+  if (path === '/pos') return ALL_ITEMS.find((i) => i.path === '/sales/vehicles/new') ?? best;
   return best;
 }
 
