@@ -23,6 +23,7 @@ export interface SaleIn {
   payments: { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string }[];
   invoiceRequested?: boolean;
   approvalId?: string;
+  priceBookId?: string;
 }
 
 export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
@@ -44,7 +45,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       if (!it.active) throw new DomainError('ITEM_INACTIVE', `Mã ${c} đã ngừng bán.`);
       if (!RETAIL_KINDS.has(it.kind)) throw new DomainError('POS_ITEM_NOT_RETAIL', `Mã ${c} không bán tại quầy (xe bán theo đơn bán xe, công việc theo lệnh sửa chữa).`);
     }
-    const prices = await pricesAt(tx, found.map((i) => i.id), { branchId: p.branchId, at: p.now });
+    const prices = await pricesAt(tx, found.map((i) => i.id), { branchId: p.branchId, at: p.now, bookId: p.dto.priceBookId });
     let priced;
     try {
       priced = priceSale(

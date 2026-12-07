@@ -94,15 +94,21 @@ export const transferLineDto = z.union([
   z.object({ serial: z.string().trim().min(3).max(40) }),
   z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr }),
 ]);
-export const createTransferDto = z.object({
-  fromWarehouseId: z.string().uuid(),
-  toWarehouseId: z.string().uuid(),
-  lines: z.array(transferLineDto).min(1).max(500),
-  note: z.string().trim().max(300).optional(),
-  /** W28: chuyển chi nhánh: người nhận bên chi nhánh nhận, chứng từ tải lên. */
-  receiverId: z.string().uuid().optional(),
-  docs: z.array(docRefDto).max(10).optional(),
-});
+export const createTransferDto = z
+  .object({
+    fromWarehouseId: z.string().uuid(),
+    toWarehouseId: z.string().uuid().optional(),
+    /** W30: chọn chi nhánh nhận: hàng vào kho cùng loại ở chi nhánh đó. */
+    toBranchId: z.string().uuid().optional(),
+    lines: z.array(transferLineDto).min(1).max(500),
+    note: z.string().trim().max(300).optional(),
+    /** W28: chuyển chi nhánh: người nhận bên chi nhánh nhận, chứng từ tải lên. */
+    receiverId: z.string().uuid().optional(),
+    docs: z.array(docRefDto).max(10).optional(),
+    /** W30: Lưu tạm (chưa xuất kho). */
+    draft: z.boolean().optional(),
+  })
+  .refine((d) => !!d.toWarehouseId || !!d.toBranchId, { message: 'Chọn kho hoặc chi nhánh nhận.', path: ['toBranchId'] });
 /** W28: xuất dùng nội bộ / xuất hủy. */
 export const stockIssueDto = z.object({
   warehouseId: z.string().uuid(),
@@ -224,6 +230,20 @@ export const bankReconcileDto = z.object({
 });
 /** Sửa hình thức một dòng thu/chi (nhầm tiền mặt ↔ chuyển khoản). */
 export const paymentFixDto = z.object({ method: z.enum(['cash', 'bank']), bankRef: bankRef.optional(), reason: z.string().trim().min(3).max(300) });
+/** W30: bảng giá (bán buôn, khách quen…). */
+const ymdStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const priceBookDto = z.object({
+  name: z.string().trim().min(1).max(80),
+  active: z.boolean().optional(),
+  validFrom: ymdStr.nullable().optional(),
+  validTo: ymdStr.nullable().optional(),
+  branchIds: z.array(z.string().uuid()).max(50).optional(),
+  note: z.string().trim().max(300).nullable().optional(),
+  copyPct: z.number().min(-90).max(500).optional(),
+});
+export const priceBookPricesDto = z.object({
+  lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), price: z.union([moneyStr9, z.literal(''), z.null()]) })).min(1).max(2000),
+});
 export const createSaleDto = z.object({
   warehouseId: z.string().uuid(),
   customerId: z.string().uuid().optional(),
@@ -231,6 +251,8 @@ export const createSaleDto = z.object({
   payments: z.array(payLineDto).max(5).default([]),
   invoiceRequested: z.boolean().optional(),
   approvalId,
+  /** W30: bán theo bảng giá (trống = bảng giá chung). */
+  priceBookId: z.string().uuid().optional(),
 });
 /** Khách trả lại một phần đơn quầy. */
 export const saleReturnDto = z.object({
@@ -272,6 +294,8 @@ export const createVehicleSaleDto = z.object({
   /** W24: tài liệu chương trình VinFast (ảnh / PDF đã tải lên). */
   attachments: z.array(vehicleAttachmentDto).max(10).default([]),
   approvalId,
+  /** W30: hàng bán kèm theo bảng giá (giá xe luôn theo giá VinFast). */
+  priceBookId: z.string().uuid().optional(),
 });
 export const handoverDto = z.object({
   checklist: z.array(z.string().trim().min(1).max(100)).min(1).max(50),

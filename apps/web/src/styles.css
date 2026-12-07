@@ -373,3 +373,19 @@ body {
 .inv-pager { display: flex; align-items: center; gap: 8px; padding: 10px 4px 0; }
 tr.muted td { color: var(--c-muted); text-decoration: line-through; }
 .inv-table td.num, .inv-table th, .inv-table td:nth-child(2) { white-space: nowrap; }
+/* W30: Chuyển hàng như KiotViet */
+.tf-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+@media (max-width: 1100px) { .tf-grid { grid-template-columns: minmax(0, 1fr); } }
+.tf-side { position: sticky; top: 88px; }
+.tf-dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; margin: 0; }
+.tf-dl dt { color: var(--c-muted); }
+.tf-dl dd { margin: 0; font-weight: 600; text-align: right; }
+.tf-serials { display: flex; flex-direction: column; gap: 2px; max-height: 160px; overflow: auto; }
+.tf-info { display: flex; gap: 18px; flex-wrap: wrap; }
+.tag-ok { background: #e7f8ee; color: #137a3b; }
+.tag-warn { background: #fff4e0; color: #9a5b00; }
+.tag-muted { background: #eef0f4; color: var(--c-muted); }
+tr.row-warn td { background: #fff7e6; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 12px; align-items: end; }
+.list-head { gap: 8px; margin-bottom: 8px; }
+textarea { font-family: inherit; }

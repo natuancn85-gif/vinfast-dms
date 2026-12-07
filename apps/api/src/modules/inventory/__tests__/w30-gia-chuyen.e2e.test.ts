@@ -1,0 +1,152 @@
+/** W30: bảng giá (nhiều bảng, áp khi bán), chuyển hàng như KiotViet (phiếu tạm, hoàn thành, trang danh sách có lọc). */
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { Test } from '@nestjs/testing';
+import type { INestApplication } from '@nestjs/common';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Decimal } from '@vin/shared';
+import { freshDb, TEST_DB_URL } from '../../../test-kit/db.js';
+import { PostingEngine } from '../../ledger/index.js';
+import { hashPassword } from '../../platform/index.js';
+
+describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
+  let app: INestApplication;
+  let pool: pg.Pool;
+  let base: string;
+  let env: Awaited<ReturnType<typeof freshDb>>;
+  const tokens: Record<string, string> = {};
+  let wh = '';
+  let kbMain = '';
+
+  beforeAll(async () => {
+    env = await freshDb();
+    pool = env.pool;
+    process.env.DATABASE_URL = TEST_DB_URL;
+    process.env.AUTH_SECRET = 's'.repeat(40);
+    const h = await hashPassword('matkhau-gia-1');
+    for (const [user, role] of [
+      ['thukho', 'warehouse'],
+      ['banhang', 'sales'],
+      ['chu', 'owner'],
+      ['khokb', 'warehouse'],
+    ] as const) {
+      const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
+      await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, user === 'khokb' ? env.kb.branchId : env.hb.branchId, role]);
+      if (user === 'chu') await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = 'owner'`, [u.rows[0].id, env.kb.branchId]);
+    }
+    wh = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'main'`, [env.hb.branchId])).rows[0].id;
+    kbMain = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'main'`, [env.kb.branchId])).rows[0].id;
+    const company = (await pool.query(`select company_id from branches where id = $1`, [env.hb.branchId])).rows[0].company_id;
+    for (const [code, name, price] of [['PT-W30-A', 'Gương giả W30', '200000'], ['PT-W30-B', 'Lốp giả W30', '500000']]) {
+      const it = await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source, uom, location) values ($1, 'part', $2, $3, 'qty', 'manual', 'Cái', 'Kệ A1') returning id`, [company, code, name]);
+      await pool.query(`insert into item_prices (item_id, kind, price, effective_from, source) values ($1, 'retail', $2, now() - interval '1 day', 'manual')`, [it.rows[0].id, price]);
+    }
+    await new PostingEngine(env.db).post({
+      id: randomUUID(),
+      docType: 'OB',
+      branchId: env.hb.branchId,
+      createdBy: null,
+      money: [],
+      stock: [
+        { warehouseId: wh, itemKind: 'part', productCode: 'PT-W30-A', qty: new Decimal(10), value: new Decimal(1_000_000) },
+        { warehouseId: wh, itemKind: 'part', productCode: 'PT-W30-B', qty: new Decimal(10), value: new Decimal(3_000_000) },
+      ],
+    });
+    const { AppModule } = await import('../../../app.module.js');
+    const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = mod.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    await app.listen(0);
+    base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
+    for (const n of ['thukho', 'banhang', 'chu', 'khokb']) {
+      const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
+      tokens[n] = ((await r.json()) as { token: string }).token;
+    }
+  });
+  afterAll(async () => {
+    await app?.close();
+    await pool?.end();
+  });
+
+  const call = async (user: string, method: string, path: string, body?: unknown, key?: string, branch?: string) => {
+    const r = await fetch(`${base}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${tokens[user]}`, 'x-branch-id': branch ?? env.hb.branchId, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(key ? { 'idempotency-key': key } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    return { status: r.status, body: (await r.json().catch(() => null)) as any };
+  };
+
+  it('bảng giá: tạo bảng bán buôn lấy giá chung −10%, sửa giá một mã, bán theo bảng giá', async () => {
+    expect((await call('banhang', 'POST', '/catalog/price-books', { name: 'Bán buôn' })).status).toBe(403);
+    const b = await call('chu', 'POST', '/catalog/price-books', { name: 'Bán buôn', copyPct: -10, note: 'đại lý con' });
+    expect(b.status).toBe(201);
+    expect(b.body.copied).toBe(2);
+    expect((await call('chu', 'POST', '/catalog/price-books', { name: 'Bán buôn' })).status).toBe(409);
+    const list = (await call('banhang', 'GET', '/catalog/price-books')).body;
+    expect(list.map((x: any) => [x.name, x.items, x.usable])).toEqual([['Bán buôn', 2, true]]);
+    const set = await call('chu', 'POST', `/catalog/price-books/${b.body.id}/prices`, { lines: [{ productCode: 'PT-W30-A', price: '150000' }, { productCode: 'PT-W30-B', price: '' }] });
+    expect(set.body).toEqual({ saved: 1, removed: 1 });
+    const prod = (await call('chu', 'GET', `/catalog/products?q=PT-W30&bookIds=${b.body.id}`)).body.rows;
+    expect(prod.map((r: any) => [r.productCode, r.retailPrice, r.bookPrices[b.body.id] ?? null])).toEqual([['PT-W30-A', '200000', '150000'], ['PT-W30-B', '500000', null]]);
+    const items = (await call('banhang', 'GET', `/catalog/items?q=PT-W30&priceBookId=${b.body.id}`)).body;
+    expect(items.map((x: any) => x.retailPrice).sort()).toEqual(['150000', '500000']);
+    await call('chu', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
+    const sale = await call('chu', 'POST', '/pos/sales', { warehouseId: wh, priceBookId: b.body.id, lines: [{ productCode: 'PT-W30-A', qty: '1' }, { productCode: 'PT-W30-B', qty: '1' }], payments: [{ method: 'cash', amount: '650000' }] }, randomUUID());
+    expect(sale.status).toBe(201);
+    // Hết hạn thì không bán theo bảng được.
+    await call('chu', 'PATCH', `/catalog/price-books/${b.body.id}`, { validTo: '2020-01-01' });
+    const old = await call('chu', 'POST', '/pos/sales', { warehouseId: wh, priceBookId: b.body.id, lines: [{ productCode: 'PT-W30-A', qty: '1' }], payments: [{ method: 'cash', amount: '150000' }] }, randomUUID());
+    expect(old.status).toBe(400);
+    expect(old.body.code).toBe('PRICE_BOOK_INACTIVE');
+  });
+
+  it('chuyển hàng: lưu tạm (chưa trừ kho), sửa, hoàn thành sang chi nhánh → kho cùng loại; danh sách lọc; bên nhận nhận thiếu = không khớp', async () => {
+    const stock = async (w: string, c: string) => Number((await pool.query(`select coalesce(sum(qty), 0) q from stock_ledger where warehouse_id = $1 and product_code = $2`, [w, c])).rows[0].q);
+    const before = await stock(wh, 'PT-W30-B');
+    const d = await call('thukho', 'POST', '/inventory/transfers', { fromWarehouseId: wh, toBranchId: env.kb.branchId, draft: true, lines: [{ productCode: 'PT-W30-B', qty: '2' }], note: 'tạm' }, randomUUID());
+    expect(d.status).toBe(201);
+    expect(d.body.transfer.status).toBe('draft');
+    expect(d.body.transfer.code).toMatch(/^TRF\d{6}$/);
+    expect(d.body.transfer.toWarehouseId).toBe(kbMain);
+    expect(await stock(wh, 'PT-W30-B')).toBe(before);
+    const id = d.body.transfer.id;
+    // Bên nhận không thấy phiếu tạm.
+    expect((await call('khokb', 'GET', `/inventory/transfers/${id}`, undefined, undefined, env.kb.branchId)).status).toBe(404);
+    const body = { fromWarehouseId: wh, toBranchId: env.kb.branchId, lines: [{ productCode: 'PT-W30-B', qty: '3' }, { productCode: 'PT-W30-A', qty: '1' }], note: 'giao chiều nay' };
+    expect((await call('thukho', 'PUT', `/inventory/transfers/${id}`, body)).body.draftLines).toHaveLength(2);
+    const det = (await call('thukho', 'GET', `/inventory/transfers/${id}`)).body;
+    expect(det.lines.map((l: any) => [l.productCode, l.name, l.uom, l.qty])).toEqual([['PT-W30-B', 'Lốp giả W30', 'Cái', '3'], ['PT-W30-A', 'Gương giả W30', 'Cái', '1']]);
+    const k = randomUUID();
+    const done = await call('thukho', 'POST', `/inventory/transfers/${id}/complete`, body, k);
+    expect(done.status).toBe(201);
+    expect(done.body.transfer.status).toBe('in_transit');
+    expect(await stock(wh, 'PT-W30-B')).toBe(before - 3);
+    expect((await call('thukho', 'POST', `/inventory/transfers/${id}/complete`, body, k)).body.duplicate).toBe(true);
+    expect((await call('thukho', 'PUT', `/inventory/transfers/${id}`, body)).status).toBe(409);
+    // Tồn kho nhận.
+    expect((await call('thukho', 'GET', `/inventory/transfers/stock?branchId=${env.kb.branchId}&kind=main&codes=PT-W30-B`)).body).toEqual({});
+    // Phiếu tạm khác rồi hủy.
+    const d2 = await call('thukho', 'POST', '/inventory/transfers', { fromWarehouseId: wh, toBranchId: env.kb.branchId, draft: true, lines: [{ productCode: 'PT-W30-A', qty: '1' }] }, randomUUID());
+    expect((await call('thukho', 'POST', `/inventory/transfers/${d2.body.transfer.id}/cancel`)).body.status).toBe('cancelled');
+    // Bên nhận nhận thiếu lốp.
+    const recv = await call('khokb', 'POST', `/inventory/transfers/${id}/receive`, { parts: { 'PT-W30-B': '2', 'PT-W30-A': '1' }, partial: { reason: 'thiếu 1 lốp trên xe' } }, randomUUID(), env.kb.branchId);
+    expect(recv.status).toBe(201);
+    const find = async (qs: string, user = 'chu') => (await call(user, 'GET', `/inventory/transfers/search?${qs}`, undefined, undefined, user === 'khokb' ? env.kb.branchId : undefined)).body;
+    const all = await find('');
+    expect(all.rows.map((r: any) => r.status).sort()).toEqual(['cancelled', 'in_transit']);
+    const row = all.rows.find((r: any) => r.id === id);
+    expect([row.fromBranch, row.toBranch, row.value, row.qty, row.mismatch]).toEqual([env.hb.name ?? row.fromBranch, env.kb.name ?? row.toBranch, '1000000', '4', true]);
+    expect((await find('match=mismatch')).rows.map((r: any) => r.id)).toEqual([id]);
+    expect((await find('statuses=draft,received')).rows).toHaveLength(0);
+    expect((await find(`toBranches=${env.kb.branchId}&statuses=in_transit`)).rows).toHaveLength(1);
+    expect((await find(`fromBranches=${env.kb.branchId}`)).rows).toHaveLength(0);
+    expect((await find('q=Lốp giả')).rows.map((r: any) => r.id)).toEqual([id]);
+    expect((await find(`q=${row.code}`)).rows).toHaveLength(1);
+    expect((await find('dateField=receive&from=2000-01-01')).rows.map((r: any) => r.id)).toEqual([id]);
+    // Bên nhận thấy phiếu (không thấy phiếu tạm của bên kia).
+    const kb = await find('', 'khokb');
+    expect(kb.rows.map((r: any) => r.id)).toEqual([id]);
+  });
+});

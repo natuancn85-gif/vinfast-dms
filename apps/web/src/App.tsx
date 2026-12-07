@@ -14,7 +14,7 @@ import { MorningReport } from './screens/Morning';
 import { Counts, CountSession } from './screens/Counts';
 import { QueueScreen, useQueue } from './screens/Queue';
 import { Receiving } from './screens/Receiving';
-import { Transfers } from './screens/Transfers';
+import { TransferEditor, Transfers } from './screens/Transfers';
 import { Cash } from './screens/Cash';
 import { OnlineLeads } from './screens/OnlineLeads';
 import { Pos } from './screens/Pos';
@@ -76,6 +76,8 @@ export const ROUTES: {
     perm: 'stock.transfer',
     render: () => <Transfers />,
   },
+  { pattern: '/transfers/new', perm: 'stock.transfer', render: () => <TransferEditor /> },
+  { pattern: '/transfers/:id', perm: 'stock.transfer', render: (p) => <TransferEditor id={p.id!} /> },
   { pattern: '/counts', perm: 'stock.count', render: () => <Counts /> },
   {
     pattern: '/counts/:id',

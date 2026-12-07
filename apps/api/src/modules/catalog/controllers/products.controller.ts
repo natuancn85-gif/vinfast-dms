@@ -1,12 +1,13 @@
-import { Body, Controller, Get, Inject, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { ITEM_KINDS, type ItemKind } from '@vin/shared';
+import { ITEM_KINDS, priceBookDto, priceBookPricesDto, type ItemKind } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import type { CurrentUser } from '../../platform/index.js';
 import { createGroup, listGroups, listProducts, productFilters, type ProductQuery } from '../services/products.service.js';
+import { createPriceBook, listPriceBooks, setBookPrices, updatePriceBook } from '../services/price-books.service.js';
 
 type Req = { user: CurrentUser; branchId: string };
 const uuidRe = /^[0-9a-f-]{36}$/i;
@@ -38,6 +39,7 @@ export class ProductsController {
       gift: pick(q.gift, ['1', '0'] as const),
       limit: q.limit ? Number(q.limit) || 50 : 50,
       offset: q.offset ? Number(q.offset) || 0 : 0,
+      bookIds: (q.bookIds ?? '').split(',').filter((x) => uuidRe.test(x)).slice(0, 10),
     };
     return listProducts(this.db, query);
   }
@@ -60,5 +62,32 @@ export class ProductsController {
   @Can('catalog.manage')
   addGroup(@Req() req: Req, @Body() body: unknown) {
     return createGroup(this.db, req.branchId, parseBody(z.object({ name: z.string().trim().min(1).max(80) }), body).name);
+  }
+
+  /** GET /api/v1/catalog/price-books — W30: bảng giá (ngoài bảng giá chung). */
+  @Get('price-books')
+  @Can('docs.view')
+  priceBooks(@Req() req: Req) {
+    return listPriceBooks(this.db, req.branchId);
+  }
+
+  /** POST /api/v1/catalog/price-books { name, validFrom, validTo, branchIds, copyPct } */
+  @Post('price-books')
+  @Can('price.manage')
+  addPriceBook(@Req() req: Req, @Body() body: unknown) {
+    return createPriceBook(this.db, req.branchId, parseBody(priceBookDto, body), req.user.id, req.user.username);
+  }
+
+  @Patch('price-books/:id')
+  @Can('price.manage')
+  editPriceBook(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return updatePriceBook(this.db, req.branchId, id, parseBody(priceBookDto.partial().omit({ copyPct: true }), body), req.user.username);
+  }
+
+  /** POST /api/v1/catalog/price-books/:id/prices { lines: [{ productCode, price | '' }] } — giá trống = bỏ mã khỏi bảng. */
+  @Post('price-books/:id/prices')
+  @Can('price.manage')
+  bookPrices(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return setBookPrices(this.db, req.branchId, id, parseBody(priceBookPricesDto, body).lines, req.user.id, req.user.username);
   }
 }

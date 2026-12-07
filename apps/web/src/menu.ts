@@ -43,7 +43,7 @@ export const MENU: MenuGroup[] = [
       // W28 (anh dặn): Hàng hóa, Thiết lập giá, Chuyển chi nhánh, Kiểm kho, Xuất dùng nội bộ, Xuất hủy. Thẻ kho, quét số khung giữ lại.
       { path: '/catalog', label: 'Hàng hóa', perm: 'stock.view', ready: true },
       { path: '/pricing', label: 'Thiết lập giá', perm: 'price.manage', ready: true },
-      { path: '/transfers', label: 'Chuyển kho, chuyển chi nhánh', perm: 'stock.transfer', mobile: true, ready: true },
+      { path: '/transfers', label: 'Chuyển hàng (chi nhánh)', perm: 'stock.transfer', mobile: true, ready: true },
       { path: '/counts', label: 'Kiểm kho', perm: 'stock.count', mobile: true, ready: true },
       { path: '/stock-out/internal', label: 'Xuất dùng nội bộ', perm: 'stock.transfer', ready: true },
       { path: '/stock-out/scrap', label: 'Xuất hủy', perm: 'stock.transfer', ready: true },

@@ -62,7 +62,7 @@ export const dmsWarehouseScooters = pgTable(
   (t) => [index('dms_wh_scooters_branch_idx').on(t.branchId)],
 );
 
-export const transferStatus = pgEnum('transfer_status', ['in_transit', 'received', 'cancelled']);
+export const transferStatus = pgEnum('transfer_status', ['in_transit', 'received', 'cancelled', 'draft']);
 
 /**
  * Phiếu chuyển kho. Cùng chi nhánh: một chứng từ, xong ngay. Khác chi nhánh: chứng từ xuất (vào kho Đang chuyển của bên nhận),
@@ -103,8 +103,12 @@ export const transfers = pgTable(
     docs: jsonb('docs').notNull().default(sql`'[]'::jsonb`),
     receivedBy: uuid('received_by').references(() => users.id),
     receivedAt: ts('received_at'),
+    /** W30: mã chuyển hàng như KiotViet (TRF000001); phiếu tạm (chưa xuất kho) giữ dòng ở `draft_lines`; ngày chuyển = lúc xuất kho. */
+    code: text('code').default(sql`'TRF' || lpad(nextval('transfer_code_seq')::text, 6, '0')`),
+    draftLines: jsonb('draft_lines'),
+    shippedAt: ts('shipped_at'),
   },
-  (t) => [index('transfers_to_status_idx').on(t.toBranchId, t.status)],
+  (t) => [index('transfers_to_status_idx').on(t.toBranchId, t.status), uniqueIndex('transfers_code_uq').on(t.code).where(sql`${t.code} is not null`)],
 );
 
 export const countKind = pgEnum('stock_count_kind', ['vehicle_scan', 'cycle']);

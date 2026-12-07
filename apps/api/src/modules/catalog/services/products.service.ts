@@ -26,6 +26,8 @@ export interface ProductQuery {
   gift?: '1' | '0';
   limit?: number;
   offset?: number;
+  /** W30: kèm giá ở các bảng giá này (cột bảng giá ở Thiết lập giá). */
+  bookIds?: string[];
 }
 
 const like = (s: string) => `%${s.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`;
@@ -79,6 +81,14 @@ export async function listProducts(db: Db, p: ProductQuery) {
   ]);
   const ids = rows.rows.map((r) => r.id as string);
   const prices = await pricesAt(db, ids, { branchId: p.branchId, at: new Date() });
+  const bookPrices = new Map<string, Record<string, string>>();
+  if (p.bookIds?.length && ids.length) {
+    const bp = await db.execute<{ item_id: string; book_id: string; price: string }>(sql`
+      select bi.item_id, bi.book_id, bi.price::text price from price_book_items bi join price_books b on b.id = bi.book_id
+      where b.company_id = ${companyId} and bi.book_id in (${sql.join(p.bookIds.map((b) => sql`${b}::uuid`), sql`, `)})
+        and bi.item_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+    for (const r of bp.rows) bookPrices.set(r.item_id, { ...(bookPrices.get(r.item_id) ?? {}), [r.book_id]: new Decimal(r.price).toFixed(0) });
+  }
   const list = rows.rows.map((r) => {
     const qty = new Decimal((r.qty as string) ?? '0');
     const value = new Decimal((r.value as string) ?? '0');
@@ -106,6 +116,7 @@ export async function listProducts(db: Db, p: ProductQuery) {
       note: r.note as string | null,
       createdAt: r.created_at as string,
       retailPrice: prices.get(r.id as string)?.toFixed(0) ?? null,
+      bookPrices: bookPrices.get(r.id as string) ?? {},
       onHand: qty.toString(),
       cost: qty.gt(0) ? value.div(qty).toFixed(0) : null,
       byWarehouse: r.by_wh as Record<string, number>,

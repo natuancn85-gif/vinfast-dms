@@ -59,6 +59,7 @@ const [V1, V2, V3] = E2E_VINS.split(',');
 
     // 4. Quét xe kiểm kê Kho xe: chỉ còn xe 2 → khớp.
     await p.goto(`${WEB_URL}/#/counts`);
+    await p.getByRole('button', { name: '+ Kiểm kho' }).click();
     await p.getByLabel('Loại kiểm kê').selectOption('vehicle_scan');
     await p.getByRole('button', { name: 'Bắt đầu đếm' }).click();
     await p.getByText('Đã quét').waitFor();

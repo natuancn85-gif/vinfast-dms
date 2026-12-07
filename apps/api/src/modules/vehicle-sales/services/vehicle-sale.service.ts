@@ -38,6 +38,7 @@ export interface VehicleSaleIn {
   extras?: { kind: 'accessory' | 'gift'; productCode: string; qty: string; discount?: string }[];
   attachments?: { ref: string; name: string }[];
   approvalId?: string;
+  priceBookId?: string;
 }
 
 /** W24: một dòng hàng bán kèm / quà trên đơn xe (lưu jsonb). */
@@ -54,11 +55,11 @@ export interface SaleExtra {
 const STOCK_KINDS = ['part', 'accessory', 'external', 'battery'];
 
 /** W24: kiểm và tính tiền hàng bán kèm / quà. Bán kèm theo giá bán lẻ ngày lấy giá; quà phải là mã đánh dấu quà, 0đ. */
-async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date, list: NonNullable<VehicleSaleIn['extras']>) {
+async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date, list: NonNullable<VehicleSaleIn['extras']>, bookId?: string) {
   if (!list.length) return { extras: [] as SaleExtra[], total: new Decimal(0) };
   const codes = [...new Set(list.map((l) => l.productCode))];
   const found = await tx.select().from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
-  const prices = await pricesAt(tx, found.map((i) => i.id), { branchId, at });
+  const prices = await pricesAt(tx, found.map((i) => i.id), { branchId, at, bookId });
   const out: SaleExtra[] = [];
   for (const l of list) {
     const it = found.find((i) => i.productCode === l.productCode);
@@ -186,7 +187,7 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
     // W25: chương trình giảm giá VinFast: phải còn hạn ngày lấy giá và áp cho mã xe này.
     const vfPolicy = p.dto.vfProgramCode ? await vfProgramFor(tx, companyId, p.dto.vfProgramCode, veh.productCode, priceDate) : null;
     const vfDiscount = vfPolicy ? new Decimal(vfPolicy.amount) : new Decimal(0);
-    const ex = await priceExtras(tx, companyId, p.branchId, endOfVnDay(priceDate), p.dto.extras ?? []);
+    const ex = await priceExtras(tx, companyId, p.branchId, endOfVnDay(priceDate), p.dto.extras ?? [], p.dto.priceBookId);
     // W24: giảm giá dòng bán kèm cũng tính vào ngưỡng duyệt ưu đãi (không lách duyệt bằng cách giảm ở dòng bán kèm).
     const extrasDiscount = ex.extras.reduce((a, e) => a.plus(e.discount), new Decimal(0));
     let priced;

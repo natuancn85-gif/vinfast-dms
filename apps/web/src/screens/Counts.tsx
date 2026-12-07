@@ -43,6 +43,10 @@ export function Counts() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [key] = useState(() => crypto.randomUUID());
+  const [text, setText] = useState('');
+  const [fWh, setFWh] = useState('');
+  const [fStatus, setFStatus] = useState<Count['status'][]>([]);
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     if (!wh && w.main) setWh(w.main.id);
   }, [wh, w.main]);
@@ -64,9 +68,40 @@ export function Counts() {
   };
 
   const open = (list.data ?? []).filter((c) => c.status === 'open');
+  const shelfCodes = (c: Count) => {
+    const ls = w.all.find((x) => x.id === c.warehouseId)?.locations ?? [];
+    return c.locationIds.map((id) => ls.find((l) => l.id === id)?.code ?? '').filter(Boolean).join(', ');
+  };
+  // W30: danh sách phiếu như KiotViet: tìm + lọc trạng thái / kho / loại, nút "+ Kiểm kho" mở phần tạo phiếu.
+  const shown = (list.data ?? []).filter((c) => {
+    if (fStatus.length && !fStatus.includes(c.status)) return false;
+    if (fWh && c.warehouseId !== fWh) return false;
+    const t = text.trim().toLowerCase();
+    if (!t) return true;
+    return [KIND[c.kind], whName(c.warehouseId), STATUS[c.status], shelfCodes(c), fmtDateTime(c.createdAt)].join(' ').toLowerCase().includes(t);
+  });
   return (
     <Page title="Kiểm kho">
-      {open.length > 0 && (
+      <div className="row list-head">
+        <Input aria-label="Tìm phiếu kiểm" placeholder="Tìm theo kho, kệ, loại, trạng thái, ngày…" value={text} onChange={(e) => setText(e.target.value)} />
+        <Select aria-label="Lọc kho" value={fWh} onChange={(e) => setFWh(e.target.value)}>
+          <option value="">Tất cả kho</option>
+          {w.mine.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </Select>
+        <div className="chips" role="group" aria-label="Trạng thái">
+          {(Object.keys(STATUS) as Count['status'][]).map((s) => (
+            <button key={s} type="button" className={`chip${fStatus.includes(s) ? ' on' : ''}`} onClick={() => setFStatus((v) => (v.includes(s) ? v.filter((x) => x !== s) : [...v, s]))}>
+              {STATUS[s]}
+            </button>
+          ))}
+        </div>
+        <Button onClick={() => setAdding((v) => !v)}>{adding ? 'Đóng' : '+ Kiểm kho'}</Button>
+      </div>
+      {!adding && open.length > 0 && (
         <>
           <h2>Đang đếm dở</h2>
           <div className="stack">
@@ -78,6 +113,7 @@ export function Counts() {
           </div>
         </>
       )}
+      {adding && (
       <div className="card stack">
         <h2>Tạo phiếu kiểm kho</h2>
         <span className="field-label">Kiểm kho nào (W28: mỗi kho của chi nhánh một phiếu)</span>
@@ -142,16 +178,22 @@ export function Counts() {
           Bắt đầu đếm
         </Button>
       </div>
-      <h2>Phiên gần đây</h2>
-      {list.data && (
+      )}
+      <h2>Phiếu kiểm kho ({shown.length})</h2>
+      {list.loading && !list.data && <Loading />}
+      <ErrorBox error={list.error} onRetry={list.reload} />
+      {list.data && !shown.length && <Empty>Không có phiếu nào khớp điều kiện tìm.</Empty>}
+      {!!shown.length && (
         <DataTable
-          rows={list.data.filter((c) => c.status !== 'open')}
+          rows={shown}
           rowKey={(c) => c.id}
           onRow={(c) => navigate(`/counts/${c.id}`)}
           columns={[
-            { key: 't', label: 'Lúc', render: (c) => fmtDateTime(c.submittedAt ?? c.createdAt) },
+            { key: 't', label: 'Ngày tạo', render: (c) => fmtDateTime(c.createdAt) },
+            { key: 'g', label: 'Ngày gửi', render: (c) => (c.submittedAt ? fmtDateTime(c.submittedAt) : '') },
             { key: 'k', label: 'Loại', render: (c) => KIND[c.kind] },
             { key: 'w', label: 'Kho', render: (c) => whName(c.warehouseId) },
+            { key: 'l', label: 'Kệ', render: (c) => shelfCodes(c) || 'Cả kho' },
             { key: 's', label: 'Trạng thái', render: (c) => STATUS[c.status] },
           ]}
         />

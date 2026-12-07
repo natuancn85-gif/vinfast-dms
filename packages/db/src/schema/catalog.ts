@@ -5,7 +5,7 @@
  * Giá: không sửa, không xóa; đổi giá = thêm dòng mới có ngày hiệu lực. Giá tại một thời điểm = dòng hiệu lực mới nhất.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, companies, created, money, ts } from './core.js';
 import { dmsImportBatches } from './dms.js';
 import { users } from './ledger.js';
@@ -102,4 +102,42 @@ export const itemGroups = pgTable(
     createdAt: created(),
   },
   (t) => [uniqueIndex('item_groups_name_uq').on(t.companyId, t.name)],
+);
+
+/**
+ * W30: bảng giá như KiotViet (anh dặn: tạo được nhiều bảng giá, bán buôn, bán lẻ…). "Bảng giá chung" = giá bán lẻ ở `item_prices`.
+ * Bảng giá khác: giá riêng từng mã; mã không có trong bảng thì lấy giá chung. Hiệu lực theo ngày, theo chi nhánh (trống = mọi chi nhánh).
+ */
+export const priceBooks = pgTable(
+  'price_books',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    name: text('name').notNull(),
+    active: boolean('active').notNull().default(true),
+    validFrom: date('valid_from', { mode: 'string' }),
+    validTo: date('valid_to', { mode: 'string' }),
+    branchIds: uuid('branch_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    note: text('note'),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex('price_books_name_uq').on(t.companyId, t.name)],
+);
+export const priceBookItems = pgTable(
+  'price_book_items',
+  {
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => priceBooks.id),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    price: money('price').notNull(),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.bookId, t.itemId] }), check('price_book_items_price_ck', sql`${t.price} >= 0`)],
 );

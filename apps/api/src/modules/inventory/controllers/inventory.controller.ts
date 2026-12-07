@@ -13,7 +13,7 @@ import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
 import { companyWarehouses, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
-import { branchUsers, createTransfer, listTransfers, receiveTransfer, tidyWarehouses } from '../services/transfer.service.js';
+import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
 import { createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
@@ -81,6 +81,73 @@ export class InventoryController {
   @Can('stock.view')
   transfers(@Req() req: Req, @Query('status') status?: string) {
     return listTransfers(this.db, req.branchId, status === 'in_transit' || status === 'received' ? status : undefined);
+  }
+
+  /** Chi nhánh tài khoản được xem kho (lọc Chuyển đi / Nhận về). */
+  private async stockBranches(req: Req) {
+    return (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'stock.view')).map((b) => b.branchId);
+  }
+
+  /** GET /api/v1/inventory/transfers/search — W30: trang Chuyển hàng (lọc như KiotViet). */
+  @Get('transfers/search')
+  @Can('stock.view')
+  async searchTransfers(@Req() req: Req, @Query() q: Record<string, string | undefined>) {
+    const mine = await this.stockBranches(req);
+    const list = (s?: string) => (s ?? '').split(',').filter((x) => mine.includes(x));
+    const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
+    const st = ['draft', 'in_transit', 'received', 'cancelled'] as const;
+    return searchTransfers(this.db, {
+      branchIds: mine,
+      fromBranches: list(q.fromBranches),
+      toBranches: list(q.toBranches),
+      statuses: (q.statuses ?? '').split(',').filter((x): x is (typeof st)[number] => (st as readonly string[]).includes(x)),
+      dateField: q.dateField === 'receive' ? 'receive' : 'ship',
+      from: day(q.from),
+      to: day(q.to),
+      match: q.match === 'ok' || q.match === 'mismatch' ? q.match : undefined,
+      q: q.q?.slice(0, 100),
+      product: q.product?.slice(0, 100),
+      limit: q.limit ? Number(q.limit) || 500 : 500,
+    });
+  }
+
+  /** GET /api/v1/inventory/transfers/stock?branchId=&kind=&codes= — W30: tồn ở kho cùng loại của chi nhánh nhận. */
+  @Get('transfers/stock')
+  @Can('stock.transfer')
+  async transferStock(@Req() req: Req, @Query('branchId') branchId?: string, @Query('kind') kind?: string, @Query('codes') codes?: string) {
+    const id = branchId && /^[0-9a-f-]{36}$/i.test(branchId) ? branchId : req.branchId;
+    const ok = await this.db.execute(sql`select 1 from branches a join branches b on b.company_id = a.company_id where a.id = ${req.branchId}::uuid and b.id = ${id}::uuid`);
+    if (!ok.rows.length) throw new DomainError('BRANCH_UNKNOWN', 'Không thấy chi nhánh.', 404);
+    const k = kind === 'showroom' || kind === 'gift' ? kind : 'main';
+    return branchStock(this.db, id, k, (codes ?? '').split(',').map((c) => c.trim()).filter(Boolean).slice(0, 300));
+  }
+
+  /** GET /api/v1/inventory/transfers/:id — W30: chi tiết phiếu chuyển. */
+  @Get('transfers/:id')
+  @Can('stock.view')
+  async transfer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return transferDetail(this.db, id, await this.stockBranches(req));
+  }
+
+  /** PUT /api/v1/inventory/transfers/:id — W30: sửa phiếu tạm. */
+  @Put('transfers/:id')
+  @Can('stock.transfer')
+  editDraft(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return updateDraft(this.db, { id, branchId: req.branchId, dto: parseBody(createTransferDto, body), actor: req.user.username });
+  }
+
+  /** POST /api/v1/inventory/transfers/:id/complete (Idempotency-Key) — W30: phiếu tạm → Hoàn thành (xuất kho). */
+  @Post('transfers/:id/complete')
+  @Can('stock.transfer')
+  complete(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return completeDraft(this.db, this.engine, { id, key: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createTransferDto, body), userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/inventory/transfers/:id/cancel — W30: hủy phiếu tạm. */
+  @Post('transfers/:id/cancel')
+  @Can('stock.transfer')
+  cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return cancelDraft(this.db, { id, branchId: req.branchId, actor: req.user.username });
   }
 
   /** POST /api/v1/inventory/transfers (Idempotency-Key) — tạo phiếu chuyển và xuất kho. */

@@ -202,7 +202,7 @@ const lineAmount = (r: ExtraRow) => {
  * W26/W27: tìm hàng trong kho của chi nhánh (gõ là ra). `onHand`: main = Kho phụ tùng, gift = Kho quà tặng, sale = cả hai.
  * `onlyInStock`: chỉ hiện mã còn hàng (quà chỉ lấy trong Kho quà tặng).
  */
-export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInStock, disabled, onPick }: { label: string; placeholder: string; kinds?: string; gift?: boolean; onHand: 'main' | 'gift' | 'sale'; onlyInStock?: boolean; disabled?: boolean; onPick: (it: CatalogItem) => void }) {
+export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInStock, disabled, bookId, onPick }: { label: string; placeholder: string; kinds?: string; gift?: boolean; onHand: 'main' | 'gift' | 'sale'; onlyInStock?: boolean; disabled?: boolean; bookId?: string; onPick: (it: CatalogItem) => void }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [found, setFound] = useState<CatalogItem[]>([]);
@@ -211,7 +211,7 @@ export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInSto
     if (!open) return;
     let live = true;
     const t = setTimeout(() => {
-      void api<CatalogItem[]>('/catalog/items', { query: { q: q.trim(), limit: '40', onHand, ...(kinds ? { kinds } : {}), ...(gift ? { gift: '1' } : {}) } }).then(
+      void api<CatalogItem[]>('/catalog/items', { query: { q: q.trim(), limit: '40', onHand, ...(kinds ? { kinds } : {}), ...(gift ? { gift: '1' } : {}), ...(bookId ? { priceBookId: bookId } : {}) } }).then(
         (r) => live && (setFound(onlyInStock ? r.filter((x) => Number(x.onHand ?? '0') > 0) : r), setErr(null)),
         (e: Error) => live && setErr(e),
       );
@@ -220,7 +220,7 @@ export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInSto
       live = false;
       clearTimeout(t);
     };
-  }, [q, open, kinds, gift, onHand, onlyInStock]);
+  }, [q, open, kinds, gift, onHand, onlyInStock, bookId]);
   return (
     <div className="search-box">
       <Input aria-label={label} placeholder={placeholder} value={q} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />
@@ -414,6 +414,21 @@ export function NewVehicleSale() {
   const [service, setService] = useState(BATTERY_SERVICES[0]!);
   const [discount, setDiscount] = useState('');
   const [extras, setExtras] = useState<ExtraRow[]>([]);
+  // W30: bảng giá áp cho hàng bán (giá chung khi để trống).
+  const books = useApi<{ id: string; name: string; usable: boolean }[]>('/catalog/price-books');
+  const [bookId, setBookId] = useState('');
+  const pickBook = async (id: string) => {
+    setBookId(id);
+    // Đổi bảng giá: lấy lại giá cho các dòng đã chọn.
+    const fresh = await Promise.all(
+      extras.map(async (r) => {
+        const found = await api<CatalogItem[]>('/catalog/items', { query: { q: r.item.productCode, limit: '5', onHand: 'sale', ...(id ? { priceBookId: id } : {}) } }).catch(() => []);
+        const it = found.find((x) => x.id === r.item.id);
+        return it ? { ...r, item: { ...r.item, retailPrice: it.retailPrice } } : r;
+      }),
+    );
+    setExtras(fresh);
+  };
   const [giftRows, setGiftRows] = useState<ExtraRow[]>([]);
   const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
   const [dueDate, setDueDate] = useState('');
@@ -532,6 +547,7 @@ export function NewVehicleSale() {
               ...giftRows.map((r) => ({ kind: 'gift', productCode: r.item.productCode, qty: r.qty })),
             ],
             attachments: docs,
+            priceBookId: bookId || undefined,
             approvalId,
           },
           idempotencyKey: key,
@@ -549,7 +565,7 @@ export function NewVehicleSale() {
         const d = own + extra;
         return { productCode: r.item.productCode, qty: r.qty, ...(d > 0n ? { discount: d.toString() } : {}) };
       });
-      await api('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, approvalId }, idempotencyKey: key });
+      await api('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, approvalId }, idempotencyKey: key });
       reset();
       setDone(`Đã bán đồ ${fmtMoney(total.toString())} cho ${c?.name ?? 'khách lẻ'}. Xem ở mục Hóa đơn.`);
     } catch (e) {
@@ -719,7 +735,20 @@ export function NewVehicleSale() {
 
           <section className="card stack">
             <h2>{car ? 'Hàng bán kèm' : 'Hàng bán'}</h2>
-            <StockSearch label="Tìm hàng bán" placeholder="Tìm trong Kho phụ tùng và Kho quà tặng: phụ tùng, phụ kiện, mũ, áo mưa…" kinds="part,accessory,external" onHand="sale" onPick={addTo(setExtras)} />
+            {!!books.data?.some((b) => b.usable) && (
+              <label className="row small">
+                Bảng giá
+                <select aria-label="Bảng giá" value={bookId} onChange={(e) => void pickBook(e.target.value)}>
+                  <option value="">Bảng giá chung</option>
+                  {books.data.filter((b) => b.usable).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <StockSearch label="Tìm hàng bán" placeholder="Tìm trong Kho phụ tùng và Kho quà tặng: phụ tùng, phụ kiện, mũ, áo mưa…" kinds="part,accessory,external" onHand="sale" bookId={bookId || undefined} onPick={addTo(setExtras)} />
             {rowsEditor(extras, setExtras, false)}
           </section>
 

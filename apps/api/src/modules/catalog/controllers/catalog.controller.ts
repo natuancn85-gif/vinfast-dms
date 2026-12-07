@@ -18,7 +18,7 @@ export class CatalogController {
   /** GET /api/v1/catalog/items?q=&kind=&all=1&limit= — tìm theo mã, tên, mã vạch; kèm giá bán lẻ hiện tại. */
   @Get()
   @Can('docs.view')
-  list(@Req() req: Req, @Query('q') q?: string, @Query('kind') kind?: string, @Query('all') all?: string, @Query('limit') limit?: string, @Query('gift') gift?: string, @Query('kinds') kinds?: string, @Query('onHand') onHand?: string) {
+  list(@Req() req: Req, @Query('q') q?: string, @Query('kind') kind?: string, @Query('all') all?: string, @Query('limit') limit?: string, @Query('gift') gift?: string, @Query('kinds') kinds?: string, @Query('onHand') onHand?: string, @Query('priceBookId') priceBookId?: string) {
     const k = ITEM_KINDS.includes(kind as ItemKind) ? (kind as ItemKind) : undefined;
     const ks = (kinds ?? '').split(',').filter((x): x is ItemKind => ITEM_KINDS.includes(x as ItemKind));
     return searchItems(this.db, req.branchId, {
@@ -30,6 +30,7 @@ export class CatalogController {
       limit: limit ? Number(limit) || 50 : 50,
       now: new Date(),
       onHandIn: onHand === 'main' || onHand === 'gift' || onHand === 'sale' ? onHand : undefined,
+      bookId: priceBookId && /^[0-9a-f-]{36}$/i.test(priceBookId) ? priceBookId : undefined,
     });
   }
 
