@@ -24,6 +24,17 @@ export const customers = pgTable(
     idNo: text('id_no'),
     birthDate: date('birth_date', { mode: 'string' }),
     gender: text('gender'),
+    /** W25: trường tùy chọn (như app kiot-dvnn của anh): để trống vẫn lưu được. */
+    subPhone: text('sub_phone'),
+    email: text('email'),
+    /** Cá nhân / Tổ chức. */
+    customerType: text('customer_type'),
+    companyName: text('company_name'),
+    province: text('province'),
+    ward: text('ward'),
+    /** Khách biết cửa hàng qua đâu (Đi ngang, Facebook, Người quen giới thiệu…). */
+    source: text('source'),
+    note: text('note'),
     createdAt: created(),
   },
   (t) => [

@@ -32,13 +32,26 @@ export interface VehiclePrice {
   needsApproval: boolean;
 }
 
-/** Tổng = giá xe + giá pin (xe MAX bán kèm pin) − ưu đãi đại lý; tách thuế theo thuế suất của xe. */
-export function priceVehicle(p: { listPrice: Decimal; batteryPrice: Decimal; discount: Decimal; vatRate: number }): VehiclePrice {
+/**
+ * Tổng = giá gốc VinFast (xe + pin xe MAX) − giảm theo chương trình VinFast (W25) − giảm của cửa hàng; tách thuế theo thuế suất của xe.
+ * Ngưỡng duyệt chỉ tính phần cửa hàng giảm (phần VinFast giảm thì VinFast trả lại qua claim).
+ */
+export function priceVehicle(p: { listPrice: Decimal; batteryPrice: Decimal; discount: Decimal; vfDiscount?: Decimal; vatRate: number }): VehiclePrice {
   const gross = p.listPrice.plus(p.batteryPrice);
-  if (p.discount.lt(0) || p.discount.gt(gross)) throw new RangeError('Ưu đãi không hợp lệ.');
-  const total = gross.minus(p.discount);
+  const vf = p.vfDiscount ?? new Decimal(0);
+  if (vf.lt(0) || vf.gt(p.listPrice)) throw new RangeError('Giảm giá chương trình VinFast lớn hơn giá xe.');
+  if (p.discount.lt(0) || p.discount.plus(vf).gt(gross)) throw new RangeError('Ưu đãi không hợp lệ.');
+  const total = gross.minus(vf).minus(p.discount);
   const { net, vat } = splitVat(total, p.vatRate);
   return { total, net, vat, needsApproval: p.discount.gt(p.listPrice.mul(VEHICLE_SALE_THRESHOLDS.discountPct).div(100)) };
+}
+
+/** W25: dòng xe trên PM ("Feliz 2025", tách từ tên phiên bản) và Mẫu xe trên DMS có thể viết khác nhau: so phần chữ số, chứa nhau là cùng mẫu. */
+export function sameModel(a: string | null | undefined, b: string | null | undefined) {
+  const k = (v: string | null | undefined) => (v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const x = k(a);
+  const y = k(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
 }
 
 export interface SaleForMatch {
@@ -77,7 +90,7 @@ export function matchDmsOrders(sales: readonly SaleForMatch[], orders: readonly 
   const rest = [...live].filter((s) => !out.has(s.id) && s.phone).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   for (const s of rest) {
     const cands = orders
-      .filter((o) => !usedSo.has(o.dmsSoCode) && o.customerPhone === s.phone && o.model === s.model && o.dmsCreatedAt && Math.abs(o.dmsCreatedAt.getTime() - s.createdAt.getTime()) <= w)
+      .filter((o) => !usedSo.has(o.dmsSoCode) && o.customerPhone === s.phone && sameModel(o.model, s.model) && o.dmsCreatedAt && Math.abs(o.dmsCreatedAt.getTime() - s.createdAt.getTime()) <= w)
       .filter((o) => !(s.vin && o.vin && o.vin !== s.vin))
       .map((o) => ({ o, d: Math.abs(o.dmsCreatedAt!.getTime() - s.createdAt.getTime()) }))
       .sort((a, b) => a.d - b.d);

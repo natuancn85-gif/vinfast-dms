@@ -4,8 +4,8 @@
  * (xuất kho số khung theo giá vốn; Nợ Tiền cọc của khách [+ Khách hàng nợ], Có doanh thu bán xe + thuế GTGT đầu ra; Nợ giá vốn / Có hàng tồn).
  */
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { warehouses, branches, claimBatches, claimBatchLines, customers, dmsSalesOrders, documents, items, payments, receiptLines, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { warehouses, branches, claimBatches, claimPolicies, claimBatchLines, customers, dmsSalesOrders, documents, items, payments, receiptLines, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, money, needsOwner, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -30,6 +30,7 @@ export interface VehicleSaleIn {
   batteryProductCode?: string;
   priceDate?: string;
   discount?: string;
+  vfProgramCode?: string;
   dueDate?: string;
   vin?: string;
   payments: Pay[];
@@ -81,6 +82,46 @@ async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date
   return { extras: out, total: out.reduce((a, e) => a.plus(e.amount), new Decimal(0)) };
 }
 
+/** W25: chương trình VinFast (chính sách claim DC) áp được cho mã xe vào ngày lấy giá. */
+async function vfProgramFor(tx: Q, companyId: string, code: string, productCode: string, day: string) {
+  const [pol] = await tx.select().from(claimPolicies).where(and(eq(claimPolicies.companyId, companyId), eq(claimPolicies.code, code)));
+  if (!pol) throw new DomainError('VF_PROGRAM_NOT_FOUND', `Không có chương trình VinFast mã ${code}.`);
+  if (pol.validFrom > day || (pol.validTo && pol.validTo < day)) throw new DomainError('VF_PROGRAM_EXPIRED', `Chương trình ${pol.name} không áp dụng ngày ${day}.`);
+  if (pol.modelPrefix && !productCode.toUpperCase().startsWith(pol.modelPrefix.toUpperCase())) throw new DomainError('VF_PROGRAM_WRONG_MODEL', `Chương trình ${pol.name} không áp cho mã xe ${productCode}.`);
+  return pol;
+}
+
+/** W25: các chương trình VinFast áp được cho mã xe vào ngày (cho ô chọn ở màn bán xe). */
+export async function vfProgramsFor(q: Q, branchId: string, productCode: string, day: string) {
+  const companyId = await companyOfBranch(q, branchId);
+  const code = productCode.toUpperCase();
+  const rows = await q
+    .select({ code: claimPolicies.code, name: claimPolicies.name, amount: claimPolicies.amount, modelPrefix: claimPolicies.modelPrefix, validTo: claimPolicies.validTo })
+    .from(claimPolicies)
+    .where(and(eq(claimPolicies.companyId, companyId), lte(claimPolicies.validFrom, day), or(isNull(claimPolicies.validTo), gte(claimPolicies.validTo, day))));
+  return rows.filter((r) => !r.modelPrefix || code.startsWith(r.modelPrefix.toUpperCase())).map((r) => ({ ...r, amount: new Decimal(r.amount).toFixed(0) }));
+}
+
+/**
+ * W25: xe còn trong kho chi nhánh, chưa ghép đơn nào (bán được ngay): số khung, số máy, mã xe, màu, kho.
+ * Màn bán xe lọc theo dòng xe + màu khách chọn, như DMS.
+ */
+export async function sellableVehicles(q: Q, branchId: string, productCode?: string) {
+  const rows = await q.execute<{ serial: string; product_code: string; warehouse: string; engine_no: string | null; color: string | null; battery: string[] | null }>(sql`
+    select sl.serial, sl.product_code, w.name as warehouse, su.engine_no, su.color, su.battery_serials as battery
+    from stock_ledger sl
+    join warehouses w on w.id = sl.warehouse_id
+    join branches b on b.id = w.branch_id
+    left join serial_units su on su.serial = sl.serial and su.company_id = b.company_id
+    where w.branch_id = ${branchId} and w.kind not in ('in_transit', 'scrap') and sl.item_kind = 'vehicle' and sl.serial is not null
+      ${productCode ? sql`and sl.product_code = ${productCode}` : sql``}
+      and not exists (select 1 from vehicle_sales v where v.vin = sl.serial and v.status <> 'cancelled')
+    group by sl.serial, sl.product_code, w.name, su.engine_no, su.color, su.battery_serials
+    having sum(sl.qty) > 0
+    order by sl.product_code, sl.serial`);
+  return rows.rows.map((r) => ({ vin: r.serial, productCode: r.product_code, engineNo: r.engine_no, color: r.color, batterySerial: r.battery?.[0] ?? null, warehouse: r.warehouse }));
+}
+
 const endOfVnDay = (d: string) => {
   const [y, m, day] = d.split('-').map(Number);
   return vnToUtc(y!, m!, day!, 23, 59, 59);
@@ -91,6 +132,9 @@ async function lockSale(tx: Tx, branchId: string, id: string): Promise<Sale> {
   if (!s || s.branchId !== branchId) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
   return s;
 }
+
+/** W25: tổng khai DMS = giá gốc VinFast (xe + pin) − giảm của cửa hàng; không có hàng bán kèm, chưa trừ chương trình VinFast. */
+const dmsTotal = (s: Sale) => new Decimal(s.total).minus(s.extrasTotal).plus(s.vfDiscount);
 
 const pendingApproval = (s: Sale) => s.needsApproval && !s.approvedBy;
 
@@ -139,12 +183,15 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
         });
     }
     const vatRate = veh.vatRate ?? VEHICLE_SALE_THRESHOLDS.defaultVat;
+    // W25: chương trình giảm giá VinFast: phải còn hạn ngày lấy giá và áp cho mã xe này.
+    const vfPolicy = p.dto.vfProgramCode ? await vfProgramFor(tx, companyId, p.dto.vfProgramCode, veh.productCode, priceDate) : null;
+    const vfDiscount = vfPolicy ? new Decimal(vfPolicy.amount) : new Decimal(0);
     const ex = await priceExtras(tx, companyId, p.branchId, endOfVnDay(priceDate), p.dto.extras ?? []);
     // W24: giảm giá dòng bán kèm cũng tính vào ngưỡng duyệt ưu đãi (không lách duyệt bằng cách giảm ở dòng bán kèm).
     const extrasDiscount = ex.extras.reduce((a, e) => a.plus(e.discount), new Decimal(0));
     let priced;
     try {
-      priced = priceVehicle({ listPrice, batteryPrice, discount: money(p.dto.discount ?? '0'), vatRate });
+      priced = priceVehicle({ listPrice, batteryPrice, discount: money(p.dto.discount ?? '0'), vfDiscount, vatRate });
       if (extrasDiscount.gt(0)) priced = { ...priced, needsApproval: priced.needsApproval || money(p.dto.discount ?? '0').plus(extrasDiscount).gt(listPrice.mul(VEHICLE_SALE_THRESHOLDS.discountPct).div(100)) };
     } catch (e) {
       if (e instanceof RangeError) throw new DomainError('DISCOUNT_INVALID', e.message);
@@ -167,6 +214,8 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
         listPrice: listPrice.toFixed(0),
         batteryPrice: batteryPrice.toFixed(0),
         discount: money(p.dto.discount ?? '0').toFixed(0),
+        vfPolicyId: vfPolicy?.id ?? null,
+        vfDiscount: vfDiscount.toFixed(0),
         extras: ex.extras,
         extrasTotal: ex.total.toFixed(0),
         attachments: p.dto.attachments ?? [],
@@ -235,6 +284,13 @@ export async function payVehicleSale(db: Db, engine: PostingEngine, p: { key: st
  * Ghép số khung: xe phải đang có trong kho của chi nhánh (không ở kho Đang chuyển), đúng mã xe của đơn,
  * chưa ghép cho đơn khác; nếu file Kho XMĐ cho thấy xe đang thuộc đại lý khác trên DMS (điều chuyển chưa duyệt) thì chặn.
  */
+const colorKey = (c: string) => c.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const sameColor = (a: string, b: string) => {
+  const x = colorKey(a);
+  const y = colorKey(b);
+  return x === y || x.includes(y) || y.includes(x);
+};
+
 async function assignVin(tx: Tx, s: Sale, vinIn: string, now: Date): Promise<Sale> {
   const vin = vinIn.trim().toUpperCase();
   const at = await whereIsSerial(tx, vin);
@@ -247,7 +303,8 @@ async function assignVin(tx: Tx, s: Sale, vinIn: string, now: Date): Promise<Sal
   if (unit?.dmsDealerCode && wh.dealerCode && unit.dmsDealerCode !== wh.dealerCode)
     throw new DomainError('VIN_DMS_OTHER_DEALER', `Trên DMS xe ${vin} còn thuộc đại lý ${unit.dmsDealerCode}: chờ duyệt điều chuyển rồi mới bán.`);
   // W24: xe khác màu với màu đã chốt cho khách: không ghép (tránh giao nhầm màu).
-  if (unit?.color && s.color && unit.color.trim().toLowerCase() !== s.color.trim().toLowerCase())
+  // W25: màu trên đơn là nhãn dễ hiểu "Xanh lá (Marble Green)", màu DMS có thể chỉ là "Marble Green": chứa nhau thì coi là cùng màu.
+  if (unit?.color && s.color && !sameColor(unit.color, s.color))
     throw new DomainError('VIN_WRONG_COLOR', `Xe ${vin} màu ${unit.color}, đơn chốt màu ${s.color}.`);
   const [taken] = await tx
     .select({ id: vehicleSales.id })
@@ -462,6 +519,8 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
   if (!s || s.branchId !== branchId) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
   const [c] = await q.select().from(customers).where(eq(customers.id, s.customerId));
   const [sp] = s.salespersonId ? await q.select({ name: users.fullName }).from(users).where(eq(users.id, s.salespersonId)) : [];
+  const [vp] = s.vfPolicyId ? await q.select({ name: claimPolicies.name }).from(claimPolicies).where(eq(claimPolicies.id, s.vfPolicyId)) : [];
+  const vfName = vp?.name;
   const addr = toTwoLevelAddress(c!.address ?? '');
   const d = (iso: string | null) => (iso ? iso.split('-').reverse().join('/') : '');
   const f = (key: DmsFieldKey, value: string | null | undefined) => ({ key, label: dmsLabel(key), value: value ?? '' });
@@ -484,8 +543,9 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
       fields: [f('priceDate', d(s.priceDate)), f('model', s.model), f('productCode', s.productCode), f('exteriorColor', s.color), f('batteryService', s.batteryService), f('salesperson', sp?.name)],
     },
     {
-      title: 'Bước 3: Tiền',
-      fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('dealerDiscount', new Decimal(s.discount).toFixed(0)), f('totalAmount', new Decimal(s.total).minus(s.extrasTotal).toFixed(0))],
+      title: vfName ? `Bước 3: Tiền (chương trình VinFast: ${vfName}, giảm ${new Decimal(s.vfDiscount).toFixed(0)}đ — chọn đúng chương trình này trên DMS)` : 'Bước 3: Tiền',
+      // W25: số khai lên DMS là giá gốc VinFast (chưa trừ chương trình VinFast); chương trình chọn trên DMS, VinFast trả lại qua claim.
+      fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('dealerDiscount', new Decimal(s.discount).toFixed(0)), f('totalAmount', dmsTotal(s).toFixed(0))],
     },
   ];
   const later = s.batteryPrice !== '0' ? [{ title: 'Sau khi Ghép xe: Điều chỉnh hóa đơn (xe bán kèm pin), Gửi đến VF', fields: [f('batterySaleAmount', new Decimal(s.batteryPrice).toFixed(0))] }] : [];
@@ -599,8 +659,8 @@ export async function syncVehicleSaleAlerts(tx: Tx, branchId: string, now: Date)
         model: s.model,
         createdAt: s.createdAt,
         vin: s.vin,
-        // W24: tổng trên DMS chỉ có xe + pin, không có hàng bán kèm.
-        total: new Decimal(s.total).minus(s.extrasTotal),
+        // W24: tổng trên DMS chỉ có xe + pin, không có hàng bán kèm. W25: và chưa trừ chương trình VinFast.
+        total: dmsTotal(s),
         discount: new Decimal(s.discount),
         batteryService: s.batteryService,
         paid: new Decimal(s.paid),

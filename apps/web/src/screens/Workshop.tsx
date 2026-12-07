@@ -585,7 +585,7 @@ export function RepairOrder({ id }: { id: string }) {
           <p>
             Khách trả <strong>{fmtMoney(ro.customerTotal)}</strong>. Thu thiếu thì phần còn lại ghi khách nợ.
           </p>
-          <PaymentsInput value={pays} onChange={setPays} customerId={ro.customerId} />
+          <PaymentsInput value={pays} onChange={setPays} customerId={ro.customerId} due={ro.customerTotal} />
           <Button busy={busy} disabled={!ro.canClose || missingRef(pays)} onClick={() => closeRo()}>
             Đóng lệnh
           </Button>

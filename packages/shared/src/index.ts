@@ -8,3 +8,4 @@ export * from './ledger.js';
 export * from './cccd.js';
 export * from './paste.js';
 export * from './alerts.js';
+export * from './dms/version-name.js';
