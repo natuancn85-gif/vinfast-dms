@@ -8,7 +8,7 @@ import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, Empty, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDateTime, fmtQty } from '../lib/format';
-import { sendOrQueue } from '../lib/offline-queue';
+import { dropQueued, sendOrQueue } from '../lib/offline-queue';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
@@ -140,6 +140,8 @@ export function CountSession({ id }: { id: string }) {
   const d = useApi<CountDetail>(`/inventory/counts/${id}`);
   const [seen, setSeen] = useState<string[]>([]);
   const [qty, setQty] = useState<Record<string, string>>({});
+  const chain = useRef<Promise<void>>(Promise.resolve());
+  const latest = useRef<unknown>(null);
   const [shelf, setShelf] = useState<string>('');
   const [queued, setQueued] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -164,14 +166,20 @@ export function CountSession({ id }: { id: string }) {
   const shelfCode = (lid: string | null) => locs.find((l) => l.id === lid)?.code ?? '';
   const editable = c.status === 'open';
 
-  const save = async (entry: unknown) => {
-    setErr(null);
-    try {
-      const r = await sendOrQueue({ method: 'PUT', path: `/inventory/counts/${id}/entries`, key: `count-${id}`, label: 'Lưu số đếm', branchId: branch!.branchId, body: entry });
-      setQueued(r.queued);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
+  // W20: lưu lần lượt, chỉ gửi bản MỚI NHẤT (quét nhanh hai lần không để lần cũ về sau ghi đè lần mới).
+  const save = (entry: unknown) => {
+    latest.current = entry;
+    chain.current = chain.current.then(async () => {
+      if (latest.current !== entry) return; // đã có bản mới hơn, bản này bỏ qua
+      setErr(null);
+      try {
+        const r = await sendOrQueue({ method: 'PUT', path: `/inventory/counts/${id}/entries`, key: `count-${id}`, label: 'Lưu số đếm', branchId: branch!.branchId, body: entry });
+        setQueued(r.queued);
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : String(e));
+      }
+    });
+    return chain.current;
   };
   const partsEntry = (q: Record<string, string>) => ({
     counts: Object.entries(q)
@@ -198,7 +206,9 @@ export function CountSession({ id }: { id: string }) {
     setBusy(true);
     setErr(null);
     try {
-      // Gửi chắc chắn số mới nhất trước khi chốt.
+      // Gửi chắc chắn số mới nhất trước khi chốt. W20: chờ lần lưu đang chạy, bỏ bản lưu cũ còn trong hàng đợi (không gửi đè sau khi chốt).
+      await chain.current;
+      dropQueued(`count-${id}`);
       await api(`/inventory/counts/${id}/entries`, { method: 'PUT', body: c.kind === 'vehicle_scan' ? { serials: seen } : partsEntry(qty) });
       setResult(await api(`/inventory/counts/${id}/submit`, { body: {} }));
       d.reload();

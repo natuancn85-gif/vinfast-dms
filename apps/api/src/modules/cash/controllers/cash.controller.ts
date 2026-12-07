@@ -63,8 +63,8 @@ export class CashController {
 
   @Get('cash/shifts/mine')
   @Can('cash.collect')
-  mine(@Req() req: Req) {
-    return myOpenShift(this.db, req.branchId, req.user.id);
+  async mine(@Req() req: Req) {
+    return myOpenShift(this.db, req.branchId, req.user.id, await this.auth.can(req.user.id, req.branchId, 'money.view'));
   }
 
   /** POST /api/v1/cash/shifts (Idempotency-Key) — mở ca, nhập tiền đầu ca. */

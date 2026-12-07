@@ -223,6 +223,8 @@ export function NewVehicleSale() {
 export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
+  // W20: chạm một chấm không tính là chữ ký: cần nét ký đủ dài.
+  const moves = useRef(0);
   useEffect(() => {
     const c = ref.current;
     const g = c?.getContext('2d');
@@ -256,10 +258,11 @@ export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void
           const [x, y] = pos(e);
           g?.lineTo(x, y);
           g?.stroke();
+          moves.current++;
         }}
         onPointerUp={(e) => {
           drawing.current = false;
-          onChange(e.currentTarget.toDataURL('image/png'));
+          onChange(moves.current >= 15 ? e.currentTarget.toDataURL('image/png') : '');
         }}
       />
       <Button
@@ -267,6 +270,7 @@ export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void
         onClick={() => {
           const c = ref.current;
           c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+          moves.current = 0;
           onChange('');
         }}
       >

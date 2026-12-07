@@ -253,7 +253,7 @@ export const createRoDto = z.object({
   lines: z.array(roLineDto).max(100).default([]),
   approvalId,
 });
-export const roLinesDto = z.object({ lines: z.array(roLineDto).max(100), approvalId });
+export const roLinesDto = z.object({ lines: z.array(roLineDto).max(100), approvalId, baseVersion: z.string().max(40).optional() });
 export const roIssueDto = z.object({
   warehouseId: z.string().uuid(),
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9 })).min(1).max(100),

@@ -108,7 +108,7 @@ export class WorkshopController {
   @Can('workshop.ro.manage')
   async lines(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(roLinesDto, body);
-    return setRoLines(this.db, { roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), approvalId: dto.approvalId, lines: dto.lines, now: new Date() });
+    return setRoLines(this.db, { roId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), approvalId: dto.approvalId, lines: dto.lines, baseVersion: dto.baseVersion, now: new Date() });
   }
 
   /** Báo giá (in/gửi khách). */

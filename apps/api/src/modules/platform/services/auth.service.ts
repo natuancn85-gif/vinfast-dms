@@ -29,6 +29,12 @@ export class AuthService {
     };
   }
 
+  /** W20: còn dùng mật khẩu tạm (phải đổi trước khi làm việc khác). */
+  async mustChange(userId: string) {
+    const [u] = await this.db.select({ m: users.mustChangePassword }).from(users).where(eq(users.id, userId));
+    return !!u?.m;
+  }
+
   async changePassword(userId: string, oldPw: string, newPw: string) {
     const u = await this.db.query.users.findFirst({ where: eq(users.id, userId) });
     if (!u || !(await verifyPassword(oldPw, u.passwordHash))) throw new DomainError('AUTH_FAILED', 'Mật khẩu cũ không đúng', 401);

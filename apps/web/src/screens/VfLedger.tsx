@@ -170,7 +170,7 @@ function PaymentForm({ preset, onDone }: { preset: OpenItem[]; onDone: () => voi
         Tổng: <strong>{fmtMoney(total.toString())}</strong>
       </p>
       <ErrorBox error={err} />
-      <Button busy={busy} disabled={!lines.length || lines.some((l) => !l.ref.trim() || !l.amount)} onClick={go}>
+      <Button busy={busy} disabled={(kind !== 'offset' && method === 'bank' && bankRef.trim().length < 3) || !lines.length || lines.some((l) => !l.ref.trim() || !l.amount)} onClick={go}>
         Ghi sổ
       </Button>
     </div>

@@ -3,7 +3,7 @@
  * đóng lệnh thu tiền vào ca, bảng chép sang DMS (2 lần ngồi). Số LSC DMS tự gắn khi file về (`lsc.matcher.ts`).
  * Chứng từ: XL (Nợ phụ tùng ở lệnh / Có hàng tồn), TL (ngược lại), DV (thu tiền, doanh thu xưởng, giá vốn theo Phân loại TT).
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, like, sql } from 'drizzle-orm';
 import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
@@ -247,11 +247,13 @@ export async function createRo(
 }
 
 /** Sửa dòng lệnh (trước khi đóng). Dòng phụ tùng đã xuất không bỏ được, không giảm dưới số đã xuất. */
-export async function setRoLines(db: Db, p: { roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; lines: RoLineIn[]; now: Date }) {
+export async function setRoLines(db: Db, p: { roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; lines: RoLineIn[]; baseVersion?: string; now: Date }) {
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
     if (!OPEN.includes(ro.status as (typeof OPEN)[number])) throw new DomainError('RO_CLOSED', 'Lệnh đã đóng hoặc đã hủy.');
     const old = await linesOf(tx, ro.id);
+    if (p.baseVersion && p.baseVersion !== linesVersion(old))
+      throw new DomainError('RO_LINES_CHANGED', 'Người khác vừa sửa dòng của lệnh này. Tải lại lệnh, xem dòng mới rồi sửa tiếp (không ghi đè).', 409);
     const keep = new Map<string, Line[]>();
     for (const l of old) keep.set(`${l.lineType}|${l.productCode}|${l.payType}`, [...(keep.get(`${l.lineType}|${l.productCode}|${l.payType}`) ?? []), l]);
     const priced = await priceLines(tx, { branchId: p.branchId, userId: p.userId, lines: p.lines, canApprove: p.canApprove, approvalId: p.approvalId, prev: old, now: p.now });
@@ -569,6 +571,12 @@ export async function cancelRo(db: Db, p: { roId: string; branchId: string; acto
   });
 }
 
+/** W20: dấu phiên bản dòng lệnh — hai người cùng sửa: người lưu sau (dựa trên bản cũ) bị báo, không xóa dòng của người kia. */
+function linesVersion(ls: { lineType: string; productCode: string; payType: string; qty: unknown; unitPrice?: unknown; discount?: unknown }[]) {
+  const s = ls.map((l) => [l.lineType, l.productCode, l.payType, String(l.qty), String(l.unitPrice ?? ''), String(l.discount ?? '')].join('|')).join('\n');
+  return createHash('sha1').update(s).digest('hex').slice(0, 16);
+}
+
 export async function roView(q: Q, branchId: string, id: string) {
   const [ro] = await q.select().from(repairOrders).where(eq(repairOrders.id, id));
   if (!ro || ro.branchId !== branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
@@ -576,7 +584,7 @@ export async function roView(q: Q, branchId: string, id: string) {
   const moves = await q.select().from(roPartMoves).where(eq(roPartMoves.roId, id)).orderBy(asc(roPartMoves.createdAt));
   const tech = await q.select().from(roTechLogs).where(eq(roTechLogs.roId, id)).orderBy(asc(roTechLogs.at));
   const mismatch = partsMismatch(lines.filter((l) => l.lineType === 'part').map(partLine)).map((m) => ({ productCode: m.productCode, used: m.used.toString(), issued: m.net.toString() }));
-  return { ...ro, lines, moves, tech, partsMismatch: mismatch, canClose: !mismatch.length && (ro.status === 'in_progress' || ro.status === 'done') };
+  return { ...ro, lines, linesVersion: linesVersion(lines), moves, tech, partsMismatch: mismatch, canClose: !mismatch.length && (ro.status === 'in_progress' || ro.status === 'done') };
 }
 
 /** Lệnh đang làm (KTV, thủ kho xem việc): kèm dòng lệnh, lần bấm gần nhất của người hỏi. */

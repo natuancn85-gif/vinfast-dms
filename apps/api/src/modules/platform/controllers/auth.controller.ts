@@ -20,7 +20,7 @@ export class AuthController {
   /** GET /api/v1/auth/me — người dùng và chi nhánh, quyền. */
   @Get('me')
   async me(@Req() req: { user: CurrentUser }) {
-    return { user: req.user, branches: await this.auth.branchesOf(req.user.id) };
+    return { user: req.user, branches: await this.auth.branchesOf(req.user.id), mustChangePassword: await this.auth.mustChange(req.user.id) };
   }
 
   /** POST /api/v1/auth/change-password */

@@ -226,10 +226,14 @@ async function lastCounted(tx: Tx, branchId: string, userId: string) {
 }
 
 /** Ca đang mở của mình kèm số tiền mặt phải có trong két lúc này (W15: thu ngân biết két còn bao nhiêu trước khi chi / nộp). */
-export async function myOpenShift(q: Q, branchId: string, userId: string) {
+/**
+ * W20: ĐẾM MÙ — thu ngân không thấy số tiền "phải có" trước khi kết ca (thấy thì gõ đúng số đó để giấu lệch).
+ * Chỉ người xem được sổ quỹ (money.view) thấy số này. Thu ngân thấy số theo sổ SAU khi kết ca.
+ */
+export async function myOpenShift(q: Q, branchId: string, userId: string, canSeeExpected = false) {
   const s = await openShiftOf(q, branchId, userId);
   if (!s) return null;
-  return { ...s, expectedCash: expectedCash(new Decimal(s.openingCash), await shiftRows(q, s.id)).toFixed(0) };
+  return { ...s, expectedCash: canSeeExpected ? expectedCash(new Decimal(s.openingCash), await shiftRows(q, s.id)).toFixed(0) : null };
 }
 
 /** Tiền mặt còn trong két ca đang mở của người lập phiếu (W13): chi / trả tiền mặt không quá số này. */
@@ -786,6 +790,12 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
       { branchId: p.branchId, shiftId: shift.id, direction: pay.direction, method: p.method, amount: pay.amount, source: 'method_fix', refId: pay.id, customerId: pay.customerId, docId: doc.doc.id, note: memo, bankRef, createdBy: p.userId },
     ]);
     await audit(tx, { actor: p.actor, action: 'fix_method', entity: 'payments', entityId: pay.id, before: { method: pay.method }, after: { method: p.method, bankRef, reason: p.reason, docNo: doc.doc.docNo } });
+    // W20: thu tiền mặt sửa thành chuyển khoản = tiền mặt được phép rời két → cảnh báo đỏ cho chủ / kế toán soát sao kê (người thứ hai).
+    if (pay.direction === 'in' && pay.method === 'cash' && p.method === 'bank')
+      await tx
+        .insert(alerts)
+        .values({ branchId: p.branchId, code: 'PAYMENT_FIXED_TO_BANK', refId: pay.id, message: `${p.actor} sửa khoản thu tiền mặt ${new Decimal(pay.amount).toFixed(0)}đ (${doc.doc.docNo}) thành chuyển khoản mã ${bankRef}: ${p.reason}` })
+        .onConflictDoNothing();
     return { docNo: doc.doc.docNo, duplicate: false };
   });
 }
