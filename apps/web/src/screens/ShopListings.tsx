@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtMoney } from '../lib/format';
+import { ChipPick, FilterGroup, ListLayout, SearchBar, matchText, usePager } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 import type { CatalogItem } from './Pos';
 
@@ -90,53 +91,102 @@ export function ShopListings() {
   const [ok, setOk] = useState(false);
   const priceOf = (code: string) => cars.data?.find((c) => c.productCode === code)?.retailPrice ?? null;
   const listed = new Set(r.data?.map((l) => l.productCode));
+  const [text, setText] = useState('');
+  const [pub, setPub] = useState<'' | 'on' | 'off'>('');
+  const [adding, setAdding] = useState(false);
+  const rows = (r.data ?? []).filter((l) => (!pub || (pub === 'on') === l.published) && matchText(text, [l.productCode, l.title, l.description]));
+  const { view, pager } = usePager(rows, 'xe', JSON.stringify([text, pub]));
   return (
-    <Page title="Xe đăng web" actions={<a className="btn btn-secondary" href="/shop" target="_blank" rel="noopener">Xem trang khách ↗</a>}>
-      {ok && <Notice tone="ok">Đã lưu. Trang khách cập nhật ngay.</Notice>}
-      <ErrorBox error={r.error ?? cars.error} onRetry={r.reload} />
-      {edit ? (
-        <Editor key={edit.productCode} draft={edit} price={priceOf(edit.productCode)} onSaved={() => (setEdit(null), setOk(true), r.reload())} onCancel={() => setEdit(null)} />
-      ) : (
-        <div className="card row">
-          <Select aria-label="Thêm xe lên web" value={add} onChange={(e) => setAdd(e.target.value)} style={{ flex: 1 }}>
-            <option value="">Chọn xe trong danh mục để đăng</option>
-            {cars.data
-              ?.filter((c) => !listed.has(c.productCode))
-              .map((c) => (
-                <option key={c.id} value={c.productCode}>
-                  {c.productCode} · {c.name}
-                </option>
-              ))}
-          </Select>
-          <Button
-            disabled={!add}
-            onClick={() => {
-              const c = cars.data?.find((x) => x.productCode === add);
-              setOk(false);
-              setEdit({ productCode: add, title: c?.name ?? add, description: '', imageUrl: '', published: true, sortOrder: String((r.data?.length ?? 0) + 1) });
-              setAdd('');
-            }}
-          >
-            Đăng xe này
-          </Button>
-        </div>
-      )}
-      {r.loading && !r.data && <Loading />}
-      {r.data && (
-        <DataTable
-          rows={r.data}
-          rowKey={(l) => l.id}
-          onRow={(l) => (setOk(false), setEdit(toDraft(l)))}
-          columns={[
-            { key: 'o', label: '#', render: (l) => String(l.sortOrder) },
-            { key: 'c', label: 'Mã', render: (l) => l.productCode },
-            { key: 't', label: 'Tên trên web', render: (l) => l.title },
-            { key: 'p', label: 'Giá', align: 'right', render: (l) => fmtMoney(priceOf(l.productCode)) || 'Liên hệ' },
-            { key: 's', label: 'Trạng thái', render: (l) => (l.published ? 'Đang hiện' : 'Đang ẩn') },
-            { key: 'e', label: '', render: (l) => <Button kind="ghost" onClick={() => (setOk(false), setEdit(toDraft(l)))}>Sửa</Button> },
-          ]}
-        />
-      )}
+    <Page title="Xe đăng web">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Trạng thái">
+              <ChipPick
+                options={
+                  [
+                    ['', 'Tất cả'],
+                    ['on', 'Đang hiện'],
+                    ['off', 'Đang ẩn'],
+                  ] as const
+                }
+                value={pub}
+                onChange={setPub}
+              />
+            </FilterGroup>
+            <a className="btn btn-secondary" href="/shop" target="_blank" rel="noopener">
+              Xem trang khách ↗
+            </a>
+          </>
+        }
+        search={<SearchBar label="Tìm xe đăng web" placeholder="Theo mã xe, tên trên web, mô tả…" value={text} onChange={setText} />}
+        actions={<Button onClick={() => (setAdding((v) => !v), setEdit(null))}>{adding ? 'Đóng' : '+ Đăng xe'}</Button>}
+      >
+        {ok && <Notice tone="ok">Đã lưu. Trang khách cập nhật ngay.</Notice>}
+        <ErrorBox error={r.error ?? cars.error} onRetry={r.reload} />
+        {edit && <Editor key={edit.productCode} draft={edit} price={priceOf(edit.productCode)} onSaved={() => (setEdit(null), setOk(true), r.reload())} onCancel={() => setEdit(null)} />}
+        {adding && !edit && (
+          <div className="card row">
+            <Select aria-label="Thêm xe lên web" value={add} onChange={(e) => setAdd(e.target.value)} style={{ flex: 1 }}>
+              <option value="">Chọn xe trong danh mục để đăng</option>
+              {cars.data
+                ?.filter((c) => !listed.has(c.productCode))
+                .map((c) => (
+                  <option key={c.id} value={c.productCode}>
+                    {c.productCode} · {c.name}
+                  </option>
+                ))}
+            </Select>
+            <Button
+              disabled={!add}
+              onClick={() => {
+                const c = cars.data?.find((x) => x.productCode === add);
+                setOk(false);
+                setAdding(false);
+                setEdit({ productCode: add, title: c?.name ?? add, description: '', imageUrl: '', published: true, sortOrder: String((r.data?.length ?? 0) + 1) });
+                setAdd('');
+              }}
+            >
+              Đăng xe này
+            </Button>
+          </div>
+        )}
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Mã xe</th>
+                  <th>Tên trên web</th>
+                  <th className="num">Giá</th>
+                  <th>Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td colSpan={2}>{rows.length} xe</td>
+                  <td colSpan={2} className="small">
+                    Đang hiện {rows.filter((l) => l.published).length}
+                  </td>
+                  <td />
+                </tr>
+                {view.map((l) => (
+                  <tr key={l.id} className="clickable" onClick={() => (setOk(false), setEdit(toDraft(l)))}>
+                    <td>{l.sortOrder}</td>
+                    <td className="mono">{l.productCode}</td>
+                    <td>{l.title}</td>
+                    <td className="num">{fmtMoney(priceOf(l.productCode)) || 'Liên hệ'}</td>
+                    <td>{l.published ? 'Đang hiện' : 'Đang ẩn'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
     </Page>
   );
 }

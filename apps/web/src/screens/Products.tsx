@@ -9,6 +9,7 @@ import { ITEM_KIND_LABEL, type ItemKind } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
+import { SearchBar } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 import { useWarehouses } from '../lib/warehouses';
 import { EditItem, NewItem, type CatalogRow } from './Catalog';
@@ -20,6 +21,10 @@ export interface ProductRow extends CatalogRow {
   cost: string | null;
   byWarehouse: Record<string, number>;
   tracking: string;
+  /** W30: giá ở các bảng giá được hỏi (id bảng → giá). */
+  bookPrices?: Record<string, string>;
+  /** W31: giá nhập cuối. */
+  lastCost?: string | null;
 }
 interface Filters {
   groups: { name: string; n: number }[];
@@ -50,7 +55,6 @@ const COLS = [
 type Col = (typeof COLS)[number][0];
 const DEFAULT_COLS: Col[] = ['code', 'name', 'group', 'kind', 'price', 'cost', 'stock', 'byWh', 'location', 'supplier'];
 const COLS_KEY = 'w28-cot-hang-hoa';
-const PAGE = 50;
 
 function Radio<T extends string>({ name, value, set, options }: { name: string; value: T; set: (v: T) => void; options: readonly (readonly [T, string])[] }) {
   return (
@@ -110,7 +114,8 @@ export function Products() {
   const [kinds, setKinds] = useState<ItemKind[]>([]);
   const [gift, setGift] = useState<'' | '1' | '0'>('');
   const [status, setStatus] = useState<'active' | 'inactive' | 'all'>('active');
-  const [limit, setLimit] = useState(PAGE);
+  const [size, setSize] = useState(15);
+  const [page, setPage] = useState(0);
   const [cols, setCols] = useState<Col[]>(() => {
     try {
       const v = JSON.parse(localStorage.getItem(COLS_KEY) ?? 'null') as Col[] | null;
@@ -126,12 +131,15 @@ export function Products() {
   const [msg, setMsg] = useState<string | null>(null);
   // Gõ tới đâu tìm tới đó.
   useEffect(() => {
-    const t = setTimeout(() => (setQ(text.trim()), setLimit(PAGE)), 350);
+    const t = setTimeout(() => setQ(text.trim()), 350);
     return () => clearTimeout(t);
   }, [text]);
   useEffect(() => localStorage.setItem(COLS_KEY, JSON.stringify(cols)), [cols]);
-  const query = { q, warehouseId: wh, groupName: group, stock, createdFrom: from, createdTo: to, supplier, brand, location, kinds: kinds.join(','), gift, status, limit: String(limit) };
+  const query = { q, warehouseId: wh, groupName: group, stock, createdFrom: from, createdTo: to, supplier, brand, location, kinds: kinds.join(','), gift, status, limit: String(size), offset: String(page * size) };
   const clean = Object.fromEntries(Object.entries(query).filter(([, v]) => v)) as Record<string, string>;
+  // W31: về trang 1 khi đổi điều kiện lọc.
+  const filterKey = JSON.stringify({ ...query, limit: '', offset: '' });
+  useEffect(() => setPage(0), [filterKey]);
   const r = useApi<{ rows: ProductRow[]; total: number; totalQty: string; totalValue: string }>('/catalog/products', clean);
   const show = (c: Col) => cols.includes(c);
   const clear = () => {
@@ -295,13 +303,7 @@ export function Products() {
             ))}
           </div>
           <div className="row" style={{ position: 'relative' }}>
-            <Input
-              aria-label="Tìm hàng hóa"
-              placeholder="Tìm theo mã hàng, mã vạch, tên, nhóm, thương hiệu, vị trí, nhà cung cấp, loại xe, màu, số khung, số máy, ghi chú…"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              style={{ flex: 1 }}
-            />
+            <SearchBar label="Tìm hàng hóa" placeholder="Tìm theo mã hàng, mã vạch, tên, nhóm, thương hiệu, vị trí, nhà cung cấp, loại xe, màu, số khung, số máy, ghi chú…" value={text} onChange={setText} />
             <Button kind="ghost" onClick={() => setPickCols((x) => !x)}>
               Chọn cột
             </Button>
@@ -398,12 +400,25 @@ export function Products() {
                     })}
                   </tbody>
                 </table>
+                <div className="inv-pager">
+                  <span>Hiển thị</span>
+                  <Select aria-label="Số dòng" value={String(size)} onChange={(e) => (setSize(Number(e.target.value)), setPage(0))} style={{ width: 'auto' }}>
+                    {[15, 20, 50, 100].map((n) => (
+                      <option key={n} value={n}>
+                        {n} dòng
+                      </option>
+                    ))}
+                  </Select>
+                  <span style={{ flex: 1 }} />
+                  <Button kind="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+                    ‹
+                  </Button>
+                  <span>{r.data.total ? `${page * size + 1} - ${Math.min(r.data.total, page * size + size)} trong ${r.data.total.toLocaleString('vi-VN')} hàng hóa` : '0 hàng hóa'}</span>
+                  <Button kind="ghost" disabled={(page + 1) * size >= r.data.total} onClick={() => setPage((p) => p + 1)}>
+                    ›
+                  </Button>
+                </div>
               </div>
-              {r.data.rows.length < r.data.total && (
-                <Button kind="ghost" onClick={() => setLimit((l) => l + PAGE)}>
-                  Xem thêm ({r.data.total - r.data.rows.length} mã nữa)
-                </Button>
-              )}
             </>
           )}
         </div>

@@ -9,6 +9,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { ITEM_KIND_LABEL, vnDay, type ItemKind } from '@vin/shared';
+import { CheckList, FilterGroup, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { MoneyInput } from '../components/Payments';
 import { Button, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
@@ -38,20 +39,18 @@ export interface PriceBook {
 }
 
 export function Pricing() {
-  const [tab, setTab] = useState<'price' | 'promo'>('price');
   return (
     <Page title="Thiết lập giá">
-      <div className="wh-tabs" role="tablist">
-        <button type="button" className={`wh-tab${tab === 'price' ? ' on' : ''}`} onClick={() => setTab('price')}>
-          <strong>Bảng giá</strong>
-          <span className="small">Bảng giá chung (bán lẻ) và các bảng giá bán buôn, khách quen…</span>
-        </button>
-        <button type="button" className={`wh-tab${tab === 'promo' ? ' on' : ''}`} onClick={() => setTab('promo')}>
-          <strong>Chương trình giảm giá</strong>
-          <span className="small">Chương trình VinFast áp khi bán xe</span>
-        </button>
-      </div>
-      {tab === 'price' ? <PriceBooks /> : <Programs />}
+      <PriceBooks />
+    </Page>
+  );
+}
+
+/** W31 (anh dặn): Chương trình giảm giá VinFast tách thành mục riêng trên menu. */
+export function VfPrograms() {
+  return (
+    <Page title="Chương trình VinFast">
+      <Programs />
     </Page>
   );
 }
@@ -144,205 +143,321 @@ function BookForm({ book, onDone, onCancel }: { book: PriceBook | null; onDone: 
   );
 }
 
+const GENERAL = 'general';
+type Cmp = '' | 'lt' | 'eq' | 'gt';
+type CmpWith = '' | 'cost' | 'lastCost' | typeof GENERAL;
+
+/** Tải bảng đang xem ra file CSV (mở được bằng Excel). */
+function exportCsv(rows: ProductRow[], cols: { id: string; name: string }[], priceOf: (col: string, it: ProductRow) => string | null) {
+  const esc = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const head = ['Mã hàng', 'Tên hàng', 'Giá vốn', 'Giá nhập cuối', ...cols.map((c) => c.name)];
+  const body = rows.map((it) => [it.productCode, it.name, it.cost ?? '', it.lastCost ?? '', ...cols.map((c) => priceOf(c.id, it) ?? '')]);
+  const csv = '﻿' + [head, ...body].map((r) => r.map((v) => esc(String(v))).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `bang-gia-${vnDay(new Date())}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/**
+ * W31 — Thiết lập giá đúng như KiotViet (ảnh anh gửi): tiêu đề "n bảng giá"; ô tìm "Theo mã, tên hàng"; nút + Bảng giá, Import, Xuất file.
+ * Lọc trái: Bảng giá (chọn nhiều, có "Tạo mới"), Nhóm hàng, Tồn kho, Giá bán (điều kiện + giá so sánh).
+ * Bảng: Mã hàng, Tên hàng, Giá vốn, Giá nhập cuối, mỗi bảng giá đã chọn một cột; dòng tìm trên cột (Tìm mã hàng, Tìm tên hàng).
+ * Gõ giá vào ô rồi rời ô (hoặc Enter) là lưu ngay, hiện "Cập nhật dữ liệu thành công".
+ */
 function PriceBooks() {
   const { can } = useSession();
   const books = useApi<PriceBook[]>('/catalog/price-books');
   const [shown, setShown] = useState<string[]>(() => {
     try {
-      return (JSON.parse(localStorage.getItem(BOOKS_KEY) ?? '[]') as string[]) ?? [];
+      const v = JSON.parse(localStorage.getItem(BOOKS_KEY) ?? 'null') as string[] | null;
+      return v?.length ? v : [GENERAL];
     } catch {
-      return [];
+      return [GENERAL];
     }
   });
   useEffect(() => localStorage.setItem(BOOKS_KEY, JSON.stringify(shown)), [shown]);
   const [form, setForm] = useState<PriceBook | 'new' | null>(null);
   const [text, setText] = useState('');
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState<ItemKind | ''>('');
+  const [codeF, setCodeF] = useState('');
+  const [nameF, setNameF] = useState('');
+  const [deb, setDeb] = useState({ q: '', code: '', name: '' });
   const [group, setGroup] = useState('');
-  const [limit, setLimit] = useState(100);
-  /** Giá đã gõ: `${cột}:${itemId}`; cột = 'general' hoặc id bảng giá. */
+  const [kind, setKind] = useState<ItemKind | ''>('');
+  const [stock, setStock] = useState<'' | 'in' | 'out'>('');
+  const [cmp, setCmp] = useState<Cmp>('');
+  const [cmpWith, setCmpWith] = useState<CmpWith>('');
+  const [size, setSize] = useState(15);
+  const [page, setPage] = useState(0);
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const [branchOnly, setBranchOnly] = useState(false);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<Record<string, string>>({});
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [err, setErr] = useState<Error | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [bulk, setBulk] = useState(false);
-  const [key, setKey] = useState(() => crypto.randomUUID());
   useEffect(() => {
-    const t = setTimeout(() => setQ(text.trim()), 350);
+    const t = setTimeout(() => setDeb({ q: text.trim(), code: codeF.trim(), name: nameF.trim() }), 350);
     return () => clearTimeout(t);
-  }, [text]);
-  const cols = (books.data ?? []).filter((b) => shown.includes(b.id));
+  }, [text, codeF, nameF]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2500);
+    return () => clearTimeout(t);
+  }, [toast]);
+  const allBooks = [{ id: GENERAL, name: 'Bảng giá chung' }, ...(books.data ?? []).map((b) => ({ id: b.id, name: b.name }))];
+  const cols = allBooks.filter((b) => shown.includes(b.id));
+  const bookIds = cols.filter((c) => c.id !== GENERAL).map((c) => c.id);
   const groups = useApi<{ id: string; name: string }[]>('/catalog/groups');
-  const r = useApi<{ rows: ProductRow[]; total: number }>(
-    '/catalog/products',
-    Object.fromEntries(Object.entries({ q, kinds: kind, groupName: group, limit: String(limit), bookIds: cols.map((c) => c.id).join(',') }).filter(([, v]) => v)) as Record<string, string>,
-  );
-  const changed = Object.entries(edits).filter(([, v]) => v !== undefined && v !== '');
-  const save = async () => {
-    const rows = r.data?.rows ?? [];
-    const code = (id: string) => rows.find((x) => x.id === id)!.productCode;
-    setBusy(true);
+  const filtering = !!(cmp && cmpWith);
+  const query = Object.fromEntries(
+    Object.entries({
+      q: deb.q,
+      code: deb.code,
+      name: deb.name,
+      kinds: kind,
+      groupName: group,
+      stock,
+      bookIds: bookIds.join(','),
+      limit: String(filtering ? 500 : size),
+      offset: String(filtering ? 0 : page * size),
+    }).filter(([, v]) => v),
+  ) as Record<string, string>;
+  useEffect(() => setPage(0), [deb.q, deb.code, deb.name, kind, group, stock, size, cmp, cmpWith]);
+  const r = useApi<{ rows: ProductRow[]; total: number }>('/catalog/products', query);
+  const priceOf = (col: string, it: ProductRow): string | null => saved[`${col}:${it.id}`] ?? (col === GENERAL ? it.retailPrice : (it.bookPrices?.[col] ?? null));
+  // Giá bán (bảng giá đầu tiên đang chọn) so với giá vốn / giá nhập cuối / bảng giá chung.
+  const first = cols[0]?.id ?? GENERAL;
+  const passCmp = (it: ProductRow) => {
+    if (!filtering) return true;
+    const sell = Number(priceOf(first, it) ?? NaN);
+    const other = Number((cmpWith === GENERAL ? priceOf(GENERAL, it) : it[cmpWith as 'cost' | 'lastCost']) ?? NaN);
+    if (Number.isNaN(sell) || Number.isNaN(other)) return false;
+    return cmp === 'lt' ? sell < other : cmp === 'gt' ? sell > other : sell === other;
+  };
+  const all = (r.data?.rows ?? []).filter(passCmp);
+  const total = filtering ? all.length : (r.data?.total ?? 0);
+  const view = filtering ? all.slice(page * size, page * size + size) : all;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const save = async (col: string, it: ProductRow) => {
+    const k = `${col}:${it.id}`;
+    const v = edits[k];
+    if (v === undefined || v === (priceOf(col, it) ?? '')) return setEdits(({ [k]: _, ...x }) => x);
+    setBusyKey(k);
     setErr(null);
     try {
-      let n = 0;
-      const general = changed.filter(([k, v]) => k.startsWith('general:') && v !== '0');
-      if (general.length) n += (await api<{ saved: number }>('/catalog/items/prices/bulk', { body: { kind: 'retail', branchOnly, note: note.trim() || undefined, lines: general.map(([k, price]) => ({ productCode: code(k.slice(8)), price })) }, idempotencyKey: key })).saved;
-      for (const b of cols) {
-        const mine = changed.filter(([k]) => k.startsWith(`${b.id}:`));
-        if (mine.length) n += (await api<{ saved: number }>(`/catalog/price-books/${b.id}/prices`, { body: { lines: mine.map(([k, price]) => ({ productCode: code(k.slice(b.id.length + 1)), price: price === 'x' ? '' : price })) } })).saved;
+      if (col === GENERAL) {
+        if (!v) throw new Error('Bảng giá chung không để trống giá.');
+        await api('/catalog/items/prices/bulk', { body: { kind: 'retail', lines: [{ productCode: it.productCode, price: v }] }, idempotencyKey: crypto.randomUUID() });
+      } else {
+        await api(`/catalog/price-books/${col}/prices`, { body: { lines: [{ productCode: it.productCode, price: v }] } });
       }
-      setMsg(`Đã lưu ${n} giá. Giá chung cũ vẫn giữ trong lịch sử.`);
-      setEdits({});
-      setKey(crypto.randomUUID());
-      r.reload();
-      books.reload();
+      setSaved((x) => ({ ...x, [k]: v }));
+      setEdits(({ [k]: _, ...x }) => x);
+      setToast('Cập nhật dữ liệu thành công');
     } catch (e) {
       setErr(e as Error);
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
-  const cell = (col: string, it: ProductRow, now: string | null) => {
+  const cell = (col: string, it: ProductRow) => {
     const k = `${col}:${it.id}`;
-    const v = edits[k];
+    const now = priceOf(col, it);
+    const v = edits[k] ?? now ?? '';
     return (
-      <Input
-        aria-label={`Giá ${col === 'general' ? 'chung' : (cols.find((c) => c.id === col)?.name ?? '')} ${it.productCode}`}
+      <input
+        className={`pb-cell${busyKey === k ? ' busy' : ''}${col !== GENERAL && !now ? ' empty' : ''}`}
+        aria-label={`Giá ${cols.find((c) => c.id === col)?.name ?? ''} ${it.productCode}`}
         inputMode="numeric"
-        placeholder={now ? dots(now) : col === 'general' ? 'Gõ giá' : 'theo giá chung'}
-        value={v && v !== 'x' ? dots(v) : ''}
+        placeholder={col === GENERAL ? 'Gõ giá' : dots(priceOf(GENERAL, it) ?? '')}
+        title={col !== GENERAL && !now ? 'Chưa có giá riêng: bán theo Bảng giá chung' : ''}
+        value={v ? dots(v) : ''}
+        disabled={!can('price.manage')}
         onChange={(e) => setEdits((x) => ({ ...x, [k]: e.target.value.replace(/\D/g, '').slice(0, 12) }))}
-        style={{ minWidth: 110 }}
+        onBlur={() => void save(col, it)}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       />
     );
   };
+  const addable = allBooks.filter((b) => !shown.includes(b.id));
   return (
-    <div className="inv-layout">
-      <aside className="card inv-filter">
-        <div>
-          <h3>Bảng giá</h3>
-          <div className="radio-list">
-            <label>
-              <input type="checkbox" checked disabled /> Bảng giá chung (bán lẻ)
-            </label>
-            {(books.data ?? []).map((b) => (
-              <label key={b.id} title={b.note ?? ''}>
-                <input type="checkbox" checked={shown.includes(b.id)} onChange={(e) => setShown(e.target.checked ? [...shown, b.id] : shown.filter((x) => x !== b.id))} />
-                <span style={{ flex: 1 }}>
-                  {b.name}
-                  <span className="small muted">
-                    {' '}
-                    · {b.items} mã{!b.usable ? ' · không dùng hôm nay' : ''}
-                  </span>
-                </span>
-                {can('price.manage') && (
-                  <button type="button" className="link-btn small" onClick={() => setForm(b)}>
-                    Sửa
-                  </button>
-                )}
-              </label>
-            ))}
-          </div>
-          {can('price.manage') && (
-            <Button kind="secondary" onClick={() => setForm('new')} style={{ marginTop: 8 }}>
-              + Thêm bảng giá
-            </Button>
-          )}
-        </div>
-        <div>
-          <h3>Loại hàng</h3>
-          <Select aria-label="Loại hàng" value={kind} onChange={(e) => setKind(e.target.value as ItemKind | '')}>
-            <option value="">Mọi loại</option>
-            {KINDS.map((k) => (
-              <option key={k} value={k}>
-                {ITEM_KIND_LABEL[k]}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div>
-          <h3>Nhóm hàng</h3>
-          <Select aria-label="Nhóm hàng" value={group} onChange={(e) => setGroup(e.target.value)}>
-            <option value="">Mọi nhóm</option>
-            {(groups.data ?? []).map((g) => (
-              <option key={g.id}>{g.name}</option>
-            ))}
-          </Select>
-        </div>
-      </aside>
-      <div className="stack">
-        {msg && <Notice tone="ok">{msg}</Notice>}
-        {form && <BookForm book={form === 'new' ? null : form} onCancel={() => setForm(null)} onDone={(m) => (setMsg(m), setForm(null), books.reload(), r.reload())} />}
-        {bulk && <BulkPrices onCancel={() => setBulk(false)} onSaved={(m) => (setMsg(m), setBulk(false), r.reload())} />}
-        <div className="row">
-          <div className="inv-search">
-            <span aria-hidden>⌕</span>
-            <input aria-label="Tìm hàng để đặt giá" placeholder="Tìm mã, tên, nhóm, loại xe, màu…" value={text} onChange={(e) => setText(e.target.value)} />
-          </div>
+    <>
+      <div className="row list-top">
+        <h2 style={{ margin: 0, minWidth: 140 }}>{allBooks.length} bảng giá</h2>
+        <SearchBar label="Tìm hàng để đặt giá" placeholder="Theo mã, tên hàng" value={text} onChange={setText} />
+        {can('price.manage') && <Button onClick={() => setForm('new')}>+ Bảng giá</Button>}
+        {can('price.manage') && (
           <Button kind="secondary" onClick={() => setBulk(true)}>
-            Dán bảng giá từ Excel
+            Import
           </Button>
-        </div>
-        <ErrorBox error={r.error ?? books.error} onRetry={r.reload} />
-        {r.loading && !r.data && <Loading />}
-        {r.data && (
-          <div className="inv-table card">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Mã hàng</th>
-                  <th>Tên hàng</th>
-                  <th>Loại</th>
-                  <th className="num">Giá vốn</th>
-                  <th className="num">Giá chung hiện tại</th>
-                  <th>Giá chung mới</th>
-                  {cols.map((c) => (
-                    <th key={c.id}>{c.name}</th>
+        )}
+        <Button kind="secondary" disabled={!view.length} onClick={() => exportCsv(filtering ? all : view, cols, priceOf)}>
+          Xuất file
+        </Button>
+      </div>
+      <div className="inv-layout">
+        <aside className="card inv-filter">
+          <FilterGroup
+            title="Bảng giá"
+            link={
+              can('price.manage') && (
+                <button type="button" className="link-btn small" onClick={() => setForm('new')}>
+                  Tạo mới
+                </button>
+              )
+            }
+          >
+            <div className="pb-chips">
+              {cols.map((c) => (
+                <span key={c.id} className="pb-chip">
+                  <button type="button" className="pb-chip-name" title="Sửa bảng giá" onClick={() => c.id !== GENERAL && can('price.manage') && setForm((books.data ?? []).find((b) => b.id === c.id) ?? null)}>
+                    {c.name}
+                  </button>
+                  <button type="button" aria-label={`Bỏ ${c.name}`} onClick={() => setShown(shown.filter((x) => x !== c.id))}>
+                    ×
+                  </button>
+                </span>
+              ))}
+              {addable.length > 0 && (
+                <Select aria-label="Thêm bảng giá vào bảng" value="" onChange={(e) => e.target.value && setShown([...shown, e.target.value])}>
+                  <option value="">Chọn bảng giá…</option>
+                  {addable.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {r.data.rows.map((it) => (
-                  <tr key={it.id} className={Object.keys(edits).some((k) => k.endsWith(it.id)) ? 'is-open' : ''}>
-                    <td className="mono">{it.productCode}</td>
-                    <td>{it.name}</td>
-                    <td>{ITEM_KIND_LABEL[it.kind]}</td>
-                    <td className="num">{it.cost ? fmtMoney(it.cost) : ''}</td>
-                    <td className="num">{it.retailPrice ? fmtMoney(it.retailPrice) : <span className="muted">chưa có</span>}</td>
-                    <td>{cell('general', it, null)}</td>
+                </Select>
+              )}
+            </div>
+          </FilterGroup>
+          <FilterGroup title="Nhóm hàng">
+            <Select aria-label="Nhóm hàng" value={group} onChange={(e) => setGroup(e.target.value)}>
+              <option value="">Chọn nhóm hàng</option>
+              {(groups.data ?? []).map((g) => (
+                <option key={g.id}>{g.name}</option>
+              ))}
+            </Select>
+          </FilterGroup>
+          <FilterGroup title="Loại hàng">
+            <Select aria-label="Loại hàng" value={kind} onChange={(e) => setKind(e.target.value as ItemKind | '')}>
+              <option value="">Tất cả</option>
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {ITEM_KIND_LABEL[k]}
+                </option>
+              ))}
+            </Select>
+          </FilterGroup>
+          <FilterGroup title="Tồn kho">
+            <Select aria-label="Tồn kho" value={stock} onChange={(e) => setStock(e.target.value as typeof stock)}>
+              <option value="">Tất cả</option>
+              <option value="in">Còn hàng trong kho</option>
+              <option value="out">Hết hàng trong kho</option>
+            </Select>
+          </FilterGroup>
+          <FilterGroup title="Giá bán">
+            <div className="stack" style={{ gap: 6 }}>
+              <Select aria-label="Chọn điều kiện" value={cmp} onChange={(e) => setCmp(e.target.value as Cmp)}>
+                <option value="">Chọn điều kiện</option>
+                <option value="lt">Nhỏ hơn</option>
+                <option value="eq">Bằng</option>
+                <option value="gt">Lớn hơn</option>
+              </Select>
+              <Select aria-label="Chọn giá so sánh" value={cmpWith} onChange={(e) => setCmpWith(e.target.value as CmpWith)}>
+                <option value="">Chọn giá so sánh</option>
+                <option value="cost">Giá vốn</option>
+                <option value="lastCost">Giá nhập cuối</option>
+                {first !== GENERAL && <option value={GENERAL}>Bảng giá chung</option>}
+              </Select>
+              {filtering && <span className="small muted">So giá ở "{cols[0]?.name ?? 'Bảng giá chung'}"</span>}
+            </div>
+          </FilterGroup>
+        </aside>
+        <div className="stack">
+          {form && <BookForm book={form === 'new' ? null : form} onCancel={() => setForm(null)} onDone={(m) => (setToast(m), setForm(null), books.reload(), r.reload())} />}
+          {bulk && <BulkPrices onCancel={() => setBulk(false)} onSaved={(m) => (setToast(m), setBulk(false), setSaved({}), r.reload())} />}
+          <ErrorBox error={err ?? r.error ?? books.error} onRetry={r.reload} />
+          {r.loading && !r.data && <Loading />}
+          {r.data && (
+            <div className="inv-table card">
+              <table className="table pb-table">
+                <thead>
+                  <tr>
+                    <th>Mã hàng</th>
+                    <th>Tên hàng</th>
+                    <th className="num">Giá vốn</th>
+                    <th className="num">Giá nhập cuối</th>
                     {cols.map((c) => (
-                      <td key={c.id}>{cell(c.id, it, (it as ProductRow & { bookPrices?: Record<string, string> }).bookPrices?.[c.id] ?? null)}</td>
+                      <th key={c.id} className="num">
+                        {c.name}
+                      </th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {r.data && r.data.rows.length < r.data.total && (
-          <Button kind="ghost" onClick={() => setLimit((l) => l + 100)}>
-            Xem thêm ({r.data.total - r.data.rows.length} mã nữa)
-          </Button>
-        )}
-        {cols.length === 0 && (books.data ?? []).length > 0 && <p className="small muted">Tích bảng giá ở cột trái để hiện thêm cột giá của bảng đó.</p>}
-        <div className="card stack sale-pay" style={{ position: 'sticky', bottom: 8 }}>
-          <div className="row">
-            <strong>{changed.length ? `Đã gõ ${changed.length} giá mới` : 'Gõ giá vào ô trên dòng rồi bấm Lưu'}</strong>
-            <Input aria-label="Ghi chú đổi giá" placeholder="Ghi chú đổi giá chung (VD: VinFast tăng giá từ 01/12)" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} />
-            <label className="row">
-              <input type="checkbox" checked={branchOnly} onChange={(e) => setBranchOnly(e.target.checked)} /> Giá chung chỉ chi nhánh đang chọn
-            </label>
-            <Button busy={busy} disabled={!changed.length} onClick={save}>
-              Lưu giá đã sửa
-            </Button>
-          </div>
-          <ErrorBox error={err} />
+                  <tr className="pb-find">
+                    <th>
+                      <input aria-label="Tìm mã hàng" placeholder="Tìm mã hàng" value={codeF} onChange={(e) => setCodeF(e.target.value)} />
+                    </th>
+                    <th>
+                      <input aria-label="Tìm tên hàng" placeholder="Tìm tên hàng" value={nameF} onChange={(e) => setNameF(e.target.value)} />
+                    </th>
+                    <th colSpan={2 + cols.length} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.length === 0 && (
+                    <tr>
+                      <td colSpan={4 + cols.length} className="muted">
+                        Không có hàng nào khớp điều kiện tìm.
+                      </td>
+                    </tr>
+                  )}
+                  {view.map((it) => (
+                    <tr key={it.id}>
+                      <td className="mono">{it.productCode}</td>
+                      <td>{it.name}</td>
+                      <td className="num">{fmtMoney(it.cost ?? '0')}</td>
+                      <td className="num">{fmtMoney(it.lastCost ?? '0')}</td>
+                      {cols.map((c) => (
+                        <td key={c.id} className="num">
+                          {cell(c.id, it)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="inv-pager">
+                <span>Hiển thị</span>
+                <Select aria-label="Số dòng" value={String(size)} onChange={(e) => setSize(Number(e.target.value))} style={{ width: 'auto' }}>
+                  {[15, 20, 50, 100].map((n) => (
+                    <option key={n} value={n}>
+                      {n} dòng
+                    </option>
+                  ))}
+                </Select>
+                <span style={{ flex: 1 }} />
+                <Button kind="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+                  ‹
+                </Button>
+                <span>
+                  {total ? `${page * size + 1} - ${Math.min(total, page * size + size)} trong ${total.toLocaleString('vi-VN')} hàng hóa` : '0 hàng hóa'}
+                </span>
+                <Button kind="ghost" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>
+                  ›
+                </Button>
+              </div>
+            </div>
+          )}
+          <p className="small muted">Ô giá bảng riêng để trống thì bán theo Bảng giá chung. Đổi giá chung vẫn giữ giá cũ trong lịch sử.</p>
         </div>
       </div>
-    </div>
+      {toast && (
+        <div className="toast" role="status">
+          ✓ {toast}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -387,7 +502,9 @@ function Programs() {
     return [...byPrefix.values()];
   }, [cars.data]);
   const [text, setText] = useState('');
-  const [st, setSt] = useState<'' | 'running' | 'soon' | 'ended'>('running');
+  const [sts, setSts] = useState<('running' | 'soon' | 'ended')[]>(['running', 'soon']);
+  const [mdl, setMdl] = useState<string[]>([]);
+  const [time, setTime] = useState(timeDefault('all'));
   const [f, setF] = useState<ReturnType<typeof emptyPolicy> | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -395,8 +512,15 @@ function Programs() {
   const today = vnDay(new Date());
   const stateOf = (p: Policy) => (p.validFrom.slice(0, 10) > today ? 'soon' : p.validTo && p.validTo.slice(0, 10) < today ? 'ended' : 'running');
   const LABEL = { running: 'Đang chạy', soon: 'Sắp tới', ended: 'Hết hạn' } as const;
-  const t = text.trim().toLowerCase();
-  const rows = (r.data ?? []).filter((p) => (!st || stateOf(p) === st) && (!t || `${p.code} ${p.name} ${p.modelPrefix ?? ''} ${models.find((m) => m.prefix === p.modelPrefix)?.model ?? ''}`.toLowerCase().includes(t)));
+  const rows = (r.data ?? []).filter(
+    (p) =>
+      (!sts.length || sts.includes(stateOf(p))) &&
+      (!mdl.length || mdl.includes(p.modelPrefix ?? '')) &&
+      inTime(p.validFrom, time) &&
+      matchText(text, [p.code, p.name, p.modelPrefix, p.note, models.find((m) => m.prefix === p.modelPrefix)?.model]),
+  );
+  const { view, pager } = usePager(rows, 'chương trình', JSON.stringify([text, sts, mdl, time]));
+  const totalAmount = rows.reduce((a, p) => a + BigInt(p.amount || '0'), 0n);
   const save = async () => {
     if (!f) return;
     setBusy(true);
@@ -416,36 +540,28 @@ function Programs() {
   return (
     <div className="inv-layout">
       <aside className="card inv-filter">
-        <div>
-          <h3>Trạng thái</h3>
-          <div className="radio-list">
-            {(
-              [
-                ['running', 'Đang chạy'],
-                ['soon', 'Sắp tới'],
-                ['ended', 'Hết hạn'],
-                ['', 'Tất cả'],
-              ] as const
-            ).map(([k, l]) => (
-              <label key={k}>
-                <input type="radio" name="ct-st" checked={st === k} onChange={() => setSt(k)} /> {l}
-              </label>
-            ))}
-          </div>
-        </div>
-        <Notice>Chương trình ở đây hiện ra khi bán xe (Bán hàng → Chương trình giảm giá VinFast), tự lọc theo mẫu xe và ngày hiệu lực; số tiền vào Công nợ VinFast để làm claim.</Notice>
+        <FilterGroup title="Trạng thái">
+          <CheckList options={Object.entries(LABEL) as ['running' | 'soon' | 'ended', string][]} value={sts} onChange={setSts} />
+        </FilterGroup>
+        <FilterGroup title="Mẫu xe">
+          <CheckList options={[['', 'Mọi mẫu xe'] as const, ...models.map((m) => [m.prefix, m.model] as const)]} value={mdl} onChange={setMdl} />
+        </FilterGroup>
+        <FilterGroup title="Ngày bắt đầu">
+          <TimeFilter value={time} onChange={setTime} />
+        </FilterGroup>
+        <Button kind="ghost" onClick={() => (setSts([]), setMdl([]), setText(''), setTime(timeDefault('all')))}>
+          Bỏ hết lọc
+        </Button>
       </aside>
       <div className="stack">
         {msg && <Notice tone="ok">{msg}</Notice>}
-        <div className="row">
-          <div className="inv-search">
-            <span aria-hidden>⌕</span>
-            <input aria-label="Tìm chương trình" placeholder="Tìm mã, tên chương trình, mẫu xe…" value={text} onChange={(e) => setText(e.target.value)} />
-          </div>
-          {can('claims.manage') && (
-            <Button onClick={() => (setF(emptyPolicy()), setErr(null))}>+ Thêm chương trình</Button>
-          )}
+        <div className="row list-top">
+          <SearchBar label="Tìm chương trình" placeholder="Theo mã, tên chương trình, mẫu xe, số thông báo…" value={text} onChange={setText} />
+          {can('claims.manage') && <Button onClick={() => (setF(emptyPolicy()), setErr(null))}>+ Chương trình VinFast</Button>}
         </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          Chương trình hiện ra khi bán xe (ô Chương trình giảm giá VinFast), tự lọc theo mẫu xe và ngày hiệu lực; số tiền vào Công nợ VinFast để làm claim.
+        </p>
         {f && (
           <div className="card stack">
             <h2>{(r.data ?? []).some((p) => p.code === f.code) ? `Sửa chương trình ${f.code}` : 'Thêm chương trình giảm giá VinFast'}</h2>
@@ -512,14 +628,20 @@ function Programs() {
                 </tr>
               </thead>
               <tbody>
-                {rows.length === 0 && (
+                <tr className="inv-total">
+                  <td>{rows.length} chương trình</td>
+                  <td colSpan={2} />
+                  <td className="num">{fmtMoney(totalAmount.toString())}</td>
+                  <td colSpan={2} />
+                </tr>
+                {view.length === 0 && (
                   <tr>
                     <td colSpan={6} className="muted">
-                      Chưa có chương trình nào{st ? ` ${LABEL[st].toLowerCase()}` : ''}. Bấm "+ Thêm chương trình".
+                      Không có chương trình nào khớp. Bấm "+ Chương trình VinFast" để thêm.
                     </td>
                   </tr>
                 )}
-                {rows.map((p) => (
+                {view.map((p) => (
                   <tr key={p.id} className="clickable" onClick={() => can('claims.manage') && setF({ code: p.code, name: p.name, modelPrefix: p.modelPrefix ?? '', amount: p.amount, validFrom: p.validFrom.slice(0, 10), validTo: p.validTo ? p.validTo.slice(0, 10) : '', needsThanks: p.needsThanks, note: p.note ?? '' })}>
                     <td className="mono">{p.code}</td>
                     <td>{p.name}</td>
@@ -535,6 +657,7 @@ function Programs() {
                 ))}
               </tbody>
             </table>
+            {pager}
           </div>
         )}
       </div>

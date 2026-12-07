@@ -2,13 +2,14 @@
  * Công nợ VinFast (T12A, T13): bảng tiền VinFast còn nợ, khoản còn mở, chờ ghi sổ (bảo hành, GSM đã duyệt),
  * ghi tiền VinFast trả / trả VinFast / bù trừ, sổ theo kỳ (tải Excel), dán bảng đối soát công nợ từ DMS.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { copyText } from '../components/CopySheet';
 import { MoneyInput } from '../components/Payments';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, download } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';
+import { FilterGroup, ListLayout, SearchBar, matchText } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 
 type Account = 'ap_vf' | 'ar_vf_dc' | 'ar_vf_warranty' | 'ar_vf_gsm' | 'ar_vf_other';
@@ -67,7 +68,7 @@ const thisPeriod = () => {
   return `${d.getMonth() + 1}/${d.getFullYear()}`;
 };
 
-function Owed() {
+function Owed({ q = '' }: { q?: string }) {
   const r = useApi<Receivables>('/vf-receivables');
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -87,7 +88,7 @@ function Owed() {
         ]}
       />
       <DataTable
-        rows={r.data.items}
+        rows={r.data.items.filter((i) => matchText(q, [i.dmsRef, i.stage, i.dmsStatus, i.kind]))}
         rowKey={(i) => `${i.kind}-${i.dmsRef}`}
         columns={[
           { key: 'r', label: 'Mã DMS', render: (i) => (i.red ? <strong className="error">{i.dmsRef}</strong> : i.dmsRef) },
@@ -178,11 +179,14 @@ function PaymentForm({ preset, onDone }: { preset: OpenItem[]; onDone: () => voi
   );
 }
 
-function OpenItems() {
+function OpenItems({ q = '', openForm = 0 }: { q?: string; openForm?: number }) {
   const { can } = useSession();
   const r = useApi<OpenItem[]>('/vf-ledger/open');
   const [picked, setPicked] = useState<string[]>([]);
   const [form, setForm] = useState<OpenItem[] | null>(null);
+  useEffect(() => {
+    if (openForm && r.data) setForm(r.data.filter((i) => picked.includes(`${i.account}|${i.ref}`)));
+  }, [openForm, !!r.data]);
   const k = (i: OpenItem) => `${i.account}|${i.ref}`;
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -196,7 +200,7 @@ function OpenItems() {
         )
       )}
       <DataTable
-        rows={r.data}
+        rows={r.data.filter((i) => matchText(q, [i.ref, i.name, ACCOUNT_LABEL[i.account], ...i.docNos]))}
         rowKey={k}
         columns={[
           {
@@ -475,22 +479,35 @@ function Recons() {
 
 const TABS = { owed: 'VinFast còn nợ', open: 'Khoản còn mở', pending: 'Chờ ghi sổ', ledger: 'Sổ theo kỳ', recon: 'Đối soát' } as const;
 
+/** W31: khuôn chung: chọn sổ ở cột trái, ô tìm ở trên (lọc mã khoản, mã DMS, chứng từ), nút "+ Ghi tiền với VinFast". */
 export function VfLedger() {
+  const { can } = useSession();
   const [tab, setTab] = useState<keyof typeof TABS>('owed');
+  const [q, setQ] = useState('');
+  const [pay, setPay] = useState(0);
   return (
     <Page title="Công nợ VinFast">
-      <div className="row tabs">
-        {(Object.keys(TABS) as (keyof typeof TABS)[]).map((t) => (
-          <Button key={t} kind={tab === t ? 'primary' : 'secondary'} onClick={() => setTab(t)}>
-            {TABS[t]}
-          </Button>
-        ))}
-      </div>
-      {tab === 'owed' && <Owed />}
-      {tab === 'open' && <OpenItems />}
-      {tab === 'pending' && <PendingBook />}
-      {tab === 'ledger' && <PeriodLedger />}
-      {tab === 'recon' && <Recons />}
+      <ListLayout
+        filters={
+          <FilterGroup title="Xem">
+            <div className="radio-list">
+              {(Object.keys(TABS) as (keyof typeof TABS)[]).map((t) => (
+                <label key={t}>
+                  <input type="radio" name="vf-tab" checked={tab === t} onChange={() => setTab(t)} /> {TABS[t]}
+                </label>
+              ))}
+            </div>
+          </FilterGroup>
+        }
+        search={<SearchBar label="Tìm công nợ VinFast" placeholder="Theo mã DMS, mã khoản, số chứng từ, bước đang chờ…" value={q} onChange={setQ} />}
+        actions={can('vf.ledger.manage') && <Button onClick={() => (setTab('open'), setPay((n) => n + 1))}>+ Ghi tiền với VinFast</Button>}
+      >
+        {tab === 'owed' && <Owed q={q} />}
+        {tab === 'open' && <OpenItems q={q} openForm={pay} />}
+        {tab === 'pending' && <PendingBook />}
+        {tab === 'ledger' && <PeriodLedger />}
+        {tab === 'recon' && <Recons />}
+      </ListLayout>
     </Page>
   );
 }

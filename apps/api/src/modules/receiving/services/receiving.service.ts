@@ -3,7 +3,7 @@
  * Mọi phiếu nhập là chứng từ GRN qua bộ ghi sổ: Nợ Giá trị hàng tồn / Có Phải trả VinFast (hoặc nhà cung cấp).
  */
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { isCancelledDo } from '@vin/dms';
 import { branches, dmsDeliveryOrderLines, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
@@ -316,3 +316,48 @@ export async function receiveManual(
 }
 
 export { RECEIVING_THRESHOLDS };
+
+/**
+ * W31: danh sách phiếu nhập hàng của chi nhánh (mới trước) cho màn danh sách kiểu KiotViet:
+ * mã phiếu (GRN), lúc nhập, kho, loại (xe theo DO, phụ tùng theo DO, hàng ngoài), nhà cung cấp, số DO, người nhập, tổng SL, tổng giá trị, các dòng.
+ */
+export async function listReceipts(db: Db, branchId: string) {
+  const r = await db.execute<{
+    id: string;
+    doc_no: string | null;
+    kind: 'do_vehicle' | 'do_parts' | 'manual';
+    created_at: string;
+    warehouse: string;
+    supplier: string | null;
+    note: string | null;
+    who: string | null;
+    dos: string | null;
+    qty: string;
+    value: string;
+    lines: { productCode: string; name: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+  }>(sql`
+    select r.id, d.doc_no, r.kind, r.created_at, w.name warehouse, r.supplier, r.note, u.full_name who,
+      string_agg(distinct l.dms_do_no, ', ') dos, coalesce(sum(l.qty_received), 0)::text qty, coalesce(sum(l.value), 0)::text "value",
+      coalesce(json_agg(json_build_object('productCode', l.product_code, 'name', i.name, 'serial', l.serial, 'qtyExpected', l.qty_expected::text,
+        'qty', l.qty_received::text, 'unitCost', l.unit_cost::text, 'value', l.value::text, 'stub', l.stub) order by l.product_code, l.serial) filter (where l.id is not null), '[]') lines
+    from receipts r join warehouses w on w.id = r.warehouse_id
+    left join documents d on d.id = r.doc_id left join users u on u.id = r.created_by
+    left join receipt_lines l on l.receipt_id = r.id left join items i on i.product_code = l.product_code
+    where r.branch_id = ${branchId}
+    group by r.id, d.doc_no, w.name, u.full_name
+    order by r.created_at desc limit 2000`);
+  return r.rows.map((x) => ({
+    id: x.id,
+    docNo: x.doc_no,
+    kind: x.kind,
+    createdAt: new Date(x.created_at).toISOString(),
+    warehouse: x.warehouse,
+    supplier: x.kind === 'manual' ? x.supplier : VF,
+    note: x.note,
+    createdByName: x.who,
+    dos: x.dos,
+    qty: x.qty,
+    value: x.value,
+    lines: x.lines,
+  }));
+}

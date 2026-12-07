@@ -408,6 +408,8 @@ export async function searchTransfers(q: Db, p: TransferQuery) {
   const conds = [sql`(t.from_branch_id in (${ids(p.branchIds)}) or t.to_branch_id in (${ids(p.branchIds)}))`];
   // Phiếu tạm (kể cả phiếu tạm đã hủy) chỉ bên tạo thấy.
   conds.push(sql`(t.ship_doc_id is not null or t.from_branch_id in (${ids(p.branchIds)}))`);
+  // W31: chỉ chuyển giữa các chi nhánh; phiếu xếp kho trong cùng chi nhánh (cũ, hoặc nút Xếp lại kho) không hiện ở đây.
+  conds.push(sql`t.from_branch_id <> t.to_branch_id`);
   if (p.fromBranches?.length) conds.push(sql`t.from_branch_id in (${ids(p.fromBranches)})`);
   if (p.toBranches?.length) conds.push(sql`t.to_branch_id in (${ids(p.toBranches)})`);
   if (p.statuses?.length) conds.push(sql`t.status::text in (${sql.join(p.statuses.map((s) => sql`${s}`), sql`, `)})`);

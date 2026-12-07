@@ -3,6 +3,7 @@
  * Đếm phụ tùng là đếm mù: không hiện số sổ trước khi gửi. Mỗi lần quét lưu ngay (mất mạng thì vào hàng đợi).
  */
 import { useEffect, useRef, useState } from 'react';
+import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, Empty, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
@@ -33,7 +34,7 @@ interface Due {
 const KIND = { vehicle_scan: 'Quét xe cả kho', cycle: 'Đếm phụ tùng theo kệ' };
 const STATUS = { open: 'Đang đếm', submitted: 'Đã gửi, chờ duyệt', approved: 'Đã duyệt', rejected: 'Không duyệt' };
 
-export function Counts() {
+export function Counts({ mode }: { mode?: 'new' } = {}) {
   const w = useWarehouses();
   const list = useApi<Count[]>('/inventory/counts');
   const [wh, setWh] = useState('');
@@ -44,9 +45,10 @@ export function Counts() {
   const [err, setErr] = useState<Error | null>(null);
   const [key] = useState(() => crypto.randomUUID());
   const [text, setText] = useState('');
-  const [fWh, setFWh] = useState('');
+  const [fWh, setFWh] = useState<string[]>([]);
   const [fStatus, setFStatus] = useState<Count['status'][]>([]);
-  const [adding, setAdding] = useState(false);
+  const [fKind, setFKind] = useState<Count['kind'][]>([]);
+  const [time, setTime] = useState(timeDefault('all'));
   useEffect(() => {
     if (!wh && w.main) setWh(w.main.id);
   }, [wh, w.main]);
@@ -67,53 +69,16 @@ export function Counts() {
     }
   };
 
-  const open = (list.data ?? []).filter((c) => c.status === 'open');
   const shelfCodes = (c: Count) => {
     const ls = w.all.find((x) => x.id === c.warehouseId)?.locations ?? [];
     return c.locationIds.map((id) => ls.find((l) => l.id === id)?.code ?? '').filter(Boolean).join(', ');
   };
-  // W30: danh sách phiếu như KiotViet: tìm + lọc trạng thái / kho / loại, nút "+ Kiểm kho" mở phần tạo phiếu.
-  const shown = (list.data ?? []).filter((c) => {
-    if (fStatus.length && !fStatus.includes(c.status)) return false;
-    if (fWh && c.warehouseId !== fWh) return false;
-    const t = text.trim().toLowerCase();
-    if (!t) return true;
-    return [KIND[c.kind], whName(c.warehouseId), STATUS[c.status], shelfCodes(c), fmtDateTime(c.createdAt)].join(' ').toLowerCase().includes(t);
-  });
-  return (
-    <Page title="Kiểm kho">
-      <div className="row list-head">
-        <Input aria-label="Tìm phiếu kiểm" placeholder="Tìm theo kho, kệ, loại, trạng thái, ngày…" value={text} onChange={(e) => setText(e.target.value)} />
-        <Select aria-label="Lọc kho" value={fWh} onChange={(e) => setFWh(e.target.value)}>
-          <option value="">Tất cả kho</option>
-          {w.mine.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
-          ))}
-        </Select>
-        <div className="chips" role="group" aria-label="Trạng thái">
-          {(Object.keys(STATUS) as Count['status'][]).map((s) => (
-            <button key={s} type="button" className={`chip${fStatus.includes(s) ? ' on' : ''}`} onClick={() => setFStatus((v) => (v.includes(s) ? v.filter((x) => x !== s) : [...v, s]))}>
-              {STATUS[s]}
-            </button>
-          ))}
+  if (mode === 'new')
+    return (
+      <Page title="Kiểm kho">
+        <div className="row">
+          <Link to="/counts">← Danh sách phiếu kiểm kho</Link>
         </div>
-        <Button onClick={() => setAdding((v) => !v)}>{adding ? 'Đóng' : '+ Kiểm kho'}</Button>
-      </div>
-      {!adding && open.length > 0 && (
-        <>
-          <h2>Đang đếm dở</h2>
-          <div className="stack">
-            {open.map((c) => (
-              <Link key={c.id} to={`/counts/${c.id}`} className="tile">
-                {KIND[c.kind]} · {whName(c.warehouseId)} <span className="muted small">{fmtDateTime(c.createdAt)}</span>
-              </Link>
-            ))}
-          </div>
-        </>
-      )}
-      {adding && (
       <div className="card stack">
         <h2>Tạo phiếu kiểm kho</h2>
         <span className="field-label">Kiểm kho nào (W28: mỗi kho của chi nhánh một phiếu)</span>
@@ -178,26 +143,94 @@ export function Counts() {
           Bắt đầu đếm
         </Button>
       </div>
-      )}
-      <h2>Phiếu kiểm kho ({shown.length})</h2>
-      {list.loading && !list.data && <Loading />}
-      <ErrorBox error={list.error} onRetry={list.reload} />
-      {list.data && !shown.length && <Empty>Không có phiếu nào khớp điều kiện tìm.</Empty>}
-      {!!shown.length && (
-        <DataTable
-          rows={shown}
-          rowKey={(c) => c.id}
-          onRow={(c) => navigate(`/counts/${c.id}`)}
-          columns={[
-            { key: 't', label: 'Ngày tạo', render: (c) => fmtDateTime(c.createdAt) },
-            { key: 'g', label: 'Ngày gửi', render: (c) => (c.submittedAt ? fmtDateTime(c.submittedAt) : '') },
-            { key: 'k', label: 'Loại', render: (c) => KIND[c.kind] },
-            { key: 'w', label: 'Kho', render: (c) => whName(c.warehouseId) },
-            { key: 'l', label: 'Kệ', render: (c) => shelfCodes(c) || 'Cả kho' },
-            { key: 's', label: 'Trạng thái', render: (c) => STATUS[c.status] },
-          ]}
-        />
-      )}
+      </Page>
+    );
+  // W31: danh sách phiếu như KiotViet: lọc bên trái, tìm, dòng tổng, nút "+ Kiểm kho" góc trên.
+  const all = list.data ?? [];
+  const rows = all.filter(
+    (c) =>
+      (!fStatus.length || fStatus.includes(c.status)) &&
+      (!fWh.length || fWh.includes(c.warehouseId)) &&
+      (!fKind.length || fKind.includes(c.kind)) &&
+      inTime(c.createdAt, time) &&
+      matchText(text, [KIND[c.kind], whName(c.warehouseId), STATUS[c.status], shelfCodes(c)]),
+  );
+  const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, fStatus, fWh, fKind, time]));
+  return (
+    <Page title="Kiểm kho">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Trạng thái">
+              <CheckList options={Object.entries(STATUS) as [Count['status'], string][]} value={fStatus} onChange={setFStatus} />
+            </FilterGroup>
+            <FilterGroup title="Kho">
+              <CheckList options={w.mine.map((x) => [x.id, x.name] as const)} value={fWh} onChange={setFWh} />
+            </FilterGroup>
+            <FilterGroup title="Loại kiểm">
+              <CheckList options={Object.entries(KIND) as [Count['kind'], string][]} value={fKind} onChange={setFKind} />
+            </FilterGroup>
+            <FilterGroup title="Thời gian">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <Button kind="ghost" onClick={() => (setFStatus([]), setFWh([]), setFKind([]), setText(''), setTime(timeDefault('all')))}>
+              Bỏ hết lọc
+            </Button>
+          </>
+        }
+        search={<SearchBar label="Tìm phiếu kiểm" placeholder="Theo kho, kệ, loại, trạng thái…" value={text} onChange={setText} />}
+        actions={
+          <Link to="/counts/new" className="btn btn-primary">
+            + Kiểm kho
+          </Link>
+        }
+      >
+        {list.loading && !list.data && <Loading />}
+        <ErrorBox error={list.error} onRetry={list.reload} />
+        {list.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Thời gian tạo</th>
+                  <th>Ngày gửi</th>
+                  <th>Loại</th>
+                  <th>Kho</th>
+                  <th>Kệ</th>
+                  <th>Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} phiếu</td>
+                  <td colSpan={4} className="small">
+                    Đang đếm {rows.filter((c) => c.status === 'open').length} · Chờ duyệt {rows.filter((c) => c.status === 'submitted').length}
+                  </td>
+                  <td />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="muted">
+                      Không có phiếu nào khớp điều kiện tìm.
+                    </td>
+                  </tr>
+                )}
+                {view.map((c) => (
+                  <tr key={c.id} className="clickable" onClick={() => navigate(`/counts/${c.id}`)}>
+                    <td>{fmtDateTime(c.createdAt)}</td>
+                    <td>{c.submittedAt ? fmtDateTime(c.submittedAt) : ''}</td>
+                    <td>{KIND[c.kind]}</td>
+                    <td>{whName(c.warehouseId)}</td>
+                    <td>{shelfCodes(c) || 'Cả kho'}</td>
+                    <td>{STATUS[c.status]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
     </Page>
   );
 }

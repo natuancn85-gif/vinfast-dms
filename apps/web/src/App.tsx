@@ -13,7 +13,7 @@ import { DmsToday } from './screens/DmsToday';
 import { MorningReport } from './screens/Morning';
 import { Counts, CountSession } from './screens/Counts';
 import { QueueScreen, useQueue } from './screens/Queue';
-import { Receiving } from './screens/Receiving';
+import { Receiving, ReceivingNew } from './screens/Receiving';
 import { TransferEditor, Transfers } from './screens/Transfers';
 import { Cash } from './screens/Cash';
 import { OnlineLeads } from './screens/OnlineLeads';
@@ -23,9 +23,9 @@ import { RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
 import { WorkshopDesk } from './screens/WorkshopDesk';
 import { Warranty, WarrantyClaim } from './screens/Warranty';
 import { ClaimBatch, Claims } from './screens/Claims';
-import { DailyReport, Money } from './screens/Money';
+import { DailyReport, Money, MoneyVoucher } from './screens/Money';
 import { VfLedger } from './screens/VfLedger';
-import { Purchasing, Stock } from './screens/Stock';
+import { Purchasing, PurchasingNew, Stock } from './screens/Stock';
 import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
 import { Dashboard } from './screens/Dashboard';
@@ -36,8 +36,8 @@ import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
 import { Opening } from './screens/Opening';
 import { Products } from './screens/Products';
-import { Pricing } from './screens/Pricing';
-import { StockIssues } from './screens/StockIssues';
+import { Pricing, VfPrograms } from './screens/Pricing';
+import { StockIssueNew, StockIssues } from './screens/StockIssues';
 
 /** Màn hình đã làm: đường dẫn → (tham số) → màn hình. Màn hình bản sau tự thêm vào đây. */
 export const ROUTES: {
@@ -71,6 +71,7 @@ export const ROUTES: {
     perm: 'stock.transfer',
     render: () => <Receiving />,
   },
+  { pattern: '/receiving/new', perm: 'stock.transfer', render: () => <ReceivingNew /> },
   {
     pattern: '/transfers',
     perm: 'stock.transfer',
@@ -79,6 +80,7 @@ export const ROUTES: {
   { pattern: '/transfers/new', perm: 'stock.transfer', render: () => <TransferEditor /> },
   { pattern: '/transfers/:id', perm: 'stock.transfer', render: (p) => <TransferEditor id={p.id!} /> },
   { pattern: '/counts', perm: 'stock.count', render: () => <Counts /> },
+  { pattern: '/counts/new', perm: 'stock.count', render: () => <Counts mode="new" /> },
   {
     pattern: '/counts/:id',
     perm: 'stock.count',
@@ -139,10 +141,14 @@ export const ROUTES: {
   },
   { pattern: '/catalog', perm: 'stock.view', render: () => <Products /> },
   { pattern: '/pricing', perm: 'price.manage', render: () => <Pricing /> },
+  { pattern: '/vf-programs', perm: 'claims.manage', render: () => <VfPrograms /> },
   { pattern: '/stock-out/internal', perm: 'stock.transfer', render: () => <StockIssues kind="internal" /> },
   { pattern: '/stock-out/scrap', perm: 'stock.transfer', render: () => <StockIssues kind="scrap" /> },
+  { pattern: '/stock-out/internal/new', perm: 'stock.transfer', render: () => <StockIssueNew kind="internal" /> },
+  { pattern: '/stock-out/scrap/new', perm: 'stock.transfer', render: () => <StockIssueNew kind="scrap" /> },
   { pattern: '/stock', perm: 'stock.view', render: () => <Stock /> },
   { pattern: '/purchasing', perm: 'stock.view', render: () => <Purchasing /> },
+  { pattern: '/purchasing/new', perm: 'purchase.manage', render: () => <PurchasingNew /> },
   { pattern: '/claims', perm: 'claims.manage', render: () => <Claims /> },
   {
     pattern: '/claims/:id',
@@ -151,6 +157,8 @@ export const ROUTES: {
   },
   { pattern: '/vf-ledger', perm: 'money.view', render: () => <VfLedger /> },
   { pattern: '/money', perm: 'money.view', render: () => <Money /> },
+  { pattern: '/money/thu', perm: 'cash.collect', render: () => <MoneyVoucher dir="thu" /> },
+  { pattern: '/money/chi', perm: 'cash.collect', render: () => <MoneyVoucher dir="chi" /> },
   {
     pattern: '/reports/daily',
     perm: 'money.view',
@@ -205,7 +213,7 @@ function activeItem(path: string) {
   // Chi tiết đơn xe, danh sách cũ, bán quầy cũ: thuộc mục Hóa đơn / Bán hàng.
   if (path.startsWith('/sales/vehicles') && !path.startsWith('/sales/vehicles/new')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
   // W29: lệnh sửa chữa, thợ, xuất phụ tùng, bảo hành cũ: thuộc mục "Sửa chữa, bảo hành".
-  if (/^\/(workshop|warranty)(\/|$)/.test(path)) return ALL_ITEMS.find((i) => i.path === '/workshop/new') ?? best;
+  if (/^\/(workshop|warranty)(\/|$)/.test(path)) return ALL_ITEMS.find((i) => i.path === (path === '/workshop/new' ? '/workshop/new' : '/workshop')) ?? best;
   if (path === '/pos') return ALL_ITEMS.find((i) => i.path === '/sales/vehicles/new') ?? best;
   return best;
 }

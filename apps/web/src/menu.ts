@@ -43,7 +43,8 @@ export const MENU: MenuGroup[] = [
       // W28 (anh dặn): Hàng hóa, Thiết lập giá, Chuyển chi nhánh, Kiểm kho, Xuất dùng nội bộ, Xuất hủy. Thẻ kho, quét số khung giữ lại.
       { path: '/catalog', label: 'Hàng hóa', perm: 'stock.view', ready: true },
       { path: '/pricing', label: 'Thiết lập giá', perm: 'price.manage', ready: true },
-      { path: '/transfers', label: 'Chuyển hàng (chi nhánh)', perm: 'stock.transfer', mobile: true, ready: true },
+      { path: '/vf-programs', label: 'Chương trình VinFast', perm: 'claims.manage', ready: true },
+      { path: '/transfers', label: 'Chuyển chi nhánh', perm: 'stock.transfer', mobile: true, ready: true },
       { path: '/counts', label: 'Kiểm kho', perm: 'stock.count', mobile: true, ready: true },
       { path: '/stock-out/internal', label: 'Xuất dùng nội bộ', perm: 'stock.transfer', ready: true },
       { path: '/stock-out/scrap', label: 'Xuất hủy', perm: 'stock.transfer', ready: true },
@@ -84,6 +85,8 @@ export const MENU: MenuGroup[] = [
     items: [
       // W29 (anh dặn): một khung như Bán hàng, chọn Sửa chữa hoặc Bảo hành; bỏ các mục cũ riêng lẻ.
       { path: '/workshop/new', label: 'Sửa chữa, bảo hành', perm: 'workshop.ro.manage', ready: true },
+      // W31: danh sách lệnh (tìm, lọc, dòng tổng) như mục Hóa đơn của Bán hàng.
+      { path: '/workshop', label: 'Danh sách lệnh sửa chữa', perm: 'workshop.ro.manage', ready: true },
     ],
   },
   {

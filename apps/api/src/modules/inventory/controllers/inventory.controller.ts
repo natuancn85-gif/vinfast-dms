@@ -132,8 +132,8 @@ export class InventoryController {
   /** PUT /api/v1/inventory/transfers/:id — W30: sửa phiếu tạm. */
   @Put('transfers/:id')
   @Can('stock.transfer')
-  editDraft(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return updateDraft(this.db, { id, branchId: req.branchId, dto: parseBody(createTransferDto, body), actor: req.user.username });
+  async editDraft(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return updateDraft(this.db, { id, branchId: req.branchId, dto: await this.crossBranch(req, parseBody(createTransferDto, body)), actor: req.user.username });
   }
 
   /** POST /api/v1/inventory/transfers/:id/complete (Idempotency-Key) — W30: phiếu tạm → Hoàn thành (xuất kho). */
@@ -153,8 +153,20 @@ export class InventoryController {
   /** POST /api/v1/inventory/transfers (Idempotency-Key) — tạo phiếu chuyển và xuất kho. */
   @Post('transfers')
   @Can('stock.transfer')
-  createTransfer(@Req() req: Req, @Body() body: unknown) {
-    return createTransfer(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createTransferDto, body), userId: req.user.id, actor: req.user.username, now: new Date() });
+  async createTransfer(@Req() req: Req, @Body() body: unknown) {
+    const dto = await this.crossBranch(req, parseBody(createTransferDto, body));
+    return createTransfer(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /**
+   * W31 (anh dặn): chỉ chuyển giữa các chi nhánh. Hàng ở kho nào thì nằm ở kho đó: không chuyển kho trong cùng chi nhánh.
+   * (Xếp kho tự động khi nhập nhầm kho vẫn dùng nút "Xếp lại kho" ở Thẻ kho.)
+   */
+  private async crossBranch<T extends { toBranchId?: string; toWarehouseId?: string; fromWarehouseId: string }>(req: Req, dto: T): Promise<T> {
+    const from = await warehouseOf(this.db, dto.fromWarehouseId);
+    const toBranch = dto.toBranchId ?? (dto.toWarehouseId ? (await warehouseOf(this.db, dto.toWarehouseId)).branchId : undefined);
+    if (toBranch && toBranch === from.branchId) throw new DomainError('TRANSFER_SAME_BRANCH', 'Chỉ chuyển hàng sang chi nhánh khác. Hàng ở kho nào trong chi nhánh thì giữ ở kho đó.');
+    return dto;
   }
 
   /** GET /api/v1/inventory/branch-users?branchId= — W28: tài khoản ở chi nhánh nhận (chọn người nhận). */

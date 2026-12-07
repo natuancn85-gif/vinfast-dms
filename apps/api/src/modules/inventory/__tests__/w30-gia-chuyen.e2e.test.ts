@@ -149,4 +149,18 @@ describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
     const kb = await find('', 'khokb');
     expect(kb.rows.map((r: any) => r.id)).toEqual([id]);
   });
+
+  it('W31: không chuyển trong cùng chi nhánh; danh sách phiếu nhập; tìm theo cột mã / tên, giá nhập cuối; danh sách lệnh đủ', async () => {
+    const same = await call('thukho', 'POST', '/inventory/transfers', { fromWarehouseId: wh, toBranchId: env.hb.branchId, lines: [{ productCode: 'PT-W30-A', qty: '1' }] }, randomUUID());
+    expect(same.body.code).toBe('TRANSFER_SAME_BRANCH');
+    const m = await call('thukho', 'POST', '/receiving/manual', { warehouseId: wh, supplier: 'NCC giả W31', lines: [{ productCode: 'PT-W30-A', qty: '2', unitCost: '90000' }] }, randomUUID());
+    expect(m.status).toBe(201);
+    const rc = (await call('thukho', 'GET', '/receiving/receipts')).body;
+    expect(rc[0]).toMatchObject({ kind: 'manual', supplier: 'NCC giả W31', qty: '2.000', value: '180000' });
+    expect(rc[0].lines[0]).toMatchObject({ productCode: 'PT-W30-A', name: 'Gương giả W30', qty: '2.000' });
+    const byCode = (await call('chu', 'GET', '/catalog/products?code=W30-A')).body.rows;
+    expect(byCode.map((r: any) => [r.productCode, r.lastCost])).toEqual([['PT-W30-A', '90000']]);
+    expect((await call('chu', 'GET', '/catalog/products?name=lốp giả')).body.rows.map((r: any) => r.productCode)).toEqual(['PT-W30-B']);
+    expect(Array.isArray((await call('chu', 'GET', '/workshop/repair-orders?all=1')).body)).toBe(true);
+  });
 });

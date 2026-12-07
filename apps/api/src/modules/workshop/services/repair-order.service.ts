@@ -4,7 +4,7 @@
  * Chứng từ: XL (Nợ phụ tùng ở lệnh / Có hàng tồn), TL (ngược lại), DV (thu tiền, doanh thu xưởng, giá vốn theo Phân loại TT).
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, like, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, like, sql } from 'drizzle-orm';
 import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -624,12 +624,18 @@ export async function activeJobs(q: Q, branchId: string, userId: string) {
   }));
 }
 
-export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string }) {
+export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string; all?: boolean }) {
   const conds = [eq(repairOrders.branchId, branchId)];
   if (o.status) conds.push(sql`${repairOrders.status} = ${o.status}`);
-  else conds.push(sql`(${repairOrders.status} in ('draft','quoted','in_progress','done') or ${repairOrders.openedAt} > now() - interval '30 days')`);
+  else if (!o.all) conds.push(sql`(${repairOrders.status} in ('draft','quoted','in_progress','done') or ${repairOrders.openedAt} > now() - interval '30 days')`);
   if (o.vin) conds.push(eq(repairOrders.vin, o.vin.toUpperCase()));
-  return q.select().from(repairOrders).where(and(...conds)).orderBy(desc(repairOrders.openedAt)).limit(200);
+  // W31: kèm tên khách cho màn danh sách lệnh (tìm theo khách).
+  return q
+    .select({ ...getTableColumns(repairOrders), customerName: sql<string | null>`(select c.name from customers c where c.id = ${repairOrders.customerId})` })
+    .from(repairOrders)
+    .where(and(...conds))
+    .orderBy(desc(repairOrders.openedAt))
+    .limit(o.all ? 2000 : 200);
 }
 
 /** Bảng chép sang DMS: `open` = lần ngồi 1 (tạo LSC, Phát hành) · `return` = lần ngồi 2 (Xuất phụ tùng theo LSC, Hoàn thành, Xuất phiếu thu). */

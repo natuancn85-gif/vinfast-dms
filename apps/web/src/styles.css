@@ -389,3 +389,19 @@ tr.row-warn td { background: #fff7e6; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 12px; align-items: end; }
 .list-head { gap: 8px; margin-bottom: 8px; }
 textarea { font-family: inherit; }
+/* W31: Thiết lập giá kiểu KiotViet */
+.list-top { gap: 8px; margin-bottom: 10px; align-items: center; }
+.fg-head { display: flex; justify-content: space-between; align-items: center; }
+.fg-head .link-btn { text-transform: none; letter-spacing: 0; }
+.pb-chips { display: flex; flex-wrap: wrap; gap: 6px; border: 1px solid var(--c-line); border-radius: 10px; padding: 6px; background: #fff; }
+.pb-chip { display: inline-flex; align-items: center; background: var(--c-primary); color: #fff; border-radius: 6px; font-size: 0.82rem; }
+.pb-chip button { border: 0; background: none; color: inherit; cursor: pointer; padding: 3px 6px; font: inherit; }
+.pb-chips select { flex: 1; min-width: 140px; }
+.pb-table td.num { white-space: nowrap; }
+.pb-cell { width: 120px; text-align: right; border: 1px solid var(--c-line); border-radius: 8px; padding: 6px 8px; font: inherit; background: #fff; }
+.pb-cell:focus { outline: 2px solid var(--c-primary); }
+.pb-cell.empty { background: #f8fafc; }
+.pb-cell.busy { opacity: 0.5; }
+.pb-find th { padding-top: 4px; padding-bottom: 6px; }
+.pb-find input { width: 100%; min-width: 120px; border: 1px solid var(--c-line); border-radius: 8px; padding: 6px 8px; font: inherit; font-weight: 400; text-transform: none; }
+.toast { position: fixed; right: 24px; bottom: 24px; background: #fff; border: 1px solid #16a34a; color: #166534; border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.12); z-index: 50; }

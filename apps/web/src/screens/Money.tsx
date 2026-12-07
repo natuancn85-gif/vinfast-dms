@@ -1,11 +1,15 @@
 /**
  * Kế toán tiền: sổ quỹ / sổ ngân hàng theo ngày, khách còn nợ (T09), báo cuối ngày để so với KiotViet (chạy song song).
  */
-import { vnDay } from '@vin/shared';
+import { DOC_TYPES, vnDay } from '@vin/shared';
 import { useState } from 'react';
-import { Button, DataTable, ErrorBox, Field, Input, Loading, Page, Select } from '../components/ui';
+import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney, maskPhone } from '../lib/format';
+import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, TimeFilter, matchText, timeDefault, timeRange, usePager } from '../components/ListKit';
+import { Link, navigate } from '../lib/router';
+import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
+import { Voucher } from './Cash';
 
 interface Book {
   opening: string;
@@ -34,45 +38,163 @@ interface Daily {
 }
 
 const today = () => vnDay(new Date());
+
 const firstOfMonth = () => today().slice(0, 8) + '01';
 
+const ACCOUNTS = [
+  ['cash', 'Tiền mặt'],
+  ['bank', 'Ngân hàng'],
+] as const;
+
+/**
+ * W31: Sổ quỹ như KiotViet: lọc trái Quỹ tiền, Thời gian, Loại thu chi, Loại chứng từ; dòng tổng (Quỹ đầu kỳ, Tổng thu, Tổng chi, Tồn quỹ);
+ * nút "+ Phiếu thu", "+ Phiếu chi" góc trên; tìm theo số phiếu, diễn giải.
+ */
 function CashBook() {
+  const { can } = useSession();
   const [account, setAccount] = useState<'cash' | 'bank'>('cash');
-  const [from, setFrom] = useState(firstOfMonth);
-  const [to, setTo] = useState(today);
-  const r = useApi<Book>('/cash/book', { account, from, to });
+  const [time, setTime] = useState(timeDefault('month'));
+  const [dir, setDir] = useState<'' | 'in' | 'out'>('');
+  const [types, setTypes] = useState<string[]>([]);
+  const [text, setText] = useState('');
+  const range = timeRange(time);
+  const r = useApi<Book>('/cash/book', { account, from: range.from ?? '2000-01-01', to: range.to ?? today() });
+  const lines = r.data?.lines ?? [];
+  const typeOpts = [...new Set(lines.map((l) => l.docType))].map((t) => [t, `${t} · ${(DOC_TYPES as Record<string, string>)[t] ?? t}`] as const);
+  const rows = lines.filter(
+    (l) => (!dir || (dir === 'out') === l.amount.startsWith('-')) && (!types.length || types.includes(l.docType)) && matchText(text, [l.docNo, l.memo, l.docType, (DOC_TYPES as Record<string, string>)[l.docType]]),
+  );
+  const sumIn = rows.reduce((a, l) => (l.amount.startsWith('-') ? a : a + BigInt(l.amount)), 0n);
+  const sumOut = rows.reduce((a, l) => (l.amount.startsWith('-') ? a + BigInt(l.amount.slice(1)) : a), 0n);
+  const shown = [...rows].reverse();
+  const { view, pager } = usePager(shown, 'phiếu', JSON.stringify([account, time, dir, types, text]));
   return (
-    <div className="stack">
-      <div className="row">
-        <Select aria-label="Sổ" value={account} onChange={(e) => setAccount(e.target.value as 'cash' | 'bank')} style={{ width: 'auto' }}>
-          <option value="cash">Sổ quỹ tiền mặt</option>
-          <option value="bank">Sổ ngân hàng</option>
-        </Select>
-        <Input type="date" aria-label="Từ ngày" value={from} onChange={(e) => setFrom(e.target.value)} style={{ width: 'auto' }} />
-        <Input type="date" aria-label="Đến ngày" value={to} onChange={(e) => setTo(e.target.value)} style={{ width: 'auto' }} />
-      </div>
+    <ListLayout
+      filters={
+        <>
+          <FilterGroup title="Quỹ tiền">
+            <ChipPick options={ACCOUNTS} value={account} onChange={setAccount} />
+          </FilterGroup>
+          <FilterGroup title="Thời gian">
+            <TimeFilter value={time} onChange={setTime} />
+          </FilterGroup>
+          <FilterGroup title="Loại thu chi">
+            <ChipPick
+              options={
+                [
+                  ['', 'Tất cả'],
+                  ['in', 'Thu'],
+                  ['out', 'Chi'],
+                ] as const
+              }
+              value={dir}
+              onChange={setDir}
+            />
+          </FilterGroup>
+          <FilterGroup title="Loại chứng từ">{typeOpts.length ? <CheckList options={typeOpts} value={types} onChange={setTypes} /> : <span className="small muted">Chưa có</span>}</FilterGroup>
+          <Button kind="ghost" onClick={() => (setDir(''), setTypes([]), setText(''), setTime(timeDefault('month')))}>
+            Bỏ hết lọc
+          </Button>
+        </>
+      }
+      search={<SearchBar label="Tìm phiếu" placeholder="Theo mã phiếu, diễn giải, loại chứng từ…" value={text} onChange={setText} />}
+      actions={
+        can('cash.collect') && (
+          <>
+            <Link to="/money/thu" className="btn btn-primary">
+              + Phiếu thu
+            </Link>
+            <Link to="/money/chi" className="btn btn-primary">
+              + Phiếu chi
+            </Link>
+          </>
+        )
+      }
+    >
       <ErrorBox error={r.error} onRetry={r.reload} />
       {r.loading && !r.data && <Loading />}
       {r.data && (
         <>
-          <p>
-            Đầu kỳ <strong>{fmtMoney(r.data.opening)}</strong> · Cuối kỳ <strong>{fmtMoney(r.data.closing)}</strong>
-          </p>
-          <DataTable
-            rows={r.data.lines}
-            rowKey={(l) => `${l.docNo}-${l.at}-${l.amount}`}
-            columns={[
-              { key: 't', label: 'Lúc', render: (l) => fmtDateTime(l.at) },
-              { key: 'd', label: 'Chứng từ', render: (l) => l.docNo },
-              { key: 'm', label: 'Diễn giải', render: (l) => l.memo ?? '' },
-              { key: 'i', label: 'Thu', align: 'right', render: (l) => (l.amount.startsWith('-') ? '' : fmtMoney(l.amount)) },
-              { key: 'o', label: 'Chi', align: 'right', render: (l) => (l.amount.startsWith('-') ? fmtMoney(l.amount.slice(1)) : '') },
-              { key: 'b', label: 'Tồn', align: 'right', render: (l) => fmtMoney(l.balance) },
-            ]}
-          />
+          <div className="inv-sum">
+            <span>
+              Quỹ đầu kỳ <b>{fmtMoney(r.data.opening)}</b>
+            </span>
+            <span>
+              Tổng thu <b className="ok">{fmtMoney(sumIn.toString())}</b>
+            </span>
+            <span>
+              Tổng chi <b className="error">-{fmtMoney(sumOut.toString())}</b>
+            </span>
+            <span>
+              Tồn quỹ <b>{fmtMoney(r.data.closing)}</b>
+            </span>
+          </div>
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Mã phiếu</th>
+                  <th>Thời gian</th>
+                  <th>Loại chứng từ</th>
+                  <th>Diễn giải</th>
+                  <th className="num">Thu</th>
+                  <th className="num">Chi</th>
+                  <th className="num">Tồn</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} phiếu</td>
+                  <td colSpan={3} />
+                  <td className="num">{fmtMoney(sumIn.toString())}</td>
+                  <td className="num">{fmtMoney(sumOut.toString())}</td>
+                  <td />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="muted">
+                      Không có phiếu nào khớp điều kiện tìm.
+                    </td>
+                  </tr>
+                )}
+                {view.map((l, i) => (
+                  <tr key={`${l.docNo}-${l.at}-${l.amount}-${i}`}>
+                    <td className="mono">
+                      <strong>{l.docNo}</strong>
+                    </td>
+                    <td>{fmtDateTime(l.at)}</td>
+                    <td>{(DOC_TYPES as Record<string, string>)[l.docType] ?? l.docType}</td>
+                    <td>{l.memo ?? ''}</td>
+                    <td className="num">{l.amount.startsWith('-') ? '' : fmtMoney(l.amount)}</td>
+                    <td className="num">{l.amount.startsWith('-') ? fmtMoney(l.amount.slice(1)) : ''}</td>
+                    <td className="num">{fmtMoney(l.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pager}
+          </div>
         </>
       )}
-    </div>
+    </ListLayout>
+  );
+}
+
+/** W31: màn tạo phiếu thu / phiếu chi (nút ở Sổ quỹ). Ghi vào ca thu ngân đang mở. */
+export function MoneyVoucher({ dir }: { dir: 'thu' | 'chi' }) {
+  const mine = useApi<{ id: string } | null>('/cash/shifts/mine');
+  return (
+    <Page title={dir === 'thu' ? 'Phiếu thu' : 'Phiếu chi'}>
+      <div className="row">
+        <Link to="/money">← Sổ quỹ</Link>
+      </div>
+      {mine.data === null && (
+        <Notice tone="warn">
+          Chưa mở ca thu ngân. <Link to="/cash">Mở ca ở Thu ngân, ca</Link> rồi ghi phiếu.
+        </Notice>
+      )}
+      <Voucher initial={dir === 'thu' ? 'debt' : 'expense'} onDone={() => navigate('/money')} />
+    </Page>
   );
 }
 

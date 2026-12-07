@@ -244,7 +244,7 @@ export async function countDetail(db: Db, id: string, branchId: string) {
 export async function listCounts(db: Db, branchId: string, status?: string) {
   const where = [eq(stockCounts.branchId, branchId)];
   if (status === 'open' || status === 'submitted' || status === 'approved' || status === 'rejected') where.push(eq(stockCounts.status, status));
-  return db.select().from(stockCounts).where(and(...where)).orderBy(desc(stockCounts.createdAt)).limit(50);
+  return db.select().from(stockCounts).where(and(...where)).orderBy(desc(stockCounts.createdAt)).limit(1000);
 }
 
 /** Việc đếm hôm nay của một kho: kệ đến lượt + mã bán chạy chưa đếm gần đây. */

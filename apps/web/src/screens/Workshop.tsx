@@ -9,6 +9,7 @@ import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, type PayRow } from '../components/Payments';
 import { PhotoInput } from '../components/Photos';
+import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
@@ -102,37 +103,120 @@ const net = (l: { qtyIssued: string; qtyReturned: string }) => Number(l.qtyIssue
 
 // ---------------------------------------------------------------- danh sách + tiếp nhận
 
+/** W31: danh sách lệnh như KiotViet: lọc trạng thái, loại việc, thời gian; tìm mọi trường; dòng tổng; nút "+ Tiếp nhận xe". */
 export function Workshop() {
-  const [status, setStatus] = useState('');
-  const r = useApi<RoRow[]>('/workshop/repair-orders', { status: status || undefined });
+  const r = useApi<(RoRow & { customerName: string | null })[]>('/workshop/repair-orders', { all: '1' });
+  const [text, setText] = useState('');
+  const [sts, setSts] = useState<RoStatus[]>(['draft', 'quoted', 'in_progress', 'done', 'closed']);
+  const [svc, setSvc] = useState<string[]>([]);
+  const [debt, setDebt] = useState<'' | 'yes' | 'no'>('');
+  const [time, setTime] = useState(timeDefault('month'));
+  const all = r.data ?? [];
+  const svcOpts = [...new Set(all.map((x) => x.serviceType ?? ''))].filter(Boolean).map((v) => [v, v] as const);
+  const rows = all.filter(
+    (x) =>
+      (!sts.length || sts.includes(x.status)) &&
+      (!svc.length || svc.includes(x.serviceType ?? '')) &&
+      (!debt || (debt === 'yes') === Number(x.debt) > 0) &&
+      inTime(x.openedAt, time) &&
+      matchText(text, [x.roNo, x.vin, x.plateNo, x.customerName, x.serviceType, x.dmsRoNo]),
+  );
+  const total = rows.reduce((a, x) => a + BigInt(x.customerTotal || '0'), 0n);
+  const debtSum = rows.reduce((a, x) => a + BigInt(x.debt || '0'), 0n);
+  const { view, pager } = usePager(rows, 'lệnh', JSON.stringify([text, sts, svc, debt, time]));
   return (
-    <Page title="Lệnh sửa chữa" actions={<Button onClick={() => navigate('/workshop/new')}>Tiếp nhận xe</Button>}>
-      <Select aria-label="Lọc trạng thái" value={status} onChange={(e) => setStatus(e.target.value)}>
-        <option value="">Đang mở + 30 ngày</option>
-        {Object.entries(RO_STATUS).map(([k, v]) => (
-          <option key={k} value={k}>
-            {v}
-          </option>
-        ))}
-      </Select>
-      <ErrorBox error={r.error} onRetry={r.reload} />
-      {r.loading && !r.data && <Loading />}
-      {r.data && (
-        <DataTable
-          rows={r.data}
-          rowKey={(x) => x.id}
-          onRow={(x) => navigate(`/workshop/${x.id}`)}
-          columns={[
-            { key: 'n', label: 'Lệnh', render: (x) => <Link to={`/workshop/${x.id}`}>{x.roNo}</Link> },
-            { key: 'v', label: 'Xe', render: (x) => x.plateNo ?? x.vin },
-            { key: 's', label: 'Việc', render: (x) => x.serviceType ?? '' },
-            { key: 'h', label: 'Hẹn', render: (x) => fmtDateTime(x.promisedAt) },
-            { key: 't', label: 'Khách trả', align: 'right', render: (x) => fmtMoney(x.customerTotal) },
-            { key: 'st', label: 'Trạng thái', render: (x) => RO_STATUS[x.status] },
-            { key: 'd', label: 'LSC DMS', render: (x) => x.dmsRoNo ?? <span className="muted">chưa thấy</span> },
-          ]}
-        />
-      )}
+    <Page title="Lệnh sửa chữa, bảo hành">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Trạng thái">
+              <CheckList options={Object.entries(RO_STATUS) as [RoStatus, string][]} value={sts} onChange={setSts} />
+            </FilterGroup>
+            <FilterGroup title="Thời gian">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <FilterGroup title="Loại việc">{svcOpts.length ? <CheckList options={svcOpts} value={svc} onChange={setSvc} /> : <span className="small muted">Chưa có</span>}</FilterGroup>
+            <FilterGroup title="Khách còn nợ">
+              <ChipPick
+                options={
+                  [
+                    ['', 'Tất cả'],
+                    ['yes', 'Còn nợ'],
+                    ['no', 'Đã trả đủ'],
+                  ] as const
+                }
+                value={debt}
+                onChange={setDebt}
+              />
+            </FilterGroup>
+            <Button kind="ghost" onClick={() => (setSts([]), setSvc([]), setDebt(''), setText(''), setTime(timeDefault('month')))}>
+              Bỏ hết lọc
+            </Button>
+          </>
+        }
+        search={<SearchBar label="Tìm lệnh" placeholder="Theo số lệnh, số khung, biển số, tên khách, số LSC DMS…" value={text} onChange={setText} />}
+        actions={
+          <Link to="/workshop/new" className="btn btn-primary">
+            + Tiếp nhận xe
+          </Link>
+        }
+      >
+        <ErrorBox error={r.error} onRetry={r.reload} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Số lệnh</th>
+                  <th>Ngày nhận xe</th>
+                  <th>Khách hàng</th>
+                  <th>Xe</th>
+                  <th>Việc</th>
+                  <th>Hẹn trả</th>
+                  <th className="num">Khách trả</th>
+                  <th className="num">Còn nợ</th>
+                  <th>Trạng thái</th>
+                  <th>LSC DMS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} lệnh</td>
+                  <td colSpan={5} />
+                  <td className="num">{fmtMoney(total.toString())}</td>
+                  <td className="num">{fmtMoney(debtSum.toString())}</td>
+                  <td colSpan={2} />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="muted">
+                      Không có lệnh nào khớp điều kiện tìm.
+                    </td>
+                  </tr>
+                )}
+                {view.map((x) => (
+                  <tr key={x.id} className="clickable" onClick={() => navigate(`/workshop/${x.id}`)}>
+                    <td className="mono">
+                      <strong>{x.roNo}</strong>
+                    </td>
+                    <td>{fmtDateTime(x.openedAt)}</td>
+                    <td>{x.customerName ?? ''}</td>
+                    <td className="mono">{x.plateNo ?? x.vin}</td>
+                    <td>{x.serviceType ?? ''}</td>
+                    <td>{x.promisedAt ? fmtDateTime(x.promisedAt) : ''}</td>
+                    <td className="num">{fmtMoney(x.customerTotal)}</td>
+                    <td className="num">{Number(x.debt) > 0 ? fmtMoney(x.debt) : ''}</td>
+                    <td>{RO_STATUS[x.status]}</td>
+                    <td className="mono">{x.dmsRoNo ?? <span className="muted">chưa thấy</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
     </Page>
   );
 }

@@ -28,6 +28,9 @@ export interface ProductQuery {
   offset?: number;
   /** W30: kèm giá ở các bảng giá này (cột bảng giá ở Thiết lập giá). */
   bookIds?: string[];
+  /** W31: ô tìm trên cột (Tìm mã hàng, Tìm tên hàng) ở Thiết lập giá. */
+  code?: string;
+  name?: string;
 }
 
 const like = (s: string) => `%${s.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`;
@@ -53,6 +56,8 @@ export async function listProducts(db: Db, p: ProductQuery) {
   if (p.stock === 'out') conds.push(sql`s.qty <= 0`);
   if (p.stock === 'below') conds.push(sql`i.min_stock is not null and s.qty < i.min_stock`);
   if (p.stock === 'above') conds.push(sql`i.max_stock is not null and s.qty > i.max_stock`);
+  if (p.code?.trim()) conds.push(sql`i.product_code ilike ${like(p.code)}`);
+  if (p.name?.trim()) conds.push(sql`(i.name ilike ${like(p.name)} or i.dms_name ilike ${like(p.name)})`);
   const t = p.q?.trim();
   if (t) {
     conds.push(sql`(concat_ws(' ', i.product_code, i.name, i.dms_name, i.dms_category, i.group_name, i.brand, i.location, x.supplier, i.model, i.color, i.note, i.uom, array_to_string(i.barcodes, ' ')) ilike ${like(t)}
@@ -69,13 +74,16 @@ export async function listProducts(db: Db, p: ProductQuery) {
       select coalesce(i.supplier, (select r.supplier from receipt_lines l join receipts r on r.id = l.receipt_id
         where l.product_code = i.product_code and r.supplier is not null order by r.created_at desc limit 1),
         case when i.source = 'dms' then 'VinFast' end) as supplier) x on true
+    left join lateral (
+      select l.unit_cost as last_cost from receipt_lines l join receipts r on r.id = l.receipt_id
+      where l.product_code = i.product_code and r.branch_id = ${p.branchId} and l.unit_cost > 0 order by r.created_at desc limit 1) lc on true
     where ${sql.join(conds, sql` and `)}`;
   const limit = Math.min(Math.max(p.limit ?? 50, 1), 500);
   const [rows, total] = await Promise.all([
     db.execute<Record<string, unknown>>(sql`
       select i.id, i.kind, i.product_code, i.name, i.dms_name, i.uom, i.model, i.color, i.is_gift, i.barcodes, i.vat_rate, i.source, i.active,
         i.group_name, i.brand, i.location, i.min_stock::text, i.max_stock::text, i.note, i.created_at, i.tracking,
-        x.supplier, s.qty::text as qty, s.value::text as value, s.by_wh
+        x.supplier, s.qty::text as qty, s.value::text as value, s.by_wh, lc.last_cost::text as last_cost
       ${base} order by i.kind, i.product_code limit ${limit} offset ${Math.max(p.offset ?? 0, 0)}`),
     db.execute<{ n: number; qty: string; value: string }>(sql`select count(*)::int n, coalesce(sum(greatest(s.qty, 0)), 0)::text qty, coalesce(sum(greatest(s.value, 0)), 0)::text value ${base}`),
   ]);
@@ -119,6 +127,8 @@ export async function listProducts(db: Db, p: ProductQuery) {
       bookPrices: bookPrices.get(r.id as string) ?? {},
       onHand: qty.toString(),
       cost: qty.gt(0) ? value.div(qty).toFixed(0) : null,
+      /** W31: giá nhập cuối (đơn giá phiếu nhập gần nhất ở chi nhánh). */
+      lastCost: r.last_cost ? new Decimal(r.last_cost as string).toFixed(0) : null,
       byWarehouse: r.by_wh as Record<string, number>,
     };
   });

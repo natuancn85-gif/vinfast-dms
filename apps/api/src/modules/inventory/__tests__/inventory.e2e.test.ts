@@ -91,9 +91,12 @@ describe.skipIf(!TEST_DB_URL)('T04: kho, chuyển kho, kiểm kê, so tồn DMS'
     (await pool.query(`select coalesce(sum(qty),0)::text q, coalesce(sum(value),0)::text v from stock_ledger where warehouse_id = $1 and product_code = $2`, [wh[warehouseKey], code])).rows[0];
   const openAlerts = async (code: string) => (await pool.query(`select dms_ref, ref_id from alerts where code = $1 and resolved_at is null order by dms_ref`, [code])).rows;
 
-  it('chuyển trong chi nhánh: xong ngay, phụ tùng theo giá vốn bình quân', async () => {
-    const r = await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64703:showroom'], lines: [{ serial: V1 }, { productCode: PART, qty: '4' }] }, { key: randomUUID() });
-    expect(r.status).toBe(201);
+  it('W31: không chuyển kho trong cùng chi nhánh; xếp kho nội bộ (bộ máy) xong ngay, phụ tùng theo giá vốn bình quân', async () => {
+    const lines = [{ serial: V1 }, { productCode: PART, qty: '4' }];
+    const no = await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64703:showroom'], lines }, { key: randomUUID() });
+    expect(no.body.code).toBe('TRANSFER_SAME_BRANCH');
+    const { createTransfer } = await import('../services/transfer.service.js');
+    const r = { body: await createTransfer(env.db, new PostingEngine(env.db), { id: randomUUID(), branchId: env.hb.branchId, userId: (await pool.query(`select id from users where username = 'thukhogia'`)).rows[0].id, actor: 'thukhogia', now: new Date(), dto: { fromWarehouseId: wh['N64703:main']!, toWarehouseId: wh['N64703:showroom']!, lines } }) };
     expect(r.body.transfer.status).toBe('received');
     expect(await onHand('N64703:showroom', PART)).toEqual({ q: '4.000', v: '400000' });
     expect(await onHand('N64703:main', PART)).toEqual({ q: '6.000', v: '600000' });
@@ -103,9 +106,9 @@ describe.skipIf(!TEST_DB_URL)('T04: kho, chuyển kho, kiểm kê, so tồn DMS'
 
   it('thiếu khóa chống trùng, không đủ hàng, serial không ở kho đi → bị chặn', async () => {
     const lines = [{ productCode: PART, qty: '100' }];
-    expect((await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64703:showroom'], lines })).body.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
-    expect((await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64703:showroom'], lines }, { key: randomUUID() })).body.code).toBe('STOCK_NOT_ENOUGH');
-    expect((await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64703:showroom'], lines: [{ serial: V1 }] }, { key: randomUUID() })).body.code).toBe('SERIAL_NOT_IN_WAREHOUSE');
+    expect((await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64702:main'], lines })).body.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+    expect((await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64702:main'], lines }, { key: randomUUID() })).body.code).toBe('STOCK_NOT_ENOUGH');
+    expect((await call('thukhogia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64702:main'], lines: [{ serial: V1 }] }, { key: randomUUID() })).body.code).toBe('SERIAL_NOT_IN_WAREHOUSE');
   });
 
   it('chuyển sang chi nhánh khác: đang chuyển → bên nhận quét đủ mới nhận; gửi lại không nhận 2 lần', async () => {

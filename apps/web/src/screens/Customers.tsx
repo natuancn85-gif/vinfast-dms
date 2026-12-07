@@ -8,6 +8,7 @@ import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } fro
 import { api } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { Link } from '../lib/router';
+import { SearchBar, usePager } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 
 interface Row {
@@ -154,6 +155,7 @@ export function Customers() {
   }, [q]);
   const params = Object.fromEntries(Object.entries({ q: text, group, gender, area, from, to }).filter(([, v]) => v)) as Record<string, string>;
   const list = useApi<Row[]>('/customers/list', params);
+  const { view, pager } = usePager(list.data ?? [], 'khách', JSON.stringify(params));
   const groups = useApi<{ name: string; count: number }[]>('/customers/groups');
   return (
     <Page
@@ -203,7 +205,7 @@ export function Customers() {
           </Button>
         </aside>
         <div>
-          <Input aria-label="Tìm khách" placeholder="Tìm theo mã KH, tên, SĐT, CCCD, email, công ty, khu vực, nhóm, nguồn, ghi chú, người tạo, số khung xe đã mua…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <SearchBar label="Tìm khách" placeholder="Tìm theo mã KH, tên, SĐT, CCCD, email, công ty, khu vực, nhóm, nguồn, ghi chú, người tạo, số khung xe đã mua…" value={q} onChange={setQ} />
           <ErrorBox error={list.error} onRetry={list.reload} />
           {list.loading && !list.data && <Loading />}
           {list.data && (
@@ -212,10 +214,16 @@ export function Customers() {
                 <span>
                   Số khách: <b>{list.data.length}</b>
                 </span>
+                <span>
+                  Tổng mua: <b>{fmtMoney(list.data.reduce((a, x) => a + BigInt(x.spent || '0'), 0n).toString())}</b>
+                </span>
+                <span>
+                  Còn nợ: <b className="error">{fmtMoney(list.data.reduce((a, x) => a + BigInt(x.debt || '0'), 0n).toString())}</b>
+                </span>
               </div>
               <div className="inv-table">
                 <DataTable
-                  rows={list.data}
+                  rows={view}
                   rowKey={(x) => x.id}
                   onRow={(x) => (setOpen(x.id), setAdding(false), window.scrollTo({ top: 0, behavior: 'smooth' }))}
                   columns={[
@@ -232,6 +240,7 @@ export function Customers() {
                     { key: 't', label: 'Ngày tạo', render: (x) => fmtDate(x.createdAt) },
                   ]}
                 />
+                {pager}
               </div>
             </>
           )}

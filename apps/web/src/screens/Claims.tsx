@@ -9,6 +9,7 @@ import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Texta
 import { api, download } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { Link, navigate } from '../lib/router';
+import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 
 type BatchStatus = 'draft' | 'built' | 'sent' | 'rejected' | 'approved' | 'cancelled';
@@ -187,37 +188,91 @@ export function Claims() {
       setBusy(false);
     }
   };
+  const [adding, setAdding] = useState(false);
+  const [text, setText] = useState('');
+  const [sts, setSts] = useState<Batch['status'][]>([]);
+  const [time, setTime] = useState(timeDefault('all'));
+  const all = r.data ?? [];
+  const rows = all.filter((b) => (!sts.length || sts.includes(b.status)) && inTime(b.upTo, time) && matchText(text, [b.batchNo, b.dmsDcNo, b.dmsStatus, BATCH_STATUS[b.status]]));
+  const total = rows.reduce((a, b) => a + BigInt(b.total || '0'), 0n);
+  const { view, pager } = usePager(rows, 'đợt', JSON.stringify([text, sts, time]));
   return (
     <Page title="Claim VinFast, GSM">
-      <Policies />
-      <div className="card stack">
-        <h2>Mở đợt claim hỗ trợ bán xe (DC)</h2>
-        <Field label="Xe đã xuất hóa đơn tới hết ngày">
-          <Input type="date" value={upTo} onChange={(e) => setUpTo(e.target.value)} style={{ width: 'auto' }} />
-        </Field>
-        <p>{elig.data ? `${elig.data.length} xe đủ điều kiện, sẽ được tick sẵn.` : ''}</p>
-        <ErrorBox error={err ?? elig.error} />
-        <Button busy={busy} disabled={!elig.data?.length} onClick={create}>
-          Mở đợt
-        </Button>
-      </div>
-      <h2>Các đợt</h2>
-      <ErrorBox error={r.error} onRetry={r.reload} />
-      {r.loading && !r.data && <Loading />}
-      {r.data && (
-        <DataTable
-          rows={r.data}
-          rowKey={(b) => b.id}
-          onRow={(b) => navigate(`/claims/${b.id}`)}
-          columns={[
-            { key: 'n', label: 'Đợt', render: (b) => <Link to={`/claims/${b.id}`}>{b.batchNo}</Link> },
-            { key: 'u', label: 'Tới ngày', render: (b) => fmtDate(b.upTo) },
-            { key: 't', label: 'Tổng', align: 'right', render: (b) => fmtMoney(b.total) },
-            { key: 's', label: 'Trạng thái', render: (b) => BATCH_STATUS[b.status] + (b.dmsStatus ? ` · DMS: ${b.dmsStatus}` : '') },
-            { key: 'd', label: 'Mã đề nghị DMS', render: (b) => b.dmsDcNo ?? '' },
-          ]}
-        />
-      )}
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Trạng thái">
+              <CheckList options={Object.entries(BATCH_STATUS) as [Batch['status'], string][]} value={sts} onChange={setSts} />
+            </FilterGroup>
+            <FilterGroup title="Xe tới ngày">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <p className="small muted">
+              Chương trình giảm giá VinFast: <Link to="/vf-programs">mục Chương trình VinFast</Link>.
+            </p>
+          </>
+        }
+        search={<SearchBar label="Tìm đợt claim" placeholder="Theo số đợt, mã đề nghị DMS, trạng thái…" value={text} onChange={setText} />}
+        actions={<Button onClick={() => setAdding((v) => !v)}>{adding ? 'Đóng' : '+ Mở đợt claim'}</Button>}
+      >
+        {adding && (
+          <div className="card stack">
+            <h2>Mở đợt claim hỗ trợ bán xe (DC)</h2>
+            <Field label="Xe đã xuất hóa đơn tới hết ngày">
+              <Input type="date" value={upTo} onChange={(e) => setUpTo(e.target.value)} style={{ width: 'auto' }} />
+            </Field>
+            <p>{elig.data ? `${elig.data.length} xe đủ điều kiện, sẽ được tick sẵn.` : ''}</p>
+            <ErrorBox error={err ?? elig.error} />
+            <Button busy={busy} disabled={!elig.data?.length} onClick={create}>
+              Mở đợt
+            </Button>
+          </div>
+        )}
+        <ErrorBox error={r.error} onRetry={r.reload} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Đợt</th>
+                  <th>Xe tới ngày</th>
+                  <th className="num">Tổng đề nghị</th>
+                  <th>Trạng thái</th>
+                  <th>Mã đề nghị DMS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} đợt</td>
+                  <td />
+                  <td className="num">{fmtMoney(total.toString())}</td>
+                  <td colSpan={2} />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="muted">
+                      Không có đợt nào khớp. Bấm "+ Mở đợt claim".
+                    </td>
+                  </tr>
+                )}
+                {view.map((b) => (
+                  <tr key={b.id} className="clickable" onClick={() => navigate(`/claims/${b.id}`)}>
+                    <td className="mono">
+                      <strong>{b.batchNo}</strong>
+                    </td>
+                    <td>{fmtDate(b.upTo)}</td>
+                    <td className="num">{fmtMoney(b.total)}</td>
+                    <td>{BATCH_STATUS[b.status] + (b.dmsStatus ? ` · DMS: ${b.dmsStatus}` : '')}</td>
+                    <td className="mono">{b.dmsDcNo ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
       <GsmList />
     </Page>
   );

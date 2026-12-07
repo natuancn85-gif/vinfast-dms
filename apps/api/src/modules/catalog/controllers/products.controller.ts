@@ -40,6 +40,8 @@ export class ProductsController {
       limit: q.limit ? Number(q.limit) || 50 : 50,
       offset: q.offset ? Number(q.offset) || 0 : 0,
       bookIds: (q.bookIds ?? '').split(',').filter((x) => uuidRe.test(x)).slice(0, 10),
+      code: q.code?.slice(0, 60) || undefined,
+      name: q.name?.slice(0, 100) || undefined,
     };
     return listProducts(this.db, query);
   }

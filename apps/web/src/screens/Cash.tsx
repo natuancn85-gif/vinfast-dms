@@ -29,8 +29,8 @@ interface DayShift extends Shift {
   bank: string;
 }
 
-function Voucher({ onDone }: { onDone: () => void }) {
-  const [kind, setKind] = useState<'debt' | 'expense' | 'deposit_bank' | 'deposit_refund'>('debt');
+export function Voucher({ onDone, initial = 'debt' }: { onDone: () => void; initial?: 'debt' | 'expense' | 'deposit_bank' | 'deposit_refund' }) {
+  const [kind, setKind] = useState<'debt' | 'expense' | 'deposit_bank' | 'deposit_refund'>(initial);
   const [method, setMethod] = useState<'cash' | 'bank'>('cash');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');

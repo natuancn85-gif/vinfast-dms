@@ -7,9 +7,11 @@ import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
 import { Button, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, ApiError, newKey } from '../lib/api';
-import { fmtDate, fmtMoney } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { sendOrQueue } from '../lib/offline-queue';
 import { useSession } from '../lib/session';
+import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
+import { Link } from '../lib/router';
 import { useApi } from '../lib/use-api';
 import { useWarehouses, whLabel } from '../lib/warehouses';
 
@@ -298,10 +300,15 @@ function Manual() {
   );
 }
 
-export function Receiving() {
+export function ReceivingNew() {
   const [tab, setTab] = useState<'veh' | 'parts' | 'manual'>('veh');
   return (
-    <Page title="Nhận hàng">
+    <Page title="Nhập hàng">
+      <div className="row">
+        <Link to="/receiving" aria-label="Quay lại danh sách">
+          ← Danh sách phiếu nhập
+        </Link>
+      </div>
       <div className="chips">
         <button type="button" className={`chip${tab === 'veh' ? ' on' : ''}`} onClick={() => setTab('veh')}>
           Xe (quét số khung)
@@ -314,6 +321,180 @@ export function Receiving() {
         </button>
       </div>
       {tab === 'veh' ? <Vehicles /> : tab === 'parts' ? <Parts /> : <Manual />}
+    </Page>
+  );
+}
+
+interface ReceiptRow {
+  id: string;
+  docNo: string | null;
+  kind: 'do_vehicle' | 'do_parts' | 'manual';
+  createdAt: string;
+  warehouse: string;
+  supplier: string | null;
+  note: string | null;
+  createdByName: string | null;
+  dos: string | null;
+  qty: string;
+  value: string;
+  lines: { productCode: string; name: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+}
+const RKIND = [
+  ['do_vehicle', 'Xe theo DO'],
+  ['do_parts', 'Phụ tùng theo DO'],
+  ['manual', 'Hàng ngoài'],
+] as const;
+const RKIND_LABEL = Object.fromEntries(RKIND) as Record<ReceiptRow['kind'], string>;
+
+/** W31: danh sách phiếu nhập hàng như KiotViet: lọc loại, kho, thời gian, nhà cung cấp, người nhập; dòng tổng; nút "+ Nhập hàng". */
+export function Receiving() {
+  const { can } = useSession();
+  const r = useApi<ReceiptRow[]>('/receiving/receipts');
+  const [text, setText] = useState('');
+  const [kinds, setKinds] = useState<ReceiptRow['kind'][]>([]);
+  const [whs, setWhs] = useState<string[]>([]);
+  const [sups, setSups] = useState<string[]>([]);
+  const [people, setPeople] = useState<string[]>([]);
+  const [time, setTime] = useState(timeDefault('month'));
+  const [open, setOpen] = useState<string | null>(null);
+  const all = r.data ?? [];
+  const opts = (f: (x: ReceiptRow) => string | null) => [...new Set(all.map(f).filter((v): v is string => !!v))].map((v) => [v, v] as const);
+  const rows = all.filter(
+    (x) =>
+      (!kinds.length || kinds.includes(x.kind)) &&
+      (!whs.length || whs.includes(x.warehouse)) &&
+      (!sups.length || sups.includes(x.supplier ?? '')) &&
+      (!people.length || people.includes(x.createdByName ?? '')) &&
+      inTime(x.createdAt, time) &&
+      matchText(text, [x.docNo, x.supplier, x.note, x.dos, x.warehouse, x.createdByName, ...x.lines.flatMap((l) => [l.productCode, l.name, l.serial])]),
+  );
+  const total = rows.reduce((a, x) => a + BigInt(x.value || '0'), 0n);
+  const qty = rows.reduce((a, x) => a + Number(x.qty || 0), 0);
+  const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, kinds, whs, sups, people, time]));
+  return (
+    <Page title="Nhập hàng">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Loại phiếu">
+              <CheckList options={RKIND} value={kinds} onChange={setKinds} />
+            </FilterGroup>
+            <FilterGroup title="Thời gian">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <FilterGroup title="Kho nhập">
+              <CheckList options={opts((x) => x.warehouse)} value={whs} onChange={setWhs} />
+            </FilterGroup>
+            <FilterGroup title="Nhà cung cấp">
+              <CheckList options={opts((x) => x.supplier)} value={sups} onChange={setSups} />
+            </FilterGroup>
+            <FilterGroup title="Người nhập">
+              <CheckList options={opts((x) => x.createdByName)} value={people} onChange={setPeople} />
+            </FilterGroup>
+            <Button kind="ghost" onClick={() => (setKinds([]), setWhs([]), setSups([]), setPeople([]), setText(''), setTime(timeDefault('month')))}>
+              Bỏ hết lọc
+            </Button>
+          </>
+        }
+        search={<SearchBar label="Tìm phiếu nhập" placeholder="Theo mã phiếu, số DO, mã / tên hàng, số khung, nhà cung cấp, ghi chú…" value={text} onChange={setText} />}
+        actions={
+          can('stock.transfer') && (
+            <Link to="/receiving/new" className="btn btn-primary">
+              + Nhập hàng
+            </Link>
+          )
+        }
+      >
+        <ErrorBox error={r.error} onRetry={r.reload} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Mã nhập hàng</th>
+                  <th>Thời gian</th>
+                  <th>Loại</th>
+                  <th>Nhà cung cấp</th>
+                  <th>Số DO</th>
+                  <th>Kho nhập</th>
+                  <th className="num">Số lượng</th>
+                  <th className="num">Cần trả NCC</th>
+                  <th>Người nhập</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} phiếu</td>
+                  <td colSpan={5} />
+                  <td className="num">{fmtQty(String(qty))}</td>
+                  <td className="num">{fmtMoney(total.toString())}</td>
+                  <td />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="muted">
+                      Không có phiếu nhập nào khớp điều kiện tìm.
+                    </td>
+                  </tr>
+                )}
+                {view.map((x) => [
+                  <tr key={x.id} className="clickable" onClick={() => setOpen(open === x.id ? null : x.id)}>
+                    <td className="mono">
+                      <strong>{x.docNo ?? ''}</strong>
+                    </td>
+                    <td>{fmtDateTime(x.createdAt)}</td>
+                    <td>{RKIND_LABEL[x.kind]}</td>
+                    <td>{x.supplier ?? ''}</td>
+                    <td className="mono small">{x.dos ?? ''}</td>
+                    <td>{x.warehouse}</td>
+                    <td className="num">{fmtQty(x.qty)}</td>
+                    <td className="num">{fmtMoney(x.value)}</td>
+                    <td>{x.createdByName ?? ''}</td>
+                  </tr>,
+                  open === x.id && (
+                    <tr key={`${x.id}-d`} className="inv-detail">
+                      <td colSpan={9}>
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Mã hàng</th>
+                              <th>Tên hàng</th>
+                              <th>Số khung / serial</th>
+                              <th className="num">SL trên DO</th>
+                              <th className="num">SL nhận</th>
+                              <th className="num">Đơn giá</th>
+                              <th className="num">Thành tiền</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {x.lines.map((l, i) => (
+                              <tr key={i}>
+                                <td className="mono">{l.productCode}</td>
+                                <td>{l.name ?? ''}</td>
+                                <td className="mono">
+                                  {l.serial ?? ''}
+                                  {l.stub ? <span className="tag tag-warn"> nhận tạm</span> : null}
+                                </td>
+                                <td className="num">{l.qtyExpected ? fmtQty(l.qtyExpected) : ''}</td>
+                                <td className="num">{fmtQty(l.qty)}</td>
+                                <td className="num">{fmtMoney(l.unitCost)}</td>
+                                <td className="num">{fmtMoney(l.value)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {x.note && <p className="small">Ghi chú: {x.note}</p>}
+                      </td>
+                    </tr>
+                  ),
+                ])}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
     </Page>
   );
 }

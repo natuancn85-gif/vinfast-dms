@@ -154,8 +154,8 @@ export class WorkshopController {
 
   @Get('repair-orders')
   @Can('workshop.ro.manage')
-  list(@Req() req: Req, @Query('status') status?: string, @Query('vin') vin?: string) {
-    return listRos(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, vin });
+  list(@Req() req: Req, @Query('status') status?: string, @Query('vin') vin?: string, @Query('all') all?: string) {
+    return listRos(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, vin, all: all === '1' });
   }
 
   @Get('repair-orders/:id')

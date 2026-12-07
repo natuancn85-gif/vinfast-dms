@@ -272,7 +272,7 @@ export function Transfers() {
     setProduct('');
   };
   return (
-    <Page title="Chuyển hàng">
+    <Page title="Chuyển chi nhánh">
       <div className="inv-layout">
         <aside className="card inv-filter">
           <BranchChecks label="Chuyển đi" value={fromB} onChange={setFromB} />
@@ -646,19 +646,19 @@ export function TransferEditor({ id }: { id?: string }) {
   };
   if (id && draft.data && draft.data.status !== 'draft')
     return (
-      <Page title="Chuyển hàng">
+      <Page title="Chuyển chi nhánh">
         <Notice>Phiếu {draft.data.code} đã chuyển, không sửa được nữa.</Notice>
         <Link to="/transfers">← Danh sách phiếu chuyển</Link>
       </Page>
     );
   const sources = w.mine.filter((x) => x.kind === 'main' || x.kind === 'showroom' || x.kind === 'gift');
   return (
-    <Page title="Chuyển hàng">
+    <Page title="Chuyển chi nhánh">
       <div className="tf-grid">
         <div className="card stack">
           <div className="row">
             <Link to="/transfers">←</Link>
-            <strong>Chuyển hàng</strong>
+            <strong>Chuyển chi nhánh</strong>
             <div className="search-box" style={{ flex: 1 }}>
               <Input
                 aria-label="Tìm hàng chuyển"

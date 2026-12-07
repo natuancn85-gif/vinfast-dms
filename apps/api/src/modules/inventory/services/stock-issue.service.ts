@@ -53,7 +53,7 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
 
 /** Danh sách phiếu xuất của chi nhánh (mới trước), kèm số chứng từ, kho, người làm, tên hàng, tổng giá vốn. */
 export async function listStockIssues(db: Db, branchId: string, kind: 'internal' | 'scrap', q?: string) {
-  const rows = await db.select().from(stockIssues).where(and(eq(stockIssues.branchId, branchId), eq(stockIssues.kind, kind))).orderBy(desc(stockIssues.createdAt)).limit(200);
+  const rows = await db.select().from(stockIssues).where(and(eq(stockIssues.branchId, branchId), eq(stockIssues.kind, kind))).orderBy(desc(stockIssues.createdAt)).limit(2000);
   if (!rows.length) return [];
   const meta = await db.execute<{ id: string; doc_no: string | null; wh: string; who: string | null }>(sql`
     select s.id, d.doc_no, w.name wh, u.full_name who from stock_issues s join warehouses w on w.id = s.warehouse_id

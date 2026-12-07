@@ -2,8 +2,10 @@
  * Kho (T04, T06): tồn theo kho (tìm mã, giá trị nếu có quyền xem giá vốn), thẻ xe/pin theo số khung,
  * đặt phụ tùng (gợi ý DMS + PM, lập phiếu, tải file đặt nhập DMS, theo dõi PO → POSO → DO), gợi ý đặt xe.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { ScanInput } from '../components/ScanInput';
+import { Link, navigate } from '../lib/router';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, download } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
@@ -169,69 +171,114 @@ function TidyButton({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** W31: Thẻ kho theo khuôn chung: lọc trái (kho, loại hàng, còn hàng), tìm gõ là ra, dòng tổng, chia trang; bấm dòng xem thẻ kho. */
 export function Stock() {
   const w = useWarehouses();
   const { can } = useSession();
   const [wh, setWh] = useState('');
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
+  const [kinds, setKinds] = useState<string[]>([]);
   const [card, setCard] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 350);
+    return () => clearTimeout(t);
+  }, [q]);
   const whId = wh || w.vehicles?.id || w.main?.id || '';
   const r = useApi<StockRow[]>(whId ? '/inventory/stock' : null, { warehouseId: whId, q: search || undefined });
   const hasValue = r.data?.some((x) => x.value !== undefined);
-  const three = MAIN_KINDS.map((k) => w.of(k)).filter((x): x is NonNullable<typeof x> => !!x);
-  const others = w.all.filter((x) => !three.some((t) => t.id === x.id));
   const cur = w.all.find((x) => x.id === whId);
-  const total = (r.data ?? []).reduce((a, x) => a + Number(x.qty), 0);
+  const kindOpts = [...new Set((r.data ?? []).map((x) => x.itemKind))].map((k) => [k, KIND[k] ?? k] as const);
+  const rows = (r.data ?? []).filter((x) => !kinds.length || kinds.includes(x.itemKind));
+  const total = rows.reduce((a, x) => a + Number(x.qty), 0);
+  const value = rows.reduce((a, x) => a + BigInt(x.value ?? '0'), 0n);
+  const { view, pager } = usePager(rows, 'mã', JSON.stringify([whId, search, kinds]));
   return (
-    <Page title="Tồn kho" actions={can('stock.transfer') ? <TidyButton onDone={r.reload} /> : undefined}>
-      <div className="wh-tabs">
-        {three.map((x) => (
-          <button key={x.id} type="button" className={`wh-tab${x.id === whId ? ' on' : ''}`} onClick={() => (setWh(x.id), setCard(null))}>
-            <strong>{WAREHOUSE_KIND[x.kind]}</strong>
-            <span className="small">{x.kind === 'showroom' ? 'Xe nguyên chiếc' : x.kind === 'main' ? 'Phụ tùng, phụ kiện, pin' : 'Quà tặng khách'}</span>
-          </button>
-        ))}
-        {others.length > 0 && (
-          <Select aria-label="Kho khác" value={others.some((x) => x.id === whId) ? whId : ''} onChange={(e) => e.target.value && (setWh(e.target.value), setCard(null))} style={{ width: 'auto' }}>
-            <option value="">Kho khác…</option>
-            {others.map((x) => (
-              <option key={x.id} value={x.id}>
-                {whLabel(x)}
-              </option>
-            ))}
-          </Select>
+    <Page title="Thẻ kho, tìm số khung">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Kho">
+              <div className="radio-list">
+                {w.mine.map((x) => (
+                  <label key={x.id}>
+                    <input type="radio" name="tk-kho" checked={x.id === whId} onChange={() => (setWh(x.id), setCard(null), setKinds([]))} /> {whLabel(x)}
+                  </label>
+                ))}
+              </div>
+            </FilterGroup>
+            <FilterGroup title="Loại hàng">{kindOpts.length ? <CheckList options={kindOpts} value={kinds} onChange={setKinds} /> : <span className="small muted">Kho trống</span>}</FilterGroup>
+          </>
+        }
+        search={<SearchBar label="Tìm hàng trong kho" placeholder="Tìm mã hoặc tên hàng trong kho đang chọn" value={q} onChange={setQ} />}
+        actions={can('stock.transfer') ? <TidyButton onDone={r.reload} /> : undefined}
+      >
+        {card && whId && <StockCard warehouseId={whId} productCode={card} onClose={() => setCard(null)} />}
+        <ErrorBox error={r.error ?? w.error} onRetry={r.reload} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Mã hàng</th>
+                  <th>Loại</th>
+                  <th className="num">Tồn</th>
+                  {hasValue && <th className="num">Giá trị</th>}
+                  <th>Số khung / số pin</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>
+                    {rows.length} mã {cur ? `· ${whLabel(cur)}` : ''}
+                  </td>
+                  <td />
+                  <td className="num">{fmtQty(String(total))}</td>
+                  {hasValue && <td className="num">{fmtMoney(value.toString())}</td>}
+                  <td className="small muted">Bấm một dòng để xem thẻ kho</td>
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={hasValue ? 5 : 4} className="muted">
+                      Không có hàng nào khớp.
+                    </td>
+                  </tr>
+                )}
+                {view.map((x) => (
+                  <tr key={x.productCode} className="clickable" onClick={() => setCard(x.productCode)}>
+                    <td className="mono">{x.productCode}</td>
+                    <td>{KIND[x.itemKind] ?? x.itemKind}</td>
+                    <td className="num">{fmtQty(x.qty)}</td>
+                    {hasValue && <td className="num">{fmtMoney(x.value)}</td>}
+                    <td className="mono small">{x.serials.length ? x.serials.slice(0, 5).join(', ') + (x.serials.length > 5 ? ` … (${x.serials.length})` : '') : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pager}
+          </div>
         )}
-      </div>
+        <SerialLookup />
+      </ListLayout>
+    </Page>
+  );
+}
+
+/** Mã hiển thị của phiếu đặt: DPT + ngày giờ lập (phiếu đặt không có số chứng từ). */
+const codeOf = (o: Order) => {
+  const d = new Date(new Date(o.createdAt).getTime() + 7 * 3600_000).toISOString();
+  return `DPT${d.slice(2, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${d.slice(11, 13)}${d.slice(14, 16)}`;
+};
+
+/** W31: màn lập phiếu đặt riêng (nút "+ Đặt phụ tùng" ở danh sách). */
+export function PurchasingNew() {
+  return (
+    <Page title="Đặt phụ tùng">
       <div className="row">
-        <Input placeholder="Tìm mã hoặc tên hàng" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setSearch(q)} style={{ flex: 1 }} />
-        <Button kind="secondary" onClick={() => setSearch(q)}>
-          Tìm
-        </Button>
+        <Link to="/purchasing">← Danh sách phiếu đặt</Link>
       </div>
-      {cur && r.data && (
-        <p className="small muted">
-          {whLabel(cur)}: {r.data.length} mã · tổng {fmtQty(String(total))} {cur.kind === 'showroom' ? 'xe' : 'đơn vị'}. Bấm một dòng để xem thẻ kho.
-        </p>
-      )}
-      {card && whId && <StockCard warehouseId={whId} productCode={card} onClose={() => setCard(null)} />}
-      <ErrorBox error={r.error ?? w.error} onRetry={r.reload} />
-      {r.loading && !r.data && <Loading />}
-      {r.data && (
-        <DataTable
-          rows={r.data}
-          rowKey={(x) => x.productCode}
-          onRow={(x) => setCard(x.productCode)}
-          columns={[
-            { key: 'c', label: 'Mã', render: (x) => x.productCode },
-            { key: 'k', label: 'Loại', render: (x) => KIND[x.itemKind] ?? x.itemKind },
-            { key: 'q', label: 'Tồn', align: 'right', render: (x) => fmtQty(x.qty) },
-            ...(hasValue ? [{ key: 'v', label: 'Giá trị', align: 'right' as const, render: (x: StockRow) => fmtMoney(x.value) }] : []),
-            { key: 's', label: 'Số khung / số pin', render: (x) => (x.serials.length ? x.serials.slice(0, 5).join(', ') + (x.serials.length > 5 ? ` … (${x.serials.length})` : '') : '') },
-          ]}
-        />
-      )}
-      <SerialLookup />
+      <NewOrder onDone={() => navigate('/purchasing')} />
     </Page>
   );
 }
@@ -319,7 +366,11 @@ export function Purchasing() {
   const r = useApi<Order[]>('/purchasing/orders');
   const v = useApi<VehicleSuggestion[]>('/purchasing/vehicle-suggestions');
   const [err, setErr] = useState<Error | null>(null);
-  const [showNew, setShowNew] = useState(false);
+  const [text, setText] = useState('');
+  const [sts, setSts] = useState<Order['status'][]>(['draft', 'exported', 'matched']);
+  const [types, setTypes] = useState<Order['orderType'][]>([]);
+  const [time, setTime] = useState(timeDefault('all'));
+  const [open, setOpen] = useState<string | null>(null);
   const file = async (o: Order) => {
     setErr(null);
     try {
@@ -354,50 +405,155 @@ export function Purchasing() {
       setErr(e as Error);
     }
   };
+  const all = r.data ?? [];
+  const rows = all.filter(
+    (o) =>
+      (!sts.length || sts.includes(o.status)) &&
+      (!types.length || types.includes(o.orderType)) &&
+      inTime(o.createdAt, time) &&
+      matchText(text, [o.dmsPoNo, o.dmsRoNo, codeOf(o), ...o.lines.map((l) => l.productCode)]),
+  );
+  const pcs = rows.reduce((a, o) => a + o.lines.reduce((s, l) => s + l.qty, 0), 0);
+  const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, sts, types, time]));
   return (
-    <Page title="Đặt phụ tùng" actions={can('purchase.manage') && <Button onClick={() => setShowNew(!showNew)}>{showNew ? 'Đóng' : 'Lập phiếu đặt'}</Button>}>
-      {showNew && <NewOrder onDone={() => (setShowNew(false), r.reload())} />}
-      <ErrorBox error={err ?? r.error} />
-      {r.loading && !r.data && <Loading />}
-      {r.data && (
-        <DataTable
-          rows={r.data}
-          rowKey={(o) => o.id}
-          columns={[
-            { key: 'd', label: 'Ngày', render: (o) => fmtDate(o.createdAt) },
-            { key: 't', label: 'Loại', render: (o) => (o.orderType === 'urgent' ? `Khẩn · ${o.dmsRoNo ?? ''}` : 'Dự trữ') },
-            { key: 'l', label: 'Mã', render: (o) => `${o.lines.length} mã, ${o.lines.reduce((s, l) => s + l.qty, 0)} cái` },
-            { key: 's', label: 'Trạng thái', render: (o) => ORDER_STATUS[o.status] + (o.dmsPoNo ? ` · ${o.dmsPoNo}` : '') },
-            {
-              key: 'k',
-              label: 'Theo dõi',
-              render: (o) =>
-                o.tracking ? `nhận ${o.tracking.filter((l) => Number(l.received) >= (l.confirmed ?? l.ordered)).length}/${o.tracking.length} mã` : '',
-            },
-            {
-              key: 'b',
-              label: '',
-              render: (o) =>
-                can('purchase.manage') &&
-                o.status !== 'matched' && (
-                  <span className="row">
-                    <Button kind="secondary" onClick={() => file(o)}>
-                      Tải file đặt
-                    </Button>
-                    {o.status === 'exported' && (
-                      <Button kind="ghost" onClick={() => link(o)}>
-                        Ghép số PO
-                      </Button>
-                    )}
-                    <Button kind="ghost" onClick={() => cancel(o)}>
-                      Hủy
-                    </Button>
-                  </span>
-                ),
-            },
-          ]}
-        />
-      )}
+    <Page title="Đặt phụ tùng">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Trạng thái">
+              <CheckList options={Object.entries(ORDER_STATUS) as [Order['status'], string][]} value={sts} onChange={setSts} />
+            </FilterGroup>
+            <FilterGroup title="Loại đơn">
+              <CheckList
+                options={
+                  [
+                    ['reserve', 'Dự trữ'],
+                    ['urgent', 'Khẩn (theo LSC)'],
+                  ] as const
+                }
+                value={types}
+                onChange={setTypes}
+              />
+            </FilterGroup>
+            <FilterGroup title="Thời gian">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <Button kind="ghost" onClick={() => (setSts([]), setTypes([]), setText(''), setTime(timeDefault('all')))}>
+              Bỏ hết lọc
+            </Button>
+          </>
+        }
+        search={<SearchBar label="Tìm phiếu đặt" placeholder="Theo mã phiếu, số PO, số LSC, mã phụ tùng…" value={text} onChange={setText} />}
+        actions={
+          can('purchase.manage') && (
+            <Link to="/purchasing/new" className="btn btn-primary">
+              + Đặt phụ tùng
+            </Link>
+          )
+        }
+      >
+        <ErrorBox error={err ?? r.error} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Mã phiếu đặt</th>
+                  <th>Ngày đặt</th>
+                  <th>Loại</th>
+                  <th>Số PO trên DMS</th>
+                  <th className="num">Số mã</th>
+                  <th className="num">Số lượng</th>
+                  <th>Đã nhận</th>
+                  <th>Trạng thái</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} phiếu</td>
+                  <td colSpan={4} />
+                  <td className="num">{pcs}</td>
+                  <td colSpan={3} />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="muted">
+                      Không có phiếu đặt nào khớp điều kiện tìm.
+                    </td>
+                  </tr>
+                )}
+                {view.map((o) => [
+                  <tr key={o.id} className="clickable" onClick={() => setOpen(open === o.id ? null : o.id)}>
+                    <td className="mono">
+                      <strong>{codeOf(o)}</strong>
+                    </td>
+                    <td>{fmtDate(o.createdAt)}</td>
+                    <td>{o.orderType === 'urgent' ? `Khẩn · ${o.dmsRoNo ?? ''}` : 'Dự trữ'}</td>
+                    <td className="mono">{o.dmsPoNo ?? ''}</td>
+                    <td className="num">{o.lines.length}</td>
+                    <td className="num">{o.lines.reduce((s, l) => s + l.qty, 0)}</td>
+                    <td>{o.tracking ? `${o.tracking.filter((l) => Number(l.received) >= (l.confirmed ?? l.ordered)).length}/${o.tracking.length} mã` : ''}</td>
+                    <td>{ORDER_STATUS[o.status]}</td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      {can('purchase.manage') && o.status !== 'matched' && o.status !== 'cancelled' && (
+                        <span className="row">
+                          <Button kind="secondary" onClick={() => file(o)}>
+                            Tải file đặt
+                          </Button>
+                          {o.status === 'exported' && (
+                            <Button kind="ghost" onClick={() => link(o)}>
+                              Ghép số PO
+                            </Button>
+                          )}
+                          <Button kind="ghost" onClick={() => cancel(o)}>
+                            Hủy
+                          </Button>
+                        </span>
+                      )}
+                    </td>
+                  </tr>,
+                  open === o.id && (
+                    <tr key={`${o.id}-d`} className="inv-detail">
+                      <td colSpan={9}>
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Mã phụ tùng</th>
+                              <th className="num">Gợi ý</th>
+                              <th className="num">Đặt</th>
+                              <th className="num">VinFast xác nhận</th>
+                              <th className="num">Đã giao</th>
+                              <th className="num">Đã nhận</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {o.lines.map((l) => {
+                              const t = o.tracking?.find((x) => x.productCode === l.productCode);
+                              return (
+                                <tr key={l.productCode}>
+                                  <td className="mono">{l.productCode}</td>
+                                  <td className="num">{l.suggestedQty ?? ''}</td>
+                                  <td className="num">{l.qty}</td>
+                                  <td className="num">{t?.confirmed ?? ''}</td>
+                                  <td className="num">{t ? t.delivered : ''}</td>
+                                  <td className="num">{t ? fmtQty(t.received) : ''}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  ),
+                ])}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
       {(r.data?.some((o) => o.status === 'draft') ?? false) && <Notice>Tải file đặt rồi nhập vào DMS (Đặt hàng phụ tùng → Nhập Excel). PM tự khớp khi file PO về.</Notice>}
       <details className="card">
         <summary>Gợi ý đặt xe (để chốt với quản lý vùng)</summary>
