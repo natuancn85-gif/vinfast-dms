@@ -43,7 +43,16 @@ export function DmsToday() {
       const fd = new FormData();
       fd.append('file', f, f.name);
       try {
-        out.push({ name: f.name, ok: true, s: await api<Summary>('/dms-imports', { body: fd }) });
+        let s: Summary;
+        try {
+          s = await api<Summary>('/dms-imports', { body: fd });
+        } catch (e) {
+          // W21: file không có Mã đại lý thay cả bản DMS của chi nhánh → hỏi lại cho chắc.
+          if (!(e instanceof ApiError && e.code === 'DMS_BRANCH_CONFIRM') || !window.confirm(e.message)) throw e;
+          fd.append('confirmBranch', '1');
+          s = await api<Summary>('/dms-imports', { body: fd });
+        }
+        out.push({ name: f.name, ok: true, s });
       } catch (e) {
         out.push({ name: f.name, ok: false, error: e instanceof ApiError ? e.message : String(e) });
       }

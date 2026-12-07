@@ -121,6 +121,8 @@ async function getItem(q: Q, companyId: string, id: string) {
 
 async function assertBarcodesFree(q: Q, companyId: string, barcodes: string[], exceptId: string | null) {
   if (!barcodes.length) return;
+  // W21: hai người thêm cùng mã vạch cùng lúc → chờ nhau, người sau thấy trùng.
+  await q.execute(sql`select pg_advisory_xact_lock(hashtext(${'barcodes:' + companyId}))`);
   const clash = await q
     .select({ code: items.productCode })
     .from(items)
@@ -136,9 +138,18 @@ async function assertBarcodesFree(q: Q, companyId: string, barcodes: string[], e
 }
 
 /** Thêm mã tay: hàng ngoài, công việc xưởng, hoặc hàng VinFast chưa có trong file DMS. */
-export async function createItem(db: Db, branchId: string, dto: CreateItem, actor: string) {
+/** W21: thuế suất VAT bán ra (khác 10%, hoặc đổi thuế suất mã đang có) chỉ chủ đại lý đặt: sai thuế suất là khai thiếu thuế. */
+const DEFAULT_VAT = 10;
+async function assertVatChange(tx: Q, branchId: string, userId: string | null, from: number | null, to: number | null | undefined) {
+  if (to === undefined || (to ?? DEFAULT_VAT) === (from ?? DEFAULT_VAT) || !userId) return;
+  if (await hasBranchPermission(tx, userId, branchId, 'approve.owner')) return;
+  throw new DomainError('VAT_RATE_NEEDS_OWNER', `Đổi thuế suất VAT (${from ?? DEFAULT_VAT}% → ${to ?? DEFAULT_VAT}%) chỉ chủ đại lý làm.`, 403);
+}
+
+export async function createItem(db: Db, branchId: string, dto: CreateItem, actor: string, userId: string | null = null) {
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
+    await assertVatChange(tx, branchId, userId, null, dto.vatRate);
     const [dup] = await tx
       .select({ id: items.id })
       .from(items)
@@ -166,10 +177,11 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
   });
 }
 
-export async function updateItem(db: Db, branchId: string, id: string, dto: UpdateItem, actor: string, now: Date) {
+export async function updateItem(db: Db, branchId: string, id: string, dto: UpdateItem, actor: string, now: Date, userId: string | null = null) {
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
     const before = await getItem(tx, companyId, id);
+    await assertVatChange(tx, branchId, userId, before.vatRate, dto.vatRate);
     const set: Partial<typeof items.$inferInsert> = { updatedAt: now };
     if (dto.name !== undefined) set.name = dto.name;
     if (dto.uom !== undefined) set.uom = dto.uom;
@@ -201,6 +213,23 @@ export async function setPrice(
     const it = await getItem(tx, companyId, id);
     if (!dto.branchOnly) await assertCompanyPrice(tx, companyId, by.userId);
     await assertPriceDrops(tx, branchId, dto.kind, dto.branchOnly, [{ id: it.id, productCode: it.productCode, price: money(dto.price) }], by.userId, now);
+    // W21: bấm lại (mạng rớt sau khi đã lưu) trong 2 phút, cùng người, cùng giá → trả dòng vừa lưu, không thêm dòng trùng.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'price:' + it.id}))`);
+    const [same] = await tx
+      .select()
+      .from(itemPrices)
+      .where(
+        and(
+          eq(itemPrices.itemId, it.id),
+          eq(itemPrices.kind, dto.kind),
+          dto.branchOnly ? eq(itemPrices.branchId, branchId) : isNull(itemPrices.branchId),
+          by.userId ? eq(itemPrices.createdBy, by.userId) : isNull(itemPrices.createdBy),
+          sql`${itemPrices.createdAt} > ${new Date(now.getTime() - 2 * 60_000)}`,
+        ),
+      )
+      .orderBy(desc(itemPrices.createdAt))
+      .limit(1);
+    if (same && money(same.price).eq(money(dto.price)) && Math.abs(same.effectiveFrom.getTime() - effectiveFrom.getTime()) < 2 * 60_000) return same;
     return insertPrice(tx, branchId, it, dto, effectiveFrom, by, 'set_price');
   });
 }

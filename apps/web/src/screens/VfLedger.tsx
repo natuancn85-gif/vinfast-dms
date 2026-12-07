@@ -36,6 +36,7 @@ interface OpenItem {
 }
 interface Pending {
   warranty: { dmsWcNo: string; roNo: string; dmsRoNo: string; approved: string | null; requested: string | null }[];
+  changed?: { dmsWcNo: string; booked: string; approved: string; dmsStatus: string }[];
   gsm: { dmsGsmNo: string; amount: string; dmsStatus: string }[];
 }
 interface Ledger {
@@ -239,6 +240,44 @@ function PendingBook() {
     <div className="stack">
       {ok && <Notice tone="ok">{ok}</Notice>}
       <ErrorBox error={err} />
+      {manage && (r.data.changed ?? []).length > 0 && (
+        <>
+          <h2>Bảo hành đã ghi sổ, VinFast đổi số duyệt / khóa</h2>
+          <DataTable
+            rows={r.data.changed!}
+            rowKey={(w) => w.dmsWcNo}
+            columns={[
+              { key: 'n', label: 'ĐXBH', render: (w) => w.dmsWcNo },
+              { key: 's', label: 'Trạng thái DMS', render: (w) => w.dmsStatus },
+              { key: 'o', label: 'Đã ghi', align: 'right', render: (w) => fmtMoney(w.booked) },
+              { key: 'a', label: 'DMS bây giờ', align: 'right', render: (w) => fmtMoney(w.approved) },
+              {
+                key: 'b',
+                label: '',
+                render: (w) => (
+                  <Button
+                    onClick={async () => {
+                      const reason = window.prompt(`Lý do ghi lại ĐXBH ${w.dmsWcNo} (ít nhất 5 ký tự):`, 'VinFast đổi số duyệt trên DMS');
+                      if (!reason || reason.trim().length < 5) return;
+                      setErr(null);
+                      setOk(null);
+                      try {
+                        await api(`/vf-ledger/warranty/${encodeURIComponent(w.dmsWcNo)}/rebook`, { body: { reason }, idempotencyKey: crypto.randomUUID() });
+                        setOk(`Đã ghi lại ${w.dmsWcNo} theo DMS.`);
+                        r.reload();
+                      } catch (e) {
+                        setErr(e as Error);
+                      }
+                    }}
+                  >
+                    Ghi lại theo DMS
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        </>
+      )}
       <h2>Bảo hành VinFast đã duyệt, chưa ghi sổ</h2>
       <DataTable
         rows={r.data.warranty}

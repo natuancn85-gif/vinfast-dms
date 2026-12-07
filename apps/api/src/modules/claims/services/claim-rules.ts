@@ -62,10 +62,17 @@ const stripZeros = (s: string) => s.replace(/^0+/, '') || '0';
  * Khớp đúng một số → trả số đó; không khớp hoặc khớp nhiều → null (người làm gắn tay).
  */
 export function invoiceNoFromFileName(fileName: string, wanted: string[]): string | null {
-  const byKey = new Map(wanted.map((w) => [stripZeros(w.replace(/\D/g, '')), w]));
+  // W21: hai số hóa đơn khác ký hiệu nhưng trùng phần số (1C25TAA-0001234 / 1C26TAA-0001234) → không đoán, để gắn tay.
+  const byKey = new Map<string, string | null>();
+  for (const w of wanted) {
+    const k = stripZeros(w.replace(/\D/g, ''));
+    byKey.set(k, byKey.has(k) && byKey.get(k) !== w ? null : w);
+  }
   const hits = new Set<string>();
   for (const m of fileName.matchAll(/\d{4,}/g)) {
-    const w = byKey.get(stripZeros(m[0]));
+    const k = stripZeros(m[0]);
+    if (byKey.has(k) && byKey.get(k) === null) return null;
+    const w = byKey.get(k);
     if (w) hits.add(w);
   }
   return hits.size === 1 ? [...hits][0]! : null;

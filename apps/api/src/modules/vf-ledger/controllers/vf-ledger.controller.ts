@@ -11,6 +11,7 @@ import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import type { CurrentUser } from '../../platform/index.js';
 import {
   bookWarranty,
+  rebookWarranty,
   exportLedger,
   listRecons,
   markReconAnswered,
@@ -77,6 +78,14 @@ export class VfLedgerController {
   @Can('vf.ledger.manage')
   bookWty(@Req() req: Req, @Param('no') no: string) {
     return bookWarranty(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, dmsWcNo: no, userId: req.user.id, actor: req.user.username });
+  }
+
+  /** POST /vf-ledger/warranty/:dmsWcNo/rebook (Idempotency-Key) — W21: VinFast khóa / đổi số duyệt sau khi đã ghi sổ: hủy BV cũ, ghi lại theo DMS. */
+  @Post('vf-ledger/warranty/:no/rebook')
+  @Can('vf.ledger.manage')
+  rebookWty(@Req() req: Req, @Param('no') no: string, @Body() body: unknown) {
+    const { reason } = parseBody(z.object({ reason: z.string().trim().min(5).max(500) }), body);
+    return rebookWarranty(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, dmsWcNo: no, userId: req.user.id, actor: req.user.username, reason });
   }
 
   /** POST /vf-payments (Idempotency-Key) — VinFast trả tiền / trả VinFast / bù trừ (TV). */

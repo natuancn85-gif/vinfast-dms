@@ -15,6 +15,9 @@ describe('T12B: luật claim', () => {
   it('nhận số hóa đơn, số khung trong tên file; khớp nhiều thì không đoán', () => {
     expect(invoiceNoFromFileName('HD_0000123_N64703.pdf', ['123', '456'])).toBe('123');
     expect(invoiceNoFromFileName('hoa don 00000456.pdf', ['0000456'])).toBe('0000456');
+    // W21: hai hóa đơn trùng phần số (năm khác) → không đoán
+    expect(invoiceNoFromFileName('HD_0000456.pdf', ['0000456', '000456', '789'])).toBeNull();
+    expect(invoiceNoFromFileName('HD_0000789.pdf', ['0000456', '000456', '789'])).toBe('789');
     expect(invoiceNoFromFileName('gop 0123 0456.pdf', ['0123', '0456'])).toBeNull();
     expect(invoiceNoFromFileName('scan.pdf', ['123'])).toBeNull();
     expect(vinFromFileName('tri-an-rpxv6aaa000000001.pdf', ['RPXV6AAA000000001', 'RPXV6AAA000000002'])).toBe('RPXV6AAA000000001');

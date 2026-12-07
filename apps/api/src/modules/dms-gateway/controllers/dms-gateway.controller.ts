@@ -21,12 +21,12 @@ export class DmsGatewayController {
   @Post()
   @Can('dms.import')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES, files: 1 } }))
-  async import(@UploadedFile() file: Express.Multer.File | undefined, @Req() req: { user: { id: string }; branchId: string }) {
+  async import(@UploadedFile() file: Express.Multer.File | undefined, @Req() req: { user: { id: string }; branchId: string; body?: { confirmBranch?: string } }) {
     if (!file) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chưa chọn file' });
     try {
       // Tên file từ trình duyệt có thể bị mã hóa latin1.
       const name = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      const r = await this.imports.importFile(name, new Uint8Array(file.buffer), { uploadedBy: req.user.id, branchId: req.branchId });
+      const r = await this.imports.importFile(name, new Uint8Array(file.buffer), { uploadedBy: req.user.id, branchId: req.branchId, confirmBranch: req.body?.confirmBranch === '1' });
       return r;
     } catch (e) {
       if (e instanceof DmsImportError) throw new BadRequestException({ code: e.code, message: e.message });

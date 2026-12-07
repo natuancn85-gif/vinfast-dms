@@ -6,7 +6,7 @@ import { CAN_KEY, PUBLIC_KEY } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { DB } from '../../../db.provider.js';
 import { AuthService, type CurrentUser } from './auth.service.js';
-import { verifyToken } from './token.js';
+import { passwordStamp, verifyToken } from './token.js';
 
 export const AUTH_SECRET = Symbol('AUTH_SECRET');
 
@@ -43,6 +43,7 @@ export class AuthGuard implements CanActivate {
     if (!claims) throw new DomainError('AUTH_REQUIRED', 'Cần đăng nhập', 401);
     const u = await this.db.query.users.findFirst({ where: eq(users.id, claims.sub) });
     if (!u?.active) throw new DomainError('AUTH_REQUIRED', 'Tài khoản đã ngừng hoạt động', 401);
+    if (claims.pv !== passwordStamp(u.passwordHash)) throw new DomainError('AUTH_REQUIRED', 'Mật khẩu đã đổi: đăng nhập lại', 401);
     req.user = { id: u.id, username: u.username };
     // W20: mật khẩu tạm chưa đổi → chỉ được xem mình là ai và đổi mật khẩu (tải lại trang không lách được).
     if (u.mustChangePassword && !/\/auth\/(me|change-password|logout)(\?|$)/.test(req.url ?? ''))

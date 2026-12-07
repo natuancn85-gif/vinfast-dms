@@ -1,5 +1,6 @@
 /** Thu ngân (T09): mở ca, phiếu thu nợ / chi phí / nộp ngân hàng, kết ca (nhập tiền đếm). Quản lý xem ca cả ngày. */
 import { useState } from 'react';
+import { parseVnMoney } from '@vin/shared';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { AskApproval } from '../components/AskApproval';
 import { PasteTable, type PasteResult } from '../components/PasteTable';
@@ -175,20 +176,31 @@ const SOURCE: Record<string, string> = {
 };
 
 /** Kế toán / quản lý: dán sao kê ngân hàng, PM khớp theo số tiền + mã giao dịch; còn lại là dòng cần hỏi. */
+/**
+ * W21: số tiền trên sao kê: "1,500,000.00" / "1.500.000,00" / "1500000.00" → "1500000". Không đọc được → null
+ * (trước đây bỏ hết dấu chấm phẩy, "1,500,000.00" thành 150000000).
+ */
+export function stmtMoney(v?: string): string | null {
+  const s = (v ?? '').trim();
+  if (!s) return '0';
+  const p = parseVnMoney(s) ?? parseVnMoney(s.replace(/[.,]0{1,2}$/, ''));
+  return p === null ? null : p.replace(/^-0$/, '0');
+}
+
 function BankReconcile() {
   const pending = useApi<Unreconciled[]>('/cash/bank/unreconciled');
   const [rows, setRows] = useState<PasteResult<StmtKey> | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [res, setRes] = useState<{ matched: unknown[]; unmatched: { line: number; amount: string; text: string }[] } | null>(null);
-  const num = (v?: string) => (v ?? '').replace(/[^\d-]/g, '');
-  const lines = (rows?.rows ?? [])
-    .map((r) => {
-      const c = r.cells;
-      const amount = c.amount ? num(c.amount) : String(BigInt(num(c.credit) || '0') - BigInt(num(c.debit) || '0'));
-      return { date: c.date, amount, text: c.text ?? '' };
-    })
-    .filter((l) => /^-?\d+$/.test(l.amount) && l.amount !== '0');
+  const read = (rows?.rows ?? []).map((r) => {
+    const c = r.cells;
+    const [a, cr, db] = [stmtMoney(c.amount), stmtMoney(c.credit), stmtMoney(c.debit)];
+    const amount = c.amount ? a : cr === null || db === null ? null : String(BigInt(cr) - BigInt(db));
+    return { date: c.date, amount, text: c.text ?? '' };
+  });
+  const bad = read.filter((l) => l.amount === null);
+  const lines = read.filter((l): l is typeof l & { amount: string } => l.amount !== null && l.amount !== '0');
   const go = async () => {
     setBusy(true);
     setErr(null);
@@ -211,6 +223,7 @@ function BankReconcile() {
         hint="Trên trang ngân hàng: bôi đen cả bảng sao kê (kể cả dòng tiêu đề, có cột Nội dung và Ghi có / Ghi nợ hoặc Số tiền), bấm Ctrl+C, rồi dán vào đây."
       />
       <ErrorBox error={err} />
+      {bad.length > 0 && <Notice tone="warn">{bad.length} dòng không đọc được số tiền (bỏ qua): {bad.slice(0, 3).map((l) => `"${l.text}"`).join('; ')}. Kiểm cột Số tiền / Ghi có / Ghi nợ.</Notice>}
       <Button busy={busy} disabled={!lines.length} onClick={go}>
         Khớp {lines.length} dòng sao kê
       </Button>

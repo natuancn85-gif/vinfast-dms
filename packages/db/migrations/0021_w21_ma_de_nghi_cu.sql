@@ -1,0 +1,1 @@
+ALTER TABLE "claim_batches" ADD COLUMN "prev_dc_nos" text[] DEFAULT '{}'::text[] NOT NULL;

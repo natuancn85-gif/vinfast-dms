@@ -27,7 +27,7 @@ export class AuthController {
   @Post('change-password')
   async change(@Req() req: { user: CurrentUser }, @Body() body: unknown) {
     const b = parse(changeDto, body);
-    await this.auth.changePassword(req.user.id, b.oldPassword, b.newPassword);
-    return { ok: true };
+    const r = await this.auth.changePassword(req.user.id, b.oldPassword, b.newPassword);
+    return { ok: true, token: r.token };
   }
 }

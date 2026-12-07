@@ -46,7 +46,7 @@ export interface ImportSummary {
 
 export class DmsImportError extends Error {
   constructor(
-    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_FILE_MULTI_DEALER',
+    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_BRANCH_CONFIRM' | 'DMS_FILE_MULTI_DEALER',
     message: string,
   ) {
     super(message);
@@ -85,7 +85,7 @@ export class DmsImportService {
     };
   }
 
-  async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string } = {}): Promise<ImportSummary> {
+  async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string; /** W21: đã xác nhận file không có Mã đại lý là của chi nhánh đang chọn. */ confirmBranch?: boolean } = {}): Promise<ImportSummary> {
     const sha = createHash('sha256').update(buf).digest('hex');
     // Trùng file theo từng chi nhánh (W10b): thả nhầm chi nhánh (file không có cột Mã đại lý) thì vẫn thả lại được ở chi nhánh đúng.
     const same = await this.db.select().from(dmsImportBatches).where(eq(dmsImportBatches.fileSha256, sha));
@@ -195,6 +195,9 @@ export class DmsImportService {
           if (!ctx.branchId) {
             throw new DmsImportError('DMS_BRANCH_REQUIRED', `File ${parsed.screen.dmsScreen} không có Mã đại lý. Chọn chi nhánh rồi thả lại.`);
           }
+          // W21: file thay cả bản DMS của chi nhánh; không có Mã đại lý thì hỏi lại đúng chi nhánh chưa (chọn nhầm sẽ xóa bản của chi nhánh kia).
+          if (!parsed.dealerCode && !opts.confirmBranch)
+            throw new DmsImportError('DMS_BRANCH_CONFIRM', `File ${parsed.screen.dmsScreen} không có Mã đại lý: sẽ thay toàn bộ bản DMS của chi nhánh ${branch?.name ?? ''}. Đúng là file của chi nhánh này?`);
           await this.replacePartsSnapshot(parsed.screen.code, { ...ctx, branchId: ctx.branchId }, good);
           break;
       }
