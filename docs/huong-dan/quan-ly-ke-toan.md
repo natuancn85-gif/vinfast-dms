@@ -12,6 +12,7 @@
 
 3. **Chờ duyệt** (điện thoại được): giảm giá / ưu đãi vượt ngưỡng, lệch quỹ cuối ca, lệch kiểm kê, giao xe khi khách còn thiếu tiền, hủy chứng từ,
    và các thẻ **Xin duyệt** nhân viên gửi: bán nợ, chi quá mức ngày, nộp tiền ngân hàng, trả cọc, trả hàng, giá xưởng gõ thấp / dòng nội bộ, bán xe lấy giá ngày cũ.
+   Ca kết lệch do thu ngân đếm / gõ nhầm: bấm **Không duyệt (đếm lại)**, ca mở lại để thu ngân đếm và kết lại.
    Duyệt hoặc **Không duyệt**, ghi lý do. Không tự duyệt việc của mình. Quản lý tự làm việc vượt ngưỡng thì phần mềm ghi lại là "tự duyệt" để chủ xem.
    - **Việc lớn chỉ chủ đại lý duyệt** (thẻ ghi "Chủ đại lý"): lệch quỹ ca trên 2 triệu, ưu đãi xe trên 5 triệu, lệch kiểm kê trên 5 triệu (tính theo giá vốn),
      phiếu chi trên 5 triệu, trả cọc trên 10 triệu, giao xe khách nợ trên 20 triệu… Quản lý tự làm việc vượt mức này cũng phải xin chủ đại lý.

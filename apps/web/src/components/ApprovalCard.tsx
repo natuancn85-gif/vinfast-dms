@@ -13,7 +13,7 @@ const PATH: Record<ApprovalItem['kind'], (id: string) => string> = {
   request: (id) => `/approvals/requests/${id}/decision`,
 };
 /** Loại có nút "Không duyệt". */
-const CAN_REJECT = new Set<ApprovalItem['kind']>(['count_diff', 'request']);
+const CAN_REJECT = new Set<ApprovalItem['kind']>(['count_diff', 'request', 'shift_cash_diff']);
 
 export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; canDecide: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -24,7 +24,9 @@ export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; 
     setBusy(true);
     setErr(null);
     try {
-      await api(PATH[item.kind](item.id), { body: CAN_REJECT.has(item.kind) ? { approve, note: note.trim() || undefined } : {} });
+      // W14: ca kết lệch: "Cho đếm lại" mở lại ca để thu ngân đếm lại (thay vì ghi lệch vào chi phí).
+      if (!approve && item.kind === 'shift_cash_diff') await api(`/cash/shifts/${item.id}/recount`, { body: { reason: note.trim() || 'Đếm lại két' } });
+      else await api(PATH[item.kind](item.id), { body: CAN_REJECT.has(item.kind) ? { approve, note: note.trim() || undefined } : {} });
       onDone();
     } catch (e) {
       setErr(e as Error);
@@ -53,7 +55,7 @@ export function ApprovalCard({ item, canDecide, onDone }: { item: ApprovalItem; 
           </Button>
           {CAN_REJECT.has(item.kind) && (
             <Button kind="secondary" busy={busy} onClick={() => go(false)}>
-              {item.kind === 'count_diff' ? 'Không duyệt (đếm lại)' : 'Không duyệt'}
+              {item.kind === 'count_diff' || item.kind === 'shift_cash_diff' ? 'Không duyệt (đếm lại)' : 'Không duyệt'}
             </Button>
           )}
         </div>

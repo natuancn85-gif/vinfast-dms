@@ -37,6 +37,10 @@ describe.skipIf(!TEST_DB_URL)('cua-hang: ghi CSDL', () => {
       { c: 'N99902', name: 'Chi nhánh Hai', w: false, n: 5, co: 'Công ty Thử (đổi tên)' },
     ]);
     expect((await pool.query(`select count(*)::int n from roles where code = 'owner'`)).rows[0].n).toBe(1);
+    // W14: quyền vai trò đại lý đã chỉnh không bị chạy lại lệnh ghi đè.
+    await pool.query(`update roles set permissions = array['cash.collect'] where code = 'cashier'`);
+    await setupStore(env.db, '9999999999', 'Công ty Thử (đổi tên)', [{ ...list[0]!, name: 'Một mới' }]);
+    expect((await pool.query(`select permissions from roles where code = 'cashier'`)).rows[0].permissions).toEqual(['cash.collect']);
     await expect(setupStore(env.db, '8888888888', 'Công ty Khác', [{ ...list[0]!, name: 'Đổi trộm' }])).rejects.toThrow(/công ty khác/);
     expect((await pool.query(`select name from branches where dms_dealer_code = 'N99901'`)).rows[0].name).toBe('Một mới');
     expect((await pool.query(`select count(*)::int n from companies where tax_code = '8888888888'`)).rows[0].n).toBe(0);

@@ -101,8 +101,12 @@ async function execute(c: Ctx, k: string, params: unknown) {
     const result = await def(k).run(c, params);
     await c.db.update(agentCommands).set({ status: 'executed', result: JSON.parse(JSON.stringify(result ?? null)) }).where(eq(agentCommands.id, c.commandId));
   } catch (e) {
-    const msg = e instanceof DomainError ? `${e.code}: ${e.message}` : 'Lỗi khi chạy lệnh';
-    await c.db.update(agentCommands).set({ status: 'failed', error: msg }).where(eq(agentCommands.id, c.commandId));
+    // W14: lỗi hạ tầng (mất kết nối CSDL...) không khóa lệnh: trả về "chờ duyệt" để bấm duyệt lại (lệnh chạy theo khóa = id lệnh, không ghi hai lần).
+    if (!(e instanceof DomainError)) {
+      await c.db.update(agentCommands).set({ decidedBy: null, decidedAt: null, error: 'Lỗi khi chạy lệnh (mạng / máy chủ): bấm duyệt lại.' }).where(eq(agentCommands.id, c.commandId));
+      return;
+    }
+    await c.db.update(agentCommands).set({ status: 'failed', error: `${e.code}: ${e.message}` }).where(eq(agentCommands.id, c.commandId));
   }
 }
 
@@ -154,7 +158,8 @@ export async function approveCommand(db: Db, engine: PostingEngine, auth: AuthSe
   const [won] = await db.update(agentCommands).set({ decidedBy: p.userId, decidedAt: p.now }).where(and(eq(agentCommands.id, c.id), eq(agentCommands.status, 'pending'), claim)).returning();
   if (!won) throw new DomainError('AGENT_COMMAND_DECIDED', 'Lệnh này đã được duyệt / từ chối.');
   await db.transaction((tx) => audit(tx, { actor: p.actor, action: c.decidedBy ? 'agent_approve_retry' : 'agent_approve', entity: 'agent_commands', entityId: c.id, after: { kind: c.kind } }));
-  await execute({ db, engine, branchId: p.branchId, commandId: c.id, userId: c.requestedBy ?? p.userId, actor: p.actor, now: p.now }, c.kind, c.params);
+  // W14: chứng từ đứng tên NGƯỜI DUYỆT (người có quyền của việc); người xin ghi ở lệnh và nhật ký.
+  await execute({ db, engine, branchId: p.branchId, commandId: c.id, userId: p.userId, actor: p.actor, now: p.now }, c.kind, c.params);
   const [r] = await db.select().from(agentCommands).where(eq(agentCommands.id, c.id));
   return r!;
 }

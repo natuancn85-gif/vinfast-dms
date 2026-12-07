@@ -101,7 +101,13 @@ describe.skipIf(!TEST_DB_URL)('W13: sửa theo kiểm toán Gemini lần 5', () 
     expect((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '1000000' })).status).toBe(201);
     const bad = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '400000' }, randomUUID());
     expect([bad.body.code, bad.body.lastCounted]).toEqual(['SHIFT_OPENING_GAP', '1000000']);
-    const ok = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '400000', note: 'nộp 600k cho quản lý' }, randomUUID());
+    // W14: tiền đầu ca ÍT hơn → quản lý duyệt (xác nhận đã nhận 600k).
+    const body = { openingCash: '400000', note: 'nộp 600k cho quản lý' };
+    const need = await call('thungan2', 'POST', '/cash/shifts', body, randomUUID());
+    expect(need.body.code).toBe('SHIFT_OPEN_GAP_NEEDS_APPROVAL');
+    const ask = await call('thungan2', 'POST', '/approvals/requests', need.body.approval, randomUUID());
+    expect((await call('quanly', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).body.status).toBe('approved');
+    const ok = await call('thungan2', 'POST', '/cash/shifts', { ...body, approvalId: ask.body.id }, randomUUID());
     expect(ok.status).toBe(201);
     const al = (await pool.query(`select message from alerts where code = 'SHIFT_OPENING_GAP'`)).rows;
     expect(al).toHaveLength(1);

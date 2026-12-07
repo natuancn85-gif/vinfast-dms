@@ -19,6 +19,13 @@ describe('thuế, tiền bán quầy', () => {
     expect(r.lines.map((l) => l.needsApproval)).toEqual([false, true]);
     expect(() => priceSale([{ productCode: 'C', qty: D(1), listPrice: D(10), discount: D(11), vatRate: 10 }])).toThrow(/giảm giá/);
   });
+  it('W14: thuế GTGT tính trên tổng từng thuế suất như hóa đơn điện tử (10 dòng 15.000đ, 8%)', () => {
+    const r = priceSale(Array.from({ length: 10 }, (_, i) => ({ productCode: `P${i}`, qty: D(1), listPrice: D(15_000), discount: D(0), vatRate: 8 })));
+    const net = r.lines.reduce((s, l) => s.plus(l.net), D(0));
+    const vat = r.lines.reduce((s, l) => s.plus(l.vat), D(0));
+    expect([net.toString(), vat.toString()]).toEqual(['138889', '11111']);
+    expect(r.lines.every((l) => l.net.plus(l.vat).eq(l.amount))).toBe(true);
+  });
 });
 
 describe('kết ca', () => {

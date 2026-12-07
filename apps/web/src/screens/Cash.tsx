@@ -256,11 +256,11 @@ export function Cash() {
   const gap = err instanceof ApiError && err.code === 'SHIFT_OPENING_GAP';
   const s = mine.data;
 
-  const open = async () => {
+  const open = async (approvalId?: string) => {
     setBusy(true);
     setErr(null);
     try {
-      await api('/cash/shifts', { body: { openingCash: opening || '0', note: openNote.trim() || undefined }, idempotencyKey: key });
+      await api('/cash/shifts', { body: { openingCash: opening || '0', note: openNote.trim() || undefined, approvalId }, idempotencyKey: key });
       mine.reload();
     } catch (e) {
       setErr(e as Error);
@@ -303,7 +303,8 @@ export function Cash() {
               <Input value={openNote} maxLength={300} onChange={(e) => setOpenNote(e.target.value)} />
             </Field>
           )}
-          <Button busy={busy} onClick={open}>
+          <AskApproval error={err} onApproved={(id) => void open(id)} />
+          <Button busy={busy} onClick={() => open()}>
             Mở ca
           </Button>
         </div>

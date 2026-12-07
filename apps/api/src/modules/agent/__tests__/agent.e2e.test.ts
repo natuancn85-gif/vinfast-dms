@@ -84,6 +84,8 @@ describe.skipIf(!TEST_DB_URL)('T15C: trợ lý, lệnh nội bộ có duyệt', 
     const a = await call('quanlygia', 'POST', `/agent/commands/${id}/approve`);
     expect([a.body.status, a.body.result.duplicate]).toEqual(['executed', false]);
     expect((await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = 'ar_vf_gsm'`)).rows[0].s).toBe('990000');
+    // W14: chứng từ đứng tên người duyệt (người có quyền), không phải người xin lệnh.
+    expect((await pool.query(`select u.username from documents d join users u on u.id = d.created_by where d.id = $1`, [id])).rows.map((r) => r.username)).toEqual(['quanlygia']);
     expect((await call('quanlygia', 'POST', `/agent/commands/${id}/approve`)).body.code).toBe('AGENT_COMMAND_DECIDED');
   });
 

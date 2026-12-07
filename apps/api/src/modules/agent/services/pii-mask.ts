@@ -14,15 +14,21 @@ const EMAIL_KEYS = /email/i;
 
 // Đầu số di động / bàn VN: 0 + 9 số, hoặc +84 / 84 + đầu số 3,5,7,8,9 + 8 số. Không dính vào chữ (số khung, mã DMS).
 const PHONE_RE = /(?<![\w])(?:0\d(?:[\s.-]?\d){8}|\+?84[\s.-]?[35789](?:[\s.-]?\d){8})(?![\w])/g;
-// CCCD: 12 số, bắt đầu bằng 0 (mã tỉnh 001–096).
-const CCCD_RE = /(?<![\w])0\d{11}(?![\w])/g;
+// CCCD: 12 số, bắt đầu bằng 0 (mã tỉnh 001–096); W14: kể cả viết cách / chấm / gạch ("001 090 000 001").
+const CCCD_RE = /(?<![\w])0\d{2}(?:[\s.-]?\d){9}(?![\w])/g;
+// W14: CMND cũ 9 số (hoặc số giấy tờ bất kỳ) đứng sau chữ CMND / CCCD / chứng minh / căn cước. Không che số 9 chữ số đứng một mình (giá xe 330000000).
+const ID_CTX_RE = /(cmnd|cmtnd|cmt|cccd|chứng minh|chung minh|căn cước|can cuoc)([^\d\n]{0,20})\d(?:[\s.-]?\d){8,11}(?![\w])/gi;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 // Tên khách trong câu do máy chủ lập (nội dung phiếu duyệt...) luôn đặt trong «…» (W13) để che được.
 const MARKED_NAME_RE = /«[^»]*»/g;
 
 export function maskText(s: string): string {
-  return s.replace(MARKED_NAME_RE, '«tên khách đã che»').replace(EMAIL_RE, '[email đã che]').replace(CCCD_RE, '[CCCD đã che]').replace(PHONE_RE, '[SĐT đã che]');
+  return s
+    .replace(MARKED_NAME_RE, '«tên khách đã che»')
+    .replace(EMAIL_RE, '[email đã che]')
+    .replace(ID_CTX_RE, '$1$2[CCCD đã che]')
+    .replace(CCCD_RE, '[CCCD đã che]').replace(PHONE_RE, '[SĐT đã che]');
 }
 
 export function maskPii(v: unknown, key = ''): unknown {

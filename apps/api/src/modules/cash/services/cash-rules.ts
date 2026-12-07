@@ -42,6 +42,16 @@ export function priceSale(lines: readonly SaleLineIn[]) {
     const pct = gross.isZero() ? new Decimal(0) : l.discount.mul(100).div(gross);
     return { ...l, gross, amount, needsApproval: pct.gt(CASH_THRESHOLDS.discountPct), ...splitVat(amount, l.vatRate) };
   });
+  // W14: thuế GTGT tính trên TỔNG từng thuế suất (như hóa đơn điện tử), phần lẻ làm tròn dồn vào dòng lớn nhất cùng thuế suất.
+  for (const rate of new Set(out.map((l) => l.vatRate))) {
+    const group = out.filter((l) => l.vatRate === rate);
+    const want = splitVat(group.reduce((s, l) => s.plus(l.amount), new Decimal(0)), rate).net;
+    const diff = want.minus(group.reduce((s, l) => s.plus(l.net), new Decimal(0)));
+    if (diff.isZero()) continue;
+    const big = group.reduce((a, b) => (b.amount.gt(a.amount) ? b : a));
+    big.net = big.net.plus(diff);
+    big.vat = big.vat.minus(diff);
+  }
   const total = out.reduce((s, l) => s.plus(l.amount), new Decimal(0));
   const discount = out.reduce((s, l) => s.plus(l.discount), new Decimal(0));
   return { lines: out, total, discount };
