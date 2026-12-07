@@ -72,13 +72,18 @@ export interface CatalogPlan {
   prices: { productCode: string; id: string | null; price: Money }[];
 }
 
-/** Từ các dòng một file DMS và danh mục hiện có → việc cần làm. Mã lặp trong file: lấy dòng cuối có giá. */
+/**
+ * Từ các dòng một file DMS và danh mục hiện có → việc cần làm.
+ * Giá 0 (hàng khuyến mãi, bảo hành) không phải giá bán: bỏ. Mã lặp trong file: lấy giá lớn nhất (W12, không phụ thuộc thứ tự dòng).
+ */
 export function planDmsCatalog(rows: readonly DmsCatalogRow[], existing: ReadonlyMap<string, ExistingItem>): CatalogPlan {
   const plan: CatalogPlan = { create: [], update: [], prices: [] };
   const byCode = new Map<string, DmsCatalogRow>();
-  for (const r of rows) {
+  for (const raw of rows) {
+    const r = raw.price && raw.price.gt(0) ? raw : { ...raw, price: null };
     const prev = byCode.get(r.productCode);
-    byCode.set(r.productCode, prev && r.price === null ? { ...r, price: prev.price } : r);
+    const price = !prev ? r.price : !r.price ? prev.price : !prev.price ? r.price : r.price.gt(prev.price) ? r.price : prev.price;
+    byCode.set(r.productCode, { ...r, price });
   }
   for (const r of byCode.values()) {
     const cur = existing.get(r.productCode);

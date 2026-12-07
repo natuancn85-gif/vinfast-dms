@@ -8,7 +8,7 @@
  * - Không có loại lệnh nào gửi / ghi lên DMS VinFast (luật cứng). Khi có T15B (VinFast cho), lệnh "điền hộ" chỉ soạn
  *   dữ liệu để người bấm Lưu.
  */
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { agentCommands, type Db } from '@vin/db';
 import { z } from 'zod';
 import { DomainError } from '../../../common/domain-error.js';
@@ -128,29 +128,41 @@ export async function submitCommand(
   return { command: c!, duplicate: false };
 }
 
-async function pendingFor(db: Db, branchId: string, id: string) {
+/** Lệnh đã bấm duyệt nhưng máy chủ dừng giữa chừng (mất điện, khởi động lại) quá 2 phút: cho duyệt lại (W12). */
+const STUCK_MS = 2 * 60_000;
+const isStuck = (c: { status: string; decidedBy: string | null; decidedAt: Date | null }, now: Date) => c.status === 'pending' && !!c.decidedBy && !!c.decidedAt && now.getTime() - c.decidedAt.getTime() > STUCK_MS;
+
+async function pendingFor(db: Db, branchId: string, id: string, now: Date, allowStuck: boolean) {
   const [c] = await db.select().from(agentCommands).where(eq(agentCommands.id, id));
   if (!c || c.branchId !== branchId) throw new DomainError('AGENT_COMMAND_NOT_FOUND', 'Không tìm thấy lệnh.', 404);
-  if (c.status !== 'pending' || c.decidedBy) throw new DomainError('AGENT_COMMAND_DECIDED', 'Lệnh này đã được duyệt / từ chối.');
+  if (c.status === 'pending' && c.decidedBy && !isStuck(c, now)) throw new DomainError('AGENT_COMMAND_RUNNING', 'Lệnh này đang chạy. Chờ 2 phút rồi xem lại.');
+  if (c.status !== 'pending' || (c.decidedBy && !allowStuck)) throw new DomainError('AGENT_COMMAND_DECIDED', 'Lệnh này đã được duyệt / từ chối.');
   return c;
 }
 
-/** Duyệt rồi chạy. Người duyệt khác người xin, có quyền của chính việc đó. */
+/**
+ * Duyệt rồi chạy. Người duyệt khác người xin, có quyền của chính việc đó.
+ * Lệnh chạy theo khóa = id lệnh (gửi lại không ghi hai lần), nên lệnh kẹt (máy chủ dừng giữa chừng) duyệt lại được an toàn.
+ */
 export async function approveCommand(db: Db, engine: PostingEngine, auth: AuthService, p: { branchId: string; id: string; userId: string; actor: string; now: Date }) {
-  const c = await pendingFor(db, p.branchId, p.id);
+  const c = await pendingFor(db, p.branchId, p.id, p.now, true);
   const d = def(c.kind);
   if (c.requestedBy === p.userId) throw new DomainError('AGENT_SELF_APPROVE', 'Người xin lệnh không tự duyệt được. Nhờ người khác duyệt.', 403);
   if (!(await auth.can(p.userId, p.branchId, d.permission))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền duyệt việc này.', 403);
-  const [won] = await db.update(agentCommands).set({ decidedBy: p.userId, decidedAt: p.now }).where(and(eq(agentCommands.id, c.id), eq(agentCommands.status, 'pending'), isNull(agentCommands.decidedBy))).returning();
+  // Lệnh kẹt: chỉ một người chiếm lại được (lần chiếm ghi decidedAt = bây giờ, người thứ hai không còn thấy "quá 2 phút").
+  const claim = c.decidedBy ? sql`${agentCommands.decidedAt} < ${new Date(p.now.getTime() - STUCK_MS)}` : isNull(agentCommands.decidedBy);
+  const [won] = await db.update(agentCommands).set({ decidedBy: p.userId, decidedAt: p.now }).where(and(eq(agentCommands.id, c.id), eq(agentCommands.status, 'pending'), claim)).returning();
   if (!won) throw new DomainError('AGENT_COMMAND_DECIDED', 'Lệnh này đã được duyệt / từ chối.');
-  await db.transaction((tx) => audit(tx, { actor: p.actor, action: 'agent_approve', entity: 'agent_commands', entityId: c.id, after: { kind: c.kind } }));
+  await db.transaction((tx) => audit(tx, { actor: p.actor, action: c.decidedBy ? 'agent_approve_retry' : 'agent_approve', entity: 'agent_commands', entityId: c.id, after: { kind: c.kind } }));
   await execute({ db, engine, branchId: p.branchId, commandId: c.id, userId: c.requestedBy ?? p.userId, actor: p.actor, now: p.now }, c.kind, c.params);
   const [r] = await db.select().from(agentCommands).where(eq(agentCommands.id, c.id));
   return r!;
 }
 
-export async function rejectCommand(db: Db, p: { branchId: string; id: string; userId: string; actor: string; reason: string; now: Date }) {
-  const c = await pendingFor(db, p.branchId, p.id);
+/** Từ chối: người xin tự rút lệnh của mình, hoặc người có quyền của chính việc đó (W12). */
+export async function rejectCommand(db: Db, auth: AuthService, p: { branchId: string; id: string; userId: string; actor: string; reason: string; now: Date }) {
+  const c = await pendingFor(db, p.branchId, p.id, p.now, false);
+  if (c.requestedBy !== p.userId && !(await auth.can(p.userId, p.branchId, def(c.kind).permission))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền từ chối việc này.', 403);
   const [r] = await db.update(agentCommands).set({ status: 'rejected', decidedBy: p.userId, decidedAt: p.now, reason: p.reason }).where(and(eq(agentCommands.id, c.id), eq(agentCommands.status, 'pending'), isNull(agentCommands.decidedBy))).returning();
   if (!r) throw new DomainError('AGENT_COMMAND_DECIDED', 'Lệnh này đã được duyệt / từ chối.');
   await db.transaction((tx) => audit(tx, { actor: p.actor, action: 'agent_reject', entity: 'agent_commands', entityId: c.id, after: { reason: p.reason } }));

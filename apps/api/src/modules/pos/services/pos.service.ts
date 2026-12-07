@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm';
-import { items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
+import { customers, items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
@@ -77,6 +77,8 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     // Giảm giá quá ngưỡng hoặc cho khách nợ: quản lý duyệt (chống thu tiền thật rồi ghi giảm giá / ghi nợ để lấy tiền).
     if (over.length || debt.gt(0)) {
       const overDiscount = over.reduce((s, l) => s.plus(l.discount), new Decimal(0));
+      const [cu] = p.dto.customerId ? await tx.select({ name: customers.name, phone: customers.phone }).from(customers).where(eq(customers.id, p.dto.customerId)) : [];
+      const who = cu ? `, khách ${cu.name}${cu.phone ? ` (…${cu.phone.slice(-3)})` : ''}` : '';
       const why = [over.length ? `giảm ${overDiscount.toFixed(0)}đ (${over.map((l) => l.productCode).join(', ')})` : '', debt.gt(0) ? `khách nợ ${debt.toFixed(0)}đ` : ''].filter(Boolean).join(', ');
       await requireApproval(tx, {
         branchId: p.branchId,
@@ -85,7 +87,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
         approvalId: p.dto.approvalId,
         kind: 'pos_sale',
         amount: overDiscount.plus(debt),
-        summary: `Bán quầy ${priced.total.toFixed(0)}đ: ${why}`,
+        summary: `Bán quầy ${priced.total.toFixed(0)}đ${who}: ${why}`,
         code: over.length ? 'DISCOUNT_NEEDS_APPROVAL' : 'DEBT_NEEDS_APPROVAL',
         message: over.length ? `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${over.map((l) => l.productCode).join(', ')}): cần quản lý.` : `Khách nợ ${debt.toFixed(0)}đ: cần quản lý duyệt.`,
         now: p.now,

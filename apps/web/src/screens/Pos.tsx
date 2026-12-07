@@ -21,6 +21,7 @@ export interface CatalogItem {
   name: string;
   model: string | null;
   retailPrice: string | null;
+  active?: boolean;
 }
 interface Line {
   item: CatalogItem;
@@ -256,6 +257,8 @@ export function Pos() {
 
   const add = (it: CatalogItem) => {
     setDone(null);
+    // W12: mã ngừng bán: báo ngay khi quét, không thêm vào đơn.
+    if (it.active === false) return setErr(`Mã ${it.productCode} đã ngừng bán.`);
     if (!it.retailPrice) setErr(`Mã ${it.productCode} chưa có giá bán: báo quản lý nhập giá.`);
     setLines((ls) => {
       const i = ls.findIndex((l) => l.item.id === it.id);

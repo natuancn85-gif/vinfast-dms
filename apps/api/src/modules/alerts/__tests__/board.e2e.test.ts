@@ -137,5 +137,8 @@ describe.skipIf(!TEST_DB_URL)('T14: Bảng lệch, việc của tôi, báo sáng
     expect([m.body.alerts.open.red, m.body.approvals.count, m.body.vinfast.weOwe]).toEqual([1, 2, '0']);
     expect(m.body.text.split('\n')[0]).toMatch(/^Báo sáng \d{2}\/\d{2}\/\d{4}$/);
     expect(m.body.text).toContain('Chờ duyệt: 2 việc.');
+    // W12: cảnh báo đỏ tự kiểm bị đóng tay trong 24 giờ hiện trên báo sáng, kèm người đóng và lý do.
+    expect(m.body.alerts.handClosedRed.map((a: any) => [a.code, a.by, a.note])).toEqual([['VEH_DMS_NOT_IN_STOCK', 'quanlygia', 'xe đã bán, DMS chậm']]);
+    expect(m.body.text).toContain('Cảnh báo đỏ bị đóng tay (chưa chắc đã hết lệch): 1.');
   });
 });

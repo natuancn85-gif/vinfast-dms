@@ -73,6 +73,6 @@ export class AgentController {
   @Can('agent.use')
   reject(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(z.object({ reason: z.string().trim().min(3).max(300) }), body);
-    return rejectCommand(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, reason: dto.reason, now: new Date() });
+    return rejectCommand(this.db, this.auth, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, reason: dto.reason, now: new Date() });
   }
 }

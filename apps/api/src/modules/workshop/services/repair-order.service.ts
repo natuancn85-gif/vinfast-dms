@@ -65,6 +65,8 @@ async function priceLines(tx: Tx, p: { branchId: string; userId: string; lines: 
       if (!it) throw new DomainError('ITEM_NOT_FOUND', `Không có mã ${l.productCode} trong danh mục.`, 404);
       if (!['part', 'accessory', 'external', 'battery'].includes(it.kind)) throw new DomainError('RO_ITEM_INVALID', `Mã ${l.productCode} không phải phụ tùng.`);
     } else if (it && it.kind !== 'labor') throw new DomainError('RO_ITEM_INVALID', `Mã ${l.productCode} không phải công việc.`);
+    // W12: mã ngừng bán không thêm mới vào lệnh (dòng đã có từ trước vẫn giữ).
+    if (it && !it.active && !p.prev?.some((x) => x.productCode === l.productCode)) throw new DomainError('ITEM_INACTIVE', `Mã ${l.productCode} đã ngừng bán.`);
     const listed = it ? prices.get(it.id) : undefined;
     const typed = l.unitPrice !== undefined ? money(l.unitPrice) : undefined;
     // Công việc có giá danh mục mà gõ giá khác: dùng giá gõ nhưng thấp hơn thì phải duyệt. Phụ tùng luôn theo bảng giá.

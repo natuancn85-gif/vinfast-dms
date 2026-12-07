@@ -74,6 +74,15 @@ describe('planDmsCatalog', () => {
     ]);
     expect(p.update).toEqual([]);
   });
+  it('W12: dòng giá 0 (khuyến mãi, bảo hành) không đè giá; mã lặp lấy giá lớn nhất, không phụ thuộc thứ tự', () => {
+    const rows = [
+      { productCode: 'PT9', productName: 'Xe', category: null, uom: null, price: money('28500000') },
+      { productCode: 'PT9', productName: 'Xe', category: null, uom: null, price: money('0') },
+      { productCode: 'PT9', productName: 'Xe', category: null, uom: null, price: money('28000000') },
+    ];
+    for (const order of [rows, [...rows].reverse()]) expect(planDmsCatalog(order, new Map()).prices.map((x) => x.price.toString())).toEqual(['28500000']);
+    expect(planDmsCatalog([{ productCode: 'PT8', productName: 'KM', category: null, uom: null, price: money('0') }], new Map()).prices).toEqual([]);
+  });
   it('DMS đổi tên: đổi cả tên PM nếu PM chưa đặt tên riêng', () => {
     const p = planDmsCatalog(
       [

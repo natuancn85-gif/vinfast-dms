@@ -32,7 +32,7 @@ export function Approvals() {
 
 /** Việc của tôi (T14): cảnh báo theo vai trò + việc được giao + việc chờ mình duyệt. */
 export function MyWork() {
-  const w = useApi<{ roles: string[]; alerts: Parameters<typeof AlertList>[0]['alerts']; summary: { red: number; yellow: number }; approvals: ApprovalItem[] }>('/my-work');
+  const w = useApi<{ roles: string[]; alerts: Parameters<typeof AlertList>[0]['alerts']; summary: { red: number; yellow: number }; approvals: ApprovalItem[]; agentCommands?: { id: string; kind: string }[] }>('/my-work');
   return (
     <Page title="Việc của tôi">
       <ErrorBox error={w.error} onRetry={w.reload} />
@@ -52,6 +52,11 @@ export function MyWork() {
                 ))}
               </div>
             </>
+          )}
+          {(w.data.agentCommands?.length ?? 0) > 0 && (
+            <p data-testid="mywork-agent">
+              Lệnh trợ lý chờ duyệt: {w.data.agentCommands!.length}. <a href="#/approvals">Mở màn Chờ duyệt</a>
+            </p>
           )}
           <h2>Cảnh báo của tôi</h2>
           <AlertList alerts={w.data.alerts} />
