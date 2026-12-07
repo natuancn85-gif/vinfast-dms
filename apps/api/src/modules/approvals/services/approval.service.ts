@@ -84,6 +84,9 @@ export async function requireApproval(tx: Tx, p: NeedApproval) {
     if (a.status === 'used') throw bad('đã dùng rồi');
     if (now.getTime() - (a.decidedAt ?? a.createdAt).getTime() > VALID_MS) throw bad('quá 1 ngày, xin duyệt lại');
     if (amount !== null && (a.amount === null || new Decimal(a.amount).lt(amount))) throw bad(`duyệt ${a.amount ?? 0}đ, việc này ${amount}đ`);
+    // W12: phiếu duyệt gắn với ĐÚNG việc đã xin (nội dung do máy chủ lập từ chính lệnh: khách, mã hàng, số tiền, lý do).
+    // Xin duyệt một đằng rồi dùng cho đơn khác cùng loại → không khớp nội dung → không dùng được.
+    if (a.summary !== p.summary) throw bad(`khác việc đã xin duyệt ("${a.summary}"). Xin duyệt lại cho việc này`);
     await tx.update(approvalRequests).set({ status: 'used', usedAt: now }).where(eq(approvalRequests.id, a.id));
     return;
   }

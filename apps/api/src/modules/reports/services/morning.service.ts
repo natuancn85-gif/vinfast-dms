@@ -29,6 +29,8 @@ export async function morningBrief(db: Db, branchId: string, now: Date) {
     `Hôm qua ${d}/${m}/${y}: doanh thu ${fmt(revenue)}đ (xe ${fmt(day.revenue.vehicle)}, quầy ${fmt(day.revenue.retail)}, xưởng ${fmt(day.revenue.service)}); tiền mặt thu ${fmt(day.cashIn)}đ.`,
     `Cảnh báo đang mở: ${alerts.open.red} đỏ, ${alerts.open.yellow} vàng (mới 24 giờ: ${alerts.opened24h}, đã xử lý: ${alerts.resolved24h}).`,
     ...alerts.newRed.slice(0, 5).map((a) => `- ${a.title}: ${a.message}`),
+    ...(alerts.handClosedRed.length ? [`Cảnh báo đỏ bị đóng tay (chưa chắc đã hết lệch): ${alerts.handClosedRed.length}.`] : []),
+    ...alerts.handClosedRed.slice(0, 5).map((a) => `- ${a.title} (${a.by}: ${a.note ?? ''}): ${a.message}`),
     approvals.length ? `Chờ duyệt: ${approvals.length} việc.` : 'Không có việc chờ duyệt.',
     `VinFast còn nợ (theo file DMS): ${fmt(vfDms.grand)}đ; theo sổ: ${fmt(vfOwesBook)}đ. Mình còn nợ VinFast: ${fmt(weOweVf)}đ.`,
   ].join('\n');

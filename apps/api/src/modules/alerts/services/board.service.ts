@@ -5,7 +5,7 @@
  */
 import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { ALERT_AREAS, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { pendingApprovalRequests } from '../../approvals/index.js';
 import { countDiffValue } from '../../inventory/index.js';
@@ -194,7 +194,15 @@ export async function myWork(q: Q, p: { branchId: string; userId: string; now: D
   const mine = all.filter((a) => a.assignedTo === p.userId || (!a.assignedTo && (isOwner || a.owners.some((o) => codes.includes(o)))));
   const canApprove = isOwner || perms.includes('approve.manager');
   const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => isOwner || x.level === 'manager') : [];
-  return { roles: codes, alerts: mine, summary: summarize(mine), approvals };
+  // W12: lệnh trợ lý chờ duyệt (ghi sổ bảo hành, GSM, đợt claim) — người khác xin; quyền cụ thể kiểm lúc bấm duyệt.
+  const agent = canApprove
+    ? await q
+        .select({ id: agentCommands.id, kind: agentCommands.kind, prompt: agentCommands.prompt, createdAt: agentCommands.createdAt })
+        .from(agentCommands)
+        .where(and(eq(agentCommands.branchId, p.branchId), eq(agentCommands.status, 'pending'), isNull(agentCommands.decidedBy), sql`${agentCommands.requestedBy} is distinct from ${p.userId}`))
+        .orderBy(asc(agentCommands.createdAt))
+    : [];
+  return { roles: codes, alerts: mine, summary: summarize(mine), approvals, agentCommands: agent };
 }
 
 /** Thống kê cho báo sáng / báo cáo quản lý: mới mở trong 24 giờ, đã đóng trong 24 giờ, đang mở theo nhóm, đóng trung bình mất bao lâu (30 ngày). */
@@ -207,6 +215,16 @@ export async function alertStats(q: Q, branchId: string, now: Date) {
            coalesce(round(avg(extract(epoch from resolved_at - created_at) / 86400) filter (where resolved_at >= ${new Date(now.getTime() - 30 * 86_400_000)}), 1), 0)::text "avgDaysToResolve"
     from alerts where branch_id = ${branchId}`)).rows as { opened24h: number; resolved24h: number; avgDaysToResolve: string }[];
   const newRed = open.items.filter((a) => a.severity === 'red' && a.openedAt >= since).slice(0, 10);
-  return { ...r!, open: open.summary, newRed: newRed.map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message })) };
+  // W12: cảnh báo đỏ TỰ KIỂM bị bấm "Đã xử lý" bằng tay trong 24 giờ: lệch có thể chưa hết (chỉ mở lại ở lần kiểm sau) → báo chủ đại lý.
+  const hand = (await q.execute(sql`
+    select a.id, a.code, a.message, a.resolved_by "by", n.text "note"
+    from alerts a join alert_notes n on n.alert_id = a.id and n.kind = 'resolve'
+    where a.branch_id = ${branchId} and a.resolved_at >= ${since}
+    order by a.resolved_at desc`)).rows as { id: string; code: string; message: string; by: string; note: string | null }[];
+  const handClosedRed = hand
+    .filter((a) => alertDef(a.code).severity === 'red' && !alertDef(a.code).manual)
+    .slice(0, 10)
+    .map((a) => ({ id: a.id, code: a.code, title: alertDef(a.code).title, message: a.message, by: a.by, note: a.note }));
+  return { ...r!, open: open.summary, newRed: newRed.map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message })), handClosedRed };
 }
 

@@ -210,10 +210,13 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
     expect((await call('quanly', 'POST', `/cash/vouchers/${pcId}/cancel`, { reason: 'ghi nhầm' }, randomUUID())).body.docNo).toMatch(/-HUY$/);
     // Thu ngân bấm nhầm "chuyển khoản" mà khách trả tiền mặt: quản lý sửa, két phải có thêm số đó.
     const was = new Decimal(await expectedOf('thungan'));
-    const b = await call('thungan', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'bank', amount: '100000', ref: 'FT-NHAM' }] }, randomUUID());
+    const b = await call('thungan', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'bank', amount: '100000', ref: 'FT26NHAM01' }] }, randomUUID());
     const payId = (await pool.query(`select id from payments where ref_id = $1`, [b.body.sale.id])).rows[0].id;
     expect((await call('thungan', 'POST', `/cash/payments/${payId}/fix`, { method: 'cash', reason: 'bấm nhầm' }, randomUUID())).status).toBe(403);
     expect((await call('quanly', 'POST', `/cash/payments/${payId}/fix`, { method: 'cash', reason: 'bấm nhầm' }, randomUUID())).body.docNo.slice(0, 3)).toBe('SK-');
+    expect(await expectedOf('thungan')).toBe(was.plus(100000).toFixed(0));
+    // W12: sửa lần hai trên cùng dòng bị chặn (sẽ đảo số tiền gốc lần nữa).
+    expect((await call('quanly', 'POST', `/cash/payments/${payId}/fix`, { method: 'bank', bankRef: 'FT26NHAM02', reason: 'sửa lại' }, randomUUID())).body.code).toBe('PAYMENT_ALREADY_FIXED');
     expect(await expectedOf('thungan')).toBe(was.plus(100000).toFixed(0));
   });
 

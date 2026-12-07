@@ -182,35 +182,66 @@ export interface PaymentIn {
  */
 export async function assertBankRefFree(tx: Tx, branchId: string, ref: string, split?: { customerId: string | null | undefined; now: Date }) {
   const key = ref.trim().toUpperCase();
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bankref:' + branchId + ':' + key}))`);
+  // W12: một tài khoản ngân hàng dùng chung cả công ty → mã giao dịch kiểm trên mọi chi nhánh.
+  const [b] = await tx.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bankref:' + (b?.companyId ?? branchId) + ':' + key}))`);
+  const sameRef = and(
+    sql`${payments.branchId} in (select id from branches where company_id = ${b?.companyId ?? null})`,
+    eq(payments.method, 'bank'),
+    sql`upper(trim(${payments.bankRef})) = ${key}`,
+    sql`${payments.source} <> 'deposit_bank'`,
+  );
   // W11b: mỗi dòng thu / chi chuyển khoản tính +1; chỉ dòng ĐẢO của chính phiếu đó (hủy phiếu, sửa hình thức) tính −1.
   // Phiếu trả hàng, trả cọc, chi phí là giao dịch mới: gõ lại mã cũ không "mở khóa" mã đó.
   const [r] = await tx
     .select({
       s: sql<string>`coalesce(sum(case when ${payments.source} = 'cancel' or (${payments.source} = 'method_fix' and ${payments.direction} <> (select o.direction from payments o where o.id = ${payments.refId})) then -1 else 1 end), 0)`,
+      reconciled: sql<number>`count(*) filter (where ${payments.reconciledAt} is not null)::int`,
     })
     .from(payments)
-    .where(and(eq(payments.branchId, branchId), eq(payments.method, 'bank'), sql`upper(trim(${payments.bankRef})) = ${key}`, sql`${payments.source} <> 'deposit_bank'`));
-  if (Number(r!.s) <= 0) return;
+    .where(sameRef);
+  if (Number(r!.s) <= 0 && r!.reconciled === 0) return;
   // W11b: khách chuyển MỘT lần trả cho nhiều phiếu thu của CHÍNH khách đó trong 24 giờ → cho ghi cùng mã.
-  // Đối chiếu sao kê khớp tổng các phiếu cùng mã với một dòng sao kê; dùng mã cũ của khách khác vẫn bị chặn.
-  if (split?.customerId) {
+  // W12: chỉ khi mã đó chưa khớp sao kê (đã khớp = lần chuyển đã dùng hết, ghi thêm là thu tiền mặt rồi gõ mã cũ).
+  if (split?.customerId && r!.reconciled === 0) {
     const [o] = await tx
       .select({ n: sql<number>`count(*)::int` })
       .from(payments)
       .where(
         and(
-          eq(payments.branchId, branchId),
-          eq(payments.method, 'bank'),
-          sql`upper(trim(${payments.bankRef})) = ${key}`,
-          sql`${payments.source} not in ('deposit_bank', 'cancel', 'method_fix')`,
-          sql`(${payments.direction} <> 'in' or ${payments.customerId} is distinct from ${split.customerId} or ${payments.createdAt} < ${new Date(split.now.getTime() - 86_400_000)})`,
+          sameRef,
+          sql`${payments.source} not in ('cancel', 'method_fix')`,
+          sql`(${payments.direction} <> 'in' or ${payments.branchId} <> ${branchId} or ${payments.customerId} is distinct from ${split.customerId} or ${payments.createdAt} < ${new Date(split.now.getTime() - 86_400_000)})`,
         ),
       );
     if (o!.n === 0) return;
   }
-  throw new DomainError('BANK_REF_USED', `Mã giao dịch ${ref.trim()} đã ghi cho một khoản thu / chi khác. Mỗi lần chuyển khoản có một mã riêng; kiểm lại mã trên điện thoại khách hoặc tin nhắn ngân hàng.`);
+  throw new DomainError(
+    'BANK_REF_USED',
+    r!.reconciled > 0
+      ? `Mã giao dịch ${ref.trim()} đã khớp sao kê cho một khoản khác, không ghi thêm được. Kiểm lại mã trên điện thoại khách hoặc tin nhắn ngân hàng.`
+      : `Mã giao dịch ${ref.trim()} đã ghi cho một khoản thu / chi khác. Mỗi lần chuyển khoản có một mã riêng; kiểm lại mã trên điện thoại khách hoặc tin nhắn ngân hàng.`,
+  );
 }
+
+/** Số phiếu nộp tiền mặt vào ngân hàng chỉ dùng một lần (W12), trừ phiếu đã hủy. */
+async function assertDepositRefFree(tx: Tx, branchId: string, ref: string) {
+  const key = ref.trim().toUpperCase();
+  const [b] = await tx.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'depositref:' + (b?.companyId ?? branchId) + ':' + key}))`);
+  const [r] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(payments)
+    .innerJoin(documents, eq(documents.id, payments.docId))
+    .where(and(sql`${payments.branchId} in (select id from branches where company_id = ${b?.companyId ?? null})`, eq(payments.source, 'deposit_bank'), sql`upper(trim(${payments.bankRef})) = ${key}`, eq(documents.status, 'posted')));
+  if (r!.n > 0) throw new DomainError('BANK_REF_USED', `Số phiếu nộp ${ref.trim()} đã ghi cho một lần nộp khác. Mỗi lần nộp tiền có một số phiếu riêng.`);
+}
+
+/** Mã giao dịch đủ dài để đối chiếu sao kê không khớp nhầm (W12): ít nhất 6 chữ / số, có ít nhất một chữ số. */
+export const refKey = (s: string) => s.toUpperCase().replace(/[^0-9A-Z]/g, '');
+export const refUsable = (s: string | null | undefined) => !!s && refKey(s).length >= 6 && /\d/.test(s);
+
+const bankRefOf = (s: string | undefined) => s?.trim() || null;
 
 /** Dòng tiền là phần đảo của một phiếu cũ (hủy, sửa hình thức): mang lại mã giao dịch cũ, không kiểm trùng. */
 const isReversal = (r: PaymentIn) => r.source === 'cancel' || r.source === 'method_fix';
@@ -219,6 +250,9 @@ export async function recordPayments(tx: Tx, p: { branchId: string; userId: stri
   const rows = p.rows.filter((r) => !r.amount.isZero());
   if (!rows.length) return null;
   for (const r of rows) if (r.direction === 'in' && r.method === 'bank' && !r.bankRef?.trim()) throw new DomainError('BANK_REF_REQUIRED', 'Chuyển khoản phải ghi mã giao dịch ngân hàng (để đối chiếu sao kê).');
+  for (const r of rows)
+    if (r.method === 'bank' && r.bankRef?.trim() && !isReversal(r) && !refUsable(r.bankRef))
+      throw new DomainError('BANK_REF_TOO_SHORT', `Mã giao dịch "${r.bankRef.trim()}" quá ngắn: ghi đủ mã trên tin nhắn ngân hàng (ít nhất 6 chữ / số, có chữ số).`);
   for (const r of rows) if (r.method === 'bank' && r.bankRef?.trim() && !isReversal(r) && r.source !== 'deposit_bank') await assertBankRefFree(tx, p.branchId, r.bankRef, r.direction === 'in' ? { customerId: r.customerId, now: new Date() } : undefined);
   const shift = await openShiftOf(tx, p.branchId, p.userId, true);
   if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân. Mở ca rồi thu tiền.');
@@ -329,7 +363,8 @@ export async function shiftsOfDay(q: Q, branchId: string, day: string) {
     .select({ s: cashShifts, name: users.fullName })
     .from(cashShifts)
     .innerJoin(users, eq(users.id, cashShifts.userId))
-    .where(and(eq(cashShifts.branchId, branchId), gte(cashShifts.openedAt, from), lt(cashShifts.openedAt, to)))
+    // W12: ca chạm vào ngày (mở trước, kết trong ngày hoặc vẫn mở), không chỉ ca mở trong ngày.
+    .where(and(eq(cashShifts.branchId, branchId), lt(cashShifts.openedAt, to), sql`(${cashShifts.closedAt} is null or ${cashShifts.closedAt} >= ${from})`))
     .orderBy(asc(cashShifts.openedAt));
   const rows = shifts.length ? await q.select().from(payments).where(inArray(payments.shiftId, shifts.map((x) => x.s.id))) : [];
   return shifts.map(({ s, name }) => {
@@ -392,6 +427,10 @@ export async function postVoucher(
     const bankRef = p.bankRef?.trim() || null;
     if ((method === 'bank' || p.kind === 'deposit_bank') && !bankRef)
       throw new DomainError('BANK_REF_REQUIRED', p.kind === 'deposit_bank' ? 'Ghi mã giao dịch / số phiếu nộp tiền của ngân hàng.' : 'Chuyển khoản phải ghi mã giao dịch ngân hàng.');
+    if (p.kind === 'deposit_bank') {
+      if (!refUsable(bankRef)) throw new DomainError('BANK_REF_TOO_SHORT', 'Số phiếu nộp quá ngắn: ghi đủ số trên phiếu nộp tiền của ngân hàng (ít nhất 6 chữ / số).');
+      await assertDepositRefFree(tx, p.branchId, bankRef!);
+    }
     const approve = (kind: 'expense' | 'deposit_bank' | 'deposit_refund', summary: string, code: string, message: string) =>
       requireApproval(tx, { branchId: p.branchId, userId: p.userId, canApprove: !!p.canApprove, approvalId: p.approvalId, kind, amount: amt, summary, code, message, now });
     let lines: MoneyLine[];
@@ -465,11 +504,16 @@ export async function postVoucher(
 }
 
 /** Khách còn nợ chi nhánh (số dư phải thu khách khác 0), nợ lâu nhất trước. */
+/**
+ * Khách đang nợ (W12): nợ tính chung cả công ty (khách nợ ở chi nhánh này trả ở chi nhánh kia vẫn hết nợ),
+ * hiện ở chi nhánh khách từng phát sinh nợ / trả nợ. `here` = phần phát sinh ở chi nhánh đang xem.
+ */
 export async function customerDebts(q: Q, branchId: string) {
   const rows = await q
     .select({
       customerId: moneyLedger.partner,
       balance: sql<string>`sum(${moneyLedger.amount})`,
+      here: sql<string>`coalesce(sum(${moneyLedger.amount}) filter (where ${moneyLedger.branchId} = ${branchId}), 0)`,
       since: sql<string>`min(${moneyLedger.txnTime})`,
       last: sql<string>`max(${moneyLedger.txnTime})`,
       name: customers.name,
@@ -477,11 +521,11 @@ export async function customerDebts(q: Q, branchId: string) {
     })
     .from(moneyLedger)
     .innerJoin(customers, sql`${customers.id}::text = ${moneyLedger.partner}`)
-    .where(and(eq(moneyLedger.branchId, branchId), eq(moneyLedger.account, 'ar_customer')))
+    .where(and(eq(moneyLedger.account, 'ar_customer'), sql`${moneyLedger.branchId} in (select id from branches where company_id = (select company_id from branches where id = ${branchId}))`))
     .groupBy(moneyLedger.partner, customers.name, customers.phone)
-    .having(sql`sum(${moneyLedger.amount}) <> 0`)
+    .having(sql`sum(${moneyLedger.amount}) <> 0 and bool_or(${moneyLedger.branchId} = ${branchId})`)
     .orderBy(sql`min(${moneyLedger.txnTime})`);
-  return rows.map((r) => ({ ...r, balance: new Decimal(r.balance).toFixed(0) }));
+  return rows.map((r) => ({ ...r, balance: new Decimal(r.balance).toFixed(0), here: new Decimal(r.here).toFixed(0) }));
 }
 
 /** Sổ quỹ (tiền mặt) / sổ ngân hàng của chi nhánh: số đầu, từng dòng, số cuối. */
@@ -525,6 +569,8 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
     const rev = await engine.cancel({ id: p.key, docId: d.id, reason: p.reason, by: p.userId }, tx);
     if (rev.duplicate) return { docNo: rev.doc.docNo, duplicate: true };
     const rows = await tx.select().from(payments).where(eq(payments.docId, d.id));
+    // W12: tiền đã khớp sao kê là tiền thật đã qua ngân hàng; hủy phiếu sẽ làm sổ ngân hàng lệch sao kê.
+    if (rows.some((r) => r.reconciledAt)) throw new DomainError('PAYMENT_RECONCILED', 'Phiếu đã khớp sao kê ngân hàng, không hủy được. Tiền trả lại khách thì lập phiếu chi mới.');
     await recordPayments(tx, {
       branchId: p.branchId,
       userId: p.userId,
@@ -546,9 +592,15 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     if (old) return { docNo: old.docNo, duplicate: true };
     const [pay] = await tx.select().from(payments).where(eq(payments.id, p.paymentId)).for('update');
     if (!pay || pay.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy dòng thu/chi.', 404);
+    // W12: mỗi dòng chỉ sửa hình thức một lần (sửa lần 2 sẽ đảo lại số tiền gốc lần nữa). Sai tiếp thì hủy phiếu, lập lại.
+    const [fixed] = await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.source, 'method_fix'), eq(payments.refId, pay.id))).limit(1);
+    if (fixed) throw new DomainError('PAYMENT_ALREADY_FIXED', 'Dòng này đã sửa hình thức một lần. Còn sai thì hủy phiếu rồi lập lại.');
     if (pay.method === p.method) throw new DomainError('VALIDATION_FAILED', 'Hình thức mới giống hình thức cũ.');
     if (pay.source === 'method_fix') throw new DomainError('VALIDATION_FAILED', 'Không sửa dòng sửa.');
     if (pay.reconciledAt) throw new DomainError('PAYMENT_RECONCILED', 'Dòng này đã khớp sao kê ngân hàng, không sửa được.');
+    const [pdoc] = pay.docId ? await tx.select({ status: documents.status }).from(documents).where(eq(documents.id, pay.docId)) : [];
+    if (pdoc?.status === 'cancelled') throw new DomainError('DOC_CANCELLED', 'Phiếu của dòng này đã hủy, không sửa hình thức được.');
+    if (p.method === 'bank' && bankRefOf(p.bankRef) && !refUsable(p.bankRef)) throw new DomainError('BANK_REF_TOO_SHORT', 'Mã giao dịch quá ngắn: ghi đủ mã trên tin nhắn ngân hàng (ít nhất 6 chữ / số, có chữ số).');
     const [shift] = pay.shiftId ? await tx.select().from(cashShifts).where(eq(cashShifts.id, pay.shiftId)).for('update') : [];
     if (!shift || shift.status !== 'open') throw new DomainError('SHIFT_NOT_OPEN', 'Ca của dòng này đã kết: chỉ sửa được khi ca còn mở.');
     const bankRef = p.bankRef?.trim() || null;
@@ -595,18 +647,18 @@ export async function reconcileBank(db: Db, p: { branchId: string; userId: strin
     const used = new Set<string>();
     const matched: { line: number; paymentId: string; amount: string; bankRef: string | null }[] = [];
     const unmatched: { line: number; amount: string; text: string }[] = [];
-    const norm = (s: string) => s.toUpperCase().replace(/[^0-9A-Z]/g, '');
+    const norm = refKey;
     p.lines.forEach((l, i) => {
       const amt = new Decimal(l.amount);
       const text = norm(l.text);
-      const hit = cands.find((c) => !used.has(c.id) && c.signed.eq(amt) && !!c.bankRef && norm(c.bankRef).length >= 3 && text.includes(norm(c.bankRef)));
+      const hit = cands.find((c) => !used.has(c.id) && c.signed.eq(amt) && refUsable(c.bankRef) && text.includes(norm(c.bankRef!)));
       if (hit) {
         used.add(hit.id);
         matched.push({ line: i + 1, paymentId: hit.id, amount: amt.toFixed(0), bankRef: hit.bankRef });
         return;
       }
       // Một lần chuyển trả nhiều phiếu (W11b): các dòng PM cùng mã cộng lại đúng số trên sao kê.
-      const refs = [...new Set(cands.filter((c) => !used.has(c.id) && c.method === 'bank' && !!c.bankRef && norm(c.bankRef).length >= 3 && text.includes(norm(c.bankRef))).map((c) => norm(c.bankRef!)))];
+      const refs = [...new Set(cands.filter((c) => !used.has(c.id) && c.method === 'bank' && refUsable(c.bankRef) && text.includes(norm(c.bankRef!))).map((c) => norm(c.bankRef!)))];
       for (const ref of refs) {
         const group = cands.filter((c) => !used.has(c.id) && c.method === 'bank' && norm(c.bankRef ?? '') === ref);
         if (group.length > 1 && group.reduce((a, c) => a.plus(c.signed), new Decimal(0)).eq(amt)) {
