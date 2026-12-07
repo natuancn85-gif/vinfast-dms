@@ -21,6 +21,10 @@ export interface CatalogRow {
   active: boolean;
   source?: string;
   retailPrice: string | null;
+  /** W24 */
+  model?: string | null;
+  color?: string | null;
+  isGift?: boolean;
 }
 interface PriceRow {
   id: string;
@@ -99,7 +103,9 @@ function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onC
 
 function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg: string) => void; onClose: () => void }) {
   const hist = useApi<PriceRow[]>(`/catalog/items/${item.id}/prices`);
-  const [d, setD] = useState({ name: item.name, uom: item.uom ?? '', vat: item.vatRate == null ? '' : String(item.vatRate), active: item.active });
+  const [d, setD] = useState({ name: item.name, uom: item.uom ?? '', vat: item.vatRate == null ? '' : String(item.vatRate), active: item.active, model: item.model ?? '', color: item.color ?? '', isGift: !!item.isGift });
+  const vehicle = item.kind === 'vehicle';
+  const stockable = ['part', 'accessory', 'external'].includes(item.kind);
   const [price, setPrice] = useState('');
   const [branchOnly, setBranchOnly] = useState(false);
   const [note, setNote] = useState('');
@@ -109,7 +115,7 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
     setBusy('info');
     setErr(null);
     try {
-      await api(`/catalog/items/${item.id}`, { method: 'PATCH', body: { name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? null : Number(d.vat), active: d.active } });
+      await api(`/catalog/items/${item.id}`, { method: 'PATCH', body: { name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? null : Number(d.vat), active: d.active, ...(vehicle ? { model: d.model.trim() || undefined, color: d.color.trim() || undefined } : {}), ...(stockable ? { isGift: d.isGift } : {}) } });
       // W23: đã gõ giá mới mà chưa bấm đặt giá: lưu luôn giá (không đóng khung làm mất giá vừa gõ).
       if (price && price !== '0') {
         await api(`/catalog/items/${item.id}/prices`, { method: 'POST', body: { kind: 'retail', price, branchOnly, note: note.trim() || undefined } });
@@ -158,7 +164,24 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
         <label className="row">
           <input type="checkbox" checked={d.active} onChange={(e) => setD({ ...d, active: e.target.checked })} /> Đang bán
         </label>
+        {/* W24: hàng làm quà tặng kèm xe (vẫn nhập kho, kiểm kê như thường). */}
+        {stockable && (
+          <label className="row">
+            <input type="checkbox" checked={d.isGift} onChange={(e) => setD({ ...d, isGift: e.target.checked })} /> Quà tặng
+          </label>
+        )}
       </div>
+      {/* W24: dòng xe và màu để chọn xe 2 bước khi bán, tránh nhầm. */}
+      {vehicle && (
+        <div className="row">
+          <Field label="Dòng xe" hint="Evo, Evo Lite, Feliz…">
+            <Input aria-label="Dòng xe" value={d.model} maxLength={60} onChange={(e) => setD({ ...d, model: e.target.value })} />
+          </Field>
+          <Field label="Màu">
+            <Input aria-label="Màu" value={d.color} maxLength={60} onChange={(e) => setD({ ...d, color: e.target.value })} />
+          </Field>
+        </div>
+      )}
       <div className="row">
         <Button kind="secondary" busy={busy === 'info'} disabled={!d.name.trim() || !!busy} onClick={saveInfo}>
           Lưu thông tin

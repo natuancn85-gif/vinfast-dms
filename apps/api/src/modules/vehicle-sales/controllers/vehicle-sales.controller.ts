@@ -1,14 +1,14 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { createVehicleSaleDto, handoverDto, hasPermission, vehiclePayDto } from '@vin/shared';
+import { createVehicleSaleDto, handoverDto, hasPermission, vehicleAttachmentDto, vehiclePayDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
+import { attachToSale, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
@@ -62,6 +62,20 @@ export class VehicleSalesController {
   @Can('cash.collect')
   pay(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return payVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, rows: parseBody(payDto, body).payments, now: new Date() });
+  }
+
+  /** GET /api/v1/vehicle-sales/:id/vin-candidates — W24: xe đúng mã trong kho để chọn (số khung, số máy, kho). */
+  @Get(':id/vin-candidates')
+  @Can('sales.manage')
+  candidates(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return vinCandidates(this.db, req.branchId, id);
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/attachments {ref, name} — W24: gắn tài liệu chương trình VinFast. */
+  @Post(':id/attachments')
+  @Can('sales.manage')
+  attach(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return attachToSale(this.db, { saleId: id, branchId: req.branchId, actor: req.user.username, file: parseBody(vehicleAttachmentDto, body) });
   }
 
   /** POST /api/v1/vehicle-sales/:id/vin — ghép số khung (quét). */

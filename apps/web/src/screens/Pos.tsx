@@ -22,6 +22,10 @@ export interface CatalogItem {
   model: string | null;
   retailPrice: string | null;
   active?: boolean;
+  /** W24 */
+  color?: string | null;
+  isGift?: boolean;
+  vatRate?: number | null;
 }
 interface Line {
   item: CatalogItem;

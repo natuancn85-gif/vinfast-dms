@@ -6,7 +6,7 @@ import type { DmsFieldKey } from '@vin/shared';
 import { useEffect, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
-import { PhotoInput } from '../components/Photos';
+import { PhotoInput, uploadPhoto } from '../components/Photos';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
@@ -43,6 +43,31 @@ export interface VehicleSale {
   deliveredAt: string | null;
   cancelReason: string | null;
   createdAt: string;
+  /** W24 */
+  engineNo?: string | null;
+  extras?: { kind: 'accessory' | 'gift'; productCode: string; name: string; qty: string; unitPrice: string; discount: string; amount: string }[];
+  extrasTotal?: string;
+  attachments?: { ref: string; name: string }[];
+}
+
+/** W24: chọn xe giao từ danh sách xe đúng mã trong kho (số khung + số máy + màu), hoặc quét. */
+function VinPick({ sale, onPick }: { sale: VehicleSale; onPick: (vin: string) => void }) {
+  const r = useApi<{ vin: string; engineNo: string | null; color: string | null; warehouse: string }[]>(`/vehicle-sales/${sale.id}/vin-candidates`);
+  if (!r.data) return <ErrorBox error={r.error} />;
+  if (!r.data.length) return <p className="muted small">Không còn xe mã {sale.productCode} trong kho chi nhánh.</p>;
+  return (
+    <DataTable
+      rows={r.data}
+      rowKey={(x) => x.vin}
+      columns={[
+        { key: 'v', label: 'Số khung', render: (x) => <span className="mono">{x.vin}</span> },
+        { key: 'e', label: 'Số máy', render: (x) => <span className="mono">{x.engineNo ?? '—'}</span> },
+        { key: 'c', label: 'Màu', render: (x) => (x.color && sale.color && x.color.toLowerCase() !== sale.color.toLowerCase() ? <span className="error">{x.color} (khác màu đơn)</span> : x.color ?? '') },
+        { key: 'w', label: 'Kho', render: (x) => x.warehouse },
+        { key: 'x', label: '', render: (x) => <Button kind="secondary" onClick={() => onPick(x.vin)}>Chọn xe này</Button> },
+      ]}
+    />
+  );
 }
 interface DmsCopy {
   saleId: string;
@@ -125,6 +150,112 @@ function queryOf(path: string) {
   return new URLSearchParams(path.split('?')[1] ?? '');
 }
 
+/** W24: dòng xe (Evo, Evo Lite, Feliz…) lấy theo "Dòng xe" trong danh mục; chưa ghi thì theo phần đầu mã xe (trước dấu _). */
+export function modelOf(it: Pick<CatalogItem, 'model' | 'productCode'>) {
+  return it.model?.trim() || it.productCode.split('_')[0] || 'Khác';
+}
+
+interface ExtraRow {
+  item: CatalogItem;
+  qty: string;
+  discount: string;
+}
+const lineAmount = (r: ExtraRow) => {
+  const gross = BigInt(r.item.retailPrice ?? '0') * BigInt(Math.max(0, Math.round(Number(r.qty) || 0)));
+  const d = BigInt(r.discount || '0');
+  return gross > d ? gross - d : 0n;
+};
+
+/** W24: tìm hàng bán kèm theo tên hoặc mã (phụ tùng, phụ kiện, hàng ngoài). */
+function ExtraSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<CatalogItem[] | null>(null);
+  const [err, setErr] = useState<Error | null>(null);
+  const search = async () => {
+    setErr(null);
+    try {
+      const r = await api<CatalogItem[]>('/catalog/items', { query: { q: q.trim(), limit: '20' } });
+      setFound(r.filter((x) => ['part', 'accessory', 'external'].includes(x.kind)));
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  return (
+    <div className="stack">
+      <div className="row">
+        <Input aria-label="Tìm hàng bán kèm" placeholder="Gõ tên hoặc mã (gương, ốp, PT…)" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void search()} />
+        <Button kind="secondary" onClick={() => void search()}>
+          Tìm
+        </Button>
+      </div>
+      <ErrorBox error={err} />
+      {found && !found.length && <p className="muted small">Không thấy mã nào.</p>}
+      {found?.map((x) => (
+        <Button key={x.id} kind="ghost" onClick={() => (onPick(x), setFound(null), setQ(''))}>
+          {x.productCode} · {x.name} · {x.retailPrice ? fmtMoney(x.retailPrice) : 'chưa có giá'}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/** W24: tải tài liệu (ảnh / PDF chương trình VinFast) → `photo:<id>`. */
+export async function uploadDoc(file: File): Promise<string> {
+  if (file.type.startsWith('image/')) return uploadPhoto(file);
+  const fd = new FormData();
+  fd.append('file', file, file.name);
+  return (await api<{ ref: string }>('/photos', { method: 'POST', body: fd })).ref;
+}
+export function DocLinks({ docs }: { docs: { ref: string; name: string }[] }) {
+  const open = async (ref: string) => {
+    const b = await api<Blob>(`/photos/${ref.slice(6)}`, { blob: true });
+    window.open(URL.createObjectURL(b), '_blank');
+  };
+  return (
+    <ul className="small">
+      {docs.map((d) => (
+        <li key={d.ref}>
+          <Button kind="ghost" onClick={() => void open(d.ref)}>
+            {d.name}
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+function DocInput({ value, onChange }: { value: { ref: string; name: string }[]; onChange: (v: { ref: string; name: string }[]) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  return (
+    <div className="stack">
+      <input
+        type="file"
+        aria-label="Tải tài liệu chương trình"
+        accept="image/*,application/pdf"
+        multiple
+        disabled={busy}
+        onChange={async (e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          setBusy(true);
+          setErr(null);
+          try {
+            const add = [];
+            for (const f of files) add.push({ ref: await uploadDoc(f), name: f.name.slice(0, 120) });
+            onChange([...value, ...add].slice(0, 10));
+          } catch (x) {
+            setErr(x as Error);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      <ErrorBox error={err} />
+      {value.length > 0 && <DocLinks docs={value} />}
+    </div>
+  );
+}
+
 export function NewVehicleSale() {
   const [q] = useState(() => queryOf(currentPath()));
   const [cust, setCust] = useState<Customer | null>(null);
@@ -132,17 +263,47 @@ export function NewVehicleSale() {
     const id = q.get('customer');
     if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, () => undefined);
   }, [q]);
+  const cars = useApi<CatalogItem[]>('/catalog/items', { kind: 'vehicle', limit: '200' });
+  const gifts = useApi<CatalogItem[]>('/catalog/items', { gift: '1', limit: '200' });
+  const [model, setModel] = useState('');
   const [car, setCar] = useState<CatalogItem | null>(null);
   const [battery, setBattery] = useState<CatalogItem | null>(null);
   const [color, setColor] = useState('');
   const [service, setService] = useState(BATTERY_SERVICES[0]!);
   const [discount, setDiscount] = useState('');
+  const [extras, setExtras] = useState<ExtraRow[]>([]);
+  const [giftRows, setGiftRows] = useState<ExtraRow[]>([]);
+  const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
   const [dueDate, setDueDate] = useState('');
   const [pays, setPays] = useState<PayRow[]>([]);
   const [key] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
-  const est = (BigInt(car?.retailPrice ?? '0') + BigInt(battery?.retailPrice ?? '0') - BigInt(discount || '0')).toString();
+
+  // Mở từ "Khách web": chọn sẵn mã xe khách đã hỏi.
+  const preset = useRef(false);
+  useEffect(() => {
+    const code = q.get('product');
+    if (preset.current || !code || !cars.data) return;
+    preset.current = true;
+    const it = cars.data.find((x) => x.productCode === code);
+    if (it) (setModel(modelOf(it)), setCar(it), setColor(it.color ?? ''));
+  }, [q, cars.data]);
+
+  const models = [...new Set((cars.data ?? []).map(modelOf))].sort();
+  const ofModel = (cars.data ?? []).filter((x) => modelOf(x) === model);
+  const buy = service === 'Mua pin';
+  const carPrice = BigInt(car?.retailPrice ?? '0');
+  const batPrice = buy ? BigInt(battery?.retailPrice ?? '0') : 0n;
+  const extrasGross = extras.reduce((a, r) => a + BigInt(r.item.retailPrice ?? '0') * BigInt(Math.round(Number(r.qty) || 0)), 0n);
+  const extrasDisc = extras.reduce((a, r) => a + BigInt(r.discount || '0'), 0n);
+  const gross = carPrice + batPrice + extrasGross;
+  const disc = BigInt(discount || '0') + extrasDisc;
+  const total = gross > disc ? gross - disc : 0n;
+  const paidNow = BigInt(sumMoney(pays.map((p) => p.amount)) || '0');
+  const missingPrice = [...extras].some((r) => !r.item.retailPrice) || (!!car && !car.retailPrice);
+
+  const addTo = (set: typeof setExtras) => (it: CatalogItem) => set((rs) => (rs.some((r) => r.item.id === it.id) ? rs : [...rs, { item: it, qty: '1', discount: '' }]));
 
   const submit = async (approvalId?: string) => {
     if (!cust || !car) return;
@@ -153,13 +314,18 @@ export function NewVehicleSale() {
         body: {
           customerId: cust.id,
           productCode: car.productCode,
-          model: car.model ?? car.productCode,
+          model: car.model ?? modelOf(car),
           color: color || undefined,
           batteryService: service,
-          batteryProductCode: battery?.productCode,
+          batteryProductCode: buy ? battery?.productCode : undefined,
           discount: discount || undefined,
           dueDate: dueDate || undefined,
           payments: pays,
+          extras: [
+            ...extras.map((r) => ({ kind: 'accessory', productCode: r.item.productCode, qty: r.qty, discount: r.discount || undefined })),
+            ...giftRows.map((r) => ({ kind: 'gift', productCode: r.item.productCode, qty: r.qty })),
+          ],
+          attachments: docs,
           approvalId,
         },
         idempotencyKey: key,
@@ -172,38 +338,144 @@ export function NewVehicleSale() {
     }
   };
 
+  const rowsEditor = (rows: ExtraRow[], set: typeof setExtras, gift: boolean) =>
+    rows.length > 0 && (
+      <DataTable
+        rows={rows}
+        rowKey={(r) => r.item.id}
+        columns={[
+          { key: 'c', label: gift ? 'Quà' : 'Hàng', render: (r) => `${r.item.productCode} · ${r.item.name}` },
+          {
+            key: 'q',
+            label: 'SL',
+            render: (r) => <Input aria-label={`Số lượng ${r.item.productCode}`} inputMode="numeric" value={r.qty} style={{ width: 60 }} onChange={(e) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, qty: e.target.value.replace(/\D/g, '') } : x)))} />,
+          },
+          ...(gift
+            ? []
+            : [
+                { key: 'p', label: 'Đơn giá', align: 'right' as const, render: (r: ExtraRow) => (r.item.retailPrice ? fmtMoney(r.item.retailPrice) : <span className="error">chưa có giá</span>) },
+                {
+                  key: 'd',
+                  label: 'Giảm',
+                  render: (r: ExtraRow) => <MoneyInput label={`Giảm ${r.item.productCode}`} value={r.discount} onChange={(v) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, discount: v } : x)))} />,
+                },
+                { key: 'a', label: 'Thành tiền', align: 'right' as const, render: (r: ExtraRow) => fmtMoney(lineAmount(r).toString()) },
+              ]),
+          {
+            key: 'x',
+            label: '',
+            render: (r) => (
+              <Button kind="ghost" onClick={() => set((rs) => rs.filter((x) => x.item.id !== r.item.id))}>
+                Bỏ
+              </Button>
+            ),
+          },
+        ]}
+      />
+    );
+
   return (
     <Page title="Chốt đơn bán xe">
       <ErrorBox error={err} />
       <AskApproval error={err} onApproved={(id) => void submit(id)} />
       <div className="card stack">
         <h2>1. Khách</h2>
-        <CustomerPicker value={cust} onChange={setCust} requireIdCard />
+        {/* W24: gõ họ tên + SĐT là chốt được; quét CCCD để tự điền (DMS cần CCCD trước khi khai). */}
+        <CustomerPicker value={cust} onChange={setCust} />
+        {cust && !cust.idNo && <Notice tone="warn">Khách chưa có số CCCD: chốt đơn được, nhưng phải bổ sung CCCD trước khi khai DMS.</Notice>}
       </div>
       <div className="card stack">
         <h2>2. Xe và pin</h2>
-        <ItemPick kind="vehicle" label="Mã xe" value={car} onChange={setCar} preset={q.get('product') ?? undefined} />
-        <Field label="Màu">
-          <Input value={color} onChange={(e) => setColor(e.target.value)} placeholder="Như trên DMS" />
-        </Field>
-        <Field label="Dịch vụ pin">
-          <Input list="battery-services" value={service} onChange={(e) => setService(e.target.value)} />
-          <datalist id="battery-services">
-            {BATTERY_SERVICES.map((s) => (
-              <option key={s} value={s} />
+        <Field label="Dòng xe">
+          <Select aria-label="Dòng xe" value={model} onChange={(e) => (setModel(e.target.value), setCar(null), setColor(''))}>
+            <option value="">Chọn dòng xe</option>
+            {models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
             ))}
-          </datalist>
+          </Select>
         </Field>
-        <ItemPick kind="battery" label="Pin bán kèm (xe MAX mua pin)" value={battery} onChange={setBattery} />
+        {model && (
+          <Field label="Mã xe, màu">
+            <Select
+              aria-label="Mã xe"
+              value={car?.id ?? ''}
+              onChange={(e) => {
+                const it = ofModel.find((x) => x.id === e.target.value) ?? null;
+                setCar(it);
+                setColor(it?.color ?? '');
+              }}
+            >
+              <option value="">Chọn mã xe</option>
+              {ofModel.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.color ? `${x.color} · ` : ''}
+                  {x.productCode} · {x.retailPrice ? fmtMoney(x.retailPrice) : 'chưa có giá'}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {car && !car.color && (
+          <Field label="Màu" hint="Mã xe này chưa ghi màu trong danh mục: gõ đúng như trên DMS.">
+            <Input value={color} onChange={(e) => setColor(e.target.value)} />
+          </Field>
+        )}
+        <Field label="Pin">
+          <div className="row">
+            {BATTERY_SERVICES.map((s) => (
+              <Button key={s} kind={service === s ? 'primary' : 'secondary'} onClick={() => setService(s)}>
+                {s}
+              </Button>
+            ))}
+          </div>
+        </Field>
+        {buy && <ItemPick kind="battery" label="Pin mua kèm" value={battery} onChange={setBattery} />}
       </div>
       <div className="card stack">
-        <h2>3. Tiền</h2>
-        <Field label="Ưu đãi của đại lý" hint="Vượt ngưỡng thì đơn chờ quản lý duyệt, chưa giao xe được.">
+        <h2>3. Hàng bán kèm</h2>
+        <ExtraSearch onPick={addTo(setExtras)} />
+        {rowsEditor(extras, setExtras, false)}
+      </div>
+      <div className="card stack">
+        <h2>4. Quà tặng</h2>
+        {gifts.data && !gifts.data.length && <p className="muted small">Chưa có mã quà: vào Kho → Danh mục, sửa mã hàng, tích "Quà tặng".</p>}
+        {!!gifts.data?.length && (
+          <Select aria-label="Thêm quà" value="" onChange={(e) => { const it = gifts.data!.find((x) => x.id === e.target.value); if (it) addTo(setGiftRows)(it); }}>
+            <option value="">+ Thêm quà</option>
+            {gifts.data.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.productCode} · {x.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        {rowsEditor(giftRows, setGiftRows, true)}
+      </div>
+      <div className="card stack">
+        <h2>5. Tài liệu chương trình VinFast</h2>
+        <DocInput value={docs} onChange={setDocs} />
+      </div>
+      <div className="card stack">
+        <h2>6. Tiền</h2>
+        <Field label="Ưu đãi của đại lý (giảm trên giá xe)" hint="Vượt ngưỡng thì đơn chờ quản lý duyệt, chưa giao xe được.">
           <MoneyInput label="Ưu đãi" value={discount} onChange={setDiscount} />
         </Field>
-        <p className="total">
-          Tổng (tạm tính theo giá hôm nay): <strong>{fmtMoney(est)}</strong>
-        </p>
+        <table className="totals">
+          <tbody>
+            <tr><td>Giá xe</td><td className="num">{fmtMoney(carPrice.toString())}</td></tr>
+            {buy && <tr><td>Pin mua kèm</td><td className="num">{fmtMoney(batPrice.toString())}</td></tr>}
+            {extras.length > 0 && <tr><td>Hàng bán kèm</td><td className="num">{fmtMoney(extrasGross.toString())}</td></tr>}
+            {giftRows.length > 0 && <tr><td>Quà tặng ({giftRows.length} món)</td><td className="num">0</td></tr>}
+            <tr><td><strong>Tổng tiền</strong></td><td className="num"><strong>{fmtMoney(gross.toString())}</strong></td></tr>
+            <tr><td>Giảm giá</td><td className="num">{disc > 0n ? '−' + fmtMoney(disc.toString()) : '0'}</td></tr>
+            <tr><td><strong>Thành tiền</strong></td><td className="num"><strong>{fmtMoney(total.toString())}</strong></td></tr>
+            <tr><td>Cọc / thu luôn</td><td className="num">{fmtMoney(paidNow.toString())}</td></tr>
+            <tr><td><strong>Còn phải thu</strong></td><td className="num"><strong>{fmtMoney((total > paidNow ? total - paidNow : 0n).toString())}</strong></td></tr>
+          </tbody>
+        </table>
+        <p className="muted small">Tạm tính theo giá hôm nay; máy chủ tính lại khi chốt.</p>
         <Field label="Cọc / thu luôn">
           <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} />
         </Field>
@@ -211,10 +483,10 @@ export function NewVehicleSale() {
           <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
         </Field>
       </div>
-      <Button busy={busy} disabled={!cust || !car || !service.trim() || missingRef(pays)} onClick={() => submit()}>
+      {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Danh mục.</Notice>}
+      <Button busy={busy} disabled={!cust || !car || (buy && !battery) || missingRef(pays) || missingPrice} onClick={() => submit()}>
         Chốt đơn
       </Button>
-      {!cust?.idNo && cust && <Notice tone="warn">Khách chưa có số CCCD: DMS bắt buộc, quét CCCD trước khi chép.</Notice>}
     </Page>
   );
 }
@@ -375,7 +647,13 @@ export function VehicleSaleDetail({ id }: { id: string }) {
             {s.color ? ` · ${s.color}` : ''} · {s.batteryService}
           </span>
           <span>Số khung</span>
-          <span>{s.vin ?? '—'}</span>
+          <span className="mono">{s.vin ?? '—'}</span>
+          {s.vin && (
+            <>
+              <span>Số máy</span>
+              <span className="mono">{s.engineNo ?? '—'}</span>
+            </>
+          )}
           <span>Tổng</span>
           <span>{fmtMoney(s.total)}</span>
           <span>Đã thu</span>
@@ -403,6 +681,39 @@ export function VehicleSaleDetail({ id }: { id: string }) {
             </>
           )}
         </div>
+        {!!s.extras?.length && (
+          <DataTable
+            rows={s.extras}
+            rowKey={(x) => `${x.kind}-${x.productCode}`}
+            columns={[
+              { key: 'k', label: '', render: (x) => (x.kind === 'gift' ? 'Quà tặng' : 'Bán kèm') },
+              { key: 'c', label: 'Hàng', render: (x) => `${x.productCode} · ${x.name}` },
+              { key: 'q', label: 'SL', align: 'right', render: (x) => x.qty },
+              { key: 'a', label: 'Thành tiền', align: 'right', render: (x) => fmtMoney(x.amount) },
+            ]}
+          />
+        )}
+        {!!s.attachments?.length && (
+          <>
+            <strong className="small">Tài liệu chương trình</strong>
+            <DocLinks docs={s.attachments} />
+          </>
+        )}
+        {s.status !== 'cancelled' && (
+          <label className="small">
+            Thêm tài liệu:{' '}
+            <input
+              type="file"
+              aria-label="Thêm tài liệu"
+              accept="image/*,application/pdf"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) await run('Đã thêm tài liệu.', async () => api(`/vehicle-sales/${s.id}/attachments`, { body: { ref: await uploadDoc(f), name: f.name.slice(0, 120) } }));
+              }}
+            />
+          </label>
+        )}
         {s.pendingApproval && can('approve.manager') && (
           <Button busy={busy} onClick={() => run('Đã duyệt ưu đãi.', () => api(`/vehicle-sales/${s.id}/approve`, { method: 'POST' }))}>
             Duyệt ưu đãi {fmtMoney(s.discount)}
@@ -442,7 +753,8 @@ export function VehicleSaleDetail({ id }: { id: string }) {
       {s.status === 'ordered' && (
         <div className="card stack">
           <h2>Ghép số khung</h2>
-          <ScanInput mode="vin" continuous={false} label="Quét số khung xe giao cho khách" onScan={(vin) => run(`Đã ghép xe ${vin}.`, () => api(`/vehicle-sales/${s.id}/vin`, { body: { vin } }))} />
+          <VinPick sale={s} onPick={(vin) => void run(`Đã ghép xe ${vin}.`, () => api(`/vehicle-sales/${s.id}/vin`, { body: { vin } }))} />
+          <ScanInput mode="vin" continuous={false} label="Hoặc quét số khung" onScan={(vin) => run(`Đã ghép xe ${vin}.`, () => api(`/vehicle-sales/${s.id}/vin`, { body: { vin } }))} />
         </div>
       )}
 

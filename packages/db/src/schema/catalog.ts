@@ -37,6 +37,10 @@ export const items = pgTable(
     tracking: itemTracking('tracking').notNull(),
     /** Mẫu xe (chỉ xe). */
     model: text('model'),
+    /** W24: màu xe (chọn từ danh sách khi bán, tránh gõ nhầm). */
+    color: text('color'),
+    /** W24: hàng dùng làm quà tặng kèm xe (vẫn nhập kho, kiểm kê như hàng thường). */
+    isGift: boolean('is_gift').notNull().default(false),
     barcodes: text('barcodes').array().notNull().default(sql`'{}'::text[]`),
     /** % thuế GTGT. Trống = theo mặc định của loại hàng. */
     vatRate: integer('vat_rate'),

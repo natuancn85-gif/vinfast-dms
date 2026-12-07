@@ -18,9 +18,9 @@ export class CatalogController {
   /** GET /api/v1/catalog/items?q=&kind=&all=1&limit= — tìm theo mã, tên, mã vạch; kèm giá bán lẻ hiện tại. */
   @Get()
   @Can('docs.view')
-  list(@Req() req: Req, @Query('q') q?: string, @Query('kind') kind?: string, @Query('all') all?: string, @Query('limit') limit?: string) {
+  list(@Req() req: Req, @Query('q') q?: string, @Query('kind') kind?: string, @Query('all') all?: string, @Query('limit') limit?: string, @Query('gift') gift?: string) {
     const k = ITEM_KINDS.includes(kind as ItemKind) ? (kind as ItemKind) : undefined;
-    return searchItems(this.db, req.branchId, { text: q, kind: k, includeInactive: all === '1', limit: limit ? Number(limit) || 50 : 50, now: new Date() });
+    return searchItems(this.db, req.branchId, { text: q, kind: k, gift: gift === '1', includeInactive: all === '1', limit: limit ? Number(limit) || 50 : 50, now: new Date() });
   }
 
   /** GET /api/v1/catalog/items/lookup/:code — quét mã hàng hoặc mã vạch. */

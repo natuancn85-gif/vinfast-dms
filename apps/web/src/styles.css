@@ -175,3 +175,5 @@ textarea.input { min-height: 120px; }
 pre.answer{white-space:pre-wrap;background:#f6f7f9;padding:10px;border-radius:8px;font-family:inherit}
 .badge-ok { background: var(--c-ok-bg, #e6f4ea); color: var(--c-ok); }
 ul.errors { margin: 0; padding-left: 1.2rem; max-height: 260px; overflow: auto; color: var(--c-red); }
+.totals { width: 100%; max-width: 420px; border-collapse: collapse; }
+.totals td { padding: 4px 0; border-bottom: 1px solid var(--c-border, #e5e7eb); }

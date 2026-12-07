@@ -33,6 +33,12 @@ export const vehicleSales = pgTable(
     listPrice: money('list_price').notNull(),
     batteryPrice: money('battery_price').notNull().default('0'),
     discount: money('discount').notNull().default('0'),
+    /** W24: hàng bán kèm và quà tặng: [{kind, productCode, name, qty, unitPrice, discount, amount, vatRate}]. */
+    extras: jsonb('extras').notNull().default(sql`'[]'::jsonb`),
+    /** W24: tiền hàng bán kèm (đã trừ giảm giá từng dòng). Quà 0đ. */
+    extrasTotal: money('extras_total').notNull().default('0'),
+    /** W24: tài liệu chương trình VinFast kèm đơn: [{ref, name}]. */
+    attachments: jsonb('attachments').notNull().default(sql`'[]'::jsonb`),
     total: money('total').notNull(),
     vatRate: integer('vat_rate').notNull(),
     /** Đã thu (cọc + tiền xe), trừ phần hoàn. */

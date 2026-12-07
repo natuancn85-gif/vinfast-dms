@@ -43,11 +43,13 @@ export const createItemDto = z.object({
   name: z.string().trim().min(1).max(200),
   uom: z.string().trim().max(20).optional(),
   model: z.string().trim().max(60).optional(),
+  color: z.string().trim().max(60).optional(),
+  isGift: z.boolean().optional(),
   barcodes: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
   vatRate: z.number().int().min(0).max(100).optional(),
 });
 export const updateItemDto = createItemDto
-  .pick({ name: true, uom: true, model: true, barcodes: true, vatRate: true })
+  .pick({ name: true, uom: true, model: true, color: true, isGift: true, barcodes: true, vatRate: true })
   .extend({ active: z.boolean().optional(), vatRate: z.number().int().min(0).max(100).nullable().optional() })
   .partial();
 export const setPriceDto = z.object({
@@ -200,6 +202,7 @@ export const saleReturnDto = z.object({
 
 // ---------------------------------------------------------------- T08 bán xe
 export const vehiclePayDto = payLineDto;
+export const vehicleAttachmentDto = z.object({ ref: z.string().regex(/^photo:[0-9a-f-]{36}$/), name: z.string().trim().min(1).max(120) });
 export const createVehicleSaleDto = z.object({
   customerId: z.string().uuid(),
   /** Mã xe trong danh mục (giá theo bảng giá). */
@@ -217,6 +220,13 @@ export const createVehicleSaleDto = z.object({
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   vin: z.string().trim().min(5).max(30).optional(),
   payments: z.array(vehiclePayDto).max(5).default([]),
+  /** W24: hàng bán kèm (accessory: có giá) và quà tặng (gift: 0đ, mã phải đánh dấu quà). */
+  extras: z
+    .array(z.object({ kind: z.enum(['accessory', 'gift']), productCode: z.string().trim().min(1).max(60), qty: qtyStr, discount: moneyStr9.optional() }))
+    .max(30)
+    .default([]),
+  /** W24: tài liệu chương trình VinFast (ảnh / PDF đã tải lên). */
+  attachments: z.array(vehicleAttachmentDto).max(10).default([]),
   approvalId,
 });
 export const handoverDto = z.object({

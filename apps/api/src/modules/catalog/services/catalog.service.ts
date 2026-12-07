@@ -52,6 +52,9 @@ export interface ItemView {
   uom: string | null;
   tracking: string;
   model: string | null;
+  /** W24 */
+  color: string | null;
+  isGift: boolean;
   barcodes: string[];
   vatRate: number | null;
   source: string;
@@ -71,6 +74,8 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
     uom: r.uom,
     tracking: r.tracking,
     model: r.model,
+    color: r.color,
+    isGift: r.isGift,
     barcodes: r.barcodes,
     vatRate: r.vatRate,
     source: r.source,
@@ -80,9 +85,10 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
 }
 
 /** Tìm theo mã, tên, mã vạch (không phân biệt hoa thường). */
-export async function searchItems(q: Q, branchId: string, o: { text?: string; kind?: ItemKind; includeInactive?: boolean; limit?: number; now: Date }) {
+export async function searchItems(q: Q, branchId: string, o: { text?: string; kind?: ItemKind; gift?: boolean; includeInactive?: boolean; limit?: number; now: Date }) {
   const companyId = await companyOf(q, branchId);
   const conds = [eq(items.companyId, companyId)];
+  if (o.gift) conds.push(eq(items.isGift, true));
   if (!o.includeInactive) conds.push(eq(items.active, true));
   if (o.kind) conds.push(eq(items.kind, o.kind));
   const t = o.text?.trim();
@@ -166,6 +172,8 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
         name: dto.name,
         uom: dto.uom ?? null,
         model: dto.model ?? null,
+        color: dto.color ?? null,
+        isGift: dto.isGift ?? false,
         barcodes,
         vatRate: dto.vatRate ?? null,
         tracking: trackingOf(dto.kind),
@@ -186,6 +194,8 @@ export async function updateItem(db: Db, branchId: string, id: string, dto: Upda
     if (dto.name !== undefined) set.name = dto.name;
     if (dto.uom !== undefined) set.uom = dto.uom;
     if (dto.model !== undefined) set.model = dto.model;
+    if (dto.color !== undefined) set.color = dto.color;
+    if (dto.isGift !== undefined) set.isGift = dto.isGift;
     if (dto.vatRate !== undefined) set.vatRate = dto.vatRate;
     if (dto.active !== undefined) set.active = dto.active;
     if (dto.barcodes !== undefined) {
