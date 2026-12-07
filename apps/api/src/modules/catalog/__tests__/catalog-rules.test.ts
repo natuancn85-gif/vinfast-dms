@@ -96,6 +96,10 @@ describe('planDmsCatalog', () => {
       { id: 'i2', dmsName: 'Lốp sau 90/90' },
     ]);
   });
+  it('W13: mã tạo tay / từ KiotViet (chưa có tên DMS): giữ tên PM, chỉ ghi tên DMS', () => {
+    const p = planDmsCatalog([{ productCode: 'KV1', productName: 'BRAKE PAD FR', category: null, uom: null, price: null }], new Map([['KV1', { id: 'k1', name: 'Má phanh trước (KiotViet)', dmsName: null, uom: 'Cái', lastDmsPrice: null }]]));
+    expect(p.update).toEqual([{ id: 'k1', dmsName: 'BRAKE PAD FR' }]);
+  });
   it('mã lặp trong file (nhiều DO): dòng sau không có giá giữ giá dòng trước', () => {
     const p = planDmsCatalog(
       [

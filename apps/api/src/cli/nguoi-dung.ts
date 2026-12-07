@@ -25,16 +25,21 @@ if (pw.length < MIN_PASSWORD_LENGTH) {
 const { db, pool } = createDb();
 const role = await db.query.roles.findFirst({ where: eq(roles.code, roleCode) });
 if (!role) throw new Error(`Không có vai trò ${roleCode}. Chạy seed trước.`);
-const bs = await db.select().from(branches).where(inArray(branches.dmsDealerCode, dealerCodes.split(',').map((x) => x.trim().toUpperCase())));
-if (!bs.length) throw new Error('Không thấy chi nhánh nào theo Mã đại lý đã nhập');
+const want = [...new Set(dealerCodes.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))];
+const bs = await db.select().from(branches).where(inArray(branches.dmsDealerCode, want));
+// W13: mã đại lý gõ sai thì dừng, không âm thầm bỏ qua.
+const missing = want.filter((c) => !bs.some((b) => b.dmsDealerCode === c));
+if (missing.length) throw new Error(`Không thấy chi nhánh có Mã đại lý: ${missing.join(', ')}. Không tạo gì.`);
+const existed = await db.query.users.findFirst({ where: eq(users.username, username.toLowerCase()) });
 
 await db.transaction(async (tx) => {
   const [u] = await tx
     .insert(users)
     .values({ username: username.toLowerCase(), fullName, passwordHash: await hashPassword(pw), mustChangePassword: true })
-    .onConflictDoUpdate({ target: users.username, set: { fullName } })
+    // Chạy lại cho người đã có = đặt lại mật khẩu tạm (phải đổi khi đăng nhập lần sau).
+    .onConflictDoUpdate({ target: users.username, set: { fullName, passwordHash: await hashPassword(pw), mustChangePassword: true } })
     .returning();
   for (const b of bs) await tx.insert(userBranchRoles).values({ userId: u!.id, branchId: b.id, roleId: role.id }).onConflictDoNothing();
 });
 await pool.end();
-console.log(`Đã tạo ${username} (${role.name}) ở ${bs.map((b) => b.dmsDealerCode).join(', ')}.`);
+console.log(`${existed ? 'Đã đặt lại mật khẩu tạm cho' : 'Đã tạo'} ${username} (${role.name}) ở ${bs.map((b) => b.dmsDealerCode).join(', ')}.`);

@@ -8,13 +8,13 @@
  * - Không có công cụ nào chạm DMS VinFast.
  * - Câu người dùng gõ cũng được che SĐT / CCCD / email trước khi gửi.
  */
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Db } from '@vin/db';
 import { z } from 'zod';
 import { DomainError } from '../../../common/domain-error.js';
 import type { PostingEngine } from '../../ledger/index.js';
-import { audit, type AuthService } from '../../platform/index.js';
+import { audit, authSecret, type AuthService } from '../../platform/index.js';
 import { AGENT_KINDS, submitCommand } from './agent.service.js';
 import { maskPii, maskText } from './pii-mask.js';
 
@@ -55,6 +55,31 @@ const kindOf = (name: string) => Object.keys(AGENT_KINDS).find((k) => toolName(k
 export interface AskTurn {
   role: 'user' | 'assistant';
   text: string;
+  /** Chữ ký máy chủ trên câu trả lời của trợ lý (W13): lượt "trợ lý" không có chữ ký đúng thì bỏ, chống tự viết lời trợ lý để dẫn dắt AI. */
+  sig?: string;
+}
+
+/** Ký câu trả lời của trợ lý cho đúng người hỏi (khóa máy chủ AUTH_SECRET). */
+export const signTurn = (userId: string, text: string) => createHmac('sha256', authSecret()).update(`agent-turn\n${userId}\n${text}`).digest('base64url');
+const validTurn = (userId: string, t: AskTurn) => {
+  if (t.role === 'user') return true;
+  if (!t.sig) return false;
+  const want = Buffer.from(signTurn(userId, t.text));
+  const got = Buffer.from(t.sig);
+  return want.length === got.length && timingSafeEqual(want, got);
+};
+
+/** Lịch sử hỏi đáp gửi AI: bỏ lượt trợ lý giả, gộp các lượt liền nhau cùng vai. */
+export function historyFor(userId: string, history: readonly AskTurn[] | undefined) {
+  const out: { role: 'user' | 'assistant'; content: string }[] = [];
+  for (const t of (history ?? []).filter((x) => validTurn(userId, x)).slice(-10)) {
+    const last = out[out.length - 1];
+    if (last && last.role === t.role) last.content += `\n${maskText(t.text)}`;
+    else out.push({ role: t.role, content: maskText(t.text) });
+  }
+  while (out[0]?.role === 'assistant') out.shift();
+  if (out[out.length - 1]?.role === 'user') out.pop();
+  return out;
 }
 
 export async function askAssistant(
@@ -64,7 +89,7 @@ export async function askAssistant(
   if (!deps.claude) throw new DomainError('AI_NOT_CONFIGURED', 'Trợ lý AI chưa được bật trên máy chủ (thiếu khóa dịch vụ Claude).', 503);
   const question = maskText(p.question);
   const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
-    ...(p.history ?? []).slice(-10).map((t) => ({ role: t.role, content: maskText(t.text) })),
+    ...historyFor(p.userId, p.history),
     { role: 'user', content: question },
   ];
   const tools = buildTools();
@@ -141,5 +166,5 @@ export async function askAssistant(
   await deps.db.transaction((tx) =>
     audit(tx, { actor: p.actor, action: 'agent_ask', entity: 'agent_commands', entityId: commands[0]?.id ?? null, after: { question, commands: commands.map((c) => c.id), stop } }),
   );
-  return { answer, commands, model: deps.model ?? AI_MODEL_DEFAULT };
+  return { answer, sig: signTurn(p.userId, answer), commands, model: deps.model ?? AI_MODEL_DEFAULT };
 }

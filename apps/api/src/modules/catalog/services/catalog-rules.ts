@@ -25,6 +25,30 @@ export function pickPrice<R extends PriceRow>(rows: readonly R[], at: Date, bran
   return best;
 }
 
+/** Hạ giá quá mức này so với giá cao nhất 30 ngày qua thì chỉ chủ đại lý làm được (W13). */
+export const PRICE_DROP_OWNER_PCT = 10;
+
+/**
+ * Giá tham chiếu để xét hạ giá (W13): giá đang bán và mọi giá đã đặt trong 30 ngày (cùng phạm vi), lấy cao nhất.
+ * Hạ giá rồi bán rồi nâng lại (để né duyệt giảm giá) vẫn tính từ giá cao trước đó; hạ dần nhiều lần cũng vậy.
+ */
+export function priceDropRef<R extends PriceRow>(rows: readonly R[], branchId: string | null, now: Date): Money | null {
+  const since = now.getTime() - 30 * 86_400_000;
+  let ref: Money | null = pickPrice(rows, now, branchId)?.price ?? null;
+  for (const r of rows) {
+    if (r.branchId !== null && r.branchId !== branchId) continue;
+    if (r.createdAt.getTime() < since || r.effectiveFrom > now) continue;
+    if (!ref || r.price.gt(ref)) ref = r.price;
+  }
+  return ref;
+}
+
+/** Mức hạ (%) so với giá tham chiếu; không hạ thì 0. */
+export function dropPct(ref: Money | null, price: Money): number {
+  if (!ref || ref.isZero() || price.gte(ref)) return 0;
+  return ref.minus(price).div(ref).mul(100).toNumber();
+}
+
 function newer(a: PriceRow, b: PriceRow): boolean {
   if (a.effectiveFrom.getTime() !== b.effectiveFrom.getTime()) return a.effectiveFrom > b.effectiveFrom;
   if ((a.branchId !== null) !== (b.branchId !== null)) return a.branchId !== null;
@@ -94,7 +118,8 @@ export function planDmsCatalog(rows: readonly DmsCatalogRow[], existing: Readonl
       continue;
     }
     if (dmsName && dmsName !== cur.dmsName) {
-      const localName = cur.dmsName !== null && cur.name !== cur.dmsName;
+      // Tên đặt tay: mã tạo tay / chuyển từ KiotViet (chưa có tên DMS) hoặc đã đổi khác tên DMS → giữ tên PM, chỉ ghi tên DMS (W13).
+      const localName = cur.dmsName === null || cur.name !== cur.dmsName;
       plan.update.push({ id: cur.id, dmsName, ...(localName ? {} : { name: dmsName }), ...(cur.uom ? {} : r.uom ? { uom: r.uom } : {}) });
     }
     if (r.price && !moneyEq(r.price, cur.lastDmsPrice)) plan.prices.push({ productCode: r.productCode, id: cur.id, price: r.price });

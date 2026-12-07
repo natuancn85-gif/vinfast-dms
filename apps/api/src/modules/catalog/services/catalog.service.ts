@@ -5,7 +5,7 @@ import { money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type Bul
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
-import { pickPrice, trackingOf, type PriceRow } from './catalog-rules.js';
+import { dropPct, pickPrice, priceDropRef, PRICE_DROP_OWNER_PCT, trackingOf, type PriceRow } from './catalog-rules.js';
 
 type Q = Db | Tx;
 export type PriceKind = 'retail' | 'wholesale';
@@ -200,6 +200,7 @@ export async function setPrice(
     const companyId = await companyOf(tx, branchId);
     const it = await getItem(tx, companyId, id);
     if (!dto.branchOnly) await assertCompanyPrice(tx, companyId, by.userId);
+    await assertPriceDrops(tx, branchId, dto.kind, dto.branchOnly, [{ id: it.id, productCode: it.productCode, price: money(dto.price) }], by.userId, now);
     return insertPrice(tx, branchId, it, dto, effectiveFrom, by, 'set_price');
   });
 }
@@ -219,6 +220,24 @@ async function assertCompanyPrice(tx: Q, companyId: string, userId: string | nul
   const missing = [];
   for (const b of all) if (!(await hasBranchPermission(tx, userId, b.id, 'price.manage'))) missing.push(b.name);
   if (missing.length) throw new DomainError('PRICE_COMPANY_FORBIDDEN', `Bạn không có quyền đặt giá ở ${missing.join(', ')}: chọn "chỉ chi nhánh này" hoặc nhờ chủ đại lý đặt giá chung.`, 403);
+}
+
+/** Hạ giá quá 10% (so với giá cao nhất 30 ngày, cùng phạm vi) chỉ chủ đại lý (W13, chống hạ giá để né duyệt giảm giá). */
+async function assertPriceDrops(tx: Tx, branchId: string, kind: PriceKind, branchOnly: boolean, lines: { id: string; productCode: string; price: Money }[], userId: string | null, now: Date) {
+  if (!userId || !lines.length) return;
+  const all = await priceRows(tx, lines.map((l) => l.id), kind);
+  const big = lines
+    .map((l) => ({ l, ref: priceDropRef(all.get(l.id) ?? [], branchOnly ? branchId : null, now) }))
+    .filter((x) => dropPct(x.ref, x.l.price) > PRICE_DROP_OWNER_PCT);
+  if (!big.length || (await hasBranchPermission(tx, userId, branchId, 'approve.owner'))) return;
+  throw new DomainError(
+    'PRICE_DROP_NEEDS_OWNER',
+    `Hạ giá quá ${PRICE_DROP_OWNER_PCT}% so với giá cao nhất 30 ngày qua: ${big
+      .slice(0, 5)
+      .map((x) => `${x.l.productCode} ${x.ref!.toFixed(0)}đ → ${x.l.price.toFixed(0)}đ`)
+      .join('; ')}. Nhờ chủ đại lý đặt giá này.`,
+    403,
+  );
 }
 
 async function insertPrice(
@@ -278,6 +297,8 @@ export async function bulkSetPrices(db: Db, branchId: string, key: string, dto: 
       const it = byCode.get(c);
       if (it?.kind === 'labor' && dto.kind === 'wholesale') errors.push({ line: i + 1, productCode: l.productCode, message: 'Công việc xưởng không có giá bán buôn' });
     });
+    if (!errors.length)
+      await assertPriceDrops(tx, branchId, dto.kind, dto.branchOnly, dto.lines.map((l) => { const it = byCode.get(l.productCode.toUpperCase())!; return { id: it.id, productCode: it.productCode, price: money(l.price) }; }), by.userId, now);
     if (errors.length) throw new DomainError('PRICE_BULK_INVALID', `Bảng giá có ${errors.length} dòng lỗi, chưa lưu dòng nào.`, 400, { errors });
     // Một câu INSERT cho cả bảng và một dòng nhật ký (kèm danh sách mã, giá) thay vì 2 câu mỗi dòng.
     await tx.insert(itemPrices).values(

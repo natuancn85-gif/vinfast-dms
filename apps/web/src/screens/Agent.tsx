@@ -10,6 +10,8 @@ import type { AgentCommand, AgentKind } from '../lib/types';
 import { useApi } from '../lib/use-api';
 
 interface Turn {
+  /** Chữ ký máy chủ trên câu trả lời (gửi lại kèm lịch sử). */
+  sig?: string;
   role: 'user' | 'assistant';
   text: string;
   commands?: { id: string; kind: string; status: string }[];
@@ -30,12 +32,12 @@ export function Agent() {
     if (question.trim().length < 2) return;
     setBusy(true);
     setErr(null);
-    const history = turns.map(({ role, text }) => ({ role, text }));
+    const history = turns.map(({ role, text, sig }) => ({ role, text, sig }));
     setTurns((t) => [...t, { role: 'user', text: question }]);
     setQ('');
     try {
-      const r = await api<{ answer: string; commands: Turn['commands'] }>('/agent/ask', { body: { question, history } });
-      setTurns((t) => [...t, { role: 'assistant', text: r.answer, commands: r.commands }]);
+      const r = await api<{ answer: string; sig?: string; commands: Turn['commands'] }>('/agent/ask', { body: { question, history } });
+      setTurns((t) => [...t, { role: 'assistant', text: r.answer, sig: r.sig, commands: r.commands }]);
       if (r.commands?.some((c) => c.status === 'pending')) pending.reload();
     } catch (e) {
       setErr(e instanceof ApiError ? e : new ApiError('UNKNOWN', String(e), 0));

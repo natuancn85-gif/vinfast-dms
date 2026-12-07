@@ -66,7 +66,8 @@ export class CashController {
   @Post('cash/shifts')
   @Can('cash.collect')
   open(@Req() req: Req, @Body() body: unknown) {
-    return openShift(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, openingCash: parseBody(openShiftDto, body).openingCash, now: new Date() });
+    const dto = parseBody(openShiftDto, body);
+    return openShift(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, openingCash: dto.openingCash, note: dto.note, now: new Date() });
   }
 
   /** POST /api/v1/cash/shifts/close — kết ca của mình: nhập tiền đếm. */

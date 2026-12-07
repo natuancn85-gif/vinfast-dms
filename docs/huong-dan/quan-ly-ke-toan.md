@@ -46,6 +46,7 @@
   Giá mới có hiệu lực ngay, giá cũ giữ trong lịch sử; chọn áp dụng mọi chi nhánh hay chỉ chi nhánh đang chọn.
   Đổi giá nhiều mã một lần: bấm **Dán bảng giá**, trong Excel bôi đen 2 cột Mã hàng và Giá (có dòng tiêu đề), Ctrl+C, dán vào. Có dòng sai (mã chưa có, mã trùng, giá 0) thì không lưu dòng nào, sửa rồi dán lại.
   Phụ tùng chưa có giá thì lệnh xưởng không thêm được: đặt giá ở đây trước.
+  Hạ giá quá 10% so với giá cao nhất trong 30 ngày thì chỉ chủ đại lý đặt được (quản lý bị báo "cần chủ đại lý").
 
 ![Danh mục, bảng giá](anh/w7-danh-muc.jpg)
 

@@ -74,7 +74,7 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
     await call('thungan', 'POST', '/cash/shifts', { openingCash: '1000000' }, randomUUID());
-    await call('quanly', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
+    await call('quanly', 'POST', '/cash/shifts', { openingCash: '5000000' }, randomUUID());
     cust = (await call('thungan', 'POST', '/customers', { name: 'Khách giả', phone: '0912345678' })).body.id;
   });
   afterAll(async () => {
@@ -184,7 +184,7 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
   it('9. Thiếu nhỏ mỗi ca cộng dồn trong tháng: quá ngưỡng thì phải duyệt', async () => {
     const st: string[] = [];
     for (let i = 0; i < 5; i++) {
-      await call('thungan2', 'POST', '/cash/shifts', { openingCash: '2000000' }, randomUUID());
+      await call('thungan2', 'POST', '/cash/shifts', { openingCash: '2000000', note: 'quản lý bù tiền lẻ' }, randomUUID());
       st.push((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '1951000' })).body.status);
     }
     // 49.000 × 4 = 196.000 (dưới 200.000) tự đóng; ca thứ 5 cộng dồn 245.000 → chờ duyệt.

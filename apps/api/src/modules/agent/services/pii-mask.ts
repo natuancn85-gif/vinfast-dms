@@ -2,6 +2,7 @@
  * Che dữ liệu khách trước khi gửi ra dịch vụ AI (anh chọn "Cho, che tên và SĐT khách", 06/12/2026).
  * - Theo tên trường: tên khách, SĐT, CCCD, địa chỉ, email → thay bằng nhãn.
  * - Theo nội dung (mọi chuỗi, kể cả câu người dùng gõ): số điện thoại VN, dãy 12 số (CCCD), email.
+ * - Tên khách trong câu máy chủ lập đặt trong «…»; bản ghi có SĐT / CCCD thì che cả trường `name` (W13).
  * Không che: số khung, mã DMS, số tiền, tên nhân viên trong ca (không phải dữ liệu khách).
  * Che một chiều: dữ liệu thật không rời máy chủ; câu trả lời của AI giữ nhãn đã che.
  */
@@ -17,8 +18,11 @@ const PHONE_RE = /(?<![\w])(?:0\d(?:[\s.-]?\d){8}|\+?84[\s.-]?[35789](?:[\s.-]?\
 const CCCD_RE = /(?<![\w])0\d{11}(?![\w])/g;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
+// Tên khách trong câu do máy chủ lập (nội dung phiếu duyệt...) luôn đặt trong «…» (W13) để che được.
+const MARKED_NAME_RE = /«[^»]*»/g;
+
 export function maskText(s: string): string {
-  return s.replace(EMAIL_RE, '[email đã che]').replace(CCCD_RE, '[CCCD đã che]').replace(PHONE_RE, '[SĐT đã che]');
+  return s.replace(MARKED_NAME_RE, '«tên khách đã che»').replace(EMAIL_RE, '[email đã che]').replace(CCCD_RE, '[CCCD đã che]').replace(PHONE_RE, '[SĐT đã che]');
 }
 
 export function maskPii(v: unknown, key = ''): unknown {
@@ -38,7 +42,10 @@ export function maskPii(v: unknown, key = ''): unknown {
     // Decimal và các lớp có toJSON: lấy dạng JSON trước.
     const o = typeof (v as { toJSON?: unknown }).toJSON === 'function' ? (v as { toJSON: () => unknown }).toJSON() : v;
     if (o !== v) return maskPii(o, key);
-    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, maskPii(x, k)]));
+    const entries = Object.entries(v as Record<string, unknown>);
+    // Bản ghi khách (có SĐT / CCCD bên cạnh) hoặc nằm dưới khóa "khách": trường `name` cũng là tên khách (W13).
+    const personish = NAME_KEYS.test(key) || /^(customer|buyer|khach)s?$/i.test(key) || entries.some(([k]) => PHONE_KEYS.test(k) || ID_KEYS.test(k));
+    return Object.fromEntries(entries.map(([k, x]) => [k, personish && /^(name|ten)$/i.test(k) ? maskPii(x, 'customerName') : maskPii(x, k)]));
   }
   return undefined;
 }

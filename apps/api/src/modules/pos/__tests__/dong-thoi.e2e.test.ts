@@ -60,7 +60,7 @@ describe.skipIf(!TEST_DB_URL)('Bán cùng lúc, gửi trùng, phiếu chi', () =
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
-    for (const n of ['thungangia', 'thungangia2', 'quanlygia']) await call(n, 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
+    for (const n of ['thungangia', 'thungangia2', 'quanlygia']) await call(n, 'POST', '/cash/shifts', { openingCash: '2000000' }, randomUUID());
   });
   afterAll(async () => {
     await app?.close();
