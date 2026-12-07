@@ -15,7 +15,7 @@ import { companyWarehouses, serialCard, warehouseOf, warehouseStock } from '../s
 import { createTransfer, listTransfers, receiveTransfer } from '../services/transfer.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
-const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]) });
+const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]), partial: z.object({ reason: z.string().trim().max(300) }).optional() });
 
 /** Kho (T04): tồn, thẻ xe/pin, chuyển kho, kiểm kê. Ghi sổ qua bộ ghi sổ. */
 @Controller('inventory')
@@ -81,7 +81,7 @@ export class InventoryController {
   @Can('stock.transfer')
   receive(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const b = parseBody(receiveDto, body ?? {});
-    return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, userId: req.user.id, actor: req.user.username, now: new Date() });
+    return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, partial: b.partial, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** GET /api/v1/inventory/counts/due?warehouseId= — hôm nay đếm kệ nào, mã nào. */

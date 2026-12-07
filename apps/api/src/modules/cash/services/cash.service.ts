@@ -296,7 +296,8 @@ export async function assertBankRefFree(tx: Tx, branchId: string, ref: string, s
           // W16: dòng của phiếu đã hủy / đã sửa hình thức không còn giữ mã (trước đây chặn nhầm khách khác dùng lại mã).
           sql`not exists (select 1 from documents d where d.id = ${payments.docId} and d.status = 'cancelled')`,
           sql`not exists (select 1 from payments f where f.source = 'method_fix' and f.ref_id = ${payments.id})`,
-          sql`(${payments.direction} <> 'in' or ${payments.branchId} <> ${branchId} or ${payments.customerId} is distinct from ${split.customerId} or ${payments.createdAt} < ${new Date(split.now.getTime() - 86_400_000)})`,
+          sql`(${payments.direction} <> 'in' or ${payments.branchId} <> ${branchId} or ${payments.customerId} is distinct from ${split.customerId} or ${payments.createdAt} < now() - interval '24 hours')`,
+          // W18: so theo đồng hồ CSDL — cùng đồng hồ ghi created_at của dòng thu (không lệch giờ máy chủ ứng dụng).
         ),
       );
     if (o!.n === 0) {

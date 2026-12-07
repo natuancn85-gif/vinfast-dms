@@ -109,11 +109,15 @@ export async function createTransfer(
   });
 }
 
-/** Bên nhận quét nhận. Phải quét đủ serial trên phiếu (xe, pin); phụ tùng nhận đủ một chạm. */
+/**
+ * Bên nhận quét nhận. Phải quét đủ serial trên phiếu (xe, pin); phụ tùng nhận đủ một chạm.
+ * W18: thiếu xe / pin trên đường → nhận phần đã quét (`partial` + lý do): món thiếu vẫn ở kho "Đang chuyển",
+ * phiếu vẫn "đang chuyển" (cảnh báo phiếu kẹt còn đó), quét được món thiếu thì nhận tiếp trên chính phiếu này.
+ */
 export async function receiveTransfer(
   db: Db,
   engine: PostingEngine,
-  p: { transferId: string; key: string; branchId: string; scanned: string[]; userId: string; actor: string; now: Date },
+  p: { transferId: string; key: string; branchId: string; scanned: string[]; partial?: { reason: string }; userId: string; actor: string; now: Date },
 ) {
   return db.transaction(async (tx) => {
     const [t] = await tx.select().from(transfers).where(eq(transfers.id, p.transferId)).for('update');
@@ -123,20 +127,32 @@ export async function receiveTransfer(
       if (t.receiveKey === p.key) return { transfer: t, duplicate: true };
       throw new DomainError('TRANSFER_ALREADY_RECEIVED', 'Phiếu đã nhận rồi.', 409);
     }
+    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+    if (again) return { transfer: t, duplicate: true };
     if (t.status !== 'in_transit') throw new DomainError('TRANSFER_NOT_IN_TRANSIT', 'Phiếu không ở trạng thái đang chuyển.');
     const lines = t.lines as TransferLineSaved[];
-    const want = lines.filter((l) => l.serial).map((l) => l.serial!);
+    // W18: chỉ các serial còn nằm ở kho Đang chuyển (lần nhận trước đã nhận phần còn lại).
+    const pending: TransferLineSaved[] = [];
+    for (const l of lines) if (l.serial && (await whereIsSerial(tx, l.serial))?.warehouseId === t.transitWarehouseId) pending.push(l);
+    const want = pending.map((l) => l.serial!);
+    const firstReceipt = !t.receiveDocId;
     const got = new Set(p.scanned.map((s) => s.trim().toUpperCase()));
     const missing = want.filter((s) => !got.has(s));
     const extra = [...got].filter((s) => !want.includes(s));
-    if (missing.length || extra.length) {
+    if (extra.length || (missing.length && !p.partial)) {
       throw new DomainError(
         'TRANSFER_SCAN_MISMATCH',
-        [missing.length ? `Chưa quét: ${missing.join(', ')}` : '', extra.length ? `Không thuộc phiếu: ${extra.join(', ')}` : ''].filter(Boolean).join('. ') + '.',
+        [missing.length ? `Chưa quét: ${missing.join(', ')}` : '', extra.length ? `Không thuộc phiếu: ${extra.join(', ')}` : ''].filter(Boolean).join('. ') +
+          (missing.length && !extra.length ? '. Hàng thiếu trên đường: bấm "Nhận phần đã quét" và ghi lý do.' : '.'),
+        400,
+        missing.length && !extra.length ? { missing } : undefined,
       );
     }
+    if (p.partial && missing.length && (p.partial.reason ?? '').trim().length < 5) throw new DomainError('VALIDATION_FAILED', 'Nhận thiếu phải ghi lý do (ít nhất 5 ký tự).');
+    const take = [...lines.filter((l) => !l.serial && firstReceipt), ...pending.filter((l) => got.has(l.serial!))];
+    if (!take.length) throw new DomainError('TRANSFER_SCAN_MISMATCH', 'Chưa quét món nào của phiếu.');
     const stock: StockLine[] = [];
-    for (const l of lines) {
+    for (const l of take) {
       const qty = new Decimal(l.qty);
       const value = new Decimal(l.value);
       const k = l.itemKind as StockLine['itemKind'];
@@ -148,12 +164,12 @@ export async function receiveTransfer(
     const doc = await engine.post({ id: p.key, docType: 'TRF', branchId: t.toBranchId, createdBy: p.userId, stock, money: [], payload: { transferId: t.id, step: 'receive' } }, tx);
     const [done] = await tx
       .update(transfers)
-      .set({ status: 'received', receiveDocId: doc.doc.id, receiveKey: p.key, receivedBy: p.userId, receivedAt: p.now })
+      .set({ status: missing.length ? 'in_transit' : 'received', receiveDocId: doc.doc.id, receiveKey: p.key, receivedBy: p.userId, receivedAt: p.now })
       .where(eq(transfers.id, t.id))
       .returning();
-    await audit(tx, { actor: p.actor, action: 'receive', entity: 'transfers', entityId: t.id, after: { docNo: doc.doc.docNo } });
+    await audit(tx, { actor: p.actor, action: missing.length ? 'receive_partial' : 'receive', entity: 'transfers', entityId: t.id, after: { docNo: doc.doc.docNo, ...(missing.length ? { missing, reason: p.partial!.reason } : {}) } });
     await syncTransferAlerts(tx, t.toBranchId, p.now);
-    return { transfer: done!, duplicate: false, docNo: doc.doc.docNo };
+    return { transfer: done!, duplicate: false, docNo: doc.doc.docNo, missing };
   });
 }
 
@@ -165,5 +181,13 @@ export async function listTransfers(q: Db, branchId: string, status?: 'in_transi
   const ids = rows.flatMap((r) => [r.shipDocId, r.receiveDocId]).filter((x): x is string => !!x);
   const docs = ids.length ? await q.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(inArray(documents.id, ids)) : [];
   const no = new Map(docs.map((d) => [d.id, d.docNo]));
-  return rows.map((r) => ({ ...r, shipDocNo: r.shipDocId ? no.get(r.shipDocId) : null, receiveDocNo: r.receiveDocId ? no.get(r.receiveDocId) : null }));
+  const out = [];
+  for (const r of rows) {
+    // W18: phiếu đã nhận một phần — serial nào đã nhận (không còn ở kho Đang chuyển).
+    const received: string[] = [];
+    if (r.status === 'in_transit' && r.receiveDocId)
+      for (const l of r.lines as TransferLineSaved[]) if (l.serial && (await whereIsSerial(q, l.serial))?.warehouseId !== r.transitWarehouseId) received.push(l.serial);
+    out.push({ ...r, shipDocNo: r.shipDocId ? no.get(r.shipDocId) : null, receiveDocNo: r.receiveDocId ? no.get(r.receiveDocId) : null, receivedSerials: received });
+  }
+  return out;
 }

@@ -14,6 +14,7 @@ import { hashPassword } from '../../platform/index.js';
 
 const FIX = join(import.meta.dirname, '../../../../../../packages/dms/fixtures');
 const [V1, V2, V3] = ['RPXV6AAA000000001', 'RPXV6AAA000000002', 'RNMV6BBB000000003'];
+const [V4, V5] = ['RPXV6AAA000000004', 'RPXV6AAA000000005'];
 const PART = 'PTGIA000001';
 
 describe.skipIf(!TEST_DB_URL)('T04: kho, chuyển kho, kiểm kê, so tồn DMS', () => {
@@ -120,7 +121,7 @@ describe.skipIf(!TEST_DB_URL)('T04: kho, chuyển kho, kiểm kê, so tồn DMS'
     // Thủ kho Hòa Bình không nhận thay Kỳ Bá; quét thiếu → báo đúng xe.
     expect((await call('thukhogia', 'POST', `/inventory/transfers/${id}/receive`, { serials: [V2] }, { key: randomUUID() })).body.code).toBe('TRANSFER_WRONG_BRANCH');
     const bad = await call('chugia', 'POST', `/inventory/transfers/${id}/receive`, { serials: [] }, { branch: env.kb.branchId, key: randomUUID() });
-    expect(bad.body).toEqual({ code: 'TRANSFER_SCAN_MISMATCH', message: `Chưa quét: ${V2}.` });
+    expect(bad.body).toEqual({ code: 'TRANSFER_SCAN_MISMATCH', message: `Chưa quét: ${V2}. Hàng thiếu trên đường: bấm "Nhận phần đã quét" và ghi lý do.`, missing: [V2] });
     const rk = randomUUID();
     const ok = await call('chugia', 'POST', `/inventory/transfers/${id}/receive`, { serials: [V2.toLowerCase()] }, { branch: env.kb.branchId, key: rk });
     expect(ok.body.transfer.status).toBe('received');
@@ -204,5 +205,29 @@ describe.skipIf(!TEST_DB_URL)('T04: kho, chuyển kho, kiểm kê, so tồn DMS'
     expect(all.length).toBeGreaterThanOrEqual(2);
     expect(all.every((c: any) => c.branchId === env.hb.branchId)).toBe(true);
     expect((await call('thukhogia', 'GET', '/inventory/counts?status=open')).body.every((c: any) => c.status === 'open')).toBe(true);
+  });
+
+  it('W18: thiếu xe trên đường → nhận phần đã quét (ghi lý do), xe thiếu chờ ở Đang chuyển, quét được thì nhận tiếp', async () => {
+    await new PostingEngine(env.db).post({
+      id: randomUUID(),
+      docType: 'OB',
+      branchId: env.hb.branchId,
+      createdBy: null,
+      money: [],
+      stock: [V4, V5].map((v) => ({ warehouseId: wh['N64703:main']!, itemKind: 'vehicle' as const, productCode: 'EH9M_2026_BLK', serial: v, qty: new Decimal(1), value: new Decimal(28_500_000) })),
+    });
+    const r = await call('chugia', 'POST', '/inventory/transfers', { fromWarehouseId: wh['N64703:main'], toWarehouseId: wh['N64702:main'], lines: [{ serial: V4 }, { serial: V5 }] }, { key: randomUUID() });
+    const id = r.body.transfer.id;
+    const recv = (body: unknown, key = randomUUID()) => call('chugia', 'POST', `/inventory/transfers/${id}/receive`, body, { branch: env.kb.branchId, key });
+    expect((await recv({ serials: [V4], partial: { reason: 'x' } })).body.code).toBe('VALIDATION_FAILED');
+    const p1 = await recv({ serials: [V4], partial: { reason: 'xe thứ hai còn trên xe tải' } });
+    expect([p1.body.transfer.status, p1.body.missing]).toEqual(['in_transit', [V5]]);
+    expect((await call('chugia', 'GET', `/inventory/serials/${V4}`)).body.inStock.warehouseId).toBe(wh['N64702:main']);
+    const listed = (await call('chugia', 'GET', '/inventory/transfers?status=in_transit', undefined, { branch: env.kb.branchId })).body.find((t: any) => t.id === id);
+    expect(listed.receivedSerials).toEqual([V4]);
+    expect((await recv({ serials: [V4] })).body.code).toBe('TRANSFER_SCAN_MISMATCH');
+    const p2 = await recv({ serials: [V5] });
+    expect(p2.body.transfer.status).toBe('received');
+    expect((await call('chugia', 'GET', `/inventory/serials/${V5}`)).body.inStock.warehouseId).toBe(wh['N64702:main']);
   });
 });

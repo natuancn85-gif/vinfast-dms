@@ -24,6 +24,8 @@ interface Transfer {
   lines: { itemKind: string; productCode: string; serial: string | null; qty: string }[];
   shipDocNo: string | null;
   receiveDocNo: string | null;
+  /** W18: serial đã nhận ở lần nhận trước (phiếu nhận thiếu). */
+  receivedSerials?: string[];
   createdAt: string;
 }
 type Line = { serial: string } | { productCode: string; qty: string };
@@ -118,18 +120,21 @@ function NewTransfer({ onDone }: { onDone: () => void }) {
 
 function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
   const { branch } = useSession();
-  const serials = t.lines.filter((l) => l.serial).map((l) => l.serial!);
+  const before = t.receivedSerials ?? [];
+  const serials = t.lines.filter((l) => l.serial && !before.includes(l.serial)).map((l) => l.serial!);
   const [seen, setSeen] = useState<string[]>([]);
+  const [reason, setReason] = useState('');
   const [key] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
   const missing = serials.filter((s) => !seen.includes(s));
-  const go = async () => {
+  const go = async (partial = false) => {
     setBusy(true);
     setErr(null);
     try {
-      const r = await sendOrQueue({ path: `/inventory/transfers/${t.id}/receive`, key, label: `Nhận phiếu chuyển ${t.shipDocNo ?? ''}`, branchId: branch!.branchId, body: { serials: seen } });
+      const body = partial ? { serials: seen, partial: { reason } } : { serials: seen };
+      const r = await sendOrQueue({ path: `/inventory/transfers/${t.id}/receive`, key, label: `Nhận phiếu chuyển ${t.shipDocNo ?? ''}`, branchId: branch!.branchId, body });
       if (r.queued) setQueued(true);
       else onDone();
     } catch (e) {
@@ -146,9 +151,9 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
       </div>
       <ul className="scan-list">
         {t.lines.map((l, i) => (
-          <li key={i} className={l.serial && seen.includes(l.serial) ? 'ok' : undefined}>
+          <li key={i} className={l.serial && (seen.includes(l.serial) || before.includes(l.serial)) ? 'ok' : undefined}>
             <span className="mono">{l.serial ?? l.productCode}</span>
-            <span className="small">{l.serial ? (seen.includes(l.serial) ? '✓ đã quét' : 'chưa quét') : `SL ${fmtQty(l.qty)}`}</span>
+            <span className="small">{l.serial ? (before.includes(l.serial) ? '✓ đã nhận lần trước' : seen.includes(l.serial) ? '✓ đã quét' : 'chưa quét') : before.length ? 'đã nhận' : `SL ${fmtQty(l.qty)}`}</span>
           </li>
         ))}
       </ul>
@@ -157,9 +162,20 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
       {queued ? (
         <Queued />
       ) : (
-        <Button busy={busy} disabled={missing.length > 0} onClick={go}>
-          {missing.length ? `Còn ${missing.length} xe/pin chưa quét` : 'Nhận hàng'}
-        </Button>
+        <>
+          <Button busy={busy} disabled={missing.length > 0} onClick={() => go()}>
+            {missing.length ? `Còn ${missing.length} xe/pin chưa quét` : 'Nhận hàng'}
+          </Button>
+          {/* W18: thiếu trên đường — nhận phần đã quét, món thiếu chờ ở "Đang chuyển", phiếu còn cảnh báo kẹt. */}
+          {missing.length > 0 && seen.length > 0 && (
+            <>
+              <Input placeholder="Lý do thiếu (vd: xe còn ở xe tải, mai giao)" value={reason} onChange={(e) => setReason(e.target.value)} />
+              <Button kind="secondary" busy={busy} disabled={reason.trim().length < 5} onClick={() => go(true)}>
+                Nhận {seen.length} món đã quét, thiếu {missing.length}
+              </Button>
+            </>
+          )}
+        </>
       )}
     </div>
   );

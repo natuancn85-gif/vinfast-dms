@@ -238,7 +238,7 @@ export function Purchasing() {
   const file = async (o: Order) => {
     setErr(null);
     try {
-      await download(`/purchasing/orders/${o.id}/file`, `dat-phu-tung-${fmtDate(o.createdAt).replace(/\//g, '-')}.xlsx`);
+      await download(`/purchasing/orders/${o.id}/file`, `dat-phu-tung-${fmtDate(o.createdAt).replace(/\//g, '-')}.xlsx`, undefined, 'POST');
       r.reload();
     } catch (e) {
       setErr(e as Error);
