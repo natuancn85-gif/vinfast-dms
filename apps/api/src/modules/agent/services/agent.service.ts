@@ -10,6 +10,7 @@
  */
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { agentCommands, type Db } from '@vin/db';
+import { AGENT_APPROVE_PERMISSION } from '@vin/shared';
 import { z } from 'zod';
 import { DomainError } from '../../../common/domain-error.js';
 import { approvalsInbox, board } from '../../alerts/index.js';
@@ -64,21 +65,21 @@ export const AGENT_KINDS = {
   }),
   'claims.batch.create': kind({
     title: 'Mở đợt claim hỗ trợ bán xe tuần',
-    permission: 'claims.manage',
+    permission: AGENT_APPROVE_PERMISSION['claims.batch.create']!,
     writes: true,
     params: z.object({ upTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), note: z.string().max(300).optional() }).strict(),
     run: (c, p) => createClaimBatch(c.db, { key: c.commandId, branchId: c.branchId, userId: c.userId, actor: c.actor, dto: p, now: c.now }),
   }),
   'gsm.book': kind({
     title: 'Ghi sổ GSM VinFast đã duyệt',
-    permission: 'claims.manage',
+    permission: AGENT_APPROVE_PERMISSION['gsm.book']!,
     writes: true,
     params: z.object({ dmsGsmNo: z.string().min(1).max(60) }).strict(),
     run: (c, p) => bookGsm(c.db, c.engine, { key: c.commandId, branchId: c.branchId, dmsGsmNo: p.dmsGsmNo, userId: c.userId, actor: c.actor }),
   }),
   'warranty.book': kind({
     title: 'Ghi sổ bảo hành VinFast đã duyệt',
-    permission: 'vf.ledger.manage',
+    permission: AGENT_APPROVE_PERMISSION['warranty.book']!,
     writes: true,
     params: z.object({ dmsWcNo: z.string().min(1).max(60) }).strict(),
     run: (c, p) => bookWarranty(c.db, c.engine, { key: c.commandId, branchId: c.branchId, dmsWcNo: p.dmsWcNo, userId: c.userId, actor: c.actor }),
@@ -101,9 +102,13 @@ async function execute(c: Ctx, k: string, params: unknown) {
     const result = await def(k).run(c, params);
     await c.db.update(agentCommands).set({ status: 'executed', result: JSON.parse(JSON.stringify(result ?? null)) }).where(eq(agentCommands.id, c.commandId));
   } catch (e) {
-    // W14: lỗi hạ tầng (mất kết nối CSDL...) không khóa lệnh: trả về "chờ duyệt" để bấm duyệt lại (lệnh chạy theo khóa = id lệnh, không ghi hai lần).
+    // W14: lỗi hạ tầng (mất kết nối CSDL...) không khóa lệnh: để duyệt lại được ngay (lệnh chạy theo khóa = id lệnh, không ghi hai lần).
+    // W17: GIỮ người duyệt (chứng từ có thể đã ghi): lệnh thành "kẹt" ngay — người có quyền bấm duyệt lại; người xin không rút / từ chối được nữa.
     if (!(e instanceof DomainError)) {
-      await c.db.update(agentCommands).set({ decidedBy: null, decidedAt: null, error: 'Lỗi khi chạy lệnh (mạng / máy chủ): bấm duyệt lại.' }).where(eq(agentCommands.id, c.commandId));
+      await c.db
+        .update(agentCommands)
+        .set({ decidedAt: new Date(c.now.getTime() - STUCK_MS - 1000), error: 'Lỗi khi chạy lệnh (mạng / máy chủ): bấm duyệt lại.' })
+        .where(eq(agentCommands.id, c.commandId));
       return;
     }
     await c.db.update(agentCommands).set({ status: 'failed', error: `${e.code}: ${e.message}` }).where(eq(agentCommands.id, c.commandId));

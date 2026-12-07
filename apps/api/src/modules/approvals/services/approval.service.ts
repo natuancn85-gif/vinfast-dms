@@ -4,7 +4,7 @@
  * → nhân viên gửi lại lệnh kèm `approvalId` → `requireApproval` kiểm và đánh dấu đã dùng (một lần).
  * Người có quyền duyệt tự làm: ghi một dòng `self = true` để chủ đại lý xem lại.
  */
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
 import { Decimal, hasPermission, needsOwner } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -132,7 +132,15 @@ export async function requireApproval(tx: Tx, p: NeedApproval) {
 export async function createApprovalRequest(db: Db, p: { id: string; branchId: string; userId: string; actor: string; kind: ApprovalRequestKind; amount?: string; summary: string }) {
   return db.transaction(async (tx) => {
     const [old] = await tx.select().from(approvalRequests).where(eq(approvalRequests.id, p.id));
+    // W17: khóa gửi trùng của người / chi nhánh khác → báo trùng khóa, không trả phiếu của người khác.
+    if (old && (old.requestedBy !== p.userId || old.branchId !== p.branchId || old.kind !== p.kind)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return old;
+    // W17: chống làm ngập hộp duyệt: mỗi người tối đa 20 phiếu xin duyệt đang chờ ở một chi nhánh.
+    const [n] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(approvalRequests)
+      .where(and(eq(approvalRequests.branchId, p.branchId), eq(approvalRequests.requestedBy, p.userId), eq(approvalRequests.status, 'pending')));
+    if (n!.n >= 20) throw new DomainError('APPROVAL_TOO_MANY', 'Bạn đang có 20 phiếu xin duyệt chưa ai xử lý. Chờ duyệt bớt rồi xin tiếp.', 429);
     const [r] = await tx.insert(approvalRequests).values({ id: p.id, branchId: p.branchId, kind: p.kind, amount: p.amount ?? null, summary: p.summary, requestedBy: p.userId }).returning();
     await audit(tx, { actor: p.actor, action: 'request', entity: 'approval_requests', entityId: r!.id, after: { kind: p.kind, amount: p.amount ?? null, summary: p.summary } });
     return r!;

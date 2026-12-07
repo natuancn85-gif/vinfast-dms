@@ -18,6 +18,9 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (s: string | undefined) => {
   if (!s) return vnDay(new Date());
   if (!DAY.test(s)) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
+  // W17: ngày phải có trên lịch (2026-02-30 → lỗi nhập, không để CSDL báo lỗi hệ thống).
+  const d = new Date(`${s}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) throw new DomainError('VALIDATION_FAILED', `Ngày ${s} không có trên lịch.`);
   return s;
 };
 

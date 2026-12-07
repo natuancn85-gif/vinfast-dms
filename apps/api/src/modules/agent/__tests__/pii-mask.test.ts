@@ -62,4 +62,10 @@ describe('Che dữ liệu khách trước khi gửi AI', () => {
     expect(maskText('Gọi lại 0218 385 1234 hoặc (0912) 345678, +84 218 3851234')).toBe('Gọi lại [SĐT đã che] hoặc [SĐT đã che], [SĐT đã che]');
     expect(maskText('DO 6013069398, còn 28500000đ')).toBe('DO 6013069398, còn 28500000đ');
   });
+  it('W17: tên viết IN HOA như trên CCCD cũng che; mã xe / chữ hoa không dấu giữ nguyên', () => {
+    expect(maskText('Kiểm tra đơn của NGUYỄN VĂN AN')).toBe('Kiểm tra đơn của [tên đã che]');
+    expect(maskText('KHÁCH TRẦN THỊ BÌNH gọi')).toContain('[tên đã che]');
+    expect(maskText('anh NGUYỄN hỏi xe')).toBe('anh [tên đã che] hỏi xe');
+    expect(maskText('Xe VF EVO 200 LITE, mã DO')).toBe('Xe VF EVO 200 LITE, mã DO');
+  });
 });

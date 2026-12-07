@@ -98,11 +98,16 @@ export function historyFor(userId: string, history: readonly AskTurn[] | undefin
 }
 
 /** Tên khách (danh bạ của công ty) xuất hiện trong đoạn chữ — để che trước khi gửi AI. */
-async function namesIn(db: Db, branchId: string, text: string) {
+export async function namesIn(db: Db, branchId: string, text: string) {
   const rows = (
     await db.execute(sql`
-      select distinct name from customers
-      where company_id = (select company_id from branches where id = ${branchId}) and length(trim(name)) >= 4 and strpos(lower(${text.slice(0, 50_000)}), lower(trim(name))) > 0
+      select distinct name from (
+        select name from customers where company_id = (select company_id from branches where id = ${branchId})
+        -- W17: cả khách đăng ký trên web (chưa thành khách hàng).
+        union all
+        select l.name from online_leads l join branches b on b.id = l.branch_id where b.company_id = (select company_id from branches where id = ${branchId})
+      ) n
+      where length(trim(name)) >= 4 and strpos(lower(${text.slice(0, 50_000)}), lower(trim(name))) > 0
       limit 200`)
   ).rows as { name: string }[];
   return rows.map((r) => r.name);

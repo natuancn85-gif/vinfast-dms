@@ -54,3 +54,10 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: (Permissi
 export function hasPermission(granted: readonly string[], need: string): boolean {
   return granted.includes(ALL) || granted.includes(need);
 }
+
+/** W17: lệnh ghi của trợ lý → quyền cần có để DUYỆT (dùng chung cho màn "Việc của tôi" và lúc bấm duyệt). */
+export const AGENT_APPROVE_PERMISSION: Record<string, Permission> = {
+  'claims.batch.create': 'claims.manage',
+  'gsm.book': 'claims.manage',
+  'warranty.book': 'vf.ledger.manage',
+};
