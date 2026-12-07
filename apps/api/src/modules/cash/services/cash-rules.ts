@@ -7,6 +7,11 @@ import { Decimal } from '@vin/shared';
 
 /** Ngưỡng TẠM (chờ anh chốt). expensePerDay: tổng phiếu chi một người tự lập trong ngày, vượt thì cần quản lý. shiftShortMonth: tổng thiếu kết ca của một người trong tháng, vượt thì mọi ca thiếu sau đó phải duyệt. */
 export const CASH_THRESHOLDS = { shiftDiff: new Decimal(50_000), discountPct: new Decimal(10), defaultVat: 10, expensePerDay: new Decimal(500_000), shiftShortMonth: new Decimal(200_000) };
+/**
+ * W15 (chờ anh chốt): cách giữ két. 'shared' = cả chi nhánh một két ở quầy — tiền đầu ca so với lần kết ca gần nhất của BẤT KỲ ai;
+ * 'per_person' = mỗi thu ngân một két — so với ca trước của chính người đó. Giữ 'per_person' tới khi anh chốt.
+ */
+export const TILL_MODE = 'per_person' as 'shared' | 'per_person';
 
 /** Tách thuế khỏi số tiền đã gồm thuế. */
 export function splitVat(amount: Decimal, vatRate: number): { net: Decimal; vat: Decimal } {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maskPii, maskText } from '../services/pii-mask.js';
+import { maskNames, maskPii, maskText } from '../services/pii-mask.js';
 import { buildTools, historyFor, signTurn } from '../services/ai.service.js';
 
 describe('Che dữ liệu khách trước khi gửi AI', () => {
@@ -51,5 +51,11 @@ describe('Che dữ liệu khách trước khi gửi AI', () => {
   it('W14: CCCD viết cách, CMND 9 số sau chữ CMND bị che; giá xe 9 chữ số giữ nguyên', () => {
     expect(maskText('CCCD 001 090 000 001, cmnd: 113456789, giá 330000000đ')).toBe('CCCD [CCCD đã che], cmnd: [CCCD đã che], giá 330000000đ');
     expect(maskText('Số chứng minh của khách là 113.456.789')).toBe('Số chứng minh của khách là [CCCD đã che]');
+  });
+  it('W15: tên khách gõ tự do sau từ xưng hô và tên có trong danh bạ khách đều che', () => {
+    expect(maskText('Kiểm tra nợ của khách Nguyễn Văn An, SĐT 0912345678')).toBe('Kiểm tra nợ của khách [tên đã che], SĐT [SĐT đã che]');
+    expect(maskText('chị Lan hẹn mai lấy xe')).toBe('chị [tên đã che] hẹn mai lấy xe');
+    expect(maskText('Xe Evo200 còn mấy chiếc?')).toBe('Xe Evo200 còn mấy chiếc?');
+    expect(maskNames('nợ của nguyễn văn an là bao nhiêu', ['Nguyễn Văn An'])).toBe('nợ của [tên khách đã che] là bao nhiêu');
   });
 });

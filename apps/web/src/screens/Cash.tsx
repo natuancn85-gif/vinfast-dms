@@ -312,7 +312,8 @@ export function Cash() {
       {s && (
         <>
           <Notice>
-            Ca mở lúc {fmtDateTime(s.openedAt)}, tiền đầu ca {fmtMoney(s.openingCash)}.
+            Ca mở lúc {fmtDateTime(s.openedAt)}, tiền đầu ca {fmtMoney(s.openingCash)}
+            {s.expectedCash != null && `, trong két lúc này phải có ${fmtMoney(s.expectedCash)}`}.
           </Notice>
           <Voucher onDone={mine.reload} />
           <div className="card stack">

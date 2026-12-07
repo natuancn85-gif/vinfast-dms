@@ -11,7 +11,7 @@ import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { assertApproveDomain, assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
-import { CASH_THRESHOLDS, expectedCash } from './cash-rules.js';
+import { CASH_THRESHOLDS, expectedCash, TILL_MODE } from './cash-rules.js';
 
 type Q = Db | Tx;
 const SHIFT_ALERTS = ['SHIFT_CASH_DIFF'] as const;
@@ -199,14 +199,22 @@ export async function openShift(db: Db, p: { id: string; branchId: string; userI
 }
 
 async function lastCounted(tx: Tx, branchId: string, userId: string) {
-  // Mỗi thu ngân một két: so với ca trước của CHÍNH người đó ở chi nhánh này.
+  // W15: két chung (TILL_MODE 'shared'): so với lần kết ca gần nhất của bất kỳ ai ở chi nhánh — người sau không rút được tiền người trước để lại.
+  // Két riêng: so với ca trước của CHÍNH người đó.
   const [r] = await tx
     .select({ counted: cashShifts.countedCash })
     .from(cashShifts)
-    .where(and(eq(cashShifts.branchId, branchId), eq(cashShifts.userId, userId), sql`${cashShifts.countedCash} is not null`))
+    .where(and(eq(cashShifts.branchId, branchId), TILL_MODE === 'shared' ? undefined : eq(cashShifts.userId, userId), sql`${cashShifts.countedCash} is not null`))
     .orderBy(desc(cashShifts.closedAt))
     .limit(1);
   return r?.counted != null ? { counted: new Decimal(r.counted) } : null;
+}
+
+/** Ca đang mở của mình kèm số tiền mặt phải có trong két lúc này (W15: thu ngân biết két còn bao nhiêu trước khi chi / nộp). */
+export async function myOpenShift(q: Q, branchId: string, userId: string) {
+  const s = await openShiftOf(q, branchId, userId);
+  if (!s) return null;
+  return { ...s, expectedCash: expectedCash(new Decimal(s.openingCash), await shiftRows(q, s.id)).toFixed(0) };
 }
 
 /** Tiền mặt còn trong két ca đang mở của người lập phiếu (W13): chi / trả tiền mặt không quá số này. */
@@ -229,20 +237,25 @@ export interface PaymentIn {
   bankRef?: string | null;
 }
 
+/** Mã giao dịch đã chuẩn hóa trong SQL (W15): bỏ dấu cách / gạch / chấm như `refKey` — "FT26-123456" trùng "FT26123456". */
+const refKeySql = sql`regexp_replace(upper(coalesce(${payments.bankRef}, '')), '[^0-9A-Z]', '', 'g')`;
+
 /** Ghi các dòng thu/chi vào ca đang mở của người làm (bắt buộc có ca). Gọi trong cùng giao dịch với chứng từ. */
 /**
  * Một mã giao dịch ngân hàng chỉ dùng cho một khoản thu (W10b): chặn lấy mã chuyển khoản của khách này ghi cho phiếu khác
  * (thu tiền mặt rồi bỏ túi). Phiếu đã hủy / đã sửa hình thức (có dòng chi đảo cùng mã) thì mã dùng lại được.
  */
 export async function assertBankRefFree(tx: Tx, branchId: string, ref: string, split?: { customerId: string | null | undefined; now: Date }) {
-  const key = ref.trim().toUpperCase();
+  const key = refKey(ref);
   // W12: một tài khoản ngân hàng dùng chung cả công ty → mã giao dịch kiểm trên mọi chi nhánh.
   const [b] = await tx.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bankref:' + (b?.companyId ?? branchId) + ':' + key}))`);
+  // W15: so mã đã chuẩn hóa (thêm gạch / dấu cách không lách được) và chặn mã trùng số phiếu nộp tiền ngân hàng còn hiệu lực.
+  await assertNotDepositRef(tx, b?.companyId ?? null, key, ref);
   const sameRef = and(
     sql`${payments.branchId} in (select id from branches where company_id = ${b?.companyId ?? null})`,
     eq(payments.method, 'bank'),
-    sql`upper(trim(${payments.bankRef})) = ${key}`,
+    sql`${refKeySql} = ${key}`,
     sql`${payments.source} <> 'deposit_bank'`,
   );
   // W11b: mỗi dòng thu / chi chuyển khoản tính +1; chỉ dòng ĐẢO của chính phiếu đó (hủy phiếu, sửa hình thức) tính −1.
@@ -278,17 +291,28 @@ export async function assertBankRefFree(tx: Tx, branchId: string, ref: string, s
   );
 }
 
-/** Số phiếu nộp tiền mặt vào ngân hàng chỉ dùng một lần (W12), trừ phiếu đã hủy. */
-async function assertDepositRefFree(tx: Tx, branchId: string, ref: string) {
-  const key = ref.trim().toUpperCase();
-  const [b] = await tx.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'depositref:' + (b?.companyId ?? branchId) + ':' + key}))`);
+/** Số phiếu nộp tiền ngân hàng còn hiệu lực (phiếu chưa hủy) có mã này. */
+async function assertNotDepositRef(tx: Tx, companyId: string | null, key: string, ref: string) {
   const [r] = await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(payments)
     .innerJoin(documents, eq(documents.id, payments.docId))
-    .where(and(sql`${payments.branchId} in (select id from branches where company_id = ${b?.companyId ?? null})`, eq(payments.source, 'deposit_bank'), sql`upper(trim(${payments.bankRef})) = ${key}`, eq(documents.status, 'posted')));
-  if (r!.n > 0) throw new DomainError('BANK_REF_USED', `Số phiếu nộp ${ref.trim()} đã ghi cho một lần nộp khác. Mỗi lần nộp tiền có một số phiếu riêng.`);
+    .where(and(sql`${payments.branchId} in (select id from branches where company_id = ${companyId})`, eq(payments.source, 'deposit_bank'), sql`${refKeySql} = ${key}`, eq(documents.status, 'posted')));
+  if (r!.n > 0) throw new DomainError('BANK_REF_USED', `Mã ${ref.trim()} đã ghi cho một lần nộp tiền mặt vào ngân hàng. Mỗi giao dịch ngân hàng có một mã riêng.`);
+}
+
+/** Số phiếu nộp tiền mặt vào ngân hàng chỉ dùng một lần (W12), trừ phiếu đã hủy; W15: không trùng mã chuyển khoản đang dùng. */
+async function assertDepositRefFree(tx: Tx, branchId: string, ref: string) {
+  const key = refKey(ref);
+  const [b] = await tx.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
+  // Cùng khóa với mã chuyển khoản: nộp tiền và thu chuyển khoản cùng mã gửi cùng lúc không lọt cả hai.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bankref:' + (b?.companyId ?? branchId) + ':' + key}))`);
+  await assertNotDepositRef(tx, b?.companyId ?? null, key, ref);
+  const [t] = await tx
+    .select({ s: sql<string>`coalesce(sum(case when ${payments.source} = 'cancel' or (${payments.source} = 'method_fix' and ${payments.direction} <> (select o.direction from payments o where o.id = ${payments.refId})) then -1 else 1 end), 0)` })
+    .from(payments)
+    .where(and(sql`${payments.branchId} in (select id from branches where company_id = ${b?.companyId ?? null})`, eq(payments.method, 'bank'), sql`${refKeySql} = ${key}`));
+  if (Number(t!.s) > 0) throw new DomainError('BANK_REF_USED', `Mã ${ref.trim()} đã ghi cho một khoản chuyển khoản. Ghi đúng số trên phiếu nộp tiền của ngân hàng.`);
 }
 
 /** Mã giao dịch đủ dài để đối chiếu sao kê không khớp nhầm (W12): ít nhất 6 chữ / số, có ít nhất một chữ số. */
@@ -431,6 +455,8 @@ export async function reopenShift(db: Db, p: { branchId: string; shiftId: string
     if (s.status !== 'pending_approval') throw new DomainError('SHIFT_NOT_PENDING', 'Ca không chờ duyệt.');
     if (s.userId === p.userId) throw new DomainError('SHIFT_SELF_APPROVE', 'Không tự cho đếm lại ca của mình.', 403);
     await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: 'shift_cash_diff' });
+    // W15: cho đếm lại cũng theo mức duyệt như duyệt lệch (lệch quá 2 triệu: chủ đại lý).
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'shift_cash_diff', amount: new Decimal(s.diff ?? 0) });
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'shift-open:' + s.branchId + ':' + s.userId}))`);
     if (await openShiftOf(tx, s.branchId, s.userId)) throw new DomainError('SHIFT_ALREADY_OPEN', 'Thu ngân đã mở ca mới: duyệt ca này hoặc để thu ngân kết ca mới rồi tính.');
     const [r] = await tx
@@ -440,6 +466,12 @@ export async function reopenShift(db: Db, p: { branchId: string; shiftId: string
       .returning();
     await audit(tx, { actor: p.actor, action: 'reopen', entity: 'cash_shifts', entityId: s.id, before: { counted: s.countedCash, diff: s.diff }, after: { reason: p.reason } });
     await syncShiftAlerts(tx, p.branchId, p.now);
+    // W15: lần kết lệch đầu không mất dấu: cảnh báo đỏ riêng, chỉ người đóng tay (ghi lý do) mới hết, lên báo sáng.
+    const [u] = await tx.select({ name: users.fullName }).from(users).where(eq(users.id, s.userId));
+    await tx
+      .insert(alerts)
+      .values({ branchId: p.branchId, code: 'SHIFT_REOPENED', refId: s.id, message: `Ca của ${u?.name ?? 'thu ngân'} kết lệch ${new Decimal(s.diff ?? 0).toFixed(0)}đ (đếm ${new Decimal(s.countedCash ?? 0).toFixed(0)}đ), ${p.actor} cho đếm lại: ${p.reason}` })
+      .onConflictDoNothing();
     return r!;
   });
 }
@@ -529,6 +561,8 @@ export async function postVoucher(
     if (p.kind === 'debt') {
       if (!p.customerId) throw new DomainError('VALIDATION_FAILED', 'Chọn khách trả nợ.');
       await getCustomer(tx, p.branchId, p.customerId);
+      // W15: khóa theo khách (hai người cùng thu nợ một khách, kể cả khác chi nhánh): lần sau thấy nợ đã giảm.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + p.customerId}))`);
       const owed = await customerDebt(tx, p.customerId);
       if (amt.gt(owed)) throw new DomainError('DEBT_OVERPAID', `Khách chỉ còn nợ ${owed.toFixed(0)}đ.`);
       docType = 'PT';

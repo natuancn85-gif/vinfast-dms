@@ -23,9 +23,24 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 // Tên khách trong câu do máy chủ lập (nội dung phiếu duyệt...) luôn đặt trong «…» (W13) để che được.
 const MARKED_NAME_RE = /«[^»]*»/g;
 
+// W15: tên người gõ tự do sau từ xưng hô ("khách Nguyễn Văn An", "chị Lan"): 1–4 chữ viết hoa đầu liền nhau.
+const NAME_CTX_RE = /(?<![\p{L}])(khách hàng|khách|anh|chị|ông|bà|cô|chú|em|Khách hàng|Khách|Anh|Chị|Ông|Bà|Cô|Chú|Em)(\s+)\p{Lu}\p{Ll}*(?:\s+\p{Lu}\p{Ll}*){0,3}(?![\p{L}])/gu;
+
+/** Che các tên khách (đã biết, lấy từ danh bạ khách của công ty) có trong câu. */
+export function maskNames(s: string, names: readonly string[]): string {
+  let out = s;
+  for (const n of [...names].sort((a, b) => b.length - a.length)) {
+    const t = n.trim();
+    if (t.length < 4) continue;
+    out = out.replace(new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), '[tên khách đã che]');
+  }
+  return out;
+}
+
 export function maskText(s: string): string {
   return s
     .replace(MARKED_NAME_RE, '«tên khách đã che»')
+    .replace(NAME_CTX_RE, '$1$2[tên đã che]')
     .replace(EMAIL_RE, '[email đã che]')
     .replace(ID_CTX_RE, '$1$2[CCCD đã che]')
     .replace(CCCD_RE, '[CCCD đã che]').replace(PHONE_RE, '[SĐT đã che]');

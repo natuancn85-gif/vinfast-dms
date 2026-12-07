@@ -96,7 +96,12 @@ export async function requireApproval(tx: Tx, p: NeedApproval) {
   const now = p.now ?? new Date();
   const amount = p.amount ? p.amount.toFixed(0) : null;
   // Quản lý tự làm: chỉ trong ngưỡng của quản lý; vượt thì như nhân viên, xin chủ đại lý duyệt.
-  const selfOk = p.canApprove && (!needsOwner(p.kind, p.amount) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')));
+  // W15: tự duyệt cũng phải có quyền chuyên môn của việc (quản lý xưởng tự lập phiếu chi thì như nhân viên, xin duyệt).
+  const domain = APPROVAL_DOMAIN_PERMISSION[p.kind];
+  const selfOk =
+    p.canApprove &&
+    (!domain || (await hasBranchPermission(tx, p.userId, p.branchId, domain))) &&
+    (!needsOwner(p.kind, p.amount) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')));
   if (selfOk) {
     await tx.insert(approvalRequests).values({ id: crypto.randomUUID(), branchId: p.branchId, kind: p.kind, amount, summary: p.summary, status: 'used', self: true, requestedBy: p.userId, decidedBy: p.userId, decidedAt: now, usedAt: now });
     return;

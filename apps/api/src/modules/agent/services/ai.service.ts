@@ -11,12 +11,13 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Db } from '@vin/db';
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DomainError } from '../../../common/domain-error.js';
 import type { PostingEngine } from '../../ledger/index.js';
 import { audit, authSecret, type AuthService } from '../../platform/index.js';
 import { AGENT_KINDS, submitCommand } from './agent.service.js';
-import { maskPii, maskText } from './pii-mask.js';
+import { maskNames, maskPii, maskText } from './pii-mask.js';
 
 type CreateParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 type BetaMessage = Anthropic.Beta.Messages.BetaMessage;
@@ -83,13 +84,13 @@ export function checkTurns(userId: string, history: readonly AskTurn[] | undefin
 }
 
 /** Lịch sử hỏi đáp gửi AI: bỏ lượt trợ lý giả, gộp các lượt liền nhau cùng vai. */
-export function historyFor(userId: string, history: readonly AskTurn[] | undefined) {
+export function historyFor(userId: string, history: readonly AskTurn[] | undefined, mask: (s: string) => string = maskText) {
   const ok = checkTurns(userId, history);
   const out: { role: 'user' | 'assistant'; content: string }[] = [];
   for (const t of (history ?? []).filter((_, i) => ok[i]).slice(-10)) {
     const last = out[out.length - 1];
-    if (last && last.role === t.role) last.content += `\n${maskText(t.text)}`;
-    else out.push({ role: t.role, content: maskText(t.text) });
+    if (last && last.role === t.role) last.content += `\n${mask(t.text)}`;
+    else out.push({ role: t.role, content: mask(t.text) });
   }
   while (out[0]?.role === 'assistant') out.shift();
   if (out[out.length - 1]?.role === 'user') out.pop();
@@ -101,9 +102,18 @@ export async function askAssistant(
   p: { branchId: string; userId: string; actor: string; question: string; history?: AskTurn[]; now: Date },
 ) {
   if (!deps.claude) throw new DomainError('AI_NOT_CONFIGURED', 'Trợ lý AI chưa được bật trên máy chủ (thiếu khóa dịch vụ Claude).', 503);
-  const question = maskText(p.question);
+  // W15: tên khách người dùng tự gõ (không có «…»): che mọi tên khách của công ty có trong câu hỏi / lịch sử.
+  const raw = [p.question, ...(p.history ?? []).map((t) => t.text)].join('\n').slice(0, 50_000);
+  const known = (
+    (await deps.db.execute(sql`
+      select distinct name from customers
+      where company_id = (select company_id from branches where id = ${p.branchId}) and length(trim(name)) >= 4 and strpos(lower(${raw}), lower(trim(name))) > 0
+      limit 200`)).rows as { name: string }[]
+  ).map((r) => r.name);
+  const scrub = (s: string) => maskText(maskNames(s, known));
+  const question = scrub(p.question);
   const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
-    ...historyFor(p.userId, p.history),
+    ...historyFor(p.userId, p.history, scrub),
     { role: 'user', content: question },
   ];
   const tools = buildTools();
@@ -112,7 +122,9 @@ export async function askAssistant(
   let stop: string | null = null;
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const res = await deps.claude.create({
+    let res: Awaited<ReturnType<ClaudeClient['create']>>;
+    try {
+      res = await deps.claude.create({
       model: deps.model ?? AI_MODEL_DEFAULT,
       max_tokens: 16000,
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
@@ -122,7 +134,17 @@ export async function askAssistant(
       // AI từ chối giữa chừng (bộ lọc an toàn) thì máy chủ Claude tự chuyển sang mẫu dự phòng.
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-    });
+      });
+    } catch {
+      // W15: mất mạng / dịch vụ AI lỗi giữa chừng: vẫn ghi nhật ký; lệnh đã tạo vẫn ở hàng chờ duyệt.
+      stop = 'error';
+      if (!commands.length) {
+        await deps.db.transaction((tx) => audit(tx, { actor: p.actor, action: 'agent_ask', entity: 'agent_commands', entityId: null, after: { question, commands: [], stop } }));
+        throw new DomainError('AI_UNAVAILABLE', 'Trợ lý AI tạm thời không trả lời được (mạng / dịch vụ AI). Thử lại sau ít phút.', 503);
+      }
+      answer = `Mất kết nối với trợ lý AI giữa chừng. Đã tạo ${commands.length} lệnh, đang ở hàng chờ duyệt.`;
+      break;
+    }
     stop = res.stop_reason;
     messages.push({ role: 'assistant', content: res.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
     if (res.stop_reason === 'pause_turn') continue;
