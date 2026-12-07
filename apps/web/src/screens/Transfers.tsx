@@ -78,7 +78,7 @@ function NewTransfer({ onDone }: { onDone: () => void }) {
   return (
     <div className="card stack">
       <h2>Tạo phiếu chuyển</h2>
-      <WarehousePick value={from} onChange={setFrom} />
+      <WarehousePick value={from} onChange={setFrom} verb="Xuất từ" />
       <Select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Chuyển đến kho">
         <option value="">Chuyển đến kho…</option>
         {w.all

@@ -105,6 +105,11 @@ describe.skipIf(!TEST_DB_URL)('W26: viết lại theo bản mô tả của anh',
     expect(at).toEqual([{ kind: 'showroom' }]);
     const gift = (await pool.query(`select w.kind, sum(sl.qty)::int q from stock_ledger sl join warehouses w on w.id = sl.warehouse_id where sl.product_code = 'MU-QUA-26' group by w.kind having sum(sl.qty) <> 0`)).rows;
     expect(gift).toEqual([{ kind: 'gift', q: 5 }]);
+    // Tìm quà kèm tồn Kho quà tặng (màn bán xe); thẻ kho: nhập 5 ở Kho phụ tùng rồi chuyển đi → tồn 0.
+    const found = (await call('banhang', 'GET', '/catalog/items?gift=1&onHand=gift&q=MU-QUA')).body;
+    expect(found.map((x: { productCode: string; onHand: string }) => [x.productCode, Number(x.onHand)])).toEqual([['MU-QUA-26', 5]]);
+    const card = (await call('quanly', 'GET', `/inventory/stock-card?warehouseId=${wh}&productCode=MU-QUA-26`)).body;
+    expect(card.map((x: { qty: string; balance: string }) => [Number(x.qty), Number(x.balance)])).toEqual([[5, 5], [-5, 0]]);
   });
 
   it('tài khoản ngân hàng: chủ thêm nhiều tài khoản; thu chuyển khoản ghi đúng tài khoản; tài khoản lạ bị chặn', async () => {

@@ -200,7 +200,30 @@ export function NewRepairOrder() {
       {rec && (
         <>
           <div className="card stack">
-            <h2>{rec.vin}</h2>
+            <h2>
+              {rec.vin}
+              {rec.plateNo ? ` · ${rec.plateNo}` : ''}
+            </h2>
+            {rec.customer ? (
+              <div className="vf-name">
+                <div>
+                  <span className="small muted">Chủ xe</span>
+                  <strong>{rec.customer.name}</strong>
+                </div>
+                <div>
+                  <span className="small muted">Điện thoại</span>
+                  <strong>{rec.customer.phone ?? '—'}</strong>
+                </div>
+                {rec.customer.address && (
+                  <div>
+                    <span className="small muted">Địa chỉ</span>
+                    <strong>{rec.customer.address}</strong>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="small muted">Chưa thấy chủ xe trong phần mềm: chọn hoặc thêm khách ở dưới.</p>
+            )}
             <Notice tone={rec.warranty.status === 'valid' ? 'ok' : 'warn'}>
               {WARRANTY_TEXT[rec.warranty.status]}
               {rec.warranty.end ? ` đến ${fmtDate(rec.warranty.end)}` : ''}
@@ -209,7 +232,7 @@ export function NewRepairOrder() {
             </Notice>
             {rec.lastOdometer !== null && <span>Km lần trước: {rec.lastOdometer.toLocaleString('vi-VN')}</span>}
             {(rec.history.length > 0 || rec.dmsHistory.length > 0) && (
-              <details>
+              <details open>
                 <summary>Lịch sử sửa ({rec.history.length} trên PM, {rec.dmsHistory.length} trên DMS)</summary>
                 <ul>
                   {rec.history.map((h) => (
@@ -272,7 +295,8 @@ function ItemFinder({ onPick }: { onPick: (it: CatalogItem) => void }) {
   const find = async () => {
     setErr(null);
     try {
-      setList(await api<CatalogItem[]>('/catalog/items', { query: { q, kind } }));
+      // W26: phụ tùng lấy từ Kho phụ tùng của chi nhánh: hiện tồn để thợ biết còn hàng không.
+      setList(await api<CatalogItem[]>('/catalog/items', { query: { q, ...(kind === 'part' ? { kinds: 'part,accessory,battery', onHand: 'main' } : { kind }) } }));
     } catch (e) {
       setErr(e as Error);
     }
@@ -305,6 +329,7 @@ function ItemFinder({ onPick }: { onPick: (it: CatalogItem) => void }) {
                 }}
               >
                 <strong>{it.productCode}</strong> {it.name} · {it.retailPrice ? fmtMoney(it.retailPrice) : 'chưa có giá'}
+                {it.onHand !== undefined && <span className={Number(it.onHand) > 0 ? 'ok' : 'error'}> · tồn {it.onHand.replace(/\.0+$/, '')}</span>}
               </button>
             </li>
           ))}

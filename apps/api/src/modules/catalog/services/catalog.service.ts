@@ -85,12 +85,17 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
 }
 
 /** Tìm theo mã, tên, mã vạch (không phân biệt hoa thường). */
-export async function searchItems(q: Q, branchId: string, o: { text?: string; kind?: ItemKind; gift?: boolean; includeInactive?: boolean; limit?: number; now: Date }) {
+export async function searchItems(
+  q: Q,
+  branchId: string,
+  o: { text?: string; kind?: ItemKind; kinds?: ItemKind[]; gift?: boolean; includeInactive?: boolean; limit?: number; now: Date; onHandIn?: 'main' | 'gift' },
+) {
   const companyId = await companyOf(q, branchId);
   const conds = [eq(items.companyId, companyId)];
   if (o.gift) conds.push(eq(items.isGift, true));
   if (!o.includeInactive) conds.push(eq(items.active, true));
   if (o.kind) conds.push(eq(items.kind, o.kind));
+  if (o.kinds?.length) conds.push(sql`${items.kind} in (${sql.join(o.kinds.map((k) => sql`${k}`), sql`, `)})`);
   const t = o.text?.trim();
   if (t) {
     const like = `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
@@ -102,7 +107,15 @@ export async function searchItems(q: Q, branchId: string, o: { text?: string; ki
     .where(and(...conds))
     .orderBy(asc(items.productCode))
     .limit(Math.min(Math.max(o.limit ?? 50, 1), 200));
-  return withPrices(q, rows, branchId, o.now);
+  const out = await withPrices(q, rows, branchId, o.now);
+  if (!o.onHandIn || !out.length) return out;
+  // W26: tồn ở kho của chi nhánh (main = Kho phụ tùng, gift = Kho quà tặng) để nhân viên thấy còn hàng không.
+  const codes = sql.join(out.map((x) => sql`${x.productCode}`), sql`, `);
+  const qty = await q.execute<{ code: string; n: string }>(sql`
+    select sl.product_code code, coalesce(sum(sl.qty), 0)::text n from stock_ledger sl join warehouses w on w.id = sl.warehouse_id
+    where w.branch_id = ${branchId} and w.kind = ${o.onHandIn} and sl.product_code in (${codes}) group by sl.product_code`);
+  const m = new Map(qty.rows.map((r) => [r.code, r.n]));
+  return out.map((x) => ({ ...x, onHand: m.get(x.productCode) ?? '0' }));
 }
 
 /** Quét mã: đúng mã hàng hoặc mã vạch. */

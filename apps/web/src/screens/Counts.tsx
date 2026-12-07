@@ -87,7 +87,17 @@ export function Counts() {
             </option>
           ))}
         </Select>
-        <Select value={kind} onChange={(e) => setKind(e.target.value as Count['kind'])} aria-label="Loại kiểm kê">
+        <Select
+          value={kind}
+          onChange={(e) => {
+            const k = e.target.value as Count['kind'];
+            setKind(k);
+            // W26: quét xe thì mặc định Kho xe; đếm phụ tùng thì Kho phụ tùng.
+            const to = k === 'vehicle_scan' ? w.vehicles : w.main;
+            if (to) setWh(to.id);
+          }}
+          aria-label="Loại kiểm kê"
+        >
           <option value="cycle">{KIND.cycle}</option>
           <option value="vehicle_scan">{KIND.vehicle_scan}</option>
         </Select>

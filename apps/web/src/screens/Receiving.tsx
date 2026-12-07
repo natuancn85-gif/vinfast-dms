@@ -33,17 +33,18 @@ interface PendingDo {
 
 const STATUS: Record<ScannedVehicle['status'], string> = { on_do: 'Có trên DO', stub: 'Chưa có trên file DMS: nhận tạm', in_stock: 'Đã ở trong kho' };
 
-export function WarehousePick({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+/** W26: xe nhập vào Kho xe, phụ tùng / pin / phụ kiện vào Kho phụ tùng; quà, hàng ngoài chọn kho (có Kho quà tặng). */
+export function WarehousePick({ value, onChange, prefer = 'main', verb = 'Nhập vào' }: { value: string; onChange: (v: string) => void; prefer?: 'main' | 'showroom' | 'gift'; verb?: string }) {
   const w = useWarehouses();
-  const mainId = w.main?.id;
+  const mainId = (w.of(prefer) ?? w.main)?.id;
   useEffect(() => {
     if (!value && mainId) onChange(mainId);
   }, [value, mainId, onChange]);
   return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Nhập vào kho">
+    <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={`${verb} kho`}>
       {w.mine.map((x) => (
         <option key={x.id} value={x.id}>
-          Nhập vào: {whLabel(x)}
+          {verb}: {whLabel(x)}
         </option>
       ))}
     </Select>
@@ -100,7 +101,7 @@ function Vehicles() {
 
   return (
     <div className="stack">
-      <WarehousePick value={wh} onChange={setWh} />
+      <WarehousePick value={wh} onChange={setWh} prefer="showroom" />
       <ScanInput mode="vin" label="Quét số khung" onScan={scan} autoFocus />
       {err && <Notice tone="warn">{err}</Notice>}
       {done && <Notice tone="ok">{done}</Notice>}

@@ -11,7 +11,7 @@ import { companyOf } from '../../catalog/index.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
-import { companyWarehouses, serialCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
+import { companyWarehouses, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
 import { createTransfer, listTransfers, receiveTransfer, tidyWarehouses } from '../services/transfer.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
@@ -56,6 +56,15 @@ export class InventoryController {
     const wh = await warehouseOf(this.db, warehouseId);
     if (wh.companyId !== (await companyOf(this.db, req.branchId))) throw new DomainError('WAREHOUSE_UNKNOWN', 'Không tìm thấy kho.', 404);
     return warehouseStock(this.db, warehouseId, { text: q, withValue: await this.canSeeCost(req) });
+  }
+
+  /** GET /api/v1/inventory/stock-card?warehouseId=&productCode= — W26: thẻ kho một mã hàng. */
+  @Get('stock-card')
+  @Can('stock.view')
+  async stockCard(@Req() req: Req, @Query('warehouseId', ParseUUIDPipe) warehouseId: string, @Query('productCode') productCode: string) {
+    const wh = await warehouseOf(this.db, warehouseId);
+    if (wh.companyId !== (await companyOf(this.db, req.branchId))) throw new DomainError('WAREHOUSE_UNKNOWN', 'Không tìm thấy kho.', 404);
+    return stockCard(this.db, warehouseId, String(productCode ?? '').trim());
   }
 
   /** GET /api/v1/inventory/serials/:serial — thẻ xe/pin: thông tin DMS, đang ở kho nào, lịch sử. */

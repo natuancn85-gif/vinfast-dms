@@ -9,6 +9,32 @@ export interface PayRow {
   amount: string;
   /** Mã giao dịch ngân hàng (bắt buộc với chuyển khoản, để đối chiếu sao kê). */
   ref?: string;
+  /** W26: tài khoản ngân hàng nhận tiền (Kế toán → Tài khoản ngân hàng). */
+  bankAccountId?: string;
+}
+
+export interface BankAccount {
+  id: string;
+  bankName: string;
+  accountNo: string;
+  accountName: string;
+  isDefault: boolean;
+}
+
+/** W26: tài khoản ngân hàng dùng được ở chi nhánh đang chọn (mặc định lên đầu). */
+function useBankAccounts() {
+  const [v, setV] = useState<BankAccount[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void api<BankAccount[]>('/bank-accounts').then(
+      (r) => live && setV(Array.isArray(r) ? r : []),
+      () => live && setV([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return v;
 }
 export const onlyDigits = (s: string) => s.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
 export const dots = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -41,6 +67,7 @@ function useFreeDeposit(customerId: string | null | undefined) {
  */
 export function PaymentsInput({ value, onChange, customerId, due }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null; due?: string }) {
   const free = useFreeDeposit(customerId);
+  const accounts = useBankAccounts();
   // W23: đổi / bỏ khách thì bỏ dòng "trừ tiền cọc" của khách trước (máy chủ vẫn chặn cọc không đủ, đây để màn hình khỏi nhầm).
   const prevCustomer = useRef(customerId);
   useEffect(() => {
@@ -50,8 +77,10 @@ export function PaymentsInput({ value, onChange, customerId, due }: { value: Pay
   }, [customerId, value, onChange]);
   const get = (m: PayRow['method']) => value.find((p) => p.method === m)?.amount ?? '';
   const ref = value.find((p) => p.method === 'bank')?.ref ?? '';
-  const set = (m: PayRow['method'], a: string, r?: string) =>
-    onChange([...value.filter((p) => p.method !== m), ...(a && a !== '0' ? [{ method: m, amount: a, ...(m === 'bank' ? { ref: r ?? ref } : {}) }] : [])]);
+  const acc = value.find((p) => p.method === 'bank')?.bankAccountId ?? accounts?.find((a) => a.isDefault)?.id ?? accounts?.[0]?.id ?? '';
+  const bankExtra = (r?: string, id?: string) => ({ ref: r ?? ref, ...((id ?? acc) ? { bankAccountId: id ?? acc } : {}) });
+  const set = (m: PayRow['method'], a: string, r?: string, id?: string) =>
+    onChange([...value.filter((p) => p.method !== m), ...(a && a !== '0' ? [{ method: m, amount: a, ...(m === 'bank' ? bankExtra(r, id) : {}) }] : [])]);
   const hasBank = !!get('bank') && get('bank') !== '0';
   return (
     <div className="stack">
@@ -76,7 +105,7 @@ export function PaymentsInput({ value, onChange, customerId, due }: { value: Pay
           <Button kind="ghost" onClick={() => onChange([{ method: 'cash', amount: due }])}>
             Trả hết tiền mặt
           </Button>
-          <Button kind="ghost" onClick={() => onChange([{ method: 'bank', amount: due, ref }])}>
+          <Button kind="ghost" onClick={() => onChange([{ method: 'bank', amount: due, ...bankExtra() }])}>
             Trả hết chuyển khoản
           </Button>
           {!!get('cash') && BigInt(get('cash')) < BigInt(due) && (
@@ -90,6 +119,22 @@ export function PaymentsInput({ value, onChange, customerId, due }: { value: Pay
         <p className="small">
           Khách trả: <strong>{dots(sumMoney(value.map((p) => p.amount)))}đ</strong> ({value.map((p) => `${p.method === 'cash' ? 'tiền mặt' : p.method === 'bank' ? 'chuyển khoản' : 'trừ cọc'} ${dots(p.amount)}đ`).join(' + ')})
         </p>
+      )}
+      {hasBank && accounts && (
+        <label className="field">
+          <span className="field-label">Tài khoản nhận</span>
+          {accounts.length ? (
+            <select className="input" aria-label="Tài khoản nhận" value={acc} onChange={(e) => set('bank', get('bank'), undefined, e.target.value)}>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.bankName} · {a.accountNo} · {a.accountName}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="small muted">Chưa có tài khoản: thêm ở Kế toán → Tài khoản ngân hàng.</span>
+          )}
+        </label>
       )}
       {hasBank && (
         <label className="field">

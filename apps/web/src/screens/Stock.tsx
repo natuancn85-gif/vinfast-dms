@@ -9,7 +9,8 @@ import { api, download } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
-import { useWarehouses, whLabel } from '../lib/warehouses';
+import { DOC_TYPES } from '@vin/shared';
+import { MAIN_KINDS, useWarehouses, WAREHOUSE_KIND, whLabel } from '../lib/warehouses';
 
 interface StockRow {
   productCode: string;
@@ -108,36 +109,119 @@ function SerialLookup() {
   );
 }
 
+/** W26: thẻ kho một mã (từng lần nhập / xuất, tồn sau mỗi lần). */
+function StockCard({ warehouseId, productCode, onClose }: { warehouseId: string; productCode: string; onClose: () => void }) {
+  const r = useApi<{ docNo: string; docType: string; txnTime: string; qty: string; serial: string | null; balance: string }[]>('/inventory/stock-card', { warehouseId, productCode });
+  return (
+    <div className="card stack">
+      <div className="row">
+        <h2 style={{ flex: 1, margin: 0 }}>Thẻ kho · {productCode}</h2>
+        <Button kind="ghost" onClick={onClose}>
+          Đóng
+        </Button>
+      </div>
+      <ErrorBox error={r.error} />
+      {r.data && (
+        <DataTable
+          rows={[...r.data].reverse()}
+          rowKey={(x) => `${x.docNo}|${x.txnTime}|${x.serial ?? ''}|${x.qty}`}
+          columns={[
+            { key: 't', label: 'Thời gian', render: (x) => fmtDateTime(x.txnTime) },
+            { key: 'd', label: 'Chứng từ', render: (x) => `${x.docNo} · ${(DOC_TYPES as Record<string, string>)[x.docType] ?? x.docType}` },
+            { key: 's', label: 'Số khung / serial', render: (x) => x.serial ?? '' },
+            { key: 'q', label: 'Nhập / xuất', align: 'right', render: (x) => (Number(x.qty) > 0 ? `+${fmtQty(x.qty)}` : fmtQty(x.qty)) },
+            { key: 'b', label: 'Tồn sau', align: 'right', render: (x) => fmtQty(x.balance) },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
+/** W26: Kho xe không nhận phụ tùng; xe đang nằm ở Kho phụ tùng, quà nằm lẫn → chuyển về đúng kho (phiếu chuyển kho thật). */
+function TidyButton({ onDone }: { onDone: () => void }) {
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<Error | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api<{ moved: { what: string; count: number; docNo: string }[] }>('/inventory/tidy', { body: {}, idempotencyKey: key });
+      setKey(crypto.randomUUID());
+      setMsg(r.moved.length ? r.moved.map((m) => `${m.what === 'xe' ? 'Chuyển' : 'Chuyển'} ${m.count} ${m.what === 'xe' ? 'xe sang Kho xe' : 'mã quà sang Kho quà tặng'} (phiếu ${m.docNo})`).join('; ') : 'Các kho đã đúng chỗ, không cần chuyển.');
+      onDone();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button kind="secondary" busy={busy} onClick={() => void go()}>
+        Xếp hàng về đúng kho
+      </Button>
+      {msg && <Notice tone="ok">{msg}</Notice>}
+      <ErrorBox error={err} />
+    </>
+  );
+}
+
 export function Stock() {
   const w = useWarehouses();
+  const { can } = useSession();
   const [wh, setWh] = useState('');
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
-  const whId = wh || w.main?.id || '';
+  const [card, setCard] = useState<string | null>(null);
+  const whId = wh || w.vehicles?.id || w.main?.id || '';
   const r = useApi<StockRow[]>(whId ? '/inventory/stock' : null, { warehouseId: whId, q: search || undefined });
   const hasValue = r.data?.some((x) => x.value !== undefined);
+  const three = MAIN_KINDS.map((k) => w.of(k)).filter((x): x is NonNullable<typeof x> => !!x);
+  const others = w.all.filter((x) => !three.some((t) => t.id === x.id));
+  const cur = w.all.find((x) => x.id === whId);
+  const total = (r.data ?? []).reduce((a, x) => a + Number(x.qty), 0);
   return (
-    <Page title="Tồn kho">
+    <Page title="Tồn kho" actions={can('stock.transfer') ? <TidyButton onDone={r.reload} /> : undefined}>
+      <div className="wh-tabs">
+        {three.map((x) => (
+          <button key={x.id} type="button" className={`wh-tab${x.id === whId ? ' on' : ''}`} onClick={() => (setWh(x.id), setCard(null))}>
+            <strong>{WAREHOUSE_KIND[x.kind]}</strong>
+            <span className="small">{x.kind === 'showroom' ? 'Xe nguyên chiếc' : x.kind === 'main' ? 'Phụ tùng, phụ kiện, pin' : 'Quà tặng khách'}</span>
+          </button>
+        ))}
+        {others.length > 0 && (
+          <Select aria-label="Kho khác" value={others.some((x) => x.id === whId) ? whId : ''} onChange={(e) => e.target.value && (setWh(e.target.value), setCard(null))} style={{ width: 'auto' }}>
+            <option value="">Kho khác…</option>
+            {others.map((x) => (
+              <option key={x.id} value={x.id}>
+                {whLabel(x)}
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
       <div className="row">
-        <Select aria-label="Kho" value={whId} onChange={(e) => setWh(e.target.value)} style={{ width: 'auto' }}>
-          {w.all.map((x) => (
-            <option key={x.id} value={x.id}>
-              {whLabel(x)}
-            </option>
-          ))}
-        </Select>
-        <Input placeholder="Tìm mã" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setSearch(q)} style={{ flex: 1 }} />
+        <Input placeholder="Tìm mã hoặc tên hàng" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setSearch(q)} style={{ flex: 1 }} />
         <Button kind="secondary" onClick={() => setSearch(q)}>
           Tìm
         </Button>
       </div>
-      <SerialLookup />
+      {cur && r.data && (
+        <p className="small muted">
+          {whLabel(cur)}: {r.data.length} mã · tổng {fmtQty(String(total))} {cur.kind === 'showroom' ? 'xe' : 'đơn vị'}. Bấm một dòng để xem thẻ kho.
+        </p>
+      )}
+      {card && whId && <StockCard warehouseId={whId} productCode={card} onClose={() => setCard(null)} />}
       <ErrorBox error={r.error ?? w.error} onRetry={r.reload} />
       {r.loading && !r.data && <Loading />}
       {r.data && (
         <DataTable
           rows={r.data}
           rowKey={(x) => x.productCode}
+          onRow={(x) => setCard(x.productCode)}
           columns={[
             { key: 'c', label: 'Mã', render: (x) => x.productCode },
             { key: 'k', label: 'Loại', render: (x) => KIND[x.itemKind] ?? x.itemKind },
@@ -147,6 +231,7 @@ export function Stock() {
           ]}
         />
       )}
+      <SerialLookup />
     </Page>
   );
 }

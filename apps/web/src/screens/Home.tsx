@@ -3,9 +3,12 @@ import { MENU } from '../menu';
 import { Link } from '../lib/router';
 import { useSession } from '../lib/session';
 import { Page } from '../components/ui';
+import { Dashboard } from './Dashboard';
 
 export function Home() {
   const { can, branch } = useSession();
+  // W26: người xem được tiền vào thẳng Tổng quan bán hàng.
+  if (can('money.view')) return <Dashboard />;
   return (
     <Page title={branch ? branch.name : ''}>
       {MENU.map((g) => {

@@ -159,6 +159,22 @@ export async function serialCard(q: Q, companyId: string, serial: string) {
   return { card: card ?? null, inStock: at ? { warehouseId: at.warehouseId, branchId: at.branchId } : null, history };
 }
 
+/** W26: thẻ kho một mã hàng trong một kho: từng lần nhập / xuất, tồn sau mỗi lần (như Thẻ kho KiotViet). */
+export async function stockCard(q: Q, warehouseId: string, productCode: string) {
+  const rows = await q
+    .select({ docNo: documents.docNo, docType: documents.docType, txnTime: stockLedger.txnTime, qty: stockLedger.qty, serial: stockLedger.serial })
+    .from(stockLedger)
+    .innerJoin(documents, eq(documents.id, stockLedger.docId))
+    .where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode)))
+    .orderBy(asc(stockLedger.txnTime), asc(stockLedger.lineNo))
+    .limit(2000);
+  let bal = new Decimal(0);
+  return rows.map((r) => {
+    bal = bal.plus(r.qty);
+    return { ...r, balance: bal.toString() };
+  });
+}
+
 /** Kho của cả công ty (chọn kho nhận khi chuyển), kèm kệ đang dùng (đếm xoay vòng). Kho chi nhánh đang chọn lên trước. */
 /** W26: mỗi chi nhánh có Kho quà tặng (tạo lần đầu cần dùng). Trả id kho quà của chi nhánh. */
 export async function ensureGiftWarehouses(q: Q, companyId: string) {

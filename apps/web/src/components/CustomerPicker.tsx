@@ -27,8 +27,10 @@ export interface Customer {
   ward?: string | null;
   source?: string | null;
   note?: string | null;
+  /** W26: nhóm khách (như app kiot-dvnn). */
+  groupName?: string | null;
 }
-const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'province', 'ward', 'address', 'source', 'note'] as const;
+const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'province', 'ward', 'address', 'source', 'groupName', 'note'] as const;
 type FormKey = 'name' | 'phone' | (typeof EXTRA_KEYS)[number];
 export type CustomerDraft = Record<FormKey, string>;
 type Form = CustomerDraft;
@@ -105,6 +107,14 @@ export function CustomerForm({ form, setForm, requirePhone, openExtra }: { form:
             <Input list="customer-sources" value={form.source} onChange={set('source')} />
             <datalist id="customer-sources">
               {SOURCES.map((x) => (
+                <option key={x} value={x} />
+              ))}
+            </datalist>
+          </Field>
+          <Field label="Nhóm khách">
+            <Input list="customer-groups" value={form.groupName} onChange={set('groupName')} placeholder="VD: Khách VIP, Khách sỉ, Shipper…" />
+            <datalist id="customer-groups">
+              {['Khách lẻ', 'Khách VIP', 'Khách sỉ', 'Shipper', 'Nhân viên'].map((x) => (
                 <option key={x} value={x} />
               ))}
             </datalist>

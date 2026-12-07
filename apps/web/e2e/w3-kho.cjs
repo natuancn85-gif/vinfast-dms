@@ -49,14 +49,15 @@ const [V1, V2, V3] = E2E_VINS.split(',');
     await p.getByRole('button', { name: 'Nhận đủ' }).first().click();
     await p.getByText(/Không có DO phụ tùng nào đang chờ nhận|DO /).first().waitFor();
 
-    // 3. Chuyển xe 1 sang Trưng bày.
+    // 3. Chuyển xe 1 sang kho Ký gửi (W26: xe nhận vào Kho xe).
     await p.goto(`${WEB_URL}/#/transfers`);
-    await p.getByLabel('Chuyển đến kho').selectOption({ label: 'Trưng bày' });
+    await p.getByLabel('Xuất từ kho').selectOption({ label: 'Xuất từ: Kho xe' });
+    await p.getByLabel('Chuyển đến kho').selectOption({ label: 'Ký gửi' });
     await scan('code', V1);
     await p.getByRole('button', { name: 'Xuất chuyển 1 dòng' }).click();
     await p.getByText(/Đã xuất kho/).waitFor();
 
-    // 4. Quét xe kiểm kê kho chính: chỉ còn xe 2 → khớp.
+    // 4. Quét xe kiểm kê Kho xe: chỉ còn xe 2 → khớp.
     await p.goto(`${WEB_URL}/#/counts`);
     await p.getByLabel('Loại kiểm kê').selectOption('vehicle_scan');
     await p.getByRole('button', { name: 'Bắt đầu đếm' }).click();
