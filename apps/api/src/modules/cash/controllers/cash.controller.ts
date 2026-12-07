@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -65,9 +65,11 @@ export class CashController {
   /** POST /api/v1/cash/shifts (Idempotency-Key) — mở ca, nhập tiền đầu ca. */
   @Post('cash/shifts')
   @Can('cash.collect')
-  open(@Req() req: Req, @Body() body: unknown) {
+  async open(@Req() req: Req, @Body() body: unknown) {
     const dto = parseBody(openShiftDto, body);
-    return openShift(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, openingCash: dto.openingCash, note: dto.note, now: new Date() });
+    const mine = (await this.auth.branchesOf(req.user.id)).find((x) => x.branchId === req.branchId);
+    const canApprove = !!mine && hasPermission(mine.permissions, 'approve.manager');
+    return openShift(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, openingCash: dto.openingCash, note: dto.note, canApprove, approvalId: dto.approvalId, now: new Date() });
   }
 
   /** POST /api/v1/cash/shifts/close — kết ca của mình: nhập tiền đếm. */
@@ -82,6 +84,13 @@ export class CashController {
   @Can('approve.manager')
   approve(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return approveShift(this.db, this.engine, { branchId: req.branchId, shiftId: id, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/cash/shifts/:id/recount — ca kết lệch chờ duyệt: cho thu ngân đếm lại (mở lại ca, W14). */
+  @Post('cash/shifts/:id/recount')
+  @Can('approve.manager')
+  recount(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return reopenShift(this.db, { branchId: req.branchId, shiftId: id, userId: req.user.id, reason: parseBody(reasonDto, body).reason, actor: req.user.username, now: new Date() });
   }
 
   /** GET /api/v1/cash/shifts?day=YYYY-MM-DD — kết ca cả cửa hàng (một màn hình). */

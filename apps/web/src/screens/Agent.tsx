@@ -32,7 +32,7 @@ export function Agent() {
     if (question.trim().length < 2) return;
     setBusy(true);
     setErr(null);
-    const history = turns.map(({ role, text, sig }) => ({ role, text, sig }));
+    const history = turns.slice(-20).map(({ role, text, sig }) => ({ role, text, sig }));
     setTurns((t) => [...t, { role: 'user', text: question }]);
     setQ('');
     try {

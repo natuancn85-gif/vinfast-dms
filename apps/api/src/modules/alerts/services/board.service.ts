@@ -3,10 +3,10 @@
  * "Việc của tôi" theo vai trò + việc được giao + hộp duyệt; số liệu cho báo sáng.
  * Cảnh báo vẫn do từng module mở / đóng qua `syncAlerts`; ở đây chỉ đọc và thêm thao tác của người.
  */
-import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
-import { ALERT_AREAS, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
+import { ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { pendingApprovalRequests } from '../../approvals/index.js';
 import { countDiffValue } from '../../inventory/index.js';
 import { DomainError } from '../../../common/domain-error.js';
@@ -32,22 +32,57 @@ function decorate<T extends { code: string; openedAt: Date }>(a: T, now: Date) {
 /** Đỏ trước, rồi lâu nhất trước. */
 const order = (a: { severity: string; ageDays: number }, b: { severity: string; ageDays: number }) => (a.severity === b.severity ? b.ageDays - a.ageDays : a.severity === 'red' ? -1 : 1);
 
+/** Số dòng tối đa trả về một lần (W14: cắt SAU khi lọc và xếp đỏ trước, lâu nhất trước — cảnh báo đỏ cũ không bị đẩy ra ngoài). */
+export const BOARD_LIMIT = 2000;
+const RED_CODES = Object.entries(ALERT_CATALOG)
+  .filter(([, d]) => d.severity === 'red')
+  .map(([c]) => c);
+
 export async function board(q: Q, branchId: string, f: BoardFilter, now: Date) {
   const where = [eq(alerts.branchId, branchId), f.status === 'resolved' ? isNotNull(alerts.resolvedAt) : isNull(alerts.resolvedAt)];
   if (f.code) where.push(eq(alerts.code, f.code));
   if (f.status === 'resolved') where.push(gte(alerts.resolvedAt, new Date(now.getTime() - 30 * 86_400_000)));
+  if (f.area || f.severity) {
+    const codes = Object.keys(ALERT_CATALOG).filter((c) => {
+      const d = alertDef(c);
+      return (!f.area || d.area === f.area) && (!f.severity || d.severity === f.severity);
+    });
+    if (!codes.length) return { items: [], summary: summarize([]), truncated: false };
+    where.push(inArray(alerts.code, codes));
+  }
+  if (!f.includeSnoozed && f.status !== 'resolved') where.push(sql`(${alerts.snoozedUntil} is null or ${alerts.snoozedUntil} <= ${now})`);
   const rows = await q
     .select({ a: alerts, assignee: users.username })
     .from(alerts)
     .leftJoin(users, eq(users.id, alerts.assignedTo))
     .where(and(...where))
-    .orderBy(desc(alerts.openedAt))
-    .limit(2000);
+    .orderBy(sql`case when ${inArray(alerts.code, RED_CODES)} then 0 else 1 end`, asc(alerts.openedAt))
+    .limit(BOARD_LIMIT + 1);
   const items = rows
+    .slice(0, BOARD_LIMIT)
     .map((r) => ({ ...decorate(r.a, now), assignee: r.assignee, snoozed: !!r.a.snoozedUntil && r.a.snoozedUntil > now }))
-    .filter((a) => (!f.area || a.area === f.area) && (!f.severity || a.severity === f.severity) && (f.includeSnoozed || f.status === 'resolved' || !a.snoozed))
     .sort(order);
-  return { items, summary: summarize(items) };
+  // Đếm tổng bằng SQL (không bị giới hạn số dòng).
+  const counts = await q
+    .select({ code: alerts.code, n: sql<number>`count(*) filter (where ${alerts.snoozedUntil} is null or ${alerts.snoozedUntil} <= ${now})::int` })
+    .from(alerts)
+    .where(and(...where))
+    .groupBy(alerts.code);
+  return { items, summary: summarizeCounts(counts), truncated: rows.length > BOARD_LIMIT };
+}
+
+function summarizeCounts(counts: readonly { code: string; n: number }[]) {
+  const by = new Map<AlertArea, { red: number; yellow: number }>();
+  for (const c of counts) {
+    if (!c.n) continue;
+    const d = alertDef(c.code);
+    const x = by.get(d.area) ?? { red: 0, yellow: 0 };
+    if (d.severity === 'red') x.red += c.n;
+    else x.yellow += c.n;
+    by.set(d.area, x);
+  }
+  const areas = [...by.entries()].map(([area, c]) => ({ area, name: ALERT_AREAS[area], ...c })).sort((a, b) => b.red - a.red || b.yellow - a.yellow);
+  return { red: areas.reduce((s, a) => s + a.red, 0), yellow: areas.reduce((s, a) => s + a.yellow, 0), areas };
 }
 
 export function summarize(items: { area: AlertArea; severity: string; snoozed?: boolean }[]) {

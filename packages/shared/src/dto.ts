@@ -160,6 +160,8 @@ export const openShiftDto = z.object({
   openingCash: moneyStr9,
   /** Bắt buộc khi tiền đầu ca khác tiền đếm cuối ca trước (W13): chênh lệch đi đâu. */
   note: z.string().trim().min(3).max(300).optional(),
+  /** W14: tiền đầu ca ÍT hơn cuối ca trước → quản lý duyệt (phiếu xin duyệt đã duyệt). */
+  approvalId: z.string().uuid().optional(),
 });
 export const closeShiftDto = z.object({ countedCash: moneyStr9, note: z.string().trim().max(300).optional() });
 export const voucherDto = z.object({

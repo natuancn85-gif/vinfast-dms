@@ -9,7 +9,7 @@ import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress,
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
-import { assertApproveLevel, requireApproval } from '../../approvals/index.js';
+import { assertApproveDomain, assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { CASH_THRESHOLDS, expectedCash } from './cash-rules.js';
 
@@ -156,11 +156,14 @@ export async function openShiftOf(q: Q, branchId: string, userId: string, lock =
 /**
  * Mở ca. W13: tiền đầu ca so với tiền đếm cuối ca trước của chính người đó ở chi nhánh (mỗi thu ngân một két).
  * Khác nhau (rút ra / bỏ thêm giữa hai ca) → phải ghi lý do, mở cảnh báo đỏ `SHIFT_OPENING_GAP` cho quản lý.
+ * W14: tiền đầu ca ÍT hơn (tiền rời két) → quản lý duyệt trước (xin duyệt `shift_open_gap`; quản lý tự mở ca thì ghi dòng tự duyệt).
  */
-export async function openShift(db: Db, p: { id: string; branchId: string; userId: string; openingCash: string; note?: string; now: Date }) {
+export async function openShift(db: Db, p: { id: string; branchId: string; userId: string; openingCash: string; note?: string; canApprove?: boolean; approvalId?: string; now: Date }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.cashShifts.findFirst({ where: eq(cashShifts.id, p.id) });
     if (old) return old;
+    // W14: hai tab mở ca cùng lúc → lần sau chờ lần trước, thấy ca đã mở (thay vì lỗi trùng khóa).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'shift-open:' + p.branchId + ':' + p.userId}))`);
     if (await openShiftOf(tx, p.branchId, p.userId)) throw new DomainError('SHIFT_ALREADY_OPEN', 'Bạn đang có ca mở ở chi nhánh này. Kết ca cũ trước.');
     const opening = money(p.openingCash);
     const prev = await lastCounted(tx, p.branchId, p.userId);
@@ -168,6 +171,19 @@ export async function openShift(db: Db, p: { id: string; branchId: string; userI
     if (!gap.isZero() && !p.note?.trim())
       throw new DomainError('SHIFT_OPENING_GAP', `Ca trước kết với ${prev!.counted.toFixed(0)}đ tiền mặt, ca này mở với ${opening.toFixed(0)}đ (${gap.gt(0) ? 'thêm' : 'bớt'} ${gap.abs().toFixed(0)}đ). Ghi lý do (đưa ai, nộp đâu) rồi mở ca.`, 400, {
         lastCounted: prev!.counted.toFixed(0),
+      });
+    if (gap.isNeg())
+      await requireApproval(tx, {
+        branchId: p.branchId,
+        userId: p.userId,
+        canApprove: !!p.canApprove,
+        approvalId: p.approvalId,
+        kind: 'shift_open_gap',
+        amount: gap.abs(),
+        summary: `Mở ca với ${opening.toFixed(0)}đ, ca trước kết ${prev!.counted.toFixed(0)}đ (bớt ${gap.abs().toFixed(0)}đ): ${p.note!.trim()}`,
+        code: 'SHIFT_OPEN_GAP_NEEDS_APPROVAL',
+        message: `Tiền đầu ca ít hơn cuối ca trước ${gap.abs().toFixed(0)}đ: cần quản lý duyệt (xác nhận đã nhận số tiền này).`,
+        now: p.now,
       });
     const [s] = await tx.insert(cashShifts).values({ id: p.id, branchId: p.branchId, userId: p.userId, openingCash: moneyToDb(opening)!, openedAt: p.now }).returning();
     if (!gap.isZero()) {
@@ -348,7 +364,17 @@ async function postShiftDiff(tx: Tx, engine: PostingEngine, s: typeof cashShifts
 export async function closeShift(db: Db, engine: PostingEngine, p: { branchId: string; userId: string; counted: string; note?: string; actor: string; now: Date }) {
   return db.transaction(async (tx) => {
     const s = await openShiftOf(tx, p.branchId, p.userId, true);
-    if (!s) throw new DomainError('SHIFT_NOT_OPEN', 'Không có ca đang mở.');
+    if (!s) {
+      // W14: mất mạng sau khi kết ca, bấm lại → trả lại ca vừa kết (cùng số đếm, trong 10 phút) thay vì báo lỗi.
+      const [last] = await tx
+        .select()
+        .from(cashShifts)
+        .where(and(eq(cashShifts.branchId, p.branchId), eq(cashShifts.userId, p.userId), sql`${cashShifts.closedAt} >= ${new Date(p.now.getTime() - 10 * 60_000)}`))
+        .orderBy(desc(cashShifts.closedAt))
+        .limit(1);
+      if (last && last.countedCash != null && new Decimal(last.countedCash).eq(money(p.counted))) return { ...last, duplicate: true };
+      throw new DomainError('SHIFT_NOT_OPEN', 'Không có ca đang mở.');
+    }
     const expected = expectedCash(new Decimal(s.openingCash), await shiftRows(tx, s.id));
     const counted = money(p.counted);
     const diff = counted.minus(expected);
@@ -384,10 +410,35 @@ export async function approveShift(db: Db, engine: PostingEngine, p: { branchId:
     if (!s || s.branchId !== p.branchId) throw new DomainError('SHIFT_NOT_FOUND', 'Không tìm thấy ca.', 404);
     if (s.status !== 'pending_approval') throw new DomainError('SHIFT_NOT_PENDING', 'Ca không chờ duyệt.');
     if (s.userId === p.userId) throw new DomainError('SHIFT_SELF_APPROVE', 'Không tự duyệt ca của mình.', 403);
+    await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: 'shift_cash_diff' });
     await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'shift_cash_diff', amount: new Decimal(s.diff ?? 0) });
     const diffDocId = await postShiftDiff(tx, engine, s, new Decimal(s.diff!), p.userId);
     const [r] = await tx.update(cashShifts).set({ status: 'closed', approvedBy: p.userId, diffDocId, note: [s.note, p.note].filter(Boolean).join(' · ') || null }).where(eq(cashShifts.id, s.id)).returning();
     await audit(tx, { actor: p.actor, action: 'approve', entity: 'cash_shifts', entityId: s.id, after: { diff: s.diff } });
+    await syncShiftAlerts(tx, p.branchId, p.now);
+    return r!;
+  });
+}
+
+/**
+ * W14: ca kết lệch chờ duyệt mà thu ngân đếm / gõ nhầm → quản lý "Cho đếm lại": ca mở lại, thu ngân đếm và kết lại.
+ * Không ghi gì vào sổ (lệch chỉ ghi khi duyệt). Thu ngân đã mở ca mới thì không mở lại được.
+ */
+export async function reopenShift(db: Db, p: { branchId: string; shiftId: string; userId: string; reason: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const [s] = await tx.select().from(cashShifts).where(eq(cashShifts.id, p.shiftId)).for('update');
+    if (!s || s.branchId !== p.branchId) throw new DomainError('SHIFT_NOT_FOUND', 'Không tìm thấy ca.', 404);
+    if (s.status !== 'pending_approval') throw new DomainError('SHIFT_NOT_PENDING', 'Ca không chờ duyệt.');
+    if (s.userId === p.userId) throw new DomainError('SHIFT_SELF_APPROVE', 'Không tự cho đếm lại ca của mình.', 403);
+    await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: 'shift_cash_diff' });
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'shift-open:' + s.branchId + ':' + s.userId}))`);
+    if (await openShiftOf(tx, s.branchId, s.userId)) throw new DomainError('SHIFT_ALREADY_OPEN', 'Thu ngân đã mở ca mới: duyệt ca này hoặc để thu ngân kết ca mới rồi tính.');
+    const [r] = await tx
+      .update(cashShifts)
+      .set({ status: 'open', closedAt: null, expectedCash: null, countedCash: null, diff: null, note: null })
+      .where(eq(cashShifts.id, s.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'cash_shifts', entityId: s.id, before: { counted: s.countedCash, diff: s.diff }, after: { reason: p.reason } });
     await syncShiftAlerts(tx, p.branchId, p.now);
     return r!;
   });
@@ -644,6 +695,8 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     if (fixed) throw new DomainError('PAYMENT_ALREADY_FIXED', 'Dòng này đã sửa hình thức một lần. Còn sai thì hủy phiếu rồi lập lại.');
     if (pay.method === p.method) throw new DomainError('VALIDATION_FAILED', 'Hình thức mới giống hình thức cũ.');
     if (pay.source === 'method_fix') throw new DomainError('VALIDATION_FAILED', 'Không sửa dòng sửa.');
+    // W14: phiếu nộp tiền ngân hàng (luôn là tiền mặt ra két → vào ngân hàng) và dòng hủy không sửa hình thức: sai thì hủy phiếu.
+    if (pay.source === 'deposit_bank' || pay.source === 'cancel') throw new DomainError('PAYMENT_NOT_FIXABLE', 'Dòng này không sửa hình thức được: hủy phiếu rồi lập lại.');
     if (pay.reconciledAt) throw new DomainError('PAYMENT_RECONCILED', 'Dòng này đã khớp sao kê ngân hàng, không sửa được.');
     const [pdoc] = pay.docId ? await tx.select({ status: documents.status }).from(documents).where(eq(documents.id, pay.docId)) : [];
     if (pdoc?.status === 'cancelled') throw new DomainError('DOC_CANCELLED', 'Phiếu của dòng này đã hủy, không sửa hình thức được.');
@@ -655,6 +708,8 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     // W13: cả dòng chi sửa sang chuyển khoản cũng kiểm mã (trước chỉ kiểm dòng thu).
     if (p.method === 'bank') await assertBankRefFree(tx, p.branchId, bankRef!, pay.direction === 'in' ? { customerId: pay.customerId, now: new Date() } : undefined);
     const amt = new Decimal(pay.amount);
+    // W14: sửa làm tiền mặt RỜI két (chi chuyển khoản → chi tiền mặt; thu tiền mặt → thu chuyển khoản): két của ca phải đủ.
+    if ((pay.direction === 'out' && p.method === 'cash') || (pay.direction === 'in' && pay.method === 'cash')) await assertTillHas(tx, p.branchId, shift.userId, amt, 'sửa');
     const sign = pay.direction === 'in' ? 1 : -1;
     const memo = `Sửa hình thức: ${p.reason}`;
     const doc = await engine.post(
@@ -686,6 +741,8 @@ async function bankCandidates(q: Q, branchId: string) {
     if (fixed.has(r.id)) drop.add(r.id);
     if (r.source === 'method_fix' && r.refId && byId.get(r.refId) && byId.get(r.refId)!.direction !== r.direction) drop.add(r.id);
   }
+  // W14: phiếu nộp tiền ngân hàng đã hủy mà chưa khớp sao kê: tiền chưa từng tới ngân hàng (dòng hủy là tiền mặt về két).
+  for (const { p: r, docStatus } of rows) if (r.source === 'deposit_bank' && docStatus === 'cancelled') drop.add(r.id);
   const key = (r: { bankRef: string | null; amount: string; method: string }) => `${r.method}|${refKey(r.bankRef ?? '')}|${r.amount}`;
   const cancels = rows.filter((r) => r.p.source === 'cancel' && !drop.has(r.p.id));
   for (const { p: r, docStatus } of rows) {

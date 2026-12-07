@@ -34,8 +34,9 @@ export function parseBranchArg(s: string): BranchArg {
 export async function setupStore(db0: ReturnType<typeof createDb>['db'], taxCode: string, companyName: string, list: BranchArg[]) {
   // Một giao dịch: sai một chi nhánh thì không ghi gì.
   return db0.transaction(async (db) => {
+  // W14: chỉ thêm vai trò còn thiếu; vai trò đã có giữ nguyên quyền đại lý đã chỉnh (chạy lại lệnh không ghi đè).
   for (const r of DEFAULT_ROLES) {
-    await db.insert(roles).values(r).onConflictDoUpdate({ target: roles.code, set: { name: r.name, permissions: r.permissions } });
+    await db.insert(roles).values(r).onConflictDoNothing({ target: roles.code });
   }
   const [co] = await db.insert(companies).values({ taxCode, name: companyName }).onConflictDoUpdate({ target: companies.taxCode, set: { name: companyName } }).returning();
   const out: string[] = [];

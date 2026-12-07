@@ -105,6 +105,8 @@ export const alertDef = (code: string): AlertDef => ALERT_CATALOG[code] ?? { ...
 export const APPROVAL_LEVELS: Record<string, { managerUpTo: string | null }> = {
   /** Lệch tiền mặt kết ca (đồng). */
   shift_cash_diff: { managerUpTo: '2000000' },
+  /** Mở ca với tiền đầu ca ít hơn tiền đếm cuối ca trước (tiền rời két giữa hai ca). */
+  shift_open_gap: { managerUpTo: '2000000' },
   /** Ưu đãi bán xe (đồng). */
   vehicle_discount: { managerUpTo: '5000000' },
   /** Giá trị lệch kiểm kê (đồng, giá vốn, cộng cả thiếu và thừa). */

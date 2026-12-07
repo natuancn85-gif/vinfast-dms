@@ -23,7 +23,35 @@ export const APPROVAL_REQUEST_KINDS = {
   ro_debt: 'Đóng lệnh xưởng cho khách nợ',
   vehicle_debt: 'Giao xe khi khách chưa trả đủ',
   price_date: 'Bán xe lấy giá ngày cũ',
+  shift_open_gap: 'Mở ca với tiền đầu ca ít hơn cuối ca trước',
 } as const;
+
+/**
+ * W14: quyền chuyên môn người duyệt phải có cho từng loại việc (ngoài `approve.manager` / `approve.owner`).
+ * Vai trò tự đặt có `approve.manager` (vd. quản lý xưởng) không duyệt được việc ngoài phần mình.
+ */
+export const APPROVAL_DOMAIN_PERMISSION: Record<string, string> = {
+  expense: 'money.view',
+  deposit_bank: 'money.view',
+  deposit_refund: 'money.view',
+  shift_cash_diff: 'money.view',
+  shift_open_gap: 'money.view',
+  pos_sale: 'sales.manage',
+  pos_return: 'sales.manage',
+  vehicle_debt: 'sales.manage',
+  vehicle_discount: 'sales.manage',
+  price_date: 'sales.manage',
+  ro_price: 'money.view',
+  ro_debt: 'money.view',
+  count_diff: 'stock.count',
+};
+
+/** Người duyệt có quyền chuyên môn của loại việc. */
+export async function assertApproveDomain(q: Q, p: { userId: string; branchId: string; kind: string }) {
+  const need = APPROVAL_DOMAIN_PERMISSION[p.kind];
+  if (!need || (await hasBranchPermission(q, p.userId, p.branchId, need))) return;
+  throw new DomainError('APPROVE_NOT_YOUR_AREA', 'Việc này ngoài phần bạn phụ trách: nhờ quản lý cửa hàng hoặc chủ đại lý duyệt.', 403);
+}
 export type ApprovalRequestKind = keyof typeof APPROVAL_REQUEST_KINDS;
 
 /** Người dùng có quyền ở chi nhánh (đọc trong giao dịch, không tin vào máy khách). */
@@ -118,7 +146,10 @@ export async function decideApprovalRequest(db: Db, p: { branchId: string; id: s
     if (!a || a.branchId !== p.branchId) throw new DomainError('APPROVAL_NOT_FOUND', 'Không tìm thấy phiếu xin duyệt.', 404);
     if (a.status !== 'pending') throw new DomainError('APPROVAL_NOT_PENDING', 'Phiếu này đã được xử lý.');
     if (a.requestedBy === p.userId) throw new DomainError('APPROVAL_SELF', 'Không tự duyệt việc của mình.', 403);
-    if (p.approve) await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: a.kind, amount: a.amount ? new Decimal(a.amount) : null });
+    if (p.approve) {
+      await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: a.kind });
+      await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: a.kind, amount: a.amount ? new Decimal(a.amount) : null });
+    }
     const [r] = await tx
       .update(approvalRequests)
       .set({ status: p.approve ? 'approved' : 'rejected', decidedBy: p.userId, decidedAt: p.now, decisionNote: p.note ?? null })

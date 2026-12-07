@@ -59,20 +59,34 @@ export interface AskTurn {
   sig?: string;
 }
 
-/** Ký câu trả lời của trợ lý cho đúng người hỏi (khóa máy chủ AUTH_SECRET). */
-export const signTurn = (userId: string, text: string) => createHmac('sha256', authSecret()).update(`agent-turn\n${userId}\n${text}`).digest('base64url');
-const validTurn = (userId: string, t: AskTurn) => {
-  if (t.role === 'user') return true;
-  if (!t.sig) return false;
-  const want = Buffer.from(signTurn(userId, t.text));
-  const got = Buffer.from(t.sig);
-  return want.length === got.length && timingSafeEqual(want, got);
+/**
+ * Ký câu trả lời của trợ lý (khóa máy chủ AUTH_SECRET), gắn với người hỏi và CÂU HỎI ngay trước nó (W14):
+ * không lấy câu trả lời cũ đã ký đem ghép sau một câu hỏi khác.
+ */
+export const signTurn = (userId: string, question: string, answer: string) =>
+  createHmac('sha256', authSecret()).update(`agent-turn\n${userId}\n${question.trim()}\n${answer}`).digest('base64url');
+const sigOk = (want: string, got: string | undefined) => {
+  if (!got) return false;
+  const a = Buffer.from(want);
+  const b = Buffer.from(got);
+  return a.length === b.length && timingSafeEqual(a, b);
 };
+
+/** Lượt nào giữ: lượt người hỏi luôn giữ; lượt trợ lý phải có chữ ký đúng với câu hỏi ngay trước. */
+export function checkTurns(userId: string, history: readonly AskTurn[] | undefined) {
+  const list = history ?? [];
+  return list.map((t, i) => {
+    if (t.role === 'user') return true;
+    const prev = list[i - 1];
+    return prev?.role === 'user' && sigOk(signTurn(userId, prev.text, t.text), t.sig);
+  });
+}
 
 /** Lịch sử hỏi đáp gửi AI: bỏ lượt trợ lý giả, gộp các lượt liền nhau cùng vai. */
 export function historyFor(userId: string, history: readonly AskTurn[] | undefined) {
+  const ok = checkTurns(userId, history);
   const out: { role: 'user' | 'assistant'; content: string }[] = [];
-  for (const t of (history ?? []).filter((x) => validTurn(userId, x)).slice(-10)) {
+  for (const t of (history ?? []).filter((_, i) => ok[i]).slice(-10)) {
     const last = out[out.length - 1];
     if (last && last.role === t.role) last.content += `\n${maskText(t.text)}`;
     else out.push({ role: t.role, content: maskText(t.text) });
@@ -166,5 +180,5 @@ export async function askAssistant(
   await deps.db.transaction((tx) =>
     audit(tx, { actor: p.actor, action: 'agent_ask', entity: 'agent_commands', entityId: commands[0]?.id ?? null, after: { question, commands: commands.map((c) => c.id), stop } }),
   );
-  return { answer, sig: signTurn(p.userId, answer), commands, model: deps.model ?? AI_MODEL_DEFAULT };
+  return { answer, sig: signTurn(p.userId, p.question, answer), commands, model: deps.model ?? AI_MODEL_DEFAULT };
 }
