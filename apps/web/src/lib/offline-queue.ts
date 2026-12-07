@@ -89,6 +89,8 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
         sent++;
       } catch (e) {
         if (e instanceof ApiError && (e.code === 'NETWORK' || e.status >= 500)) break;
+        // W20: hết phiên đăng nhập / phải đổi mật khẩu: KHÔNG đánh lỗi lệnh — giữ chờ, đăng nhập lại thì gửi tiếp.
+        if (e instanceof ApiError && (e.status === 401 || e.code === 'PASSWORD_CHANGE_REQUIRED')) break;
         save(load().map((x) => (x.key === c.key ? { ...x, error: e instanceof Error ? e.message : String(e) } : x)));
       }
     }
@@ -96,6 +98,12 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
     flushing = false;
   }
   return { sent, left: load().length };
+}
+
+/** W20: lệnh bị máy chủ từ chối (đã sửa nguyên nhân, vd chọn lại ca) → gửi lại cùng khóa (không ghi hai lần). */
+export async function retryQueued(key: string) {
+  save(load().map((x) => (x.key === key ? { ...x, error: undefined } : x)));
+  return flushQueue();
 }
 
 export function dropQueued(key: string) {

@@ -105,6 +105,15 @@ async function execute(c: Ctx, k: string, params: unknown) {
     // W14: lỗi hạ tầng (mất kết nối CSDL...) không khóa lệnh: để duyệt lại được ngay (lệnh chạy theo khóa = id lệnh, không ghi hai lần).
     // W17: GIỮ người duyệt (chứng từ có thể đã ghi): lệnh thành "kẹt" ngay — người có quyền bấm duyệt lại; người xin không rút / từ chối được nữa.
     if (!(e instanceof DomainError)) {
+      // W20: lỗi lặp lại lần thứ hai (lỗi trong chính lệnh, không phải chập mạng) → dừng hẳn "lỗi", không treo duyệt lại mãi.
+      const [cur] = await c.db.select({ error: agentCommands.error }).from(agentCommands).where(eq(agentCommands.id, c.commandId));
+      if (cur?.error?.startsWith('Lỗi khi chạy lệnh')) {
+        await c.db
+          .update(agentCommands)
+          .set({ status: 'failed', error: `Lỗi khi chạy lệnh hai lần liền: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}. Kiểm tra sổ (lệnh chạy theo khóa = id lệnh) rồi báo kỹ thuật.` })
+          .where(eq(agentCommands.id, c.commandId));
+        return;
+      }
       await c.db
         .update(agentCommands)
         .set({ decidedAt: new Date(c.now.getTime() - STUCK_MS - 1000), error: 'Lỗi khi chạy lệnh (mạng / máy chủ): bấm duyệt lại.' })

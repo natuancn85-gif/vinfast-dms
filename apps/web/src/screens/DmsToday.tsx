@@ -2,7 +2,7 @@
  * Việc DMS hôm nay (T02 / QT-00): thả file vừa bấm Xuất dữ liệu trên DMS. Nhận nhiều file một lần,
  * báo file nào nhận rồi, file nào thiếu cột, dòng nào lỗi. Dưới là các file đã thả gần đây.
  */
-import { vi } from '@vin/shared';
+import { vi, vnDay } from '@vin/shared';
 import { useRef, useState } from 'react';
 import { Button, DataTable, ErrorBox, Loading, Notice, Page } from '../components/ui';
 import { api, ApiError } from '../lib/api';
@@ -53,7 +53,8 @@ export function DmsToday() {
     recent.reload();
   };
 
-  const todayDone = new Set((recent.data?.items ?? []).filter((i) => new Date(i.createdAt).toDateString() === new Date().toDateString()).map((i) => i.screen));
+  // W20: "hôm nay" theo giờ Việt Nam, không theo múi giờ của máy.
+  const todayDone = new Set((recent.data?.items ?? []).filter((i) => vnDay(new Date(i.createdAt)) === vnDay(new Date())).map((i) => i.screen));
 
   return (
     <Page title={vi.dmsImport.title}>

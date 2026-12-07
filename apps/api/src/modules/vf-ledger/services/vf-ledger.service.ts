@@ -219,6 +219,8 @@ export async function recordVfPayment(
     const ap = lines.filter((l) => l.account === 'ap_vf').reduce((s, l) => s.plus(l.amount), new Decimal(0));
     const ar = lines.filter((l) => l.account !== 'ap_vf').reduce((s, l) => s.plus(l.amount), new Decimal(0));
     if (kind === 'offset' && (!ap.eq(ar) || ap.isZero())) throw new DomainError('VF_OFFSET_UNBALANCED', `Bù trừ phải bằng nhau: phải trả VinFast ${ap.toFixed(0)}đ, VinFast nợ ${ar.toFixed(0)}đ.`);
+    // W20: tiền chuyển khoản với VinFast phải có số tham chiếu ngân hàng (để khớp sao kê).
+    if (kind !== 'offset' && p.dto.method === 'bank' && (p.dto.bankRef ?? '').trim().length < 3) throw new DomainError('BANK_REF_REQUIRED', 'Chuyển khoản phải ghi số tham chiếu ngân hàng.');
     const memo = (l: { ref: string }) => `${kind === 'in' ? 'VinFast trả' : kind === 'out' ? 'Trả VinFast' : 'Bù trừ'} ${l.ref}${p.dto.bankRef ? ` (${p.dto.bankRef})` : ''}`;
     const m: MoneyLine[] = lines.map((l) => ({ account: l.account, partner: VF, amount: l.account === 'ap_vf' ? money(l.amount) : money(l.amount).neg(), dmsRef: l.ref, memo: memo(l) }));
     if (kind === 'in') m.push({ account: p.dto.method, amount: ar, memo: `VinFast trả tiền${p.dto.bankRef ? ` (${p.dto.bankRef})` : ''}` });

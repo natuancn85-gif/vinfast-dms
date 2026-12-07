@@ -60,6 +60,9 @@ describe.skipIf(!TEST_DB_URL)('đăng nhập, phân quyền', () => {
       return fetch(`${base}/dms-imports`, { method: 'POST', headers, body: fd });
     };
     expect((await post({})).status).toBe(401);
+    // W20: mật khẩu tạm chưa đổi → chặn mọi việc khác.
+    expect(((await (await post({ authorization: `Bearer ${token}`, 'x-branch-id': env.hb.branchId })).json()) as { code: string }).code).toBe('PASSWORD_CHANGE_REQUIRED');
+    await env.pool.query(`update users set must_change_password = false`);
     expect((await post({ authorization: `Bearer ${token}` })).status).toBe(400);
     expect((await post({ authorization: `Bearer ${token}`, 'x-branch-id': env.kb.branchId })).status).toBe(403);
     const ok = await post({ authorization: `Bearer ${token}`, 'x-branch-id': env.hb.branchId });

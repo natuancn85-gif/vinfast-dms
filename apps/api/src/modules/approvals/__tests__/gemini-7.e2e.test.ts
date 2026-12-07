@@ -105,8 +105,9 @@ describe.skipIf(!TEST_DB_URL)('W15: sửa theo kiểm toán Gemini lần 7', () 
 
   const lastCount = async () => String(Math.round(Number((await pool.query(`select counted_cash c from cash_shifts where branch_id = $1 and counted_cash is not null order by closed_at desc limit 1`, [env.hb.branchId])).rows[0]?.c ?? 0)));
 
-  it('10 + 4. Thu ngân thấy số tiền phải có trong két; két chung: so với người kết ca trước', async () => {
-    expect((await call('thungan', 'GET', '/cash/shifts/mine')).body.expectedCash).toBe('10000000');
+  it('10 + 4. W20: thu ngân đếm mù (không thấy số phải có), quản lý thấy; két chung: so với người kết ca trước', async () => {
+    expect((await call('thungan', 'GET', '/cash/shifts/mine')).body.expectedCash).toBeNull();
+    expect((await call('quanly', 'GET', '/cash/shifts/mine')).body.expectedCash).toBe('10000000');
     expect((await call('thungan', 'POST', '/cash/shifts/close', { countedCash: '10000000' })).body.status).toBe('closed');
     // 4. Két chung (anh chốt): người sau so với số người trước để lại; mở ít hơn phải ghi lý do và chủ duyệt (quá 2 triệu).
     const r = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());

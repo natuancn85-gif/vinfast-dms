@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Empty, Notice, Page } from '../components/ui';
 import { fmtDateTime } from '../lib/format';
-import { dropQueued, flushQueue, queued, queueEvents, queueUser, type QueuedCommand } from '../lib/offline-queue';
+import { dropQueued, flushQueue, queued, queueEvents, queueUser, retryQueued, type QueuedCommand } from '../lib/offline-queue';
 
 export function useQueue() {
   const [q, setQ] = useState<QueuedCommand[]>(queued);
@@ -49,9 +49,12 @@ export function QueueScreen() {
             ) : c.error ? (
               <>
                 <Notice tone="warn">Máy chủ không nhận: {c.error}</Notice>
-                <Button kind="danger" onClick={() => dropQueued(c.key)}>
-                  Bỏ lệnh này
-                </Button>
+                <div className="row">
+                  <Button onClick={() => void retryQueued(c.key)}>Gửi lại</Button>
+                  <Button kind="danger" onClick={() => dropQueued(c.key)}>
+                    Bỏ lệnh này
+                  </Button>
+                </div>
               </>
             ) : (
               <span className="small">Chờ có mạng để gửi.</span>

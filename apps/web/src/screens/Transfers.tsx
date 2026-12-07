@@ -124,7 +124,8 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
   const serials = t.lines.filter((l) => l.serial && !before.includes(l.serial)).map((l) => l.serial!);
   const [seen, setSeen] = useState<string[]>([]);
   const [reason, setReason] = useState('');
-  const [key] = useState(() => crypto.randomUUID());
+  // W20: khóa mới cho mỗi lần nhận (nhận thiếu rồi nhận tiếp là việc mới); giữ khóa khi gửi lại sau lỗi mạng.
+  const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
@@ -136,8 +137,14 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
       const body = partial ? { serials: seen, partial: { reason } } : { serials: seen };
       const r = await sendOrQueue({ path: `/inventory/transfers/${t.id}/receive`, key, label: `Nhận phiếu chuyển ${t.shipDocNo ?? ''}`, branchId: branch!.branchId, body });
       if (r.queued) setQueued(true);
-      else onDone();
+      else {
+        setKey(crypto.randomUUID());
+        setSeen([]);
+        setReason('');
+        onDone();
+      }
     } catch (e) {
+      setKey(crypto.randomUUID());
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);

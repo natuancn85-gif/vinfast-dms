@@ -58,6 +58,8 @@ interface RoView extends RoRow {
   moves: { id: string; kind: string; createdAt: string; lines: { productCode: string; qty: string }[] }[];
   tech: { id: string; action: 'start' | 'stop'; at: string; photos: string[] }[];
   partsMismatch: { productCode: string; used: string; issued: string }[];
+  /** W20: phiên bản dòng lệnh lúc tải — gửi kèm khi lưu để không ghi đè dòng người khác vừa thêm. */
+  linesVersion?: string;
   canClose: boolean;
 }
 interface Reception {
@@ -335,6 +337,7 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
             discount: r.discount || undefined,
           })),
           approvalId,
+          baseVersion: ro.linesVersion,
         },
       });
       onSaved();

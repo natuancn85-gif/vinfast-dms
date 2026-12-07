@@ -54,10 +54,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
-    api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me')
+    api<{ user: SessionUser; branches: BranchAccess[]; mustChangePassword?: boolean }>('/auth/me')
       .then((r) => {
         setUser(r.user);
         setBranches(r.branches);
+        // W20: tải lại trang vẫn phải đổi mật khẩu tạm (máy chủ cũng chặn mọi việc khác).
+        setMustChange(!!r.mustChangePassword);
       })
       .catch(() => (store.token = null))
       .finally(() => setLoading(false));

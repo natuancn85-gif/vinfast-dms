@@ -13,6 +13,7 @@ export const AUTH_SECRET = Symbol('AUTH_SECRET');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Req {
+  url?: string;
   headers: Record<string, string | string[] | undefined>;
   user?: CurrentUser;
   branchId?: string;
@@ -43,6 +44,9 @@ export class AuthGuard implements CanActivate {
     const u = await this.db.query.users.findFirst({ where: eq(users.id, claims.sub) });
     if (!u?.active) throw new DomainError('AUTH_REQUIRED', 'Tài khoản đã ngừng hoạt động', 401);
     req.user = { id: u.id, username: u.username };
+    // W20: mật khẩu tạm chưa đổi → chỉ được xem mình là ai và đổi mật khẩu (tải lại trang không lách được).
+    if (u.mustChangePassword && !/\/auth\/(me|change-password|logout)(\?|$)/.test(req.url ?? ''))
+      throw new DomainError('PASSWORD_CHANGE_REQUIRED', 'Đổi mật khẩu tạm trước khi làm việc.', 403);
 
     const need = this.reflector.getAllAndOverride<string>(CAN_KEY, targets);
     if (!need) return true;

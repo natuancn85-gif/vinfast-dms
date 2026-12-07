@@ -42,6 +42,19 @@ export const OPENING_STEPS: { kind: Kind; label: string; hint: string }[] = [
   { kind: 'cash', label: '4. Tiền mặt, ngân hàng', hint: 'Số tiền mặt đếm được và số dư tài khoản ngân hàng cuối ngày khóa sổ KiotViet.' },
 ];
 
+/**
+ * W20: một dòng "Số khung  Giá vốn" dán từ Excel. Giá có thể là "25.000.000", "25,000,000.00", "25000000,00":
+ * phần lẻ ".00" / ",00" ở cuối bỏ đi (không nhân 100 lần), rồi bỏ dấu nghìn.
+ */
+export function parseVinCost(line: string): { vin: string; cost: string } | null {
+  const m = /^\s*([A-Za-z0-9]+)[\s;\t,]+(.+?)\s*$/.exec(line);
+  if (!m) return null;
+  const raw = m[2]!.replace(/[^\d.,]/g, '');
+  const noDec = raw.replace(/[.,]\d{1,2}$/, '');
+  const cost = noDec.replace(/\D/g, '');
+  return cost ? { vin: m[1]!, cost } : null;
+}
+
 const SUMMARY_LABEL: Record<string, [string, 'money' | 'n']> = {
   lines: ['Số mã', 'n'],
   withStock: ['Mã còn tồn', 'n'],
@@ -193,9 +206,8 @@ function VehicleStep({ missing, onPreview }: { missing: number; onPreview: (i: O
     try {
       const list = costs
         .split('\n')
-        .map((l) => l.trim().split(/[\s,;\t]+/))
-        .filter((p) => p.length >= 2 && p[0])
-        .map(([vin, cost]) => ({ vin: vin!, cost: cost!.replace(/\D/g, '') }));
+        .map(parseVinCost)
+        .filter((x): x is { vin: string; cost: string } => !!x);
       onPreview(await api<OpeningImport>('/opening/vehicles', { method: 'POST', body: { warehouseId: warehouse, costs: list } }));
     } catch (e) {
       setErr(e as Error);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi as v } from 'vitest';
-import { flushQueue, queued, sendOrQueue, setQueueUser } from '../lib/offline-queue';
+import { flushQueue, queued, retryQueued, sendOrQueue, setQueueUser } from '../lib/offline-queue';
 
 afterEach(() => {
   v.unstubAllGlobals();
@@ -68,5 +68,20 @@ describe('Hàng đợi khi mất mạng', () => {
     expect(await flushQueue()).toEqual({ sent: 0, left: 1 });
     expect(f).not.toHaveBeenCalled();
     expect(queued()[0]!.error).toMatch(/không ghi người tạo/);
+  });
+  it('W20: hết phiên đăng nhập (401) lúc gửi lại → lệnh vẫn chờ, không bị đánh lỗi; lệnh lỗi bấm "Gửi lại" được', async () => {
+    setQueueUser(A);
+    v.stubGlobal('fetch', async () => {
+      throw new TypeError('offline');
+    });
+    await sendOrQueue(cmd);
+    v.stubGlobal('fetch', async () => json({ code: 'AUTH_REQUIRED', message: 'Cần đăng nhập' }, 401));
+    expect(await flushQueue()).toEqual({ sent: 0, left: 1 });
+    expect(queued()[0]!.error).toBeUndefined();
+    v.stubGlobal('fetch', async () => json({ code: 'SHIFT_NOT_OPEN', message: 'Chưa mở ca' }, 400));
+    await flushQueue();
+    expect(queued()[0]!.error).toBe('Chưa mở ca');
+    v.stubGlobal('fetch', async () => json({ ok: 1 }));
+    expect(await retryQueued('k1')).toEqual({ sent: 1, left: 0 });
   });
 });
