@@ -194,9 +194,13 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
 
   it('hủy đơn chưa giao: hoàn tiền ra ca người hủy, xe được ghép cho đơn khác', async () => {
     expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale1}/cancel`, { reason: 'thử', refund: true }, randomUUID())).body.code).toBe('VEHICLE_SALE_DELIVERED');
-    expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/cancel`, { reason: 'khách đổi ý', refund: true }, randomUUID())).body.code).toBe('SHIFT_NOT_OPEN');
+    expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/cancel`, { reason: 'khách đổi ý', refund: true, refundBankRef: 'FT26HOANXE01' }, randomUUID())).body.code).toBe('SHIFT_NOT_OPEN');
     await call('quanlygia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
-    const c = await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/cancel`, { reason: 'khách đổi ý', refund: true }, randomUUID());
+    // W22: hoàn qua chuyển khoản phải có mã giao dịch chuyển trả; bấm lại cùng khóa → kết quả cũ.
+    expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/cancel`, { reason: 'khách đổi ý', refund: true }, randomUUID())).body.code).toBe('REFUND_BANK_REF_REQUIRED');
+    const ck = randomUUID();
+    const c = await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/cancel`, { reason: 'khách đổi ý', refund: true, refundBankRef: 'FT26HOANXE01' }, ck);
+    expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/cancel`, { reason: 'khách đổi ý', refund: true, refundBankRef: 'FT26HOANXE01' }, ck)).body.duplicate).toBe(true);
     expect([c.body.sale.status, c.body.refundDocNo.slice(0, 3)]).toEqual(['cancelled', 'HX-']);
     expect(await acct('customer_deposit')).toBe('0');
     const out = (await pool.query(`select method, amount::text a from payments where source = 'vehicle_refund'`)).rows;

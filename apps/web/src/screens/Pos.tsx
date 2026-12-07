@@ -8,7 +8,7 @@ import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Notice, Page } from '../components/ui';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
@@ -170,7 +170,16 @@ function TodaySales({ tick }: { tick: number }) {
     if (!reason?.trim()) return;
     setErr(null);
     try {
-      await api(`/pos/sales/${s.id}/cancel`, { body: { reason }, idempotencyKey: crypto.randomUUID() });
+      const key = crypto.randomUUID();
+      try {
+        await api(`/pos/sales/${s.id}/cancel`, { body: { reason }, idempotencyKey: key });
+      } catch (e) {
+        // W22: tiền chuyển khoản đã khớp sao kê → hỏi mã giao dịch chuyển trả khách.
+        if (!(e instanceof ApiError && e.code === 'REFUND_BANK_REF_REQUIRED')) throw e;
+        const refundBankRef = window.prompt(`${e.message}\nMã giao dịch chuyển trả:`);
+        if (!refundBankRef?.trim()) return;
+        await api(`/pos/sales/${s.id}/cancel`, { body: { reason, refundBankRef }, idempotencyKey: key });
+      }
       r.reload();
     } catch (e) {
       setErr(e as Error);

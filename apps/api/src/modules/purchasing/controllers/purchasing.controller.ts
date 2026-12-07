@@ -7,7 +7,7 @@ import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { cancelOrder, createOrder, exportOrderFile, listOrders, suggestions, vehicleSuggestions } from '../services/purchasing.service.js';
+import { cancelOrder, createOrder, exportOrderFile, linkOrder, listOrders, poCandidates, suggestions, vehicleSuggestions } from '../services/purchasing.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cancelDto = z.object({ reason: z.string().trim().min(1).max(300) });
@@ -53,6 +53,21 @@ export class PurchasingController {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${f.fileName}"`);
     return new StreamableFile(f.buffer);
+  }
+
+  /** GET /purchasing/orders/:id/po-candidates — W22: PO chưa ghép trong file POSO (chọn để ghép tay). */
+  @Get('orders/:id/po-candidates')
+  @Can('purchase.manage')
+  candidates(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return poCandidates(this.db, req.branchId, id);
+  }
+
+  /** POST /purchasing/orders/:id/link {dmsPoNo} — W22: ghép tay với PO chọn từ file POSO (không gõ mã). */
+  @Post('orders/:id/link')
+  @Can('purchase.manage')
+  link(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { dmsPoNo } = parseBody(z.object({ dmsPoNo: z.string().trim().min(3).max(40) }), body);
+    return linkOrder(this.db, { id, branchId: req.branchId, dmsPoNo, actor: req.user.username, now: new Date() });
   }
 
   @Post('orders/:id/cancel')

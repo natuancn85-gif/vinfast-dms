@@ -297,10 +297,19 @@ export async function deliverVehicleSale(
 }
 
 /** Hủy đơn chưa giao. `refund`: trả lại toàn bộ tiền đã thu (ra ca người hủy, theo hình thức đã thu); không thì tiền giữ ở Tiền cọc của khách. */
-export async function cancelVehicleSale(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; actor: string; reason: string; refund: boolean; now: Date }) {
+export async function cancelVehicleSale(
+  db: Db,
+  engine: PostingEngine,
+  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; reason: string; refund: boolean; refundBankRef?: string; now: Date },
+) {
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
-    if (s.status === 'cancelled') throw new DomainError('VEHICLE_SALE_CANCELLED', 'Đơn đã hủy.');
+    // W22: bấm lại sau khi mạng rớt (cùng khóa / cùng lý do) → trả kết quả cũ, không báo lỗi.
+    if (s.status === 'cancelled') {
+      const [doc] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
+      if (doc || s.cancelReason === p.reason) return { sale: s, refundDocNo: doc?.docNo ?? null, duplicate: true };
+      throw new DomainError('VEHICLE_SALE_CANCELLED', 'Đơn đã hủy.');
+    }
     if (s.status === 'delivered') throw new DomainError('VEHICLE_SALE_DELIVERED', 'Xe đã giao: làm phiếu trả xe, không hủy đơn.');
     let docNo: string | null = null;
     const paid = new Decimal(s.paid);
@@ -308,15 +317,24 @@ export async function cancelVehicleSale(db: Db, engine: PostingEngine, p: { key:
       const rows = await tx
         .select({ method: payments.method, s: sql<string>`sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end)` })
         .from(payments)
-        .where(and(eq(payments.refId, s.id), inArray(payments.source, ['vehicle_sale', 'vehicle_refund'])))
+        // W22: tính cả dòng sửa hình thức (tiền mặt ↔ chuyển khoản) của các khoản thu đơn này: hoàn đúng hình thức thật.
+        .where(
+          or(
+            and(eq(payments.refId, s.id), inArray(payments.source, ['vehicle_sale', 'vehicle_refund'])),
+            and(eq(payments.source, 'method_fix'), sql`${payments.refId} in (select p2.id from payments p2 where p2.ref_id = ${s.id} and p2.source = 'vehicle_sale')`),
+          ),
+        )
         .groupBy(payments.method);
       const back = rows.map((r) => ({ method: r.method, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
       // Hoàn theo hình thức đã thu vào két; phần khách trả bằng tiền cọc cũ (W10) vẫn nằm ở Tiền cọc của khách.
       const backSum = back.reduce((a, b) => a.plus(b.amount), new Decimal(0));
+      // W22: hoàn qua ngân hàng là một lần chuyển khoản mới: ghi mã giao dịch chuyển trả để đối chiếu sao kê.
+      if (back.some((b) => b.method === 'bank') && (p.refundBankRef ?? '').trim().length < 6)
+        throw new DomainError('REFUND_BANK_REF_REQUIRED', `Hoàn ${back.find((b) => b.method === 'bank')!.amount.toFixed(0)}đ qua chuyển khoản: chuyển cho khách xong, ghi mã giao dịch chuyển trả rồi hủy đơn.`);
       if (backSum.gt(0)) {
         const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: backSum, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
         const doc = await engine.post({ id: p.key, docType: 'HX', branchId: s.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: s.id, reason: p.reason } }, tx);
-        const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason }));
+        const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: b.method === 'bank' ? p.refundBankRef!.trim() : undefined }));
         await recordPayments(tx, { branchId: s.branchId, userId: p.userId, docId: doc.doc.id, rows: out });
         docNo = doc.doc.docNo;
       }

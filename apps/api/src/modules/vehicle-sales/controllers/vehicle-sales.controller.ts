@@ -13,7 +13,7 @@ import { approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicl
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
 const vinDto = z.object({ vin: z.string().trim().min(5).max(30) });
-const cancelDto = z.object({ reason: z.string().trim().min(1).max(300), refund: z.boolean() });
+const cancelDto = z.object({ reason: z.string().trim().min(1).max(300), refund: z.boolean(), refundBankRef: z.string().trim().max(60).optional() });
 const STATUSES = new Set(['ordered', 'vin_matched', 'delivered', 'cancelled']);
 
 /** Bán xe (T08 / QT-04). */
@@ -99,6 +99,6 @@ export class VehicleSalesController {
   @Can('docs.cancel')
   cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(cancelDto, body);
-    return cancelVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, reason: dto.reason, refund: dto.refund, now: new Date() });
+    return cancelVehicleSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, reason: dto.reason, refund: dto.refund, refundBankRef: dto.refundBankRef, now: new Date() });
   }
 }
