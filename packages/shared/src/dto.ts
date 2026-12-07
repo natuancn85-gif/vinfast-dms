@@ -156,7 +156,11 @@ const approvalId = z.string().uuid().optional();
 export const payLineDto = z
   .object({ method: z.enum(['cash', 'bank', 'deposit']), amount: moneyStr9, ref: bankRef.optional() })
   .refine((p) => p.method !== 'bank' || !!p.ref, { message: 'Chuyển khoản phải ghi mã giao dịch ngân hàng.', path: ['ref'] });
-export const openShiftDto = z.object({ openingCash: moneyStr9 });
+export const openShiftDto = z.object({
+  openingCash: moneyStr9,
+  /** Bắt buộc khi tiền đầu ca khác tiền đếm cuối ca trước (W13): chênh lệch đi đâu. */
+  note: z.string().trim().min(3).max(300).optional(),
+});
 export const closeShiftDto = z.object({ countedCash: moneyStr9, note: z.string().trim().max(300).optional() });
 export const voucherDto = z.object({
   kind: z.enum(['debt', 'expense', 'deposit_bank', 'deposit_refund']),

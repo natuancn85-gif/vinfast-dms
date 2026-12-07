@@ -78,7 +78,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     if (over.length || debt.gt(0)) {
       const overDiscount = over.reduce((s, l) => s.plus(l.discount), new Decimal(0));
       const [cu] = p.dto.customerId ? await tx.select({ name: customers.name, phone: customers.phone }).from(customers).where(eq(customers.id, p.dto.customerId)) : [];
-      const who = cu ? `, khách ${cu.name}${cu.phone ? ` (…${cu.phone.slice(-3)})` : ''}` : '';
+      const who = cu ? `, khách «${cu.name}»${cu.phone ? ` (…${cu.phone.slice(-3)})` : ''}` : '';
       const why = [over.length ? `giảm ${overDiscount.toFixed(0)}đ (${over.map((l) => l.productCode).join(', ')})` : '', debt.gt(0) ? `khách nợ ${debt.toFixed(0)}đ` : ''].filter(Boolean).join(', ');
       await requireApproval(tx, {
         branchId: p.branchId,

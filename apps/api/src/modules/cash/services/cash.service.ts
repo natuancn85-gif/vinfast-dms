@@ -3,7 +3,7 @@
  * Mọi khoản thu trên PM (bán quầy, xưởng T10, bán xe T08, thu nợ) vào ca đang mở của người thu (`recordPayments`).
  */
 import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
-import { branches, cashShifts, customers, documents, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { alerts, branches, cashShifts, customers, documents, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { phone as phoneDigits } from '@vin/dms';
 import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnDay, vnToUtc, type CccdInfo } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -153,14 +153,52 @@ export async function openShiftOf(q: Q, branchId: string, userId: string, lock =
   return s ?? null;
 }
 
-export async function openShift(db: Db, p: { id: string; branchId: string; userId: string; openingCash: string; now: Date }) {
+/**
+ * Mở ca. W13: tiền đầu ca so với tiền đếm cuối ca trước của chính người đó ở chi nhánh (mỗi thu ngân một két).
+ * Khác nhau (rút ra / bỏ thêm giữa hai ca) → phải ghi lý do, mở cảnh báo đỏ `SHIFT_OPENING_GAP` cho quản lý.
+ */
+export async function openShift(db: Db, p: { id: string; branchId: string; userId: string; openingCash: string; note?: string; now: Date }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.cashShifts.findFirst({ where: eq(cashShifts.id, p.id) });
     if (old) return old;
     if (await openShiftOf(tx, p.branchId, p.userId)) throw new DomainError('SHIFT_ALREADY_OPEN', 'Bạn đang có ca mở ở chi nhánh này. Kết ca cũ trước.');
-    const [s] = await tx.insert(cashShifts).values({ id: p.id, branchId: p.branchId, userId: p.userId, openingCash: moneyToDb(money(p.openingCash))!, openedAt: p.now }).returning();
+    const opening = money(p.openingCash);
+    const prev = await lastCounted(tx, p.branchId, p.userId);
+    const gap = prev ? opening.minus(prev.counted) : new Decimal(0);
+    if (!gap.isZero() && !p.note?.trim())
+      throw new DomainError('SHIFT_OPENING_GAP', `Ca trước kết với ${prev!.counted.toFixed(0)}đ tiền mặt, ca này mở với ${opening.toFixed(0)}đ (${gap.gt(0) ? 'thêm' : 'bớt'} ${gap.abs().toFixed(0)}đ). Ghi lý do (đưa ai, nộp đâu) rồi mở ca.`, 400, {
+        lastCounted: prev!.counted.toFixed(0),
+      });
+    const [s] = await tx.insert(cashShifts).values({ id: p.id, branchId: p.branchId, userId: p.userId, openingCash: moneyToDb(opening)!, openedAt: p.now }).returning();
+    if (!gap.isZero()) {
+      const [u] = await tx.select({ name: users.fullName }).from(users).where(eq(users.id, p.userId));
+      await tx
+        .insert(alerts)
+        .values({ branchId: p.branchId, code: 'SHIFT_OPENING_GAP', refId: s!.id, message: `${u?.name ?? 'Thu ngân'} mở ca với ${opening.toFixed(0)}đ, ca trước kết ${prev!.counted.toFixed(0)}đ (${gap.gt(0) ? '+' : '−'}${gap.abs().toFixed(0)}đ): ${p.note!.trim()}` })
+        .onConflictDoNothing();
+      await audit(tx, { actor: u?.name ?? p.userId, action: 'open_gap', entity: 'cash_shifts', entityId: s!.id, after: { opening: opening.toFixed(0), lastCounted: prev!.counted.toFixed(0), note: p.note!.trim() } });
+    }
     return s!;
   });
+}
+
+async function lastCounted(tx: Tx, branchId: string, userId: string) {
+  // Mỗi thu ngân một két: so với ca trước của CHÍNH người đó ở chi nhánh này.
+  const [r] = await tx
+    .select({ counted: cashShifts.countedCash })
+    .from(cashShifts)
+    .where(and(eq(cashShifts.branchId, branchId), eq(cashShifts.userId, userId), sql`${cashShifts.countedCash} is not null`))
+    .orderBy(desc(cashShifts.closedAt))
+    .limit(1);
+  return r?.counted != null ? { counted: new Decimal(r.counted) } : null;
+}
+
+/** Tiền mặt còn trong két ca đang mở của người lập phiếu (W13): chi / trả tiền mặt không quá số này. */
+async function assertTillHas(tx: Tx, branchId: string, userId: string, amt: Decimal, what: string) {
+  const shift = await openShiftOf(tx, branchId, userId, true);
+  if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân.');
+  const inTill = expectedCash(new Decimal(shift.openingCash), await shiftRows(tx, shift.id));
+  if (amt.gt(inTill)) throw new DomainError('CASH_NOT_ENOUGH', `Két của ca chỉ có ${inTill.toFixed(0)}đ tiền mặt, không ${what} ${amt.toFixed(0)}đ được.`);
 }
 
 export interface PaymentIn {
@@ -335,7 +373,8 @@ async function shortageThisMonth(q: Q, branchId: string, userId: string, now: Da
   const [r] = await q
     .select({ s: sql<string>`coalesce(sum(-${cashShifts.diff}) filter (where ${cashShifts.diff} < 0), 0)` })
     .from(cashShifts)
-    .where(and(eq(cashShifts.branchId, branchId), eq(cashShifts.userId, userId), gte(cashShifts.openedAt, vnToUtc(y, m, 1)), sql`${cashShifts.status} <> 'open'`));
+    // W13: tính theo lúc KẾT ca (ca mở cuối tháng, kết đầu tháng sau vẫn cộng vào tháng kết).
+    .where(and(eq(cashShifts.branchId, branchId), eq(cashShifts.userId, userId), gte(cashShifts.closedAt, vnToUtc(y, m, 1)), sql`${cashShifts.status} <> 'open'`));
   return new Decimal(r!.s);
 }
 
@@ -459,10 +498,12 @@ export async function postVoucher(
       if (today.gt(CASH_THRESHOLDS.expensePerDay))
         await approve(
           'expense',
-          `Chi ${amt.toFixed(0)}đ: ${p.note.trim()} (cả ngày ${today.toFixed(0)}đ)`,
+          // Nội dung phiếu duyệt không ghi tổng ngày (W13): chi nhỏ xen giữa lúc chờ duyệt không làm phiếu duyệt mất hiệu lực.
+          `Chi ${amt.toFixed(0)}đ: ${p.note.trim()}`,
           'EXPENSE_NEEDS_APPROVAL',
           `Phiếu chi trong ngày của bạn sẽ thành ${today.toFixed(0)}đ, quá ${CASH_THRESHOLDS.expensePerDay.toFixed(0)}đ: cần quản lý duyệt.`,
         );
+      if (method === 'cash') await assertTillHas(tx, p.branchId, p.userId, amt, 'chi');
       docType = 'PC';
       lines = [
         { account: 'dealer_expense', amount: amt, memo: p.note },
@@ -488,7 +529,8 @@ export async function postVoucher(
       const held = await freeDeposit(tx, p.customerId);
       if (amt.gt(held)) throw new DomainError('DEPOSIT_REFUND_OVER', `Khách chỉ còn ${held.toFixed(0)}đ tiền cọc trả lại được (không tính tiền đã gắn vào đơn xe chưa giao).`);
       if (!p.note || p.note.trim().length < 3) throw new DomainError('VALIDATION_FAILED', 'Ghi lý do trả lại tiền cọc.');
-      await approve('deposit_refund', `Trả lại ${amt.toFixed(0)}đ tiền cọc cho khách ${c.name}: ${p.note.trim()}`, 'DEPOSIT_REFUND_NEEDS_APPROVAL', 'Trả lại tiền cọc cần quản lý duyệt.');
+      await approve('deposit_refund', `Trả lại ${amt.toFixed(0)}đ tiền cọc cho khách «${c.name}»: ${p.note.trim()}`, 'DEPOSIT_REFUND_NEEDS_APPROVAL', 'Trả lại tiền cọc cần quản lý duyệt.');
+      if (method === 'cash') await assertTillHas(tx, p.branchId, p.userId, amt, 'trả');
       docType = 'HX';
       lines = [
         { account: 'customer_deposit', partner: p.customerId, amount: amt, memo: 'Trả lại tiền cọc' },
@@ -509,22 +551,24 @@ export async function postVoucher(
  * hiện ở chi nhánh khách từng phát sinh nợ / trả nợ. `here` = phần phát sinh ở chi nhánh đang xem.
  */
 export async function customerDebts(q: Q, branchId: string) {
-  const rows = await q
-    .select({
-      customerId: moneyLedger.partner,
-      balance: sql<string>`sum(${moneyLedger.amount})`,
-      here: sql<string>`coalesce(sum(${moneyLedger.amount}) filter (where ${moneyLedger.branchId} = ${branchId}), 0)`,
-      since: sql<string>`min(${moneyLedger.txnTime})`,
-      last: sql<string>`max(${moneyLedger.txnTime})`,
-      name: customers.name,
-      phone: customers.phone,
-    })
-    .from(moneyLedger)
-    .innerJoin(customers, sql`${customers.id}::text = ${moneyLedger.partner}`)
-    .where(and(eq(moneyLedger.account, 'ar_customer'), sql`${moneyLedger.branchId} in (select id from branches where company_id = (select company_id from branches where id = ${branchId}))`))
-    .groupBy(moneyLedger.partner, customers.name, customers.phone)
-    .having(sql`sum(${moneyLedger.amount}) <> 0 and bool_or(${moneyLedger.branchId} = ${branchId})`)
-    .orderBy(sql`min(${moneyLedger.txnTime})`);
+  // W13: chỉ khách có phát sinh nợ / trả nợ ở chi nhánh này còn khác 0 (`here`); "nợ từ" = sau lần cuối khách hết nợ (tuổi nợ đúng).
+  const rows = (
+    await q.execute(sql`
+    with e as (
+      select partner, branch_id, txn_time, amount,
+             sum(amount) over (partition by partner order by txn_time, id) run
+      from money_ledger
+      where account = 'ar_customer' and branch_id in (select id from branches where company_id = (select company_id from branches where id = ${branchId}))
+    ), z as (select partner, max(txn_time) filter (where run <= 0) last_zero from e group by partner)
+    select e.partner "customerId", sum(e.amount)::text balance,
+           coalesce(sum(e.amount) filter (where e.branch_id = ${branchId}), 0)::text here,
+           min(e.txn_time) filter (where z.last_zero is null or e.txn_time > z.last_zero) since,
+           max(e.txn_time) last, c.name, c.phone
+    from e join z on z.partner = e.partner join customers c on c.id::text = e.partner
+    group by e.partner, c.name, c.phone
+    having sum(e.amount) <> 0 and coalesce(sum(e.amount) filter (where e.branch_id = ${branchId}), 0) <> 0
+    order by 4`)
+  ).rows as { customerId: string; balance: string; here: string; since: Date; last: Date; name: string; phone: string | null }[];
   return rows.map((r) => ({ ...r, balance: new Decimal(r.balance).toFixed(0), here: new Decimal(r.here).toFixed(0) }));
 }
 
@@ -571,6 +615,9 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
     const rows = await tx.select().from(payments).where(eq(payments.docId, d.id));
     // W12: tiền đã khớp sao kê là tiền thật đã qua ngân hàng; hủy phiếu sẽ làm sổ ngân hàng lệch sao kê.
     if (rows.some((r) => r.reconciledAt)) throw new DomainError('PAYMENT_RECONCILED', 'Phiếu đã khớp sao kê ngân hàng, không hủy được. Tiền trả lại khách thì lập phiếu chi mới.');
+    // W13: hủy phiếu THU tiền mặt = lấy tiền ra khỏi két người hủy: két phải đủ.
+    const cashBack = rows.filter((r) => r.direction === 'in' && r.method === 'cash').reduce((a, r) => a.plus(r.amount), new Decimal(0));
+    if (cashBack.gt(0)) await assertTillHas(tx, p.branchId, p.userId, cashBack, 'hoàn');
     await recordPayments(tx, {
       branchId: p.branchId,
       userId: p.userId,
@@ -605,7 +652,8 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     if (!shift || shift.status !== 'open') throw new DomainError('SHIFT_NOT_OPEN', 'Ca của dòng này đã kết: chỉ sửa được khi ca còn mở.');
     const bankRef = p.bankRef?.trim() || null;
     if (p.method === 'bank' && !bankRef) throw new DomainError('BANK_REF_REQUIRED', 'Ghi mã giao dịch ngân hàng.');
-    if (p.method === 'bank' && pay.direction === 'in') await assertBankRefFree(tx, p.branchId, bankRef!, { customerId: pay.customerId, now: new Date() });
+    // W13: cả dòng chi sửa sang chuyển khoản cũng kiểm mã (trước chỉ kiểm dòng thu).
+    if (p.method === 'bank') await assertBankRefFree(tx, p.branchId, bankRef!, pay.direction === 'in' ? { customerId: pay.customerId, now: new Date() } : undefined);
     const amt = new Decimal(pay.amount);
     const sign = pay.direction === 'in' ? 1 : -1;
     const memo = `Sửa hình thức: ${p.reason}`;
@@ -625,11 +673,30 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
 /** Dòng thu/chi chờ khớp sao kê: chuyển khoản và nộp tiền mặt vào ngân hàng. Số có dấu như trên sao kê (+ tiền vào tài khoản). */
 async function bankCandidates(q: Q, branchId: string) {
   const rows = await q
-    .select()
+    .select({ p: payments, docStatus: documents.status })
     .from(payments)
+    .leftJoin(documents, eq(documents.id, payments.docId))
     .where(and(eq(payments.branchId, branchId), sql`${payments.reconciledAt} is null`, sql`(${payments.method} = 'bank' or ${payments.source} = 'deposit_bank')`))
     .orderBy(asc(payments.createdAt));
-  return rows.map((r) => ({ ...r, signed: r.source === 'deposit_bank' ? new Decimal(r.amount) : r.direction === 'in' ? new Decimal(r.amount) : new Decimal(r.amount).neg() }));
+  // W13: bỏ các cặp tiền chưa từng qua ngân hàng — dòng đã sửa hình thức + dòng đảo của nó; phiếu đã hủy (chưa khớp sao kê) + dòng hủy cùng mã, cùng số tiền.
+  const fixed = new Set(rows.filter((r) => r.p.source === 'method_fix' && r.p.refId).map((r) => r.p.refId!));
+  const byId = new Map(rows.map((r) => [r.p.id, r.p]));
+  const drop = new Set<string>();
+  for (const { p: r } of rows) {
+    if (fixed.has(r.id)) drop.add(r.id);
+    if (r.source === 'method_fix' && r.refId && byId.get(r.refId) && byId.get(r.refId)!.direction !== r.direction) drop.add(r.id);
+  }
+  const key = (r: { bankRef: string | null; amount: string; method: string }) => `${r.method}|${refKey(r.bankRef ?? '')}|${r.amount}`;
+  const cancels = rows.filter((r) => r.p.source === 'cancel' && !drop.has(r.p.id));
+  for (const { p: r, docStatus } of rows) {
+    if (docStatus !== 'cancelled' || r.source === 'cancel' || drop.has(r.id)) continue;
+    const pair = cancels.find((c) => !drop.has(c.p.id) && c.p.direction !== r.direction && key(c.p) === key(r));
+    if (pair) drop.add(r.id).add(pair.p.id);
+  }
+  return rows
+    .map((r) => r.p)
+    .filter((r) => !drop.has(r.id))
+    .map((r) => ({ ...r, signed: r.source === 'deposit_bank' ? new Decimal(r.amount) : r.direction === 'in' ? new Decimal(r.amount) : new Decimal(r.amount).neg() }));
 }
 
 export async function bankUnreconciled(q: Q, branchId: string, now: Date) {

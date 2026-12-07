@@ -33,7 +33,7 @@ export class AgentController {
     const dto = parseBody(
       z.object({
         question: z.string().trim().min(2, 'Gõ câu hỏi').max(2000),
-        history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(4000) })).max(20).optional(),
+        history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(4000), sig: z.string().max(100).optional() })).max(20).optional(),
       }),
       body,
     );

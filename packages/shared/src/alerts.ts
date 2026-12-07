@@ -64,6 +64,7 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   PAID_NOT_DELIVERED: A('sales', 'yellow', ['sales'], 'Khách trả đủ chưa giao xe', 'Hẹn giao xe.'),
   // Tiền
   SHIFT_CASH_DIFF: A('cash', 'red', ['manager'], 'Kết ca lệch tiền mặt', 'Quản lý duyệt ca.'),
+  SHIFT_OPENING_GAP: A('cash', 'red', ['manager'], 'Tiền đầu ca khác tiền cuối ca trước', 'Hỏi người mở ca: tiền chênh đã đưa cho ai, có phiếu không. Xong bấm Đã xử lý.', true),
   // Xưởng
   RO_LATE: A('workshop', 'yellow', ['service_advisor'], 'Lệnh sửa chữa quá hẹn', 'Báo khách, đẩy KTV.'),
   WS_DEBT_OPEN: A('workshop', 'yellow', ['service_advisor', 'cashier'], 'Khách nợ tiền xưởng', 'Thu nợ.'),

@@ -5,7 +5,7 @@ import { AskApproval } from '../components/AskApproval';
 import { PasteTable, type PasteResult } from '../components/PasteTable';
 import { MoneyInput } from '../components/Payments';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
@@ -252,13 +252,15 @@ export function Cash() {
   const [err, setErr] = useState<Error | null>(null);
   const [closed, setClosed] = useState<Shift | null>(null);
   const [openShift, setOpenShift] = useState<string | null>(null);
+  const [openNote, setOpenNote] = useState('');
+  const gap = err instanceof ApiError && err.code === 'SHIFT_OPENING_GAP';
   const s = mine.data;
 
   const open = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await api('/cash/shifts', { body: { openingCash: opening || '0' }, idempotencyKey: key });
+      await api('/cash/shifts', { body: { openingCash: opening || '0', note: openNote.trim() || undefined }, idempotencyKey: key });
       mine.reload();
     } catch (e) {
       setErr(e as Error);
@@ -296,6 +298,11 @@ export function Cash() {
           <Field label="Tiền mặt đầu ca">
             <MoneyInput label="Tiền mặt đầu ca" value={opening} onChange={setOpening} />
           </Field>
+          {(gap || openNote) && (
+            <Field label="Lý do tiền đầu ca khác cuối ca trước" hint="Ví dụ: đã nộp 500.000đ cho chị quản lý. Quản lý sẽ thấy cảnh báo này.">
+              <Input value={openNote} maxLength={300} onChange={(e) => setOpenNote(e.target.value)} />
+            </Field>
+          )}
           <Button busy={busy} onClick={open}>
             Mở ca
           </Button>
