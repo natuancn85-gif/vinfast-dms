@@ -155,6 +155,13 @@
       "when": 1796625316397,
       "tag": "0021_w21_ma_de_nghi_cu",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796635916133,
+      "tag": "0022_w24_ban_xe_kem_qua",
+      "breakpoints": true
     }
   ]
 }

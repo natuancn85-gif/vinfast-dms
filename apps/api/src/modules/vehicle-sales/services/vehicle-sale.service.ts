@@ -5,14 +5,14 @@
  */
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { branches, claimBatches, claimBatchLines, customers, dmsSalesOrders, documents, items, payments, receiptLines, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { warehouses, branches, claimBatches, claimBatchLines, customers, dmsSalesOrders, documents, items, payments, receiptLines, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, money, needsOwner, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch, customerCard, depositLines, recordPayments, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
-import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
+import { issueLines, lockStocks, warehouseOf, whereIsSerial } from '../../inventory/index.js';
+import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHOLDS, vehicleSaleAlerts } from './vehicle-sale-rules.js';
@@ -33,7 +33,52 @@ export interface VehicleSaleIn {
   dueDate?: string;
   vin?: string;
   payments: Pay[];
+  /** W24: hàng bán kèm / quà tặng. */
+  extras?: { kind: 'accessory' | 'gift'; productCode: string; qty: string; discount?: string }[];
+  attachments?: { ref: string; name: string }[];
   approvalId?: string;
+}
+
+/** W24: một dòng hàng bán kèm / quà trên đơn xe (lưu jsonb). */
+export interface SaleExtra {
+  kind: 'accessory' | 'gift';
+  productCode: string;
+  name: string;
+  qty: string;
+  unitPrice: string;
+  discount: string;
+  amount: string;
+  vatRate: number;
+}
+const STOCK_KINDS = ['part', 'accessory', 'external', 'battery'];
+
+/** W24: kiểm và tính tiền hàng bán kèm / quà. Bán kèm theo giá bán lẻ ngày lấy giá; quà phải là mã đánh dấu quà, 0đ. */
+async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date, list: NonNullable<VehicleSaleIn['extras']>) {
+  if (!list.length) return { extras: [] as SaleExtra[], total: new Decimal(0) };
+  const codes = [...new Set(list.map((l) => l.productCode))];
+  const found = await tx.select().from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
+  const prices = await pricesAt(tx, found.map((i) => i.id), { branchId, at });
+  const out: SaleExtra[] = [];
+  for (const l of list) {
+    const it = found.find((i) => i.productCode === l.productCode);
+    if (!it || !STOCK_KINDS.includes(it.kind)) throw new DomainError('EXTRA_ITEM_INVALID', `Mã ${l.productCode} không phải hàng trong kho (phụ tùng, phụ kiện, hàng ngoài).`);
+    if (!it.active) throw new DomainError('ITEM_INACTIVE', `Mã ${l.productCode} đã ngừng bán.`);
+    const qty = new Decimal(l.qty);
+    if (qty.lte(0)) throw new DomainError('VALIDATION_FAILED', `Mã ${l.productCode}: số lượng phải lớn hơn 0.`);
+    if (it.tracking === 'serial') throw new DomainError('EXTRA_ITEM_INVALID', `Mã ${l.productCode} quản lý theo serial: bán ở mục pin.`);
+    if (l.kind === 'gift') {
+      if (!it.isGift) throw new DomainError('GIFT_ITEM_INVALID', `Mã ${l.productCode} chưa được đánh dấu là quà tặng (Danh mục → Sửa → Quà tặng).`);
+      out.push({ kind: 'gift', productCode: it.productCode, name: it.name, qty: qty.toString(), unitPrice: '0', discount: '0', amount: '0', vatRate: it.vatRate ?? 10 });
+      continue;
+    }
+    const price = prices.get(it.id);
+    if (!price) throw new DomainError('PRICE_MISSING', `Mã ${l.productCode} chưa có giá bán lẻ.`);
+    const gross = price.mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    const discount = money(l.discount ?? '0');
+    if (discount.gt(gross)) throw new DomainError('DISCOUNT_INVALID', `Mã ${l.productCode}: giảm giá lớn hơn thành tiền.`);
+    out.push({ kind: 'accessory', productCode: it.productCode, name: it.name, qty: qty.toString(), unitPrice: price.toFixed(0), discount: discount.toFixed(0), amount: gross.minus(discount).toFixed(0), vatRate: it.vatRate ?? 10 });
+  }
+  return { extras: out, total: out.reduce((a, e) => a.plus(e.amount), new Decimal(0)) };
 }
 
 const endOfVnDay = (d: string) => {
@@ -94,9 +139,13 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
         });
     }
     const vatRate = veh.vatRate ?? VEHICLE_SALE_THRESHOLDS.defaultVat;
+    const ex = await priceExtras(tx, companyId, p.branchId, endOfVnDay(priceDate), p.dto.extras ?? []);
+    // W24: giảm giá dòng bán kèm cũng tính vào ngưỡng duyệt ưu đãi (không lách duyệt bằng cách giảm ở dòng bán kèm).
+    const extrasDiscount = ex.extras.reduce((a, e) => a.plus(e.discount), new Decimal(0));
     let priced;
     try {
       priced = priceVehicle({ listPrice, batteryPrice, discount: money(p.dto.discount ?? '0'), vatRate });
+      if (extrasDiscount.gt(0)) priced = { ...priced, needsApproval: priced.needsApproval || money(p.dto.discount ?? '0').plus(extrasDiscount).gt(listPrice.mul(VEHICLE_SALE_THRESHOLDS.discountPct).div(100)) };
     } catch (e) {
       if (e instanceof RangeError) throw new DomainError('DISCOUNT_INVALID', e.message);
       throw e;
@@ -118,7 +167,10 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
         listPrice: listPrice.toFixed(0),
         batteryPrice: batteryPrice.toFixed(0),
         discount: money(p.dto.discount ?? '0').toFixed(0),
-        total: priced.total.toFixed(0),
+        extras: ex.extras,
+        extrasTotal: ex.total.toFixed(0),
+        attachments: p.dto.attachments ?? [],
+        total: priced.total.plus(ex.total).toFixed(0),
         vatRate,
         dueDate: p.dto.dueDate ?? null,
         needsApproval: priced.needsApproval,
@@ -194,6 +246,9 @@ async function assignVin(tx: Tx, s: Sale, vinIn: string, now: Date): Promise<Sal
   const [unit] = await tx.select().from(serialUnits).where(and(eq(serialUnits.companyId, wh.companyId), eq(serialUnits.serial, vin)));
   if (unit?.dmsDealerCode && wh.dealerCode && unit.dmsDealerCode !== wh.dealerCode)
     throw new DomainError('VIN_DMS_OTHER_DEALER', `Trên DMS xe ${vin} còn thuộc đại lý ${unit.dmsDealerCode}: chờ duyệt điều chuyển rồi mới bán.`);
+  // W24: xe khác màu với màu đã chốt cho khách: không ghép (tránh giao nhầm màu).
+  if (unit?.color && s.color && unit.color.trim().toLowerCase() !== s.color.trim().toLowerCase())
+    throw new DomainError('VIN_WRONG_COLOR', `Xe ${vin} màu ${unit.color}, đơn chốt màu ${s.color}.`);
   const [taken] = await tx
     .select({ id: vehicleSales.id })
     .from(vehicleSales)
@@ -262,9 +317,30 @@ export async function deliverVehicleSale(
     const at = await whereIsSerial(tx, s.vin);
     if (!at || at.branchId !== s.branchId) throw new DomainError('VIN_NOT_IN_STOCK', `Xe ${s.vin} không còn trong kho chi nhánh.`);
 
-    const net = total.mul(100).div(100 + s.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
-    const vat = total.minus(net);
-    const lines: MoneyLine[] = [];
+    // W24: hàng bán kèm và quà xuất từ Kho chính của chi nhánh. Bán kèm: doanh thu bán quầy + giá vốn; quà: chi phí đại lý chịu.
+    const extras = (s.extras ?? []) as SaleExtra[];
+    const extraStock: StockLine[] = [];
+    const extraMoney: MoneyLine[] = [];
+    if (extras.length) {
+      const [main] = await tx.select({ id: warehouses.id }).from(warehouses).where(and(eq(warehouses.branchId, s.branchId), eq(warehouses.kind, 'main')));
+      if (!main) throw new DomainError('WAREHOUSE_NOT_FOUND', 'Chi nhánh chưa có Kho chính.');
+      await lockStocks(tx, main.id, [...new Set(extras.map((e) => e.productCode))].sort());
+      for (const e of extras) {
+        const r = await issueLines(tx, main.id, e.productCode, new Decimal(e.qty));
+        extraStock.push(...r.lines);
+        const memo = e.kind === 'gift' ? `Quà tặng kèm xe: ${e.productCode}` : `Bán kèm xe: ${e.productCode}`;
+        if (r.value.gt(0)) extraMoney.push({ account: e.kind === 'gift' ? 'dealer_expense' : 'cogs', amount: r.value, memo }, { account: 'inventory', amount: r.value.neg(), memo });
+        if (e.kind === 'accessory' && new Decimal(e.amount).gt(0)) {
+          const n = new Decimal(e.amount).mul(100).div(100 + e.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+          extraMoney.push({ account: 'revenue_retail', amount: n.neg(), memo });
+          if (new Decimal(e.amount).minus(n).gt(0)) extraMoney.push({ account: 'vat_output', amount: new Decimal(e.amount).minus(n).neg(), memo });
+        }
+      }
+    }
+    const vehTotal = total.minus(s.extrasTotal);
+    const net = vehTotal.mul(100).div(100 + s.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    const vat = vehTotal.minus(net);
+    const lines: MoneyLine[] = [...extraMoney];
     if (paid.gt(0)) lines.push({ account: 'customer_deposit', partner: s.customerId, amount: paid, memo: 'Giao xe: trừ tiền khách đã trả' });
     if (due.gt(0)) lines.push({ account: 'ar_customer', partner: s.customerId, amount: due, memo: 'Giao xe: khách còn nợ' });
     if (net.gt(0)) lines.push({ account: 'revenue_vehicle', amount: net.neg(), memo: 'Bán xe' });
@@ -279,7 +355,7 @@ export async function deliverVehicleSale(
         docType: 'BX',
         branchId: s.branchId,
         createdBy: p.userId,
-        stock: [{ warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: at.productCode, serial: s.vin, qty: new Decimal(-1), value: at.value.neg() }],
+        stock: [{ warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: at.productCode, serial: s.vin, qty: new Decimal(-1), value: at.value.neg() }, ...extraStock],
         money: lines,
         payload: { vehicleSaleId: s.id },
       },
@@ -409,7 +485,7 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
     },
     {
       title: 'Bước 3: Tiền',
-      fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('dealerDiscount', new Decimal(s.discount).toFixed(0)), f('totalAmount', new Decimal(s.total).toFixed(0))],
+      fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('dealerDiscount', new Decimal(s.discount).toFixed(0)), f('totalAmount', new Decimal(s.total).minus(s.extrasTotal).toFixed(0))],
     },
   ];
   const later = s.batteryPrice !== '0' ? [{ title: 'Sau khi Ghép xe: Điều chỉnh hóa đơn (xe bán kèm pin), Gửi đến VF', fields: [f('batterySaleAmount', new Decimal(s.batteryPrice).toFixed(0))] }] : [];
@@ -438,7 +514,39 @@ export async function getVehicleSale(q: Q, branchId: string, id: string) {
     .where(and(eq(vehicleSales.branchId, branchId), eq(vehicleSales.id, id)));
   if (!r) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
   const { s, ...c } = r;
-  return { ...s, ...c, due: new Decimal(s.total).minus(s.paid).toFixed(0), pendingApproval: pendingApproval(s) };
+  // W24: số máy cạnh số khung (đối chiếu tem trên xe, tránh nhầm).
+  const [u] = s.vin ? await q.select({ engineNo: serialUnits.engineNo }).from(serialUnits).where(eq(serialUnits.serial, s.vin)).limit(1) : [];
+  return { ...s, ...c, engineNo: u?.engineNo ?? null, due: new Decimal(s.total).minus(s.paid).toFixed(0), pendingApproval: pendingApproval(s) };
+}
+
+/** W24: xe trong kho chi nhánh đúng mã của đơn, chưa ghép đơn khác: chọn từ danh sách (số khung + số máy + kho), không gõ. */
+export async function vinCandidates(q: Q, branchId: string, saleId: string) {
+  const s = await getVehicleSale(q, branchId, saleId);
+  const rows = await q.execute<{ serial: string; warehouse_id: string; warehouse: string; engine_no: string | null; color: string | null }>(sql`
+    select sl.serial, sl.warehouse_id, w.name as warehouse, su.engine_no, su.color
+    from stock_ledger sl
+    join warehouses w on w.id = sl.warehouse_id
+    left join serial_units su on su.serial = sl.serial
+    where w.branch_id = ${branchId} and w.kind not in ('in_transit', 'scrap') and sl.product_code = ${s.productCode} and sl.serial is not null
+      and not exists (select 1 from vehicle_sales v where v.vin = sl.serial and v.status <> 'cancelled' and v.id <> ${s.id})
+    group by sl.serial, sl.warehouse_id, w.name, su.engine_no, su.color
+    having sum(sl.qty) > 0
+    order by sl.serial`);
+  return rows.rows.map((r) => ({ vin: r.serial, engineNo: r.engine_no, color: r.color, warehouse: r.warehouse }));
+}
+
+/** W24: gắn thêm tài liệu chương trình VinFast (ảnh / PDF đã tải lên) vào đơn chưa hủy. */
+export async function attachToSale(db: Db, p: { saleId: string; branchId: string; actor: string; file: { ref: string; name: string } }) {
+  return db.transaction(async (tx) => {
+    const s = await lockSale(tx, p.branchId, p.saleId);
+    if (s.status === 'cancelled') throw new DomainError('VEHICLE_SALE_CANCELLED', 'Đơn đã hủy.');
+    const list = (s.attachments ?? []) as { ref: string; name: string }[];
+    if (list.some((a) => a.ref === p.file.ref)) return s;
+    if (list.length >= 10) throw new DomainError('VALIDATION_FAILED', 'Mỗi đơn tối đa 10 tài liệu.');
+    const [r] = await tx.update(vehicleSales).set({ attachments: [...list, p.file], updatedAt: new Date() }).where(eq(vehicleSales.id, s.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'attach', entity: 'vehicle_sales', entityId: s.id, after: p.file });
+    return r!;
+  });
 }
 
 // ---------------------------------------------------------------- file DMS, cảnh báo
@@ -491,7 +599,8 @@ export async function syncVehicleSaleAlerts(tx: Tx, branchId: string, now: Date)
         model: s.model,
         createdAt: s.createdAt,
         vin: s.vin,
-        total: new Decimal(s.total),
+        // W24: tổng trên DMS chỉ có xe + pin, không có hàng bán kèm.
+        total: new Decimal(s.total).minus(s.extrasTotal),
         discount: new Decimal(s.discount),
         batteryService: s.batteryService,
         paid: new Decimal(s.paid),
