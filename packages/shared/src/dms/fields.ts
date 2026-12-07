@@ -37,7 +37,7 @@ export const DMS_FIELDS = {
   pgiAt: F('pgiAt', 'Ngày xuất kho thực tế (PGI)', 'date', 'pull', ['Ngày xuất kho thực tế', 'Ngày PGI']),
   category: F('category', 'Ngành hàng', 'status', 'pull'),
   productCode: F('productCode', 'Mã sản phẩm', 'code', 'match', ['Mã phụ tùng']),
-  productName: F('productName', 'Tên sản phẩm', 'text', 'pull', ['Tên phụ tùng']),
+  productName: F('productName', 'Tên sản phẩm', 'text', 'pull', ['Tên phụ tùng', 'Tên phiên bản']),
   uom: F('uom', 'Đơn vị tính', 'code', 'pull', ['Đơn vị']),
   qtyDelivered: F('qtyDelivered', 'Số lượng giao', 'qty', 'pull', ['Số lượng']),
   wholesalePrice: F('wholesalePrice', 'Đơn giá bán buôn', 'money', 'pull', ['Giá bán buôn', 'Đơn giá']),
@@ -144,7 +144,7 @@ export const DMS_FIELDS = {
   suggestedOrderQty: F('suggestedOrderQty', 'Cần đặt bổ sung', 'qty', 'pull'),
 
   // QC-02, QC-10: Kho Xe máy điện (thứ Hai, khi có xe về; T04 thẻ xe, so tồn xe)
-  engineNo: F('engineNo', 'Số máy', 'code', 'match', ['Số động cơ']),
+  engineNo: F('engineNo', 'Số máy', 'code', 'match', ['Số động cơ', 'Số máy 1']),
   batterySerial: F('batterySerial', 'Số pin', 'code', 'match', ['Serial pin', 'Mã pin']),
   dmsWarehouse: F('dmsWarehouse', 'Kho', 'text', 'pull', ['Kho, Vị trí lưu trữ', 'Vị trí lưu trữ']),
   stockInAt: F('stockInAt', 'Ngày nhập kho', 'date', 'pull'),

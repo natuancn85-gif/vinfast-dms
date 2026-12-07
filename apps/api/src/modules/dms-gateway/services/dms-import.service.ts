@@ -25,7 +25,7 @@ import {
   type Tx,
 } from '@vin/db';
 import { DetectError, parseDmsFile, screenByCode, SCREENS, XlsxUnsafeError, type Alert, type ParseResult } from '@vin/dms';
-import { moneyToDb } from '@vin/shared';
+import { moneyToDb, parseVersionName } from '@vin/shared';
 import type { DmsEventBus } from '../../../common/dms-events.js';
 
 export interface ImportSummary {
@@ -453,8 +453,9 @@ export class DmsImportService {
           batterySerial: r.batterySerial,
           productCode: r.productCode,
           productName: r.productName,
-          model: r.model,
-          color: r.exteriorColor,
+          // W25: file chỉ có "Tên phiên bản" (FELIZ_2025_HT_Marble_Green_GNW) → tự tách dòng xe + màu.
+          model: r.model ?? parseVersionName(r.productName as string | null)?.line ?? null,
+          color: r.exteriorColor ?? (parseVersionName(r.productName as string | null)?.colorLabel || null),
           dmsStatus: r.dmsStatus,
           dmsWarehouse: r.dmsWarehouse,
           stockInAt: r.stockInAt,

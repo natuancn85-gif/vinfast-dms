@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { bankReconcileDto, closeShiftDto, createCustomerDto, hasPermission, openShiftDto, paymentFixDto, vnDay, voucherDto } from '@vin/shared';
+import { bankReconcileDto, closeShiftDto, createCustomerDto, updateCustomerDto, hasPermission, openShiftDto, paymentFixDto, vnDay, voucherDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, customerCard, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -52,6 +52,13 @@ export class CashController {
   @Can('sales.manage')
   cccd(@Req() req: Req, @Body() body: unknown) {
     return scanCccd(this.db, req.branchId, parseBody(cccdDto, body).qr);
+  }
+
+  /** PATCH /api/v1/customers/:id — W25: bổ sung thông tin khách (ô tùy chọn). */
+  @Patch('customers/:id')
+  @Can('sales.manage')
+  updateCustomer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return updateCustomer(this.db, req.branchId, id, parseBody(updateCustomerDto, body), req.user.username);
   }
 
   /** GET /api/v1/customers/:id — thông tin + khách còn nợ, tiền cọc đang gửi. */

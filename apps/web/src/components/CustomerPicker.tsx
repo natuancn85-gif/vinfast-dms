@@ -1,8 +1,10 @@
 /**
  * Chọn khách (T08, T09): tìm theo SĐT / tên / số CCCD, quét QR CCCD gắn chip (điền sẵn), hoặc tạo khách mới.
  * Không gõ lại cái CCCD đã có: quét là đủ tên, số, ngày sinh, giới tính, địa chỉ 2 cấp.
+ * W25: khách mới chỉ cần Họ tên + SĐT; các ô khác (như app kiot-dvnn của anh) nằm trong "Thêm thông tin", để trống vẫn lưu.
+ * Khách đã chọn: bấm "Bổ sung thông tin" để điền thêm sau.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { maskPhone } from '../lib/format';
 import { ScanInput } from './ScanInput';
@@ -16,34 +18,181 @@ export interface Customer {
   address: string | null;
   birthDate: string | null;
   gender: 'Nam' | 'Nữ' | null;
+  subPhone?: string | null;
+  email?: string | null;
+  customerType?: string | null;
+  companyName?: string | null;
+  taxCode?: string | null;
+  province?: string | null;
+  ward?: string | null;
+  source?: string | null;
+  note?: string | null;
 }
+const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'province', 'ward', 'address', 'source', 'note'] as const;
+type FormKey = 'name' | 'phone' | (typeof EXTRA_KEYS)[number];
+export type CustomerDraft = Record<FormKey, string>;
+type Form = CustomerDraft;
+export const emptyForm = (p: Partial<Form> = {}): Form => ({ name: '', phone: '', ...(Object.fromEntries(EXTRA_KEYS.map((k) => [k, ''])) as Record<(typeof EXTRA_KEYS)[number], string>), ...p });
+const formOf = (c: Customer): Form => emptyForm(Object.fromEntries((['name', 'phone', ...EXTRA_KEYS] as FormKey[]).map((k) => [k, (c as unknown as Record<string, string | null>)[k] ?? ''])));
+/** Nguồn khách: gợi ý chọn nhanh, gõ khác cũng được. */
+const SOURCES = ['Khách đi ngang', 'Người quen giới thiệu', 'Facebook', 'Zalo', 'TikTok', 'Web cửa hàng', 'Khách cũ'];
+
+/** Các ô khách hàng. Chỉ Họ tên (và SĐT khi bán xe) bắt buộc; phần còn lại gấp trong "Thêm thông tin". */
+export function CustomerForm({ form, setForm, requirePhone, openExtra }: { form: Form; setForm: (f: Form) => void; requirePhone?: boolean; openExtra?: boolean }) {
+  const set = (k: FormKey) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  return (
+    <div className="stack">
+      <Field label="Họ tên *">
+        <Input value={form.name} onChange={set('name')} autoFocus />
+      </Field>
+      <Field label={requirePhone ? 'Số điện thoại *' : 'Số điện thoại'}>
+        <Input inputMode="tel" value={form.phone} onChange={set('phone')} />
+      </Field>
+      <details open={openExtra}>
+        <summary>Thêm thông tin (không bắt buộc)</summary>
+        <div className="stack" style={{ marginTop: 8 }}>
+          <div className="row">
+            <Field label="SĐT phụ / Zalo">
+              <Input inputMode="tel" value={form.subPhone} onChange={set('subPhone')} />
+            </Field>
+            <Field label="Email">
+              <Input type="email" value={form.email} onChange={set('email')} />
+            </Field>
+          </div>
+          <div className="row">
+            <Field label="Loại khách">
+              <Select value={form.customerType} onChange={set('customerType')}>
+                <option value="">Cá nhân</option>
+                <option>Tổ chức</option>
+              </Select>
+            </Field>
+            <Field label="Ngày sinh">
+              <Input type="date" value={form.birthDate} onChange={set('birthDate')} />
+            </Field>
+            <Field label="Giới tính">
+              <Select value={form.gender} onChange={set('gender')}>
+                <option value="">—</option>
+                <option>Nam</option>
+                <option>Nữ</option>
+              </Select>
+            </Field>
+          </div>
+          {form.customerType === 'Tổ chức' && (
+            <div className="row">
+              <Field label="Tên công ty (xuất hóa đơn)">
+                <Input value={form.companyName} onChange={set('companyName')} />
+              </Field>
+              <Field label="Mã số thuế">
+                <Input value={form.taxCode} onChange={set('taxCode')} />
+              </Field>
+            </div>
+          )}
+          <Field label="Số CCCD (12 số, cần khi khai DMS)">
+            <Input inputMode="numeric" value={form.idNo} onChange={set('idNo')} />
+          </Field>
+          <div className="row">
+            <Field label="Tỉnh/Thành phố">
+              <Input value={form.province} onChange={set('province')} />
+            </Field>
+            <Field label="Phường/Xã">
+              <Input value={form.ward} onChange={set('ward')} />
+            </Field>
+          </div>
+          <Field label="Địa chỉ (số nhà, đường, thôn)">
+            <Input value={form.address} onChange={set('address')} />
+          </Field>
+          <Field label="Khách biết cửa hàng qua">
+            <Input list="customer-sources" value={form.source} onChange={set('source')} />
+            <datalist id="customer-sources">
+              {SOURCES.map((x) => (
+                <option key={x} value={x} />
+              ))}
+            </datalist>
+          </Field>
+          <Field label="Ghi chú">
+            <Input value={form.note} onChange={set('note')} />
+          </Field>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** Thân gửi API: bỏ ô trống khi tạo; khi sửa gửi cả ô trống (= xóa ô). */
+export function customerBody(form: Form, forUpdate = false) {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(form)) {
+    const t = v.trim();
+    if (t || (forUpdate && k !== 'name')) out[k] = t;
+  }
+  return out;
+}
+
 interface CccdScan {
   info: { idNo: string; name: string; birthDate: string | null; gender: 'Nam' | 'Nữ' | null; rawAddress: string };
   address: { full: string; needsCheck: boolean };
   existing: Customer | null;
 }
 
-export function CustomerPicker({ value, onChange, requireIdCard }: { value: Customer | null; onChange: (c: Customer | null) => void; requireIdCard?: boolean }) {
+export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, searchOnly }: { value: Customer | null; onChange: (c: Customer | null) => void; requireIdCard?: boolean; requirePhone?: boolean; searchOnly?: boolean }) {
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Customer[] | null>(null);
-  const [form, setForm] = useState<{ name: string; phone: string; idNo: string; address: string; birthDate: string; gender: string } | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [edit, setEdit] = useState<Form | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
   const [err, setErr] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const saveEdit = async () => {
+    if (!value || !edit) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const c = await api<Customer>(`/customers/${value.id}`, { method: 'PATCH', body: customerBody(edit, true) });
+      setEdit(null);
+      onChange(c);
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (value)
     return (
-      <div className="card row">
-        <div className="stack" style={{ flex: 1, gap: 2 }}>
-          <strong>{value.name}</strong>
-          <span className="small muted">
-            {maskPhone(value.phone)}
-            {value.idNo ? ` · CCCD …${value.idNo.slice(-4)}` : ''}
-          </span>
+      <div className="card stack">
+        <div className="row">
+          <div className="stack" style={{ flex: 1, gap: 2 }}>
+            <strong>{value.name}</strong>
+            <span className="small muted">
+              {maskPhone(value.phone)}
+              {value.idNo ? ` · CCCD …${value.idNo.slice(-4)}` : ''}
+            </span>
+          </div>
+          {!edit && (
+            <Button kind="ghost" onClick={() => setEdit(formOf(value))}>
+              Bổ sung thông tin
+            </Button>
+          )}
+          <Button kind="ghost" onClick={() => (setEdit(null), onChange(null))}>
+            Đổi khách
+          </Button>
         </div>
-        <Button kind="ghost" onClick={() => onChange(null)}>
-          Đổi khách
-        </Button>
+        {requirePhone && !value.phone && !edit && <Notice tone="warn">Bán xe cần SĐT của khách (DMS gửi mã OTP về số này): bấm Bổ sung thông tin.</Notice>}
+        {edit && (
+          <>
+            <CustomerForm form={edit} setForm={setEdit} requirePhone={requirePhone} openExtra />
+            <div className="row">
+              <Button busy={busy} disabled={!edit.name.trim()} onClick={saveEdit}>
+                Lưu thông tin
+              </Button>
+              <Button kind="ghost" onClick={() => setEdit(null)}>
+                Thôi
+              </Button>
+            </div>
+          </>
+        )}
+        <ErrorBox error={err} />
       </div>
     );
 
@@ -61,7 +210,7 @@ export function CustomerPicker({ value, onChange, requireIdCard }: { value: Cust
       const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
       if (r.existing) return onChange(r.existing);
       setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
-      setForm({ name: r.info.name, phone: '', idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
+      setForm(emptyForm({ name: r.info.name, idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' }));
     } catch (e) {
       setErr(e as Error);
     }
@@ -71,9 +220,7 @@ export function CustomerPicker({ value, onChange, requireIdCard }: { value: Cust
     setBusy(true);
     setErr(null);
     try {
-      const c = await api<Customer>('/customers', {
-        body: { name: form.name, phone: form.phone || undefined, idNo: form.idNo || undefined, address: form.address || undefined, birthDate: form.birthDate || undefined, gender: form.gender || undefined },
-      });
+      const c = await api<Customer>('/customers', { body: customerBody(form) });
       onChange(c);
     } catch (e) {
       setErr(e as Error);
@@ -84,15 +231,17 @@ export function CustomerPicker({ value, onChange, requireIdCard }: { value: Cust
 
   return (
     <div className="card stack">
-      <ScanInput mode="raw" continuous={false} label="Quét QR trên CCCD gắn chip" onScan={scanned} />
+      {!searchOnly && <ScanInput mode="raw" continuous={false} label="Quét QR trên CCCD gắn chip" onScan={scanned} />}
       <div className="row">
         <Input placeholder="Hoặc tìm: SĐT, tên, số CCCD" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), void search())} style={{ flex: 1 }} />
         <Button kind="secondary" onClick={search} disabled={q.trim().length < 2}>
           Tìm
         </Button>
-        <Button kind="ghost" onClick={() => setForm({ name: '', phone: q.match(/^\d+$/) ? q : '', idNo: '', address: '', birthDate: '', gender: '' })}>
+{!searchOnly && (
+        <Button kind="ghost" onClick={() => setForm(emptyForm({ phone: q.match(/^\d+$/) ? q : '', name: q.match(/^\d+$/) ? '' : q }))}>
           Khách mới
         </Button>
+)}
       </div>
       {found && (
         <ul className="scan-list">
@@ -112,32 +261,71 @@ export function CustomerPicker({ value, onChange, requireIdCard }: { value: Cust
       {form && (
         <div className="stack">
           {warn && <Notice tone="warn">{warn}</Notice>}
-          <Field label="Họ tên">
-            <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </Field>
-          <Field label="Số điện thoại">
-            <Input inputMode="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-          </Field>
-          <Field label="Số CCCD">
-            <Input inputMode="numeric" value={form.idNo} onChange={(e) => setForm({ ...form, idNo: e.target.value })} />
-          </Field>
-          <Field label="Địa chỉ">
-            <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-          </Field>
-          <div className="row">
-            <Input type="date" aria-label="Ngày sinh" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} style={{ width: 'auto' }} />
-            <Select aria-label="Giới tính" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })} style={{ width: 'auto' }}>
-              <option value="">Giới tính</option>
-              <option>Nam</option>
-              <option>Nữ</option>
-            </Select>
-          </div>
+          <CustomerForm form={form} setForm={setForm} requirePhone={requirePhone} openExtra={!!form.idNo} />
           {requireIdCard && !form.idNo && <Notice tone="warn">Bán xe cần số CCCD (DMS bắt buộc).</Notice>}
-          <Button busy={busy} disabled={!form.name.trim() || (requireIdCard && !form.idNo)} onClick={create}>
+          <Button busy={busy} disabled={!form.name.trim() || (requireIdCard && !form.idNo) || (requirePhone && !form.phone.trim())} onClick={create}>
             Lưu khách
           </Button>
         </div>
       )}
+      <ErrorBox error={err} />
+    </div>
+  );
+}
+
+/**
+ * W25 (anh góp ý lần 2): màn bán xe mở ra là gõ ngay Họ tên + SĐT, không phải quét hay tìm trước.
+ * Gõ đủ SĐT mà trùng khách cũ → hiện "Dùng khách cũ". Quét CCCD để tự điền nằm phụ bên dưới.
+ * Khách mới được lưu lúc bấm Chốt đơn (màn bán gọi `customerBody(draft)`).
+ */
+export function CustomerQuick({ value, onChange, draft, setDraft }: { value: Customer | null; onChange: (c: Customer | null) => void; draft: CustomerDraft; setDraft: (d: CustomerDraft) => void }) {
+  const [old, setOld] = useState<Customer | null>(null);
+  const [warn, setWarn] = useState<string | null>(null);
+  const [err, setErr] = useState<Error | null>(null);
+  const digits = draft.phone.replace(/\D/g, '');
+  useEffect(() => {
+    setOld(null);
+    if (value || digits.length < 10) return;
+    let live = true;
+    void api<Customer[]>('/customers', { query: { q: digits } }).then(
+      (r) => live && setOld(r.find((c) => (c.phone ?? '').replace(/\D/g, '').endsWith(digits.slice(-9))) ?? null),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [digits, value]);
+  if (value) return <CustomerPicker value={value} onChange={onChange} requirePhone />;
+  const scanned = async (qr: string) => {
+    setErr(null);
+    try {
+      const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
+      if (r.existing) return onChange(r.existing);
+      setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
+      setDraft({ ...draft, name: draft.name || r.info.name, idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  return (
+    <div className="stack">
+      <CustomerForm form={draft} setForm={setDraft} requirePhone />
+      {old && (
+        <Notice tone="info">
+          SĐT này là khách cũ <strong>{old.name}</strong>.{' '}
+          <Button kind="secondary" onClick={() => onChange(old)}>
+            Dùng khách cũ
+          </Button>
+        </Notice>
+      )}
+      {warn && <Notice tone="warn">{warn}</Notice>}
+      <details>
+        <summary>Quét CCCD để tự điền / tìm khách cũ theo tên</summary>
+        <div className="stack" style={{ marginTop: 8 }}>
+          <ScanInput mode="raw" continuous={false} label="Quét QR trên CCCD gắn chip" onScan={scanned} />
+          <CustomerPicker value={null} onChange={onChange} requirePhone searchOnly />
+        </div>
+      </details>
       <ErrorBox error={err} />
     </div>
   );

@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { alerts, branches, cashShifts, customers, documents, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { phone as phoneDigits } from '@vin/dms';
-import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnDay, vnToUtc, type CccdInfo } from '@vin/shared';
+import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnDay, vnToUtc, type CccdInfo, type CustomerIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
@@ -31,30 +31,65 @@ export async function companyOfBranch(q: Q, branchId: string) {
   return b.c;
 }
 
-export async function createCustomer(db: Db, branchId: string, dto: { name: string; phone?: string; taxCode?: string; address?: string; idNo?: string; birthDate?: string; gender?: string }, actor: string) {
-  const companyId = await companyOfBranch(db, branchId);
-  let phone: string | null = null;
-  if (dto.phone) {
-    try {
-      phone = normalizePhone(dto.phone);
-    } catch {
-      throw new DomainError('PHONE_INVALID', 'Số điện thoại không đúng.');
-    }
+const OPTIONAL_FIELDS = ['taxCode', 'address', 'idNo', 'birthDate', 'gender', 'subPhone', 'email', 'customerType', 'companyName', 'province', 'ward', 'source', 'note'] as const;
+const blank = (v: string | undefined) => (v === undefined ? undefined : v.trim() === '' ? null : v.trim());
+
+function phoneOf(v: string | undefined, label = 'Số điện thoại') {
+  const t = blank(v);
+  if (t === undefined || t === null) return t;
+  try {
+    return normalizePhone(t);
+  } catch {
+    throw new DomainError('PHONE_INVALID', `${label} không đúng.`);
   }
+}
+
+async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null; idNo?: string | null; selfId?: string }) {
+  if (p.phone) {
+    const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, p.phone)));
+    if (dup && dup.id !== p.selfId) throw new DomainError('CUSTOMER_PHONE_TAKEN', `SĐT đã có khách ${dup.name}.`, 409);
+  }
+  if (p.idNo) {
+    const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.idNo, p.idNo)));
+    if (dup && dup.id !== p.selfId) throw new DomainError('CUSTOMER_ID_TAKEN', `Số CCCD đã có khách ${dup.name}.`, 409);
+  }
+}
+
+/** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
+export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string) {
+  const companyId = await companyOfBranch(db, branchId);
+  const phone = phoneOf(dto.phone) ?? null;
+  const subPhone = phoneOf(dto.subPhone, 'SĐT phụ') ?? null;
+  const opt = Object.fromEntries(OPTIONAL_FIELDS.map((k) => [k, blank(dto[k]) ?? null]));
   return db.transaction(async (tx) => {
-    if (phone) {
-      const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, phone)));
-      if (dup) throw new DomainError('CUSTOMER_PHONE_TAKEN', `SĐT đã có khách ${dup.name}.`, 409);
-    }
-    if (dto.idNo) {
-      const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.idNo, dto.idNo)));
-      if (dup) throw new DomainError('CUSTOMER_ID_TAKEN', `Số CCCD đã có khách ${dup.name}.`, 409);
-    }
+    await assertUnique(tx, companyId, { phone, idNo: opt.idNo });
     const [c] = await tx
       .insert(customers)
-      .values({ companyId, name: dto.name, phone, taxCode: dto.taxCode ?? null, address: dto.address ?? null, idNo: dto.idNo ?? null, birthDate: dto.birthDate ?? null, gender: dto.gender ?? null })
+      .values({ companyId, name: dto.name.trim(), ...opt, phone, subPhone })
       .returning();
     await audit(tx, { actor, action: 'create', entity: 'customers', entityId: c!.id });
+    return c!;
+  });
+}
+
+/** W25: bổ sung / sửa thông tin khách sau. Chỉ đổi ô được gửi; chuỗi rỗng = xóa ô (trừ tên). */
+export async function updateCustomer(db: Db, branchId: string, id: string, dto: Partial<CustomerIn>, actor: string) {
+  return db.transaction(async (tx) => {
+    const old = await getCustomer(tx, branchId, id);
+    const set: Record<string, string | null> = {};
+    if (dto.name !== undefined) set.name = dto.name.trim();
+    const phone = phoneOf(dto.phone);
+    if (phone !== undefined) set.phone = phone;
+    const subPhone = phoneOf(dto.subPhone, 'SĐT phụ');
+    if (subPhone !== undefined) set.subPhone = subPhone;
+    for (const k of OPTIONAL_FIELDS) {
+      const v = blank(dto[k]);
+      if (v !== undefined) set[k] = v;
+    }
+    await assertUnique(tx, old.companyId, { phone: set.phone, idNo: set.idNo, selfId: id });
+    if (!Object.keys(set).length) return old;
+    const [c] = await tx.update(customers).set(set).where(eq(customers.id, id)).returning();
+    await audit(tx, { actor, action: 'update', entity: 'customers', entityId: id, before: Object.fromEntries(Object.keys(set).map((k) => [k, (old as Record<string, unknown>)[k]])), after: set });
     return c!;
   });
 }

@@ -1,14 +1,14 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { createVehicleSaleDto, handoverDto, hasPermission, vehicleAttachmentDto, vehiclePayDto } from '@vin/shared';
+import { createVehicleSaleDto, handoverDto, hasPermission, vehicleAttachmentDto, vehiclePayDto, vnDay } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { attachToSale, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
+import { attachToSale, sellableVehicles, vfProgramsFor, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
@@ -42,6 +42,21 @@ export class VehicleSalesController {
   @Can('sales.manage')
   list(@Req() req: Req, @Query('status') status?: string) {
     return listVehicleSales(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, now: new Date() });
+  }
+
+  /** GET /api/v1/vehicle-sales/stock?productCode= — W25: xe còn trong kho chi nhánh, chưa ghép đơn (lọc theo dòng xe + màu ở màn bán). */
+  @Get('stock')
+  @Can('sales.manage')
+  stock(@Req() req: Req, @Query('productCode') productCode?: string) {
+    return sellableVehicles(this.db, req.branchId, productCode?.trim() || undefined);
+  }
+
+  /** GET /api/v1/vehicle-sales/vf-programs?productCode=&date= — W25: chương trình giảm giá VinFast áp được cho mã xe vào ngày lấy giá. */
+  @Get('vf-programs')
+  @Can('sales.manage')
+  vfPrograms(@Req() req: Req, @Query('productCode') productCode = '', @Query('date') date?: string) {
+    const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : vnDay(new Date());
+    return vfProgramsFor(this.db, req.branchId, productCode.trim(), day);
   }
 
   @Get(':id')

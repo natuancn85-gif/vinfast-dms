@@ -26,6 +26,8 @@ export interface CatalogItem {
   color?: string | null;
   isGift?: boolean;
   vatRate?: number | null;
+  /** Tên trên DMS (xe: tên phiên bản, vd FELIZ_2025_HT_Marble_Green_GNW). */
+  dmsName?: string | null;
 }
 interface Line {
   item: CatalogItem;
@@ -370,7 +372,7 @@ export function Pos() {
           <Field label="Khách (không bắt buộc, bắt buộc khi còn nợ)">
             <CustomerPicker value={cust} onChange={setCust} />
           </Field>
-          <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} />
+          <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={total} />
           {debt > 0n && <Notice tone="warn">Khách còn nợ {fmtMoney(debt.toString())}{cust ? '' : ': cần chọn khách.'}</Notice>}
           {debt < 0n && <Notice tone="warn">Thu thừa {fmtMoney((-debt).toString())}: trả lại tiền thừa cho khách, ghi đúng số đã giữ.</Notice>}
           <label className="row">

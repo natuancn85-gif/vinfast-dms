@@ -149,7 +149,19 @@ export const createCustomerDto = z.object({
   idNo: z.string().trim().regex(/^\d{12}$/, { error: 'Số CCCD 12 chữ số.' }).optional(),
   birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   gender: z.enum(['Nam', 'Nữ']).optional(),
+  // W25: trường tùy chọn (theo app kiot-dvnn của anh). Chỉ cần tên; bán xe cần thêm SĐT. Ô để trống thì bỏ qua.
+  subPhone: z.string().trim().max(20).optional(),
+  email: z.union([z.literal(''), z.string().trim().email({ error: 'Email không đúng.' }).max(120)]).optional(),
+  customerType: z.enum(['Cá nhân', 'Tổ chức']).optional(),
+  companyName: z.string().trim().max(200).optional(),
+  province: z.string().trim().max(100).optional(),
+  ward: z.string().trim().max(100).optional(),
+  source: z.string().trim().max(100).optional(),
+  note: z.string().trim().max(2000).optional(),
 });
+/** W25: sửa thông tin khách (bổ sung sau). Ô gửi chuỗi rỗng = xóa ô đó. */
+export const updateCustomerDto = createCustomerDto.partial();
+export type CustomerIn = z.infer<typeof createCustomerDto>;
 /** Mã giao dịch ngân hàng (ghi trên sao kê) để đối chiếu. */
 const bankRef = z.string().trim().min(3).max(60);
 /** Phiếu xin duyệt đã được quản lý duyệt (W9). */
@@ -216,6 +228,8 @@ export const createVehicleSaleDto = z.object({
   /** Ngày lấy giá YYYY-MM-DD, mặc định hôm nay. */
   priceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   discount: moneyStr9.optional(),
+  /** W25: mã chương trình giảm giá của VinFast (chính sách claim DC) áp cho đơn: giảm cho khách đúng số tiền chương trình. */
+  vfProgramCode: z.string().trim().min(1).max(60).optional(),
   /** Hẹn khách trả đủ / nhận xe. */
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   vin: z.string().trim().min(5).max(30).optional(),

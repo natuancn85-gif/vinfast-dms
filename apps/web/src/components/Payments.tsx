@@ -1,7 +1,7 @@
 /** Ô nhập tiền khách trả: tiền mặt / chuyển khoản / trừ tiền cọc còn lại. Tiền là chuỗi số đồng (không number). */
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
-import { Input } from './ui';
+import { Button, Input } from './ui';
 
 export interface PayRow {
   /** `deposit` = trừ tiền cọc khách còn lại (W10): không vào két. */
@@ -35,7 +35,11 @@ function useFreeDeposit(customerId: string | null | undefined) {
   return v;
 }
 
-export function PaymentsInput({ value, onChange, customerId }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null }) {
+/**
+ * W25: một hóa đơn trả được bằng tiền mặt, chuyển khoản, hoặc cả hai. `due` (số còn phải thu) → nút điền nhanh
+ * "Trả hết tiền mặt" / "Phần còn lại chuyển khoản" và dòng tổng khách trả.
+ */
+export function PaymentsInput({ value, onChange, customerId, due }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null; due?: string }) {
   const free = useFreeDeposit(customerId);
   // W23: đổi / bỏ khách thì bỏ dòng "trừ tiền cọc" của khách trước (máy chủ vẫn chặn cọc không đủ, đây để màn hình khỏi nhầm).
   const prevCustomer = useRef(customerId);
@@ -66,6 +70,26 @@ export function PaymentsInput({ value, onChange, customerId }: { value: PayRow[]
           <span className="field-label">Trừ tiền cọc khách còn lại (còn {dots(free)}đ)</span>
           <MoneyInput label="Trừ tiền cọc" value={get('deposit')} onChange={(a) => set('deposit', BigInt(a || '0') > BigInt(free || '0') ? free : a)} />
         </label>
+      )}
+      {due !== undefined && BigInt(due || '0') > 0n && (
+        <div className="row small">
+          <Button kind="ghost" onClick={() => onChange([{ method: 'cash', amount: due }])}>
+            Trả hết tiền mặt
+          </Button>
+          <Button kind="ghost" onClick={() => onChange([{ method: 'bank', amount: due, ref }])}>
+            Trả hết chuyển khoản
+          </Button>
+          {!!get('cash') && BigInt(get('cash')) < BigInt(due) && (
+            <Button kind="ghost" onClick={() => set('bank', (BigInt(due) - BigInt(get('cash')) - BigInt(get('deposit') || '0')).toString())}>
+              Phần còn lại chuyển khoản
+            </Button>
+          )}
+        </div>
+      )}
+      {value.length > 1 && (
+        <p className="small">
+          Khách trả: <strong>{dots(sumMoney(value.map((p) => p.amount)))}đ</strong> ({value.map((p) => `${p.method === 'cash' ? 'tiền mặt' : p.method === 'bank' ? 'chuyển khoản' : 'trừ cọc'} ${dots(p.amount)}đ`).join(' + ')})
+        </p>
       )}
       {hasBank && (
         <label className="field">

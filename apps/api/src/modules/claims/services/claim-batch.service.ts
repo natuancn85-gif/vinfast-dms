@@ -125,7 +125,8 @@ export async function createClaimBatch(db: Db, p: { key: string; branchId: strin
     const [batch] = await tx.insert(claimBatches).values({ id: p.key, branchId: p.branchId, batchNo, upTo, note: p.dto.note ?? null, createdBy: p.userId }).returning();
     let pos = 0;
     for (const { sale, co } of sales) {
-      const pol = pickClaimPolicy(policies, sale.productCode, vnDay(sale.dmsInvoicedAt!));
+      // W25: đơn đã chọn chương trình VinFast lúc bán → claim đúng chương trình đó; chưa chọn thì tự tìm như cũ.
+      const pol = (sale.vfPolicyId ? policies.find((x) => x.id === sale.vfPolicyId) : undefined) ?? pickClaimPolicy(policies, sale.productCode, vnDay(sale.dmsInvoicedAt!));
       await tx.insert(claimBatchLines).values({
         batchId: batch!.id,
         vehicleSaleId: sale.id,

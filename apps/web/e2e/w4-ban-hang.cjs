@@ -55,16 +55,16 @@ const tail = String(Date.now()).slice(-6);
 
     // 3. Chốt đơn xe: khách mới (giả), cọc 5 triệu.
     await p.goto(`${WEB_URL}/#/sales/vehicles/new`);
-    await p.getByRole('button', { name: 'Khách mới' }).click();
+    // W25: gõ ngay Họ tên + SĐT (khách lưu lúc Chốt đơn); CCCD, địa chỉ trong "Thêm thông tin".
     await p.getByLabel('Họ tên').fill(`Khách Giả ${tail}`);
     await p.getByLabel('Số điện thoại').fill(`0900${tail}`);
+    await p.getByText('Thêm thông tin (không bắt buộc)').click();
     await p.getByLabel('Số CCCD').fill(`001099${tail}`);
-    await p.getByLabel('Địa chỉ').fill('Thôn Một, Xã Hai, Tỉnh Bốn');
-    await p.getByRole('button', { name: 'Lưu khách' }).click();
-    await p.getByText(`Khách Giả ${tail}`).waitFor();
-    const carOpt = p.getByLabel('Mã xe').locator('option', { hasText: E2E_CAR }).first();
-    await carOpt.waitFor({ state: 'attached' });
-    await p.getByLabel('Mã xe').selectOption(await carOpt.getAttribute('value'));
+    await p.getByLabel('Địa chỉ (số nhà, đường, thôn)').fill('Thôn Một, Xã Hai, Tỉnh Bốn');
+    // Loại xe → Màu xe → Số khung (mã E2E_CAR nếu có, không thì loại đầu tiên).
+    const lines = (await p.getByLabel('Loại xe').locator('option').allTextContents()).slice(1);
+    await p.getByLabel('Loại xe').selectOption({ label: lines.find((l) => E2E_CAR.toUpperCase().startsWith(l.split(' ')[0].toUpperCase())) ?? lines[0] });
+    await p.getByLabel('Màu xe').selectOption({ index: 1 });
     await p.getByLabel('Tiền mặt').fill('5000000');
     await shot('w4-chot-don.png');
     await p.getByRole('button', { name: 'Chốt đơn', exact: true }).click();
