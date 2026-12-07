@@ -59,6 +59,8 @@ export const DOC_TYPES = {
   TH: 'Khách trả lại hàng bán quầy (một phần)',
   SK: 'Sửa hình thức thu/chi (tiền mặt ↔ chuyển khoản)',
   GC: 'Giữ tiền khách đã trả thành tiền cọc (mở lại lệnh xưởng đã đóng)',
+  XN: 'Xuất dùng nội bộ',
+  XH: 'Xuất hủy',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';

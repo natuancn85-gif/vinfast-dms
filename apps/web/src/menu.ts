@@ -41,12 +41,22 @@ export const MENU: MenuGroup[] = [
     label: 'Kho',
     icon: '▦',
     items: [
-      { path: '/stock', label: 'Tồn kho, thẻ kho', perm: 'stock.view', ready: true },
-      { path: '/receiving', label: 'Nhập hàng', perm: 'stock.transfer', mobile: true, ready: true },
-      { path: '/transfers', label: 'Chuyển kho', perm: 'stock.transfer', mobile: true, ready: true },
+      // W28 (anh dặn): Hàng hóa, Thiết lập giá, Chuyển chi nhánh, Kiểm kho, Xuất dùng nội bộ, Xuất hủy. Thẻ kho, quét số khung giữ lại.
+      { path: '/catalog', label: 'Hàng hóa', perm: 'stock.view', ready: true },
+      { path: '/pricing', label: 'Thiết lập giá', perm: 'price.manage', ready: true },
+      { path: '/transfers', label: 'Chuyển kho, chuyển chi nhánh', perm: 'stock.transfer', mobile: true, ready: true },
       { path: '/counts', label: 'Kiểm kho', perm: 'stock.count', mobile: true, ready: true },
+      { path: '/stock-out/internal', label: 'Xuất dùng nội bộ', perm: 'stock.transfer', ready: true },
+      { path: '/stock-out/scrap', label: 'Xuất hủy', perm: 'stock.transfer', ready: true },
+      { path: '/stock', label: 'Thẻ kho, tìm số khung', perm: 'stock.view', ready: true },
+    ],
+  },
+  {
+    label: 'Mua hàng',
+    icon: '🛒',
+    items: [
       { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase.manage', ready: true },
-      { path: '/catalog', label: 'Hàng hóa, bảng giá', perm: 'catalog.manage', ready: true },
+      { path: '/receiving', label: 'Nhập hàng', perm: 'stock.transfer', mobile: true, ready: true },
     ],
   },
   {

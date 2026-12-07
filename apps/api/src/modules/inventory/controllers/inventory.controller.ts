@@ -1,7 +1,8 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission } from '@vin/shared';
+import { countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -12,7 +13,8 @@ import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
 import { companyWarehouses, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
-import { createTransfer, listTransfers, receiveTransfer, tidyWarehouses } from '../services/transfer.service.js';
+import { branchUsers, createTransfer, listTransfers, receiveTransfer, tidyWarehouses } from '../services/transfer.service.js';
+import { createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]), partial: z.object({ reason: z.string().trim().max(300) }).optional(),
@@ -86,6 +88,33 @@ export class InventoryController {
   @Can('stock.transfer')
   createTransfer(@Req() req: Req, @Body() body: unknown) {
     return createTransfer(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createTransferDto, body), userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /** GET /api/v1/inventory/branch-users?branchId= — W28: tài khoản ở chi nhánh nhận (chọn người nhận). */
+  @Get('branch-users')
+  @Can('stock.transfer')
+  async branchUsers(@Req() req: Req, @Query('branchId') branchId?: string) {
+    const id = branchId && /^[0-9a-f-]{36}$/i.test(branchId) ? branchId : req.branchId;
+    const ok = await this.db.execute(sql`select 1 from branches a join branches b on b.company_id = a.company_id where a.id = ${req.branchId}::uuid and b.id = ${id}::uuid`);
+    if (!ok.rows.length) throw new DomainError('BRANCH_UNKNOWN', 'Không thấy chi nhánh.', 404);
+    return branchUsers(this.db, id);
+  }
+
+  /** GET /api/v1/inventory/issues?kind=internal|scrap&q= — W28: phiếu xuất dùng nội bộ / xuất hủy. */
+  @Get('issues')
+  @Can('stock.view')
+  issues(@Req() req: Req, @Query('kind') kind?: string, @Query('q') q?: string) {
+    return listStockIssues(this.db, req.branchId, kind === 'scrap' ? 'scrap' : 'internal', q);
+  }
+
+  /** POST /api/v1/inventory/issues (Idempotency-Key) — W28: tạo phiếu xuất dùng nội bộ / xuất hủy, trừ kho ngay. */
+  @Post('issues')
+  @Can('stock.transfer')
+  async createIssue(@Req() req: Req, @Body() body: unknown) {
+    const bs = await this.auth.branchesOf(req.user.id);
+    const b = bs.find((x) => x.branchId === req.branchId);
+    const canScrap = !!b && hasPermission(b.permissions, 'approve.manager');
+    return createStockIssue(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(stockIssueDto, body), canScrap, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** POST /api/v1/inventory/tidy (Idempotency-Key) — W26: xếp xe về Kho xe, quà về Kho quà tặng (phiếu chuyển). */

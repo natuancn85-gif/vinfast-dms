@@ -65,7 +65,7 @@ export function Counts() {
 
   const open = (list.data ?? []).filter((c) => c.status === 'open');
   return (
-    <Page title="Kiểm kê">
+    <Page title="Kiểm kho">
       {open.length > 0 && (
         <>
           <h2>Đang đếm dở</h2>
@@ -79,14 +79,25 @@ export function Counts() {
         </>
       )}
       <div className="card stack">
-        <h2>Mở phiên đếm</h2>
-        <Select value={wh} onChange={(e) => setWh(e.target.value)} aria-label="Kho">
+        <h2>Tạo phiếu kiểm kho</h2>
+        <span className="field-label">Kiểm kho nào (W28: mỗi kho của chi nhánh một phiếu)</span>
+        <div className="wh-tabs" role="group" aria-label="Kho">
           {w.mine.map((x) => (
-            <option key={x.id} value={x.id}>
-              {whLabel(x)}
-            </option>
+            <button
+              key={x.id}
+              type="button"
+              className={`wh-tab${wh === x.id ? ' on' : ''}`}
+              onClick={() => {
+                setWh(x.id);
+                // Kho xe: quét số khung; kho khác: đếm theo mã.
+                setKind(x.kind === 'showroom' ? 'vehicle_scan' : 'cycle');
+              }}
+            >
+              <strong>{x.name}</strong>
+              <span className="small">{x.kind === 'showroom' ? 'Quét số khung từng xe' : 'Đếm theo mã hàng'}</span>
+            </button>
           ))}
-        </Select>
+        </div>
         <Select
           value={kind}
           onChange={(e) => {
@@ -112,7 +123,12 @@ export function Counts() {
             {locs.length > 0 && (
               <div className="chips">
                 {locs.map((l) => (
-                  <button key={l.id} type="button" className={`chip${shelves.includes(l.id) ? ' on' : ''}`} onClick={() => setShelves((s) => (s.includes(l.id) ? s.filter((x) => x !== l.id) : [...s, l.id]))}>
+                  <button
+                    key={l.id}
+                    type="button"
+                    className={`chip${shelves.includes(l.id) ? ' on' : ''}`}
+                    onClick={() => setShelves((s) => (s.includes(l.id) ? s.filter((x) => x !== l.id) : [...s, l.id]))}
+                  >
                     {l.code}
                   </button>
                 ))}
@@ -238,7 +254,9 @@ export function CountSession({ id }: { id: string }) {
   };
 
   const vehicles = c.lines.filter((l) => l.serial);
-  const partKeys = [...new Set([...c.lines.filter((l) => !l.serial).map((l) => `${l.locationId ?? ''}|${l.productCode}`), ...Object.keys(qty)])].filter((k) => !shelf || k.startsWith(`${shelf}|`) || !c.locationIds.length);
+  const partKeys = [...new Set([...c.lines.filter((l) => !l.serial).map((l) => `${l.locationId ?? ''}|${l.productCode}`), ...Object.keys(qty)])].filter(
+    (k) => !shelf || k.startsWith(`${shelf}|`) || !c.locationIds.length,
+  );
 
   return (
     <Page title={`${KIND[c.kind]} · ${w.all.find((x) => x.id === c.warehouseId)?.name ?? ''}`} actions={<Link to="/counts">Kiểm kê</Link>}>
@@ -317,11 +335,7 @@ export function CountSession({ id }: { id: string }) {
           Gửi kết quả đếm
         </Button>
       )}
-      {result && (
-        <Notice tone={result.diffs.length ? 'warn' : 'ok'}>
-          {result.diffs.length ? `Lệch ${result.diffs.length} dòng, đã gửi quản lý duyệt.` : 'Khớp sổ. Xong.'}
-        </Notice>
-      )}
+      {result && <Notice tone={result.diffs.length ? 'warn' : 'ok'}>{result.diffs.length ? `Lệch ${result.diffs.length} dòng, đã gửi quản lý duyệt.` : 'Khớp sổ. Xong.'}</Notice>}
       {!editable && (
         <DataTable
           rows={c.lines.filter((l) => (l.counted ?? '0') !== l.expected)}

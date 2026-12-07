@@ -72,7 +72,8 @@ interface Upload {
 }
 const UPLOAD_STATUS = { linked: 'Đã gắn', unmatched: 'Chưa nhận ra xe', duplicate: 'Trùng file đã có', not_pdf: 'Không phải PDF' } as const;
 
-function Policies() {
+/** Chính sách hỗ trợ bán xe VinFast (W28: cũng hiện ở Kho → Thiết lập giá → Chương trình giảm giá). Bấm dòng để sửa. */
+export function Policies({ open }: { open?: boolean } = {}) {
   const r = useApi<Policy[]>('/claim-policies');
   const [f, setF] = useState({ code: '', name: '', modelPrefix: '', amount: '', validFrom: vnDay(new Date()), validTo: '', needsThanks: true });
   const [busy, setBusy] = useState(false);
@@ -91,13 +92,14 @@ function Policies() {
     }
   };
   return (
-    <details className="card">
-      <summary>Chính sách hỗ trợ bán xe ({r.data?.length ?? 0})</summary>
+    <details className="card" open={open}>
+      <summary>Chương trình giảm giá, hỗ trợ bán xe VinFast ({r.data?.length ?? 0})</summary>
       <div className="stack">
         {r.data && (
           <DataTable
             rows={r.data}
             rowKey={(p) => p.id}
+            onRow={(p) => setF({ code: p.code, name: p.name, modelPrefix: p.modelPrefix ?? '', amount: p.amount, validFrom: p.validFrom.slice(0, 10), validTo: p.validTo ? p.validTo.slice(0, 10) : '', needsThanks: p.needsThanks })}
             columns={[
               { key: 'c', label: 'Mã', render: (p) => p.code },
               { key: 'n', label: 'Tên', render: (p) => p.name },

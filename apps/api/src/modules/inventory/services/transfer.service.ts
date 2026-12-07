@@ -102,6 +102,12 @@ export async function createTransfer(
       }
     }
     const needsDms = cross && from.dealerCode !== to.dealerCode && saved.some((s) => s.serial);
+    // W28: người nhận phải là tài khoản có quyền ở chi nhánh nhận.
+    if (p.dto.receiverId) {
+      if (!cross) throw new DomainError('VALIDATION_FAILED', 'Chọn người nhận khi chuyển sang chi nhánh khác.');
+      const ok = await tx.execute(sql`select 1 from user_branch_roles where user_id = ${p.dto.receiverId}::uuid and branch_id = ${to.branchId}::uuid limit 1`);
+      if (!ok.rows.length) throw new DomainError('TRANSFER_RECEIVER_INVALID', 'Người nhận không có tài khoản ở chi nhánh nhận.');
+    }
 
     // Phiếu trước (để chứng từ trỏ được), rồi chứng từ.
     const [t] = await tx
@@ -117,6 +123,8 @@ export async function createTransfer(
         needsDms,
         lines: saved,
         note: p.dto.note ?? null,
+        receiverId: p.dto.receiverId ?? null,
+        docs: p.dto.docs ?? [],
         createdBy: p.userId,
         createdAt: p.now,
         ...(cross ? {} : { receivedBy: p.userId, receivedAt: p.now }),
@@ -229,7 +237,7 @@ export async function listTransfers(q: Db, branchId: string, status?: 'in_transi
       for (const l of r.lines as TransferLineSaved[]) if (l.serial && (await whereIsSerial(q, l.serial))?.warehouseId !== r.transitWarehouseId) received.push(l.serial);
     // W23: phụ tùng còn chờ nhận theo mã (đã nhận thiếu lần trước thì còn phần thiếu).
     const partsLeft = r.status === 'in_transit' ? Object.fromEntries([...(await partsLeftOf(q, r))].map(([k, a]) => [k, a.qty.toString()])) : {};
-    out.push({ ...r, shipDocNo: r.shipDocId ? no.get(r.shipDocId) : null, receiveDocNo: r.receiveDocId ? no.get(r.receiveDocId) : null, receivedSerials: received, partsLeft });
+    out.push({ ...r, shipDocNo: r.shipDocId ? no.get(r.shipDocId) : null, receiveDocNo: r.receiveDocId ? no.get(r.receiveDocId) : null, receivedSerials: received, partsLeft, ...(await peopleOf(q, r)) });
   }
   return out;
 }
@@ -266,4 +274,22 @@ export async function tidyWarehouses(db: Db, engine: PostingEngine, p: { key: st
     out.push({ what: 'quà tặng', count: gifts.rows.length, docNo: r.docNo });
   }
   return { moved: out };
+}
+
+/** W28: tên chi nhánh, người giao (tài khoản tạo phiếu), người nhận được chỉ định, người đã nhận. */
+async function peopleOf(q: Db, r: typeof transfers.$inferSelect) {
+  const x = await q.execute<{ fb: string; tb: string; sender: string | null; receiver: string | null; received: string | null }>(sql`
+    select (select name from branches where id = ${r.fromBranchId}) fb, (select name from branches where id = ${r.toBranchId}) tb,
+      (select full_name from users where id = ${r.createdBy}) sender, (select full_name from users where id = ${r.receiverId}) receiver,
+      (select full_name from users where id = ${r.receivedBy}) received`);
+  const v = x.rows[0]!;
+  return { fromBranchName: v.fb, toBranchName: v.tb, senderName: v.sender, receiverName: v.receiver, receivedByName: v.received };
+}
+
+/** W28: tài khoản ở một chi nhánh (chọn người nhận khi chuyển chi nhánh). */
+export async function branchUsers(q: Db, branchId: string) {
+  const r = await q.execute<{ id: string; name: string; username: string }>(sql`
+    select distinct u.id, u.full_name as name, u.username from users u join user_branch_roles ubr on ubr.user_id = u.id
+    where ubr.branch_id = ${branchId}::uuid and u.active order by 2`);
+  return r.rows;
 }

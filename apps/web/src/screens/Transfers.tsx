@@ -1,8 +1,11 @@
 /**
+ * W28: chuyển chi nhánh: bên giao (tài khoản đang đăng nhập) chọn người nhận ở chi nhánh nhận, tải chứng từ kèm theo;
+ * bên nhận thấy người giao, chứng từ, quét nhận.
  * Chuyển kho trên điện thoại (T04): tạo phiếu (quét xe/pin hoặc gõ mã + số lượng) và nhận phiếu chuyển đến (quét lại xe).
  * Xe sang Mã đại lý khác: nhắc làm Điều chuyển trên DMS (máy chủ đánh dấu, PM không tự làm trên DMS).
  */
 import { useState } from 'react';
+import { DocInput, DocLinks } from '../components/Docs';
 import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
 import { Button, Empty, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
@@ -26,6 +29,14 @@ interface Transfer {
   receiveDocNo: string | null;
   /** W18: serial đã nhận ở lần nhận trước (phiếu nhận thiếu). */
   receivedSerials?: string[];
+  /** W28 */
+  fromBranchName?: string;
+  toBranchName?: string;
+  senderName?: string | null;
+  receiverName?: string | null;
+  receivedByName?: string | null;
+  docs?: { ref: string; name: string }[];
+  note?: string | null;
   /** W23: phụ tùng còn chờ nhận theo mã. */
   partsLeft?: Record<string, string>;
   createdAt: string;
@@ -33,10 +44,16 @@ interface Transfer {
 type Line = { serial: string } | { productCode: string; qty: string };
 
 function NewTransfer({ onDone }: { onDone: () => void }) {
-  const { branch } = useSession();
+  const { branch, user } = useSession();
   const w = useWarehouses();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const toWh = w.all.find((x) => x.id === to);
+  const cross = !!toWh && !toWh.mine;
+  const people = useApi<{ id: string; name: string; username: string }[]>(cross ? '/inventory/branch-users' : null, { branchId: toWh?.branchId ?? '' });
+  const [receiver, setReceiver] = useState('');
+  const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
+  const [note, setNote] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [code, setCode] = useState('');
   const [qty, setQty] = useState('1');
@@ -63,10 +80,13 @@ function NewTransfer({ onDone }: { onDone: () => void }) {
     setErr(null);
     setMsg(null);
     try {
-      const r = await sendOrQueue<{ transfer: Transfer }>({ path: '/inventory/transfers', key, label: `Chuyển kho ${lines.length} dòng`, branchId: branch!.branchId, body: { fromWarehouseId: from, toWarehouseId: to, lines } });
+      const r = await sendOrQueue<{ transfer: Transfer }>({ path: '/inventory/transfers', key, label: `Chuyển kho ${lines.length} dòng`, branchId: branch!.branchId, body: { fromWarehouseId: from, toWarehouseId: to, lines, ...(cross ? { receiverId: receiver || undefined, docs } : {}), note: note.trim() || undefined } });
       if (r.queued) setQueued(true);
       else setMsg(r.result.transfer.needsDms ? 'Đã xuất kho. Xe sang Mã đại lý khác: nhớ làm Điều chuyển trên DMS để VinFast duyệt.' : 'Đã xuất kho, chờ bên nhận quét nhận.');
       setLines([]);
+      setDocs([]);
+      setNote('');
+      setReceiver('');
       setKey(crypto.randomUUID());
       onDone();
     } catch (e) {
@@ -77,7 +97,7 @@ function NewTransfer({ onDone }: { onDone: () => void }) {
   };
   return (
     <div className="card stack">
-      <h2>Tạo phiếu chuyển</h2>
+      <h2>Tạo phiếu chuyển kho / chuyển chi nhánh</h2>
       <WarehousePick value={from} onChange={setFrom} verb="Xuất từ" />
       <Select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Chuyển đến kho">
         <option value="">Chuyển đến kho…</option>
@@ -89,6 +109,28 @@ function NewTransfer({ onDone }: { onDone: () => void }) {
             </option>
           ))}
       </Select>
+      {cross && (
+        <div className="card stack" style={{ background: '#f4f7ff' }}>
+          <strong>
+            Chuyển chi nhánh: {branch?.name} → {toWh!.branchName}
+          </strong>
+          <div className="row">
+            <span className="small">
+              Người giao: <b>{user?.username}</b> (tài khoản đang đăng nhập)
+            </span>
+          </div>
+          <Select aria-label="Người nhận" value={receiver} onChange={(e) => setReceiver(e.target.value)}>
+            <option value="">Chọn người nhận ở {toWh!.branchName}…</option>
+            {(people.data ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name} ({u.username})
+              </option>
+            ))}
+          </Select>
+          <DocInput value={docs} onChange={setDocs} hint="Phiếu giao hàng, biên bản bàn giao, ảnh hàng (ảnh hoặc PDF, tối đa 10 tệp)" />
+        </div>
+      )}
+      <Input aria-label="Ghi chú phiếu chuyển" placeholder="Ghi chú (không bắt buộc)" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
       <ScanInput mode="code" label="Quét xe / pin (số khung, serial)" onScan={addSerial} />
       <div className="row">
         <Input placeholder="Mã phụ tùng" value={code} onChange={(e) => setCode(e.target.value)} style={{ flex: 2 }} />
@@ -113,9 +155,34 @@ function NewTransfer({ onDone }: { onDone: () => void }) {
       {err && <ErrorBox error={err} />}
       {msg && <Notice tone="ok">{msg}</Notice>}
       {queued && <Queued />}
-      <Button busy={busy} disabled={!from || !to || !lines.length} onClick={send}>
+      <Button busy={busy} disabled={!from || !to || !lines.length || (cross && !receiver)} onClick={send}>
         Xuất chuyển {lines.length} dòng
       </Button>
+    </div>
+  );
+}
+
+/** W28: chi nhánh giao / nhận, người giao, người nhận, chứng từ kèm. */
+function TransferPeople({ t }: { t: Transfer }) {
+  return (
+    <div className="small stack" style={{ gap: 2 }}>
+      {t.fromBranchName !== t.toBranchName && (
+        <span>
+          {t.fromBranchName} → {t.toBranchName}
+        </span>
+      )}
+      <span>
+        Người giao: <b>{t.senderName ?? '—'}</b>
+        {t.receiverName && (
+          <>
+            {' '}
+            · Người nhận: <b>{t.receiverName}</b>
+          </>
+        )}
+        {t.receivedByName && t.status === 'received' && <> · Đã nhận bởi {t.receivedByName}</>}
+      </span>
+      {t.note && <span className="muted">Ghi chú: {t.note}</span>}
+      {t.docs && t.docs.length > 0 && <DocLinks docs={t.docs} />}
     </div>
   );
 }
@@ -167,6 +234,7 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
         <strong>{t.shipDocNo ?? 'Phiếu chuyển'}</strong>
         <span className="muted small">{fmtDateTime(t.createdAt)}</span>
       </div>
+      <TransferPeople t={t} />
       <ul className="scan-list">
         {t.lines.map((l, i) => (
           <li key={i} className={l.serial && (seen.includes(l.serial) || before.includes(l.serial)) ? 'ok' : undefined}>
@@ -209,10 +277,11 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
 export function Transfers() {
   const { branch } = useSession();
   const list = useApi<Transfer[]>('/inventory/transfers', { status: 'in_transit' });
+  const done = useApi<Transfer[]>('/inventory/transfers', { status: 'received' });
   const incoming = (list.data ?? []).filter((t) => t.toBranchId === branch?.branchId);
   const outgoing = (list.data ?? []).filter((t) => t.fromBranchId === branch?.branchId && t.toBranchId !== branch?.branchId);
   return (
-    <Page title="Chuyển kho">
+    <Page title="Chuyển kho, chuyển chi nhánh">
       <h2>Chuyển đến, chờ nhận</h2>
       <ErrorBox error={list.error} onRetry={list.reload} />
       {list.loading && !list.data && <Loading />}
@@ -222,17 +291,34 @@ export function Transfers() {
           <Incoming key={t.id} t={t} onDone={list.reload} />
         ))}
       </div>
-      <NewTransfer onDone={list.reload} />
+      <NewTransfer onDone={() => (list.reload(), done.reload())} />
       {outgoing.length > 0 && (
         <>
           <h2>Đã chuyển đi, bên kia chưa nhận</h2>
           <ul className="scan-list">
             {outgoing.map((t) => (
-              <li key={t.id}>
-                <strong>{t.shipDocNo}</strong>
+              <li key={t.id} style={{ display: 'block' }}>
+                <strong>{t.shipDocNo}</strong>{' '}
                 <span className="small muted">
                   {fmtDateTime(t.createdAt)} · {t.lines.length} dòng{t.needsDms ? ' · cần Điều chuyển trên DMS' : ''}
                 </span>
+                <TransferPeople t={t} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {(done.data ?? []).length > 0 && (
+        <>
+          <h2>Phiếu đã xong gần đây</h2>
+          <ul className="scan-list">
+            {(done.data ?? []).slice(0, 20).map((t) => (
+              <li key={t.id} style={{ display: 'block' }}>
+                <strong>{t.shipDocNo}</strong>{' '}
+                <span className="small muted">
+                  {fmtDateTime(t.createdAt)} · {t.lines.map((l) => l.serial ?? `${l.productCode} x${fmtQty(l.qty)}`).join(', ')}
+                </span>
+                <TransferPeople t={t} />
               </li>
             ))}
           </ul>

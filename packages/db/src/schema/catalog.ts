@@ -5,7 +5,7 @@
  * Giá: không sửa, không xóa; đổi giá = thêm dòng mới có ngày hiệu lực. Giá tại một thời điểm = dòng hiệu lực mới nhất.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, companies, created, money, ts } from './core.js';
 import { dmsImportBatches } from './dms.js';
 import { users } from './ledger.js';
@@ -48,6 +48,14 @@ export const items = pgTable(
     active: boolean('active').notNull().default(true),
     /** T11: hạng mục không được bảo hành (má phanh, lốp, cầu chì, bóng đèn, vật tư định kỳ…). */
     wtyExcluded: boolean('wty_excluded').notNull().default(false),
+    /** W28 (trang Hàng hóa như KiotViet): nhóm hàng, thương hiệu, vị trí, nhà cung cấp, định mức tồn, ghi chú. */
+    groupName: text('group_name'),
+    brand: text('brand'),
+    location: text('location'),
+    supplier: text('supplier'),
+    minStock: numeric('min_stock', { precision: 18, scale: 3 }),
+    maxStock: numeric('max_stock', { precision: 18, scale: 3 }),
+    note: text('note'),
     createdAt: created(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -80,4 +88,18 @@ export const itemPrices = pgTable(
     index('item_prices_lookup_idx').on(t.itemId, t.kind, t.effectiveFrom),
     check('item_prices_price_ck', sql`${t.price} >= 0`),
   ],
+);
+
+/** W28: nhóm hàng (Tạo mới ở trang Hàng hóa). Hàng ghi tên nhóm ở `items.group_name`. */
+export const itemGroups = pgTable(
+  'item_groups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    name: text('name').notNull(),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex('item_groups_name_uq').on(t.companyId, t.name)],
 );

@@ -34,7 +34,9 @@ import { BankAccounts } from './screens/BankAccounts';
 import { Login } from './screens/Login';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
 import { Opening } from './screens/Opening';
-import { Catalog } from './screens/Catalog';
+import { Products } from './screens/Products';
+import { Pricing } from './screens/Pricing';
+import { StockIssues } from './screens/StockIssues';
 
 /** Màn hình đã làm: đường dẫn → (tham số) → màn hình. Màn hình bản sau tự thêm vào đây. */
 export const ROUTES: {
@@ -132,7 +134,10 @@ export const ROUTES: {
     perm: 'catalog.manage',
     render: () => <ShopListings />,
   },
-  { pattern: '/catalog', perm: 'catalog.manage', render: () => <Catalog /> },
+  { pattern: '/catalog', perm: 'stock.view', render: () => <Products /> },
+  { pattern: '/pricing', perm: 'price.manage', render: () => <Pricing /> },
+  { pattern: '/stock-out/internal', perm: 'stock.transfer', render: () => <StockIssues kind="internal" /> },
+  { pattern: '/stock-out/scrap', perm: 'stock.transfer', render: () => <StockIssues kind="scrap" /> },
   { pattern: '/stock', perm: 'stock.view', render: () => <Stock /> },
   { pattern: '/purchasing', perm: 'stock.view', render: () => <Purchasing /> },
   { pattern: '/claims', perm: 'claims.manage', render: () => <Claims /> },

@@ -47,10 +47,23 @@ export const createItemDto = z.object({
   isGift: z.boolean().optional(),
   barcodes: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
   vatRate: z.number().int().min(0).max(100).optional(),
+  /** W28: thông tin như KiotViet. */
+  groupName: z.string().trim().max(80).optional(),
+  brand: z.string().trim().max(80).optional(),
+  location: z.string().trim().max(80).optional(),
+  supplier: z.string().trim().max(120).optional(),
+  minStock: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).optional(),
+  maxStock: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).optional(),
+  note: z.string().trim().max(500).optional(),
 });
 export const updateItemDto = createItemDto
-  .pick({ name: true, uom: true, model: true, color: true, isGift: true, barcodes: true, vatRate: true })
-  .extend({ active: z.boolean().optional(), vatRate: z.number().int().min(0).max(100).nullable().optional() })
+  .pick({ name: true, uom: true, model: true, color: true, isGift: true, barcodes: true, vatRate: true, groupName: true, brand: true, location: true, supplier: true, note: true })
+  .extend({
+    active: z.boolean().optional(),
+    vatRate: z.number().int().min(0).max(100).nullable().optional(),
+    minStock: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).nullable().optional(),
+    maxStock: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).nullable().optional(),
+  })
   .partial();
 export const setPriceDto = z.object({
   kind: z.enum(['retail', 'wholesale']).default('retail'),
@@ -76,6 +89,7 @@ export type BulkPrice = z.infer<typeof bulkPriceDto>;
 
 // ---------------------------------------------------------------- T04 kho: chuyển kho, kiểm kê
 const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
+export const docRefDto = z.object({ ref: z.string().trim().min(3).max(200), name: z.string().trim().max(120) });
 export const transferLineDto = z.union([
   z.object({ serial: z.string().trim().min(3).max(40) }),
   z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr }),
@@ -85,7 +99,19 @@ export const createTransferDto = z.object({
   toWarehouseId: z.string().uuid(),
   lines: z.array(transferLineDto).min(1).max(500),
   note: z.string().trim().max(300).optional(),
+  /** W28: chuyển chi nhánh: người nhận bên chi nhánh nhận, chứng từ tải lên. */
+  receiverId: z.string().uuid().optional(),
+  docs: z.array(docRefDto).max(10).optional(),
 });
+/** W28: xuất dùng nội bộ / xuất hủy. */
+export const stockIssueDto = z.object({
+  warehouseId: z.string().uuid(),
+  kind: z.enum(['internal', 'scrap']),
+  reason: z.string().trim().min(3).max(300),
+  lines: z.array(transferLineDto).min(1).max(200),
+  docs: z.array(docRefDto).max(10).optional(),
+});
+export type StockIssueIn = z.infer<typeof stockIssueDto>;
 export const STOCK_COUNT_KINDS = ['vehicle_scan', 'cycle'] as const;
 export const createCountDto = z.object({
   warehouseId: z.string().uuid(),

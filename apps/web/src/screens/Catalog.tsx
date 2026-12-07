@@ -25,6 +25,93 @@ export interface CatalogRow {
   model?: string | null;
   color?: string | null;
   isGift?: boolean;
+  /** W28 */
+  barcodes?: string[];
+  groupName?: string | null;
+  brand?: string | null;
+  location?: string | null;
+  supplier?: string | null;
+  minStock?: string | null;
+  maxStock?: string | null;
+  note?: string | null;
+}
+
+/** W28: thông tin thêm như KiotViet: nhóm hàng, thương hiệu, vị trí, nhà cung cấp, định mức tồn, mã vạch, ghi chú. */
+export interface Extra {
+  groupName: string;
+  brand: string;
+  location: string;
+  supplier: string;
+  minStock: string;
+  maxStock: string;
+  barcodes: string;
+  note: string;
+}
+export const extraOf = (it?: CatalogRow): Extra => ({
+  groupName: it?.groupName ?? '',
+  brand: it?.brand ?? '',
+  location: it?.location ?? '',
+  supplier: it?.supplier ?? '',
+  minStock: it?.minStock ? String(Number(it.minStock)) : '',
+  maxStock: it?.maxStock ? String(Number(it.maxStock)) : '',
+  barcodes: (it?.barcodes ?? []).join(', '),
+  note: it?.note ?? '',
+});
+const extraBody = (e: Extra, patch: boolean) => {
+  const t = (s: string) => s.trim() || (patch ? '' : undefined);
+  const n = (s: string) => (s.trim() ? s.trim() : patch ? null : undefined);
+  return {
+    groupName: t(e.groupName),
+    brand: t(e.brand),
+    location: t(e.location),
+    supplier: t(e.supplier),
+    minStock: n(e.minStock),
+    maxStock: n(e.maxStock),
+    note: t(e.note),
+    barcodes: e.barcodes.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean),
+  };
+};
+function ExtraFields({ v, set }: { v: Extra; set: (v: Extra) => void }) {
+  const groups = useApi<{ id: string; name: string }[]>('/catalog/groups');
+  return (
+    <>
+      <div className="row">
+        <Field label="Nhóm hàng">
+          <Input aria-label="Nhóm hàng" list="nhom-hang" value={v.groupName} maxLength={80} onChange={(e) => set({ ...v, groupName: e.target.value })} placeholder="Chọn hoặc gõ nhóm mới" />
+        </Field>
+        <datalist id="nhom-hang">
+          {(groups.data ?? []).map((g) => (
+            <option key={g.id} value={g.name} />
+          ))}
+        </datalist>
+        <Field label="Thương hiệu">
+          <Input aria-label="Thương hiệu" value={v.brand} maxLength={80} onChange={(e) => set({ ...v, brand: e.target.value })} />
+        </Field>
+        <Field label="Vị trí (kệ)">
+          <Input aria-label="Vị trí" value={v.location} maxLength={80} onChange={(e) => set({ ...v, location: e.target.value })} />
+        </Field>
+      </div>
+      <div className="row">
+        <Field label="Nhà cung cấp">
+          <Input aria-label="Nhà cung cấp" value={v.supplier} maxLength={120} onChange={(e) => set({ ...v, supplier: e.target.value })} />
+        </Field>
+        <Field label="Định mức tồn ít nhất">
+          <Input aria-label="Định mức tồn ít nhất" inputMode="numeric" value={v.minStock} onChange={(e) => set({ ...v, minStock: digits(e.target.value) })} style={{ width: 110 }} />
+        </Field>
+        <Field label="Định mức tồn nhiều nhất">
+          <Input aria-label="Định mức tồn nhiều nhất" inputMode="numeric" value={v.maxStock} onChange={(e) => set({ ...v, maxStock: digits(e.target.value) })} style={{ width: 110 }} />
+        </Field>
+      </div>
+      <div className="row">
+        <Field label="Mã vạch" hint="Nhiều mã cách nhau dấu phẩy">
+          <Input aria-label="Mã vạch" value={v.barcodes} maxLength={300} onChange={(e) => set({ ...v, barcodes: e.target.value })} />
+        </Field>
+        <Field label="Ghi chú">
+          <Input aria-label="Ghi chú hàng" value={v.note} maxLength={500} onChange={(e) => set({ ...v, note: e.target.value })} />
+        </Field>
+      </div>
+    </>
+  );
 }
 interface PriceRow {
   id: string;
@@ -40,15 +127,16 @@ interface PriceRow {
 export const MANUAL_KINDS = ITEM_KINDS.filter((k) => k !== 'vehicle' && k !== 'battery');
 const digits = (s: string) => s.replace(/\D/g, '');
 
-function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onCancel: () => void }) {
-  const [d, setD] = useState({ kind: 'external' as ItemKind, productCode: '', name: '', uom: 'Cái', vat: '10', price: '' });
+export function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onCancel: () => void }) {
+  const [d, setD] = useState({ kind: 'external' as ItemKind, productCode: '', name: '', uom: 'Cái', vat: '10', price: '', isGift: false });
+  const [ex, setEx] = useState<Extra>(extraOf());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const it = await api<CatalogRow>('/catalog/items', { method: 'POST', body: { kind: d.kind, productCode: d.productCode.trim(), name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? undefined : Number(d.vat) } });
+      const it = await api<CatalogRow>('/catalog/items', { method: 'POST', body: { kind: d.kind, productCode: d.productCode.trim(), name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? undefined : Number(d.vat), isGift: d.isGift || undefined, ...extraBody(ex, false) } });
       if (d.price) await api(`/catalog/items/${it.id}/prices`, { method: 'POST', body: { kind: 'retail', price: d.price, branchOnly: false } });
       onSaved({ ...it, retailPrice: d.price || null });
     } catch (e) {
@@ -87,7 +175,13 @@ function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onC
         <Field label="Giá bán lẻ (đ)">
           <Input inputMode="numeric" value={d.price} onChange={(e) => setD({ ...d, price: digits(e.target.value) })} />
         </Field>
+        {d.kind !== 'labor' && (
+          <label className="row">
+            <input type="checkbox" checked={d.isGift} onChange={(e) => setD({ ...d, isGift: e.target.checked })} /> Hàng quà tặng
+          </label>
+        )}
       </div>
+      <ExtraFields v={ex} set={setEx} />
       <ErrorBox error={err} />
       <div className="row">
         <Button busy={busy} disabled={!d.productCode.trim() || !d.name.trim()} onClick={save}>
@@ -101,9 +195,10 @@ function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onC
   );
 }
 
-function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg: string) => void; onClose: () => void }) {
+export function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg: string) => void; onClose: () => void }) {
   const hist = useApi<PriceRow[]>(`/catalog/items/${item.id}/prices`);
   const [d, setD] = useState({ name: item.name, uom: item.uom ?? '', vat: item.vatRate == null ? '' : String(item.vatRate), active: item.active, model: item.model ?? '', color: item.color ?? '', isGift: !!item.isGift });
+  const [ex, setEx] = useState<Extra>(extraOf(item));
   const vehicle = item.kind === 'vehicle';
   const stockable = ['part', 'accessory', 'external'].includes(item.kind);
   const [price, setPrice] = useState('');
@@ -115,7 +210,7 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
     setBusy('info');
     setErr(null);
     try {
-      await api(`/catalog/items/${item.id}`, { method: 'PATCH', body: { name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? null : Number(d.vat), active: d.active, ...(vehicle ? { model: d.model.trim() || undefined, color: d.color.trim() || undefined } : {}), ...(stockable ? { isGift: d.isGift } : {}) } });
+      await api(`/catalog/items/${item.id}`, { method: 'PATCH', body: { name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? null : Number(d.vat), active: d.active, ...(vehicle ? { model: d.model.trim() || undefined, color: d.color.trim() || undefined } : {}), ...(stockable ? { isGift: d.isGift } : {}), ...extraBody(ex, true) } });
       // W23: đã gõ giá mới mà chưa bấm đặt giá: lưu luôn giá (không đóng khung làm mất giá vừa gõ).
       if (price && price !== '0') {
         await api(`/catalog/items/${item.id}/prices`, { method: 'POST', body: { kind: 'retail', price, branchOnly, note: note.trim() || undefined } });
@@ -182,6 +277,7 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
           </Field>
         </div>
       )}
+      {item.kind !== 'labor' && <ExtraFields v={ex} set={setEx} />}
       <div className="row">
         <Button kind="secondary" busy={busy === 'info'} disabled={!d.name.trim() || !!busy} onClick={saveInfo}>
           Lưu thông tin
@@ -242,7 +338,7 @@ export function bulkLines(p: PasteResult<PriceKey> | null) {
 }
 
 /** Dán bảng giá nhiều mã một lần (W11): chép từ Excel 2 cột Mã hàng, Giá. Lỗi một dòng thì không lưu dòng nào. */
-function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onCancel: () => void }) {
+export function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onCancel: () => void }) {
   const [paste, setPaste] = useState<PasteResult<PriceKey> | null>(null);
   const [branchOnly, setBranchOnly] = useState(false);
   const [note, setNote] = useState('');

@@ -231,7 +231,7 @@ export async function vehicleSuggestions(q: Db, branchId: string, now: Date) {
     })
     .from(stockLedger)
     .innerJoin(documents, eq(documents.id, stockLedger.docId))
-    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${stockLedger.qty} < 0`, gte(stockLedger.txnTime, w8), sql`${documents.docType} not in ('TRF', 'ADJ', 'GRV')`))
+    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${stockLedger.qty} < 0`, gte(stockLedger.txnTime, w8), sql`${documents.docType} not in ('TRF', 'ADJ', 'GRV', 'XN', 'XH')`))
     .groupBy(stockLedger.productCode);
   const stock = await q
     .select({ code: stockLedger.productCode, qty: sql<string>`sum(${stockLedger.qty})` })

@@ -1,6 +1,6 @@
 /** T03 — danh mục hàng hóa, bảng giá: đọc, thêm, sửa. Ghi nhật ký mọi thay đổi trong cùng giao dịch. */
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
-import { auditLog, branches, itemPrices, items, type Db, type Tx } from '@vin/db';
+import { auditLog, branches, itemGroups, itemPrices, items, type Db, type Tx } from '@vin/db';
 import { money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type BulkPrice, type Money, type SetPrice, type UpdateItem } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
@@ -191,8 +191,16 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
         vatRate: dto.vatRate ?? null,
         tracking: trackingOf(dto.kind),
         source: 'manual',
+        groupName: dto.groupName || null,
+        brand: dto.brand || null,
+        location: dto.location || null,
+        supplier: dto.supplier || null,
+        minStock: dto.minStock ?? null,
+        maxStock: dto.maxStock ?? null,
+        note: dto.note || null,
       })
       .returning();
+    if (dto.groupName) await ensureGroup(tx, companyId, dto.groupName);
     await audit(tx, { actor, action: 'create', entity: 'items', entityId: it!.id, after: dto });
     return it!;
   });
@@ -211,6 +219,10 @@ export async function updateItem(db: Db, branchId: string, id: string, dto: Upda
     if (dto.isGift !== undefined) set.isGift = dto.isGift;
     if (dto.vatRate !== undefined) set.vatRate = dto.vatRate;
     if (dto.active !== undefined) set.active = dto.active;
+    for (const k of ['groupName', 'brand', 'location', 'supplier', 'note'] as const) if (dto[k] !== undefined) set[k] = dto[k] || null;
+    if (dto.minStock !== undefined) set.minStock = dto.minStock;
+    if (dto.maxStock !== undefined) set.maxStock = dto.maxStock;
+    if (dto.groupName) await ensureGroup(tx, companyId, dto.groupName);
     if (dto.barcodes !== undefined) {
       set.barcodes = [...new Set(dto.barcodes)];
       await assertBarcodesFree(tx, companyId, set.barcodes, id);
@@ -397,4 +409,9 @@ export async function itemKindsOf(q: Q, companyId: string, codes: string[]): Pro
   if (!codes.length) return new Map();
   const rows = await q.select({ code: items.productCode, kind: items.kind }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
   return new Map(rows.map((r) => [r.code, r.kind]));
+}
+
+/** W28: nhóm hàng có sẵn trong danh sách (gõ nhóm mới khi sửa hàng thì tự thêm). */
+export async function ensureGroup(q: Q, companyId: string, name: string) {
+  await q.insert(itemGroups).values({ companyId, name: name.trim() }).onConflictDoNothing();
 }

@@ -229,6 +229,14 @@ for (const [productCode, name, , price] of GIFTS)
       (await call(`/catalog/items?q=${productCode}`)).find((x) => x.productCode === productCode);
     if (it) await call(`/catalog/items/${it.id}/prices`, { method: 'POST', body: { price } });
   });
+// W28: nhóm hàng, thương hiệu, vị trí kệ, nhà cung cấp, định mức tồn (trang Hàng hóa như KiotViet).
+for (const [i, [kind, productCode]] of [...PARTS, ...GIFTS.map((g) => ['gift', g[0]])].entries())
+  await step(`thông tin ${productCode}`, async () => {
+    const it = (await call(`/catalog/items?q=${productCode}`)).find((x) => x.productCode === productCode);
+    if (!it) return;
+    const group = kind === 'part' ? 'Phụ tùng thay thế' : kind === 'accessory' ? 'Phụ kiện lắp thêm' : 'Quà tặng kèm xe';
+    await call(`/catalog/items/${it.id}`, { method: 'PATCH', body: { groupName: group, brand: kind === 'gift' ? 'Hàng ngoài' : 'VinFast', location: `Kệ ${'ABC'[i % 3]}${(i % 4) + 1}`, supplier: kind === 'gift' ? 'Nhà cung cấp giả' : undefined, minStock: kind === 'gift' ? '30' : '15', maxStock: '120' } });
+  });
 out(`  ✓ ${PARTS.length} mã phụ tùng / phụ kiện, ${GIFTS.length} mã quà`);
 mine = await whs();
 await step('nhập Kho phụ tùng', async () => {
