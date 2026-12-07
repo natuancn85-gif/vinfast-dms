@@ -16,10 +16,10 @@ import { CASH_THRESHOLDS, expectedCash, TILL_MODE } from './cash-rules.js';
 type Q = Db | Tx;
 const SHIFT_ALERTS = ['SHIFT_CASH_DIFF'] as const;
 
-/** SĐT di động VN chuẩn 0xxxxxxxxx; sai thì lỗi. */
+/** SĐT VN chuẩn: di động 0xxxxxxxxx (10 số); W16: máy bàn 02xxxxxxxxx (11 số). Sai thì lỗi. */
 function normalizePhone(v: string): string {
   const d = phoneDigits(v);
-  if (!d || !/^0\d{9}$/.test(d)) throw new Error('phone');
+  if (!d || !/^(0\d{9}|02\d{9})$/.test(d)) throw new Error('phone');
   return d;
 }
 
@@ -71,7 +71,19 @@ export async function findCustomers(q: Q, branchId: string, text: string) {
   return q
     .select()
     .from(customers)
-    .where(and(eq(customers.companyId, companyId), phone ? eq(customers.phone, phone) : /^\d{12}$/.test(t) ? eq(customers.idNo, t) : sql`${customers.name} ilike ${'%' + t + '%'}`))
+    .where(
+      and(
+        eq(customers.companyId, companyId),
+        phone
+          ? eq(customers.phone, phone)
+          : /^\d{12}$/.test(t)
+            ? eq(customers.idNo, t)
+            : // W16: gõ 4–9 số cuối SĐT (khách hay nhớ đuôi số) cũng tìm được.
+              /^\d{4,9}$/.test(t)
+              ? sql`${customers.phone} like ${'%' + t}`
+              : sql`${customers.name} ilike ${'%' + t + '%'}`,
+      ),
+    )
     .limit(20);
 }
 
@@ -172,7 +184,8 @@ export async function openShift(db: Db, p: { id: string; branchId: string; userI
       throw new DomainError('SHIFT_OPENING_GAP', `Ca trước kết với ${prev!.counted.toFixed(0)}đ tiền mặt, ca này mở với ${opening.toFixed(0)}đ (${gap.gt(0) ? 'thêm' : 'bớt'} ${gap.abs().toFixed(0)}đ). Ghi lý do (đưa ai, nộp đâu) rồi mở ca.`, 400, {
         lastCounted: prev!.counted.toFixed(0),
       });
-    if (gap.isNeg())
+    // W16: cả THÊM tiền (bỏ thêm vào két) cũng phải quản lý xác nhận — không tự khai tiền đầu ca cao để che phiếu chi khống.
+    if (!gap.isZero())
       await requireApproval(tx, {
         branchId: p.branchId,
         userId: p.userId,
@@ -180,9 +193,11 @@ export async function openShift(db: Db, p: { id: string; branchId: string; userI
         approvalId: p.approvalId,
         kind: 'shift_open_gap',
         amount: gap.abs(),
-        summary: `Mở ca với ${opening.toFixed(0)}đ, ca trước kết ${prev!.counted.toFixed(0)}đ (bớt ${gap.abs().toFixed(0)}đ): ${p.note!.trim()}`,
+        summary: `Mở ca với ${opening.toFixed(0)}đ, ca trước kết ${prev!.counted.toFixed(0)}đ (${gap.isNeg() ? 'bớt' : 'thêm'} ${gap.abs().toFixed(0)}đ): ${p.note!.trim()}`,
         code: 'SHIFT_OPEN_GAP_NEEDS_APPROVAL',
-        message: `Tiền đầu ca ít hơn cuối ca trước ${gap.abs().toFixed(0)}đ: cần quản lý duyệt (xác nhận đã nhận số tiền này).`,
+        message: gap.isNeg()
+          ? `Tiền đầu ca ít hơn cuối ca trước ${gap.abs().toFixed(0)}đ: cần quản lý duyệt (xác nhận đã nhận số tiền này).`
+          : `Tiền đầu ca nhiều hơn cuối ca trước ${gap.abs().toFixed(0)}đ: cần quản lý duyệt (xác nhận đã đưa thêm số tiền này).`,
         now: p.now,
       });
     const [s] = await tx.insert(cashShifts).values({ id: p.id, branchId: p.branchId, userId: p.userId, openingCash: moneyToDb(opening)!, openedAt: p.now }).returning();
@@ -278,10 +293,20 @@ export async function assertBankRefFree(tx: Tx, branchId: string, ref: string, s
         and(
           sameRef,
           sql`${payments.source} not in ('cancel', 'method_fix')`,
+          // W16: dòng của phiếu đã hủy / đã sửa hình thức không còn giữ mã (trước đây chặn nhầm khách khác dùng lại mã).
+          sql`not exists (select 1 from documents d where d.id = ${payments.docId} and d.status = 'cancelled')`,
+          sql`not exists (select 1 from payments f where f.source = 'method_fix' and f.ref_id = ${payments.id})`,
           sql`(${payments.direction} <> 'in' or ${payments.branchId} <> ${branchId} or ${payments.customerId} is distinct from ${split.customerId} or ${payments.createdAt} < ${new Date(split.now.getTime() - 86_400_000)})`,
         ),
       );
-    if (o!.n === 0) return;
+    if (o!.n === 0) {
+      // W16: một mã cho nhiều phiếu của cùng khách là chỗ dễ lách (thu tiền mặt, gõ lại mã cũ) → báo kế toán đối chiếu sao kê ngay.
+      await tx
+        .insert(alerts)
+        .values({ branchId, code: 'BANK_REF_SPLIT', refId: key, message: `Mã chuyển khoản ${ref.trim()} được ghi cho nhiều phiếu của cùng một khách. Đối chiếu sao kê: tổng các phiếu phải đúng số tiền khách chuyển.` })
+        .onConflictDoNothing();
+      return;
+    }
   }
   throw new DomainError(
     'BANK_REF_USED',

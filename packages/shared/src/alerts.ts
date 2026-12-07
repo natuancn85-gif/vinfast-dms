@@ -64,6 +64,7 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   PAID_NOT_DELIVERED: A('sales', 'yellow', ['sales'], 'Khách trả đủ chưa giao xe', 'Hẹn giao xe.'),
   // Tiền
   SHIFT_CASH_DIFF: A('cash', 'red', ['manager'], 'Kết ca lệch tiền mặt', 'Quản lý duyệt ca.'),
+  BANK_REF_SPLIT: A('cash', 'yellow', ['manager', 'accountant'], 'Một mã chuyển khoản cho nhiều phiếu', 'Dán sao kê / xem tài khoản: tổng các phiếu cùng mã phải đúng số tiền khách chuyển. Khớp thì bấm Đã xử lý.', true),
   SHIFT_REOPENED: A('cash', 'red', ['manager'], 'Ca kết lệch được cho đếm lại', 'Xem lần đếm lại có khớp không; ca sau có thu bù không.', true),
   SHIFT_OPENING_GAP: A('cash', 'red', ['manager'], 'Tiền đầu ca khác tiền cuối ca trước', 'Hỏi người mở ca: tiền chênh đã đưa cho ai, có phiếu không. Xong bấm Đã xử lý.', true),
   // Xưởng

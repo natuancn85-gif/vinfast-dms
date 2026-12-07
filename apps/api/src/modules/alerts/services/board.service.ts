@@ -130,8 +130,13 @@ export async function noteAlert(db: Db, p: { branchId: string; id: string; userI
 export async function assignAlert(db: Db, p: { branchId: string; id: string; userId: string; assignee: string; text?: string; now: Date }) {
   return db.transaction(async (tx) => {
     const a = await openAlert(tx, p.branchId, p.id);
-    const [ok] = await tx.select({ u: userBranchRoles.userId }).from(userBranchRoles).where(and(eq(userBranchRoles.userId, p.assignee), eq(userBranchRoles.branchId, p.branchId)));
-    if (!ok) throw new DomainError('ALERT_ASSIGNEE_INVALID', 'Người được giao không làm ở chi nhánh này.');
+    // W16: chỉ giao cho người đang làm (tài khoản chưa khóa) ở chi nhánh này.
+    const [ok] = await tx
+      .select({ u: userBranchRoles.userId })
+      .from(userBranchRoles)
+      .innerJoin(users, eq(users.id, userBranchRoles.userId))
+      .where(and(eq(userBranchRoles.userId, p.assignee), eq(userBranchRoles.branchId, p.branchId), eq(users.active, true)));
+    if (!ok) throw new DomainError('ALERT_ASSIGNEE_INVALID', 'Người được giao không làm ở chi nhánh này hoặc tài khoản đã khóa.');
     await tx.update(alerts).set({ assignedTo: p.assignee }).where(eq(alerts.id, a.id));
     await tx.insert(alertNotes).values({ alertId: a.id, kind: 'assign', assignedTo: p.assignee, text: p.text ?? null, createdBy: p.userId });
     return alertView(tx, p.branchId, a.id, p.now);
@@ -159,9 +164,14 @@ export async function snoozeAlert(db: Db, p: { branchId: string; id: string; use
 /**
  * Đóng tay. Mã tự kiểm (manual = false) cũng đóng được, nhưng lần kiểm sau còn lệch thì mở lại — trả `willReopen` để màn hình báo.
  */
+/** W16: cảnh báo về chính quyết định của quản lý (cho đếm lại ca lệch): chỉ chủ đại lý đóng. */
+const OWNER_CLOSES = new Set(['SHIFT_REOPENED']);
+
 export async function resolveAlert(db: Db, p: { branchId: string; id: string; userId: string; username: string; text: string; now: Date }) {
   return db.transaction(async (tx) => {
     const a = await openAlert(tx, p.branchId, p.id);
+    if (OWNER_CLOSES.has(a.code) && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
+      throw new DomainError('ALERT_OWNER_CLOSES', 'Cảnh báo này chỉ chủ đại lý đóng.', 403);
     await tx.update(alerts).set({ resolvedAt: p.now, resolvedBy: p.username }).where(eq(alerts.id, a.id));
     await tx.insert(alertNotes).values({ alertId: a.id, kind: 'resolve', text: p.text, createdBy: p.userId });
     return { ...(await alertView(tx, p.branchId, a.id, p.now)), willReopen: !alertDef(a.code).manual };

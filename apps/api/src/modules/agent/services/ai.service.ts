@@ -97,6 +97,17 @@ export function historyFor(userId: string, history: readonly AskTurn[] | undefin
   return out;
 }
 
+/** Tên khách (danh bạ của công ty) xuất hiện trong đoạn chữ — để che trước khi gửi AI. */
+async function namesIn(db: Db, branchId: string, text: string) {
+  const rows = (
+    await db.execute(sql`
+      select distinct name from customers
+      where company_id = (select company_id from branches where id = ${branchId}) and length(trim(name)) >= 4 and strpos(lower(${text.slice(0, 50_000)}), lower(trim(name))) > 0
+      limit 200`)
+  ).rows as { name: string }[];
+  return rows.map((r) => r.name);
+}
+
 export async function askAssistant(
   deps: { db: Db; engine: PostingEngine; auth: AuthService; claude: ClaudeClient | null; model?: string },
   p: { branchId: string; userId: string; actor: string; question: string; history?: AskTurn[]; now: Date },
@@ -104,12 +115,7 @@ export async function askAssistant(
   if (!deps.claude) throw new DomainError('AI_NOT_CONFIGURED', 'Trợ lý AI chưa được bật trên máy chủ (thiếu khóa dịch vụ Claude).', 503);
   // W15: tên khách người dùng tự gõ (không có «…»): che mọi tên khách của công ty có trong câu hỏi / lịch sử.
   const raw = [p.question, ...(p.history ?? []).map((t) => t.text)].join('\n').slice(0, 50_000);
-  const known = (
-    (await deps.db.execute(sql`
-      select distinct name from customers
-      where company_id = (select company_id from branches where id = ${p.branchId}) and length(trim(name)) >= 4 and strpos(lower(${raw}), lower(trim(name))) > 0
-      limit 200`)).rows as { name: string }[]
-  ).map((r) => r.name);
+  const known = await namesIn(deps.db, p.branchId, raw);
   const scrub = (s: string) => maskText(maskNames(s, known));
   const question = scrub(p.question);
   const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
@@ -189,7 +195,9 @@ export async function askAssistant(
             : c.status === 'failed'
               ? { status: 'loi', error: c.error }
               : { status: 'xong', result: c.result };
-        results.push({ type: 'tool_result', tool_use_id: u.id, is_error: c.status === 'failed', content: JSON.stringify(maskPii(body)) });
+        // W16: kết quả công cụ (thông báo cảnh báo, nội dung phiếu duyệt…) cũng che tên khách có trong danh bạ.
+        const text = JSON.stringify(maskPii(body));
+        results.push({ type: 'tool_result', tool_use_id: u.id, is_error: c.status === 'failed', content: maskNames(text, await namesIn(deps.db, p.branchId, text)) });
       } catch (e) {
         const msg = e instanceof DomainError ? e.message : 'Lỗi khi chạy lệnh.';
         results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: maskText(msg) });

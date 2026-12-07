@@ -58,4 +58,8 @@ describe('Che dữ liệu khách trước khi gửi AI', () => {
     expect(maskText('Xe Evo200 còn mấy chiếc?')).toBe('Xe Evo200 còn mấy chiếc?');
     expect(maskNames('nợ của nguyễn văn an là bao nhiêu', ['Nguyễn Văn An'])).toBe('nợ của [tên khách đã che] là bao nhiêu');
   });
+  it('W16: máy bàn 11 số, số có ngoặc cũng che; mã DMS / số tiền giữ nguyên', () => {
+    expect(maskText('Gọi lại 0218 385 1234 hoặc (0912) 345678, +84 218 3851234')).toBe('Gọi lại [SĐT đã che] hoặc [SĐT đã che], [SĐT đã che]');
+    expect(maskText('DO 6013069398, còn 28500000đ')).toBe('DO 6013069398, còn 28500000đ');
+  });
 });

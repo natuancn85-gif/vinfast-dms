@@ -125,7 +125,17 @@ export async function submitCommand(
   const parsed = d.params.safeParse(p.params ?? {});
   if (!parsed.success) throw new DomainError('AGENT_PARAMS_INVALID', `Tham số lệnh không đúng: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
   if (!d.writes && !(await auth.can(p.userId, p.branchId, d.permission))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền xem việc này.', 403);
-  await db.insert(agentCommands).values({ id: p.key, branchId: p.branchId, kind: p.kind, params: parsed.data, source: p.source, prompt: p.prompt ?? null, requestedBy: p.userId });
+  // W16: hai lần gửi cùng khóa đến cùng lúc: lần sau trả lại lệnh đã có (không báo lỗi trùng khóa).
+  const [ins] = await db
+    .insert(agentCommands)
+    .values({ id: p.key, branchId: p.branchId, kind: p.kind, params: parsed.data, source: p.source, prompt: p.prompt ?? null, requestedBy: p.userId })
+    .onConflictDoNothing()
+    .returning({ id: agentCommands.id });
+  if (!ins) {
+    const [dup] = await db.select().from(agentCommands).where(eq(agentCommands.id, p.key));
+    if (!dup || dup.branchId !== p.branchId || dup.kind !== p.kind) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
+    return { command: dup, duplicate: true };
+  }
   await db.transaction((tx) => audit(tx, { actor: p.actor, action: 'agent_submit', entity: 'agent_commands', entityId: p.key, after: { kind: p.kind, params: parsed.data, source: p.source } }));
   if (!d.writes) await execute({ db, engine, branchId: p.branchId, commandId: p.key, userId: p.userId, actor: p.actor, now: p.now }, p.kind, parsed.data);
   const [c] = await db.select().from(agentCommands).where(eq(agentCommands.id, p.key));
