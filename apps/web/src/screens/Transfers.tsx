@@ -26,6 +26,8 @@ interface Transfer {
   receiveDocNo: string | null;
   /** W18: serial đã nhận ở lần nhận trước (phiếu nhận thiếu). */
   receivedSerials?: string[];
+  /** W23: phụ tùng còn chờ nhận theo mã. */
+  partsLeft?: Record<string, string>;
   createdAt: string;
 }
 type Line = { serial: string } | { productCode: string; qty: string };
@@ -129,17 +131,26 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
-  const missing = serials.filter((s) => !seen.includes(s));
+  // W23: phụ tùng: ô số thực nhận (mặc định = còn chờ). Nhận ít hơn thì là nhận thiếu, phải ghi lý do.
+  const left = t.partsLeft ?? {};
+  const [partQty, setPartQty] = useState<Record<string, string>>({});
+  const got = (code: string) => partQty[code] ?? left[code] ?? '0';
+  const partsShort = Object.keys(left).filter((c) => Number(got(c)) < Number(left[c]));
+  const partsBad = Object.keys(left).some((c) => !/^\d+$/.test(got(c)) || Number(got(c)) > Number(left[c]));
+  const missing = [...serials.filter((s) => !seen.includes(s)), ...partsShort];
+  const takenSomething = seen.length > 0 || Object.keys(left).some((c) => Number(got(c)) > 0);
   const go = async (partial = false) => {
     setBusy(true);
     setErr(null);
     try {
-      const body = partial ? { serials: seen, partial: { reason } } : { serials: seen };
+      const parts = Object.keys(left).length ? Object.fromEntries(Object.keys(left).map((c) => [c, got(c)])) : undefined;
+      const body = partial ? { serials: seen, parts, partial: { reason } } : { serials: seen, parts };
       const r = await sendOrQueue({ path: `/inventory/transfers/${t.id}/receive`, key, label: `Nhận phiếu chuyển ${t.shipDocNo ?? ''}`, branchId: branch!.branchId, body });
       if (r.queued) setQueued(true);
       else {
         setKey(crypto.randomUUID());
         setSeen([]);
+        setPartQty({});
         setReason('');
         onDone();
       }
@@ -160,25 +171,32 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
         {t.lines.map((l, i) => (
           <li key={i} className={l.serial && (seen.includes(l.serial) || before.includes(l.serial)) ? 'ok' : undefined}>
             <span className="mono">{l.serial ?? l.productCode}</span>
-            <span className="small">{l.serial ? (before.includes(l.serial) ? '✓ đã nhận lần trước' : seen.includes(l.serial) ? '✓ đã quét' : 'chưa quét') : before.length ? 'đã nhận' : `SL ${fmtQty(l.qty)}`}</span>
+            <span className="small">{l.serial ? (before.includes(l.serial) ? '✓ đã nhận lần trước' : seen.includes(l.serial) ? '✓ đã quét' : 'chưa quét') : left[l.productCode] ? `gửi ${fmtQty(l.qty)}` : 'đã nhận'}</span>
           </li>
         ))}
       </ul>
+      {Object.keys(left).map((c) => (
+        <label key={c} className="row small">
+          <span className="mono">{c}</span>
+          <span>thực nhận (còn chờ {fmtQty(left[c]!)})</span>
+          <Input inputMode="numeric" aria-label={`Thực nhận ${c}`} value={got(c)} onChange={(e) => setPartQty({ ...partQty, [c]: e.target.value.trim() })} style={{ width: 80 }} />
+        </label>
+      ))}
       {serials.length > 0 && <ScanInput mode="code" label="Quét xe / pin nhận được" onScan={(s) => setSeen((x) => (x.includes(s) ? x : [...x, s]))} />}
       {err && <ErrorBox error={err} />}
       {queued ? (
         <Queued />
       ) : (
         <>
-          <Button busy={busy} disabled={missing.length > 0} onClick={() => go()}>
-            {missing.length ? `Còn ${missing.length} xe/pin chưa quét` : 'Nhận hàng'}
+          <Button busy={busy} disabled={missing.length > 0 || partsBad} onClick={() => go()}>
+            {missing.length ? `Còn ${missing.length} món chưa đủ` : 'Nhận hàng'}
           </Button>
           {/* W18: thiếu trên đường — nhận phần đã quét, món thiếu chờ ở "Đang chuyển", phiếu còn cảnh báo kẹt. */}
-          {missing.length > 0 && seen.length > 0 && (
+          {missing.length > 0 && takenSomething && !partsBad && (
             <>
               <Input placeholder="Lý do thiếu (vd: xe còn ở xe tải, mai giao)" value={reason} onChange={(e) => setReason(e.target.value)} />
               <Button kind="secondary" busy={busy} disabled={reason.trim().length < 5} onClick={() => go(true)}>
-                Nhận {seen.length} món đã quét, thiếu {missing.length}
+                Nhận phần đã có, thiếu {missing.length} món
               </Button>
             </>
           )}

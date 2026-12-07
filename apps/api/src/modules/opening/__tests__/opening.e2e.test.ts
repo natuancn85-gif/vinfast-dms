@@ -117,6 +117,10 @@ describe.skipIf(!TEST_DB_URL)('T07: dữ liệu đầu kỳ', () => {
     const vins = (await pool.query(`select vin from dms_warehouse_scooters order by vin`)).rows.map((r) => r.vin as string);
     const p1 = await call('POST', '/opening/vehicles', { warehouseId: wh });
     expect(p1.body.errors.length).toBe(vins.length);
+    // W23: giá vốn gõ thiếu số (25.000.00 → 25.000đ) bị báo, không nhận.
+    const low = await call('POST', '/opening/vehicles', { warehouseId: wh, costs: vins.map((vin) => ({ vin, cost: '25000' })) });
+    expect(low.body.errors.length).toBe(vins.length);
+    expect(low.body.errors[0].message).toContain('quá thấp');
     const p2 = await call('POST', '/opening/vehicles', { warehouseId: wh, costs: vins.map((vin) => ({ vin, cost: '25000000' })) });
     expect(p2.body.summary.vehicles).toBe(vins.length);
     await call('POST', `/opening/${p2.body.id}/post`, undefined, randomUUID());
@@ -143,5 +147,17 @@ describe.skipIf(!TEST_DB_URL)('T07: dữ liệu đầu kỳ', () => {
     const again = await call('POST', '/opening/cash', { cash: '2500000', bank: '1000000' });
     expect((await call('POST', `/opening/${again.body.id}/post`, undefined, randomUUID())).status).toBe(201);
     expect([await acct('cash'), await acct('bank')]).toEqual(['2500000', '1000000']);
+  });
+
+  it('W23: hủy đầu kỳ phụ tùng rồi nhập lại với giá bán mới → giá bán mới được dùng', async () => {
+    const head = ['Danh sách hàng hóa'];
+    const cols = ['Mã hàng', 'Tên hàng', 'Nhóm hàng(3 Cấp)', 'Giá bán', 'Giá vốn', 'Tồn kho'];
+    const priceOf = async () => (await pool.query(`select p.price from item_prices p join items i on i.id = p.item_id where i.product_code = 'PTGIA-01' and p.kind = 'retail' order by p.effective_from desc, p.created_at desc limit 1`)).rows[0]?.price;
+    expect(await priceOf()).toBe('120000');
+    const posted = (await call('GET', '/opening')).body.imports.find((i: { kind: string; cancelled: boolean; docId?: string; posted?: boolean }) => i.kind === 'parts' && !i.cancelled && (i.docId || i.posted));
+    expect((await call('POST', `/opening/${posted.id}/cancel`, { reason: 'sai giá bán' }, randomUUID())).status).toBe(201);
+    const b = await upload(`/opening/parts?warehouseId=${wh}`, await xlsx([head, cols, ['PTGIA-01', 'Phụ tùng giả 1', 'Phụ tùng', 95000, 80000, 5]]), 'HangHoa_lai.xlsx');
+    expect((await call('POST', `/opening/${b.body.id}/post`, undefined, randomUUID())).status).toBe(201);
+    expect(await priceOf()).toBe('95000');
   });
 });

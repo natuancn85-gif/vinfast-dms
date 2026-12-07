@@ -15,7 +15,10 @@ import { companyWarehouses, serialCard, warehouseOf, warehouseStock } from '../s
 import { createTransfer, listTransfers, receiveTransfer } from '../services/transfer.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
-const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]), partial: z.object({ reason: z.string().trim().max(300) }).optional() });
+const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]), partial: z.object({ reason: z.string().trim().max(300) }).optional(),
+  /** W23: số phụ tùng thực nhận theo mã (thiếu so với phiếu thì phải có lý do nhận thiếu). Không gửi = nhận đủ. */
+  parts: z.record(z.string().trim().min(1).max(60), z.string().trim().regex(/^\d+(\.\d{1,3})?$/)).optional(),
+});
 
 /** Kho (T04): tồn, thẻ xe/pin, chuyển kho, kiểm kê. Ghi sổ qua bộ ghi sổ. */
 @Controller('inventory')
@@ -81,7 +84,7 @@ export class InventoryController {
   @Can('stock.transfer')
   receive(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const b = parseBody(receiveDto, body ?? {});
-    return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, partial: b.partial, userId: req.user.id, actor: req.user.username, now: new Date() });
+    return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, partial: b.partial, parts: b.parts, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** GET /api/v1/inventory/counts/due?warehouseId= — hôm nay đếm kệ nào, mã nào. */
@@ -114,8 +117,9 @@ export class InventoryController {
   /** POST /api/v1/inventory/counts/:id/submit — gửi; lệch thì chờ quản lý duyệt. */
   @Post('counts/:id/submit')
   @Can('stock.count')
-  submit(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return submitCount(this.db, { id, branchId: req.branchId, now: new Date(), actor: req.user.username });
+  submit(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: { blank?: unknown }) {
+    const blank = body?.blank === 'zero' || body?.blank === 'skip' ? body.blank : undefined;
+    return submitCount(this.db, { id, branchId: req.branchId, now: new Date(), actor: req.user.username, blank });
   }
 
   /** POST /api/v1/inventory/counts/:id/decision — quản lý duyệt (ghi Điều chỉnh kho) hoặc không duyệt. */

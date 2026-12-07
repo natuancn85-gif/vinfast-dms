@@ -120,16 +120,31 @@ export async function recordCount(db: Db, p: { id: string; branchId: string; ent
   });
 }
 
-export async function submitCount(db: Db, p: { id: string; branchId: string; now: Date; actor: string }) {
+/**
+ * W23: phiên đếm phụ tùng còn mã sổ có hàng mà chưa nhập số đếm: không lặng lẽ coi là khớp.
+ * Người gửi phải chọn: `blank: 'zero'` (không thấy = 0, ghi thiếu) hoặc `blank: 'skip'` (chỉ đếm một phần, bỏ qua các mã đó).
+ */
+export async function submitCount(db: Db, p: { id: string; branchId: string; now: Date; actor: string; blank?: 'zero' | 'skip' }) {
   return db.transaction(async (tx) => {
     const c = await getCount(tx, p.id, p.branchId);
     if (c.status !== 'open') throw new DomainError('COUNT_CLOSED', 'Phiên đã gửi rồi.');
-    const lines = await linesOf(tx, c.id);
+    let lines = await linesOf(tx, c.id);
+    if (c.kind !== 'vehicle_scan') {
+      const blanks = lines.filter((l) => l.countedQty === null && l.expectedQty.gt(0));
+      if (blanks.length && !p.blank) {
+        const codes = [...new Set(blanks.map((l) => l.productCode))];
+        throw new DomainError('COUNT_BLANK_LINES', `Còn ${codes.length} mã sổ có hàng mà chưa nhập số đếm (${codes.slice(0, 5).join(', ')}${codes.length > 5 ? '…' : ''}). Chọn: không thấy thì tính 0, hoặc bỏ qua các mã này.`, 409, { codes });
+      }
+      if (blanks.length && p.blank === 'zero') {
+        await tx.update(stockCountLines).set({ countedQty: '0' }).where(inArray(stockCountLines.id, blanks.map((l) => l.id)));
+        lines = await linesOf(tx, c.id);
+      }
+    }
     const diffs = countDiffs(lines, c.kind === 'vehicle_scan');
     // Không lệch → tự duyệt (không có gì để ghi sổ).
     const status = diffs.length ? 'submitted' : 'approved';
     await tx.update(stockCounts).set({ status, submittedAt: p.now, ...(diffs.length ? {} : { decidedAt: p.now, decisionNote: 'Khớp sổ' }) }).where(eq(stockCounts.id, c.id));
-    await audit(tx, { actor: p.actor, action: 'submit', entity: 'stock_counts', entityId: c.id, after: { diffs: diffs.length } });
+    await audit(tx, { actor: p.actor, action: 'submit', entity: 'stock_counts', entityId: c.id, after: { diffs: diffs.length, blank: p.blank ?? null } });
     await syncCountAlerts(tx, p.branchId, p.now);
     return { status, diffs: diffs.map((d) => ({ productCode: d.productCode, serial: d.serial, locationId: d.locationId, expected: d.expectedQty.toString(), counted: d.countedQty?.toString() ?? '0', diff: d.diff.toString() })) };
   });

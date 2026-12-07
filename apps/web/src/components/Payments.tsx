@@ -1,5 +1,5 @@
 /** Ô nhập tiền khách trả: tiền mặt / chuyển khoản / trừ tiền cọc còn lại. Tiền là chuỗi số đồng (không number). */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { Input } from './ui';
 
@@ -37,6 +37,13 @@ function useFreeDeposit(customerId: string | null | undefined) {
 
 export function PaymentsInput({ value, onChange, customerId }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null }) {
   const free = useFreeDeposit(customerId);
+  // W23: đổi / bỏ khách thì bỏ dòng "trừ tiền cọc" của khách trước (máy chủ vẫn chặn cọc không đủ, đây để màn hình khỏi nhầm).
+  const prevCustomer = useRef(customerId);
+  useEffect(() => {
+    if (prevCustomer.current === customerId) return;
+    prevCustomer.current = customerId;
+    if (value.some((p) => p.method === 'deposit')) onChange(value.filter((p) => p.method !== 'deposit'));
+  }, [customerId, value, onChange]);
   const get = (m: PayRow['method']) => value.find((p) => p.method === m)?.amount ?? '';
   const ref = value.find((p) => p.method === 'bank')?.ref ?? '';
   const set = (m: PayRow['method'], a: string, r?: string) =>

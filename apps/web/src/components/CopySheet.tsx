@@ -31,7 +31,9 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export function CopySheet({ title, items }: { title?: string; items: CopyItem[] }) {
-  const [copied, setCopied] = useState<string | null>(null);
+  // W23: nhớ mọi ô đã chép (không chỉ ô cuối), để biết ô nào chưa dán sang DMS.
+  const [copied, setCopiedSet] = useState<Set<string>>(new Set());
+  const setCopied = (id: string) => setCopiedSet((s) => new Set(s).add(id));
   return (
     <div className="copy-sheet">
       <h2>{title ?? vi.copySheet.title}</h2>
@@ -41,7 +43,7 @@ export function CopySheet({ title, items }: { title?: string; items: CopyItem[] 
           const v = it.value ?? '';
           const id = `${it.field}-${i}`;
           return (
-            <li key={id} className={copied === id ? 'copied' : undefined}>
+            <li key={id} className={copied.has(id) ? 'copied' : undefined}>
               <span className="cs-label">{dmsLabel(it.field)}</span>
               <span className="cs-value">{it.display ?? (v || '—')}</span>
               <button
@@ -52,7 +54,7 @@ export function CopySheet({ title, items }: { title?: string; items: CopyItem[] 
                   if (await copyText(v)) setCopied(id);
                 }}
               >
-                {copied === id ? vi.common.copied : vi.common.copy}
+                {copied.has(id) ? vi.common.copied : vi.common.copy}
               </button>
             </li>
           );

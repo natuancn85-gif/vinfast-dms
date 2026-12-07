@@ -10,7 +10,8 @@ rm -f "$OUT"/phan-*.txt "$OUT"/muc-luc.txt
 core=$( { git ls-files | grep -E '\.(ts|tsx|sql)$' | grep -v -E 'migrations/meta|\.d\.ts$'; git ls-files | grep -E '(^|/)package\.json$'; } | sort -u)
 viec=$(git ls-files 'docs/viec/*.md')
 ref="nhánh $(git branch --show-current) ($(git rev-parse --short HEAD))"
-head="Mã nguồn lõi vinfast-dms, $ref. KIEM-TRA.md ở đầu; tiếp theo các module api chưa đọc (duyệt, cảnh báo, claim, công nợ VF, DMS, danh mục, nền tảng, ảnh, báo cáo, bán web); rồi web, packages; trợ lý, số dư đầu, sổ cái, bán quầy, bán xe, xưởng, kho, mua hàng, quỹ sau; tài liệu docs/viec và kiểm thử ở cuối."
+# W23: ORDER_NOTE = câu tả thứ tự (ghi ở đầu file); PKG_FIRST=1 → packages đọc trước web.
+head="Mã nguồn lõi vinfast-dms, $ref. ${ORDER_NOTE:-KIEM-TRA.md ở đầu; tiếp theo các module api chưa đọc (duyệt, cảnh báo, claim, công nợ VF, DMS, danh mục, nền tảng, ảnh, báo cáo, bán web); rồi web, packages; trợ lý, số dư đầu, sổ cái, bán quầy, bán xe, xưởng, kho, mua hàng, quỹ sau; tài liệu docs/viec và kiểm thử ở cuối.}"
 block(){ local n=$1; [[ $n == /* ]] && n=$(basename "$n"); echo; echo "===== FILE: $n ====="; cat "$1"; }
 # Thứ tự đọc — AI đọc bị cắt giữa chừng, nên phần CHƯA được đọc lên ĐẦU (W17: lõi nghiệp vụ; W18: Gemini đã đọc tới
 # opening → nay số dư đầu, packages, web, các module còn lại trước; sổ cái, bán quầy, bán xe, xưởng, kho, mua, quỹ sau).
@@ -29,8 +30,10 @@ for f in $(grep '^apps/api/' <<<"$core"); do
   is_test "$f" && continue; [[ " ${ordered[*]} " == *" $f "* ]] && continue
   skip=0; for l in "${late[@]}"; do [[ $f == "$l"* ]] && skip=1; done; (( skip )) || ordered+=("$f")
 done
+pkgs(){ for f in $(grep -v '^apps/' <<<"$core"); do is_test "$f" || ordered+=("$f"); done; }
+[[ ${PKG_FIRST:-} == 1 ]] && pkgs
 for f in $(grep '^apps/web/' <<<"$core"); do is_test "$f" || ordered+=("$f"); done
-for f in $(grep -v '^apps/' <<<"$core"); do is_test "$f" || ordered+=("$f"); done
+[[ ${PKG_FIRST:-} == 1 ]] || pkgs
 mods "$LATE"
 for f in CLAUDE.md $viec; do ordered+=("$f"); done
 for f in $core; do is_test "$f" && ordered+=("$f"); done

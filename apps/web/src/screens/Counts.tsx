@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, Empty, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtQty } from '../lib/format';
 import { dropQueued, sendOrQueue } from '../lib/offline-queue';
 import { Link, navigate } from '../lib/router';
@@ -210,7 +210,15 @@ export function CountSession({ id }: { id: string }) {
       await chain.current;
       dropQueued(`count-${id}`);
       await api(`/inventory/counts/${id}/entries`, { method: 'PUT', body: c.kind === 'vehicle_scan' ? { serials: seen } : partsEntry(qty) });
-      setResult(await api(`/inventory/counts/${id}/submit`, { body: {} }));
+      try {
+        setResult(await api(`/inventory/counts/${id}/submit`, { body: {} }));
+      } catch (e) {
+        // W23: còn mã chưa đếm: hỏi rõ không thấy = 0 hay chỉ đếm một phần (không lặng lẽ coi là khớp).
+        if (!(e instanceof ApiError) || e.code !== 'COUNT_BLANK_LINES') throw e;
+        const zero = window.confirm(`${e.message}\n\nBấm OK: các mã chưa đếm tính là 0 (ghi thiếu).\nBấm Hủy: để chọn bỏ qua các mã đó.`);
+        if (!zero && !window.confirm('Bỏ qua các mã chưa đếm (chỉ chốt các mã đã đếm)?')) return;
+        setResult(await api(`/inventory/counts/${id}/submit`, { body: { blank: zero ? 'zero' : 'skip' } }));
+      }
       d.reload();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));

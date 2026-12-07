@@ -133,11 +133,15 @@ async function lockLead(tx: Tx, branchId: string, id: string) {
 }
 
 /** Nhận khách (người bấm thành người phụ trách) */
-export async function claimLead(db: Db, p: { branchId: string; id: string; userId: string; now: Date }) {
+/** Nhận khách web. W23: quản lý nhận lại khách người khác đang giữ (người đó nghỉ / bỏ dở), có ghi nhật ký. */
+export async function claimLead(db: Db, p: { branchId: string; id: string; userId: string; actor?: string; manager?: boolean; now: Date }) {
   return db.transaction(async (tx) => {
     const l = await lockLead(tx, p.branchId, p.id);
-    if (l.assignedTo && l.assignedTo !== p.userId) throw new DomainError('LEAD_TAKEN', 'Khách này đã có người nhận.');
+    if (l.status === 'won' || l.status === 'lost') throw new DomainError('LEAD_CLOSED', 'Khách này đã chốt / đã đóng.');
+    const takeover = !!l.assignedTo && l.assignedTo !== p.userId;
+    if (takeover && !p.manager) throw new DomainError('LEAD_TAKEN', 'Khách này đã có người nhận. Quản lý mới nhận lại được.');
     const [r] = await tx.update(onlineLeads).set({ assignedTo: p.userId }).where(eq(onlineLeads.id, l.id)).returning();
+    if (takeover) await audit(tx, { actor: p.actor ?? p.userId, action: 'lead_takeover', entity: 'online_leads', entityId: l.id, before: { assignedTo: l.assignedTo }, after: { assignedTo: p.userId } });
     return r!;
   });
 }
