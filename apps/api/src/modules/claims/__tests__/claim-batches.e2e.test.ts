@@ -18,6 +18,9 @@ const VIN3 = 'RPXV6AAA000000013';
 
 async function pdf(text: string) {
   const d = await PDFDocument.create();
+  // Cố định ngày tạo: cùng nội dung → cùng bytes, không phụ thuộc giây đồng hồ
+  d.setCreationDate(new Date(0));
+  d.setModificationDate(new Date(0));
   d.addPage([200, 200]).drawText(text, { x: 10, y: 100, size: 10 });
   return Buffer.from(await d.save());
 }
