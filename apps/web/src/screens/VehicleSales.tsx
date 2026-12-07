@@ -5,7 +5,7 @@
 import { parseVersionName, type DmsFieldKey } from '@vin/shared';
 import { useEffect, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
-import { CustomerPicker, type Customer } from '../components/CustomerPicker';
+import { CustomerQuick, customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { PhotoInput, uploadPhoto } from '../components/Photos';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
@@ -288,6 +288,8 @@ function DocInput({ value, onChange }: { value: { ref: string; name: string }[];
 export function NewVehicleSale() {
   const [q] = useState(() => queryOf(currentPath()));
   const [cust, setCust] = useState<Customer | null>(null);
+  const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());
+  const draftOk = !!draft.name.trim() && draft.phone.replace(/\D/g, '').length >= 9;
   useEffect(() => {
     const id = q.get('customer');
     if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, () => undefined);
@@ -348,13 +350,19 @@ export function NewVehicleSale() {
   const addTo = (set: typeof setExtras) => (it: CatalogItem) => set((rs) => (rs.some((r) => r.item.id === it.id) ? rs : [...rs, { item: it, qty: '1', discount: '' }]));
 
   const submit = async (approvalId?: string) => {
-    if (!cust || !car) return;
+    if ((!cust && !draftOk) || !car) return;
     setBusy(true);
     setErr(null);
     try {
+      // Khách mới: lưu lúc chốt đơn; giữ lại để bấm lại (sau lỗi) không tạo trùng.
+      let c = cust;
+      if (!c) {
+        c = await api<Customer>('/customers', { body: customerBody(draft) });
+        setCust(c);
+      }
       const r = await api<{ sale: { id: string } }>('/vehicle-sales', {
         body: {
-          customerId: cust.id,
+          customerId: c.id,
           productCode: car.productCode,
           model: modelOf(car),
           color: color || undefined,
@@ -425,81 +433,65 @@ export function NewVehicleSale() {
       <div className="card stack">
         <h2>1. Khách</h2>
         {/* W25: chỉ cần họ tên + SĐT; ô khác tùy chọn. Quét CCCD để tự điền (DMS cần CCCD trước khi khai). */}
-        <CustomerPicker value={cust} onChange={setCust} requirePhone />
+        <CustomerQuick value={cust} onChange={setCust} draft={draft} setDraft={setDraft} />
         {cust && !cust.idNo && <Notice tone="warn">Khách chưa có số CCCD: chốt đơn được, nhưng phải bổ sung CCCD trước khi khai DMS.</Notice>}
       </div>
       <div className="card stack">
         <h2>2. Xe và pin</h2>
-        <Field label="Dòng xe">
-          <Select aria-label="Dòng xe" value={model} onChange={(e) => (setModel(e.target.value), pickCar(null))}>
-            <option value="">Chọn dòng xe</option>
-            {models.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        {model && (
+        {/* W25 (anh góp ý lần 2): 3 ô liền nhau Loại xe → Màu xe → Số khung; số khung chỉ là xe còn trong kho đúng loại + màu. */}
+        <div className="row" style={{ alignItems: 'flex-start' }}>
+          <Field label="Loại xe">
+            <Select aria-label="Loại xe" value={model} onChange={(e) => (setModel(e.target.value), pickCar(null))}>
+              <option value="">{cars.data && !models.length ? 'Danh mục chưa có xe' : 'Chọn loại xe'}</option>
+              {models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label="Màu xe">
-            <Select aria-label="Màu xe" value={car?.id ?? ''} onChange={(e) => pickCar(ofModel.find((x) => x.id === e.target.value) ?? null)}>
-              <option value="">Chọn màu</option>
+            <Select aria-label="Màu xe" disabled={!model} value={car?.id ?? ''} onChange={(e) => pickCar(ofModel.find((x) => x.id === e.target.value) ?? null)}>
+              <option value="">{model ? 'Chọn màu' : 'Chọn loại xe trước'}</option>
               {ofModel.map((x) => {
                 const i = carInfo(x);
                 const n = inStock(x.productCode).length;
                 return (
                   <option key={x.id} value={x.id}>
                     {i.color || x.productCode}
-                    {i.trim ? ` · bản ${i.trim}` : ''} · {x.retailPrice ? fmtMoney(x.retailPrice) : 'chưa có giá'} · {n ? `còn ${n} xe` : 'hết xe'}
+                    {i.trim ? ` · bản ${i.trim}` : ''} · {n ? `còn ${n} xe` : 'hết xe'}
                   </option>
                 );
               })}
             </Select>
           </Field>
-        )}
+          <Field label="Số khung (xe trong kho)">
+            <Select aria-label="Số khung" disabled={!car || !inStock(car.productCode).length} value={vin} onChange={(e) => setVin(e.target.value)}>
+              <option value="">{!car ? 'Chọn màu trước' : inStock(car.productCode).length ? `Chọn số khung (${inStock(car.productCode).length} xe)` : 'Hết xe: đặt trước, ghép khi xe về'}</option>
+              {car &&
+                inStock(car.productCode).map((x) => (
+                  <option key={x.vin} value={x.vin}>
+                    {x.vin}
+                    {x.engineNo ? ` · máy ${x.engineNo}` : ''} · {x.warehouse}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+        </div>
+        <ErrorBox error={stock.error ?? cars.error} />
         {car && (
           <p className="small muted">
             Mã DMS: {car.productCode}
-            {car.dmsName ? ` · ${car.dmsName}` : ''}
+            {car.dmsName ? ` · ${car.dmsName}` : ''} · Giá gốc VinFast: {car.retailPrice ? fmtMoney(car.retailPrice) : 'chưa có giá'}
+            {vin && (() => {
+              const x = inStock(car.productCode).find((y) => y.vin === vin);
+              return x ? ` · Số máy ${x.engineNo ?? '—'} · Số pin ${x.batterySerial ?? '—'}` : '';
+            })()}
           </p>
         )}
         {car && !carInfo(car).color && (
           <Field label="Màu" hint="Mã xe này chưa đọc được màu: gõ đúng như trên DMS.">
             <Input value={color} onChange={(e) => setColor(e.target.value)} />
-          </Field>
-        )}
-        {car && (
-          <Field label="Số khung (xe còn trong kho)" hint="Chọn đúng chiếc khách xem; chưa chọn thì ghép sau ở trang đơn.">
-            {!stock.data ? (
-              <ErrorBox error={stock.error} />
-            ) : inStock(car.productCode).length ? (
-              <DataTable
-                rows={inStock(car.productCode)}
-                rowKey={(r) => r.vin}
-                columns={[
-                  { key: 'v', label: 'Số khung', render: (r) => <strong>{r.vin}</strong> },
-                  { key: 'e', label: 'Số máy', render: (r) => r.engineNo ?? '—' },
-                  { key: 'b', label: 'Số pin', render: (r) => r.batterySerial ?? '—' },
-                  { key: 'w', label: 'Kho', render: (r) => r.warehouse },
-                  {
-                    key: 'x',
-                    label: '',
-                    render: (r) =>
-                      vin === r.vin ? (
-                        <Button kind="ghost" onClick={() => setVin('')}>
-                          ✓ Đã chọn · Bỏ
-                        </Button>
-                      ) : (
-                        <Button kind="secondary" onClick={() => setVin(r.vin)}>
-                          Chọn xe này
-                        </Button>
-                      ),
-                  },
-                ]}
-              />
-            ) : (
-              <p className="muted small">Hết xe màu này trong kho: vẫn chốt đơn (đặt trước), ghép số khung khi xe về.</p>
-            )}
           </Field>
         )}
         <Field label="Pin">
@@ -578,7 +570,7 @@ export function NewVehicleSale() {
         </Field>
       </div>
       {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Danh mục.</Notice>}
-      <Button busy={busy} disabled={!cust || !car || (buy && !battery) || missingRef(pays) || missingPrice} onClick={() => submit()}>
+      <Button busy={busy} disabled={(!cust && !draftOk) || !car || (buy && !battery) || missingRef(pays) || missingPrice} onClick={() => submit()}>
         Chốt đơn
       </Button>
     </Page>

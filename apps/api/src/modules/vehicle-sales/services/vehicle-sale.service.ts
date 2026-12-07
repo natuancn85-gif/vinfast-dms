@@ -543,7 +543,7 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
       fields: [f('priceDate', d(s.priceDate)), f('model', s.model), f('productCode', s.productCode), f('exteriorColor', s.color), f('batteryService', s.batteryService), f('salesperson', sp?.name)],
     },
     {
-      title: vfName ? `Bước 3: Tiền (chương trình VinFast: ${vfName}, giảm ${new Decimal(s.vfDiscount).toFixed(0)}đ — chọn đúng chương trình này trên DMS)` : 'Bước 3: Tiền',
+      title: vfName ? `Bước 3: Tiền (chương trình VinFast: ${vfName}, giảm ${new Decimal(s.vfDiscount).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}đ — chọn đúng chương trình này trên DMS)` : 'Bước 3: Tiền',
       // W25: số khai lên DMS là giá gốc VinFast (chưa trừ chương trình VinFast); chương trình chọn trên DMS, VinFast trả lại qua claim.
       fields: [f('deposit', new Decimal(s.paid).toFixed(0)), f('dealerDiscount', new Decimal(s.discount).toFixed(0)), f('totalAmount', dmsTotal(s).toFixed(0))],
     },
