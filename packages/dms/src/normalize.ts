@@ -68,6 +68,7 @@ export function phone(v: Cell): string | null {
   if (isBlank(v)) return null;
   let d = String(v).replace(/\D/g, '');
   if (d.startsWith('84') && d.length === 11) d = '0' + d.slice(2);
+  if (d.startsWith('842') && d.length === 12) d = '0' + d.slice(2); // W16: máy bàn +84 2xx
   if (d.length === 9) d = '0' + d; // Excel bỏ số 0 đầu
   return d || null;
 }

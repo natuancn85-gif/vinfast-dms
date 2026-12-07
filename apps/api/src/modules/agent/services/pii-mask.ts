@@ -13,7 +13,9 @@ const ADDR_KEYS = /address|^diachi|street|ward/i;
 const EMAIL_KEYS = /email/i;
 
 // Đầu số di động / bàn VN: 0 + 9 số, hoặc +84 / 84 + đầu số 3,5,7,8,9 + 8 số. Không dính vào chữ (số khung, mã DMS).
-const PHONE_RE = /(?<![\w])(?:0\d(?:[\s.-]?\d){8}|\+?84[\s.-]?[35789](?:[\s.-]?\d){8})(?![\w])/g;
+// W16: thêm máy bàn 11 số (02xx xxx xxxx, +84 2xx…) và số có ngoặc "(0912) 345678".
+const PHONE_RE = /(?<![\w])(?:0(?:[\s.-]?\d){9,10}|\+?84(?:[\s.-]?\d){9,10})(?![\w])/g;
+const PAREN_DIGITS_RE = /\((\d{2,5})\)/g;
 // CCCD: 12 số, bắt đầu bằng 0 (mã tỉnh 001–096); W14: kể cả viết cách / chấm / gạch ("001 090 000 001").
 const CCCD_RE = /(?<![\w])0\d{2}(?:[\s.-]?\d){9}(?![\w])/g;
 // W14: CMND cũ 9 số (hoặc số giấy tờ bất kỳ) đứng sau chữ CMND / CCCD / chứng minh / căn cước. Không che số 9 chữ số đứng một mình (giá xe 330000000).
@@ -43,7 +45,9 @@ export function maskText(s: string): string {
     .replace(NAME_CTX_RE, '$1$2[tên đã che]')
     .replace(EMAIL_RE, '[email đã che]')
     .replace(ID_CTX_RE, '$1$2[CCCD đã che]')
-    .replace(CCCD_RE, '[CCCD đã che]').replace(PHONE_RE, '[SĐT đã che]');
+    .replace(CCCD_RE, '[CCCD đã che]')
+    .replace(PAREN_DIGITS_RE, '$1')
+    .replace(PHONE_RE, '[SĐT đã che]');
 }
 
 export function maskPii(v: unknown, key = ''): unknown {

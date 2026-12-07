@@ -6,13 +6,15 @@ import type { Db } from '@vin/db';
 import { Decimal, formatDate, vnDay } from '@vin/shared';
 import { alertStats, approvalsInbox } from '../../alerts/index.js';
 import { loadReceivables } from '../../claims/index.js';
-import { openItems } from '../../vf-ledger/index.js';
+import { openItems, syncReconAlerts } from '../../vf-ledger/index.js';
 import { dailyReport } from './daily.service.js';
 
 const fmt = (v: Decimal | string) => new Decimal(v).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 export async function morningBrief(db: Db, branchId: string, now: Date) {
   const yesterday = vnDay(new Date(now.getTime() - 86_400_000));
+  // W16: cảnh báo theo ngày (đối soát VinFast quá hạn trả lời) tính lại mỗi sáng, không chờ ai mở màn đối soát.
+  await db.transaction((tx) => syncReconAlerts(tx, branchId, now));
   const [day, alerts, approvals, vfDms, open] = await Promise.all([
     dailyReport(db, branchId, yesterday),
     alertStats(db, branchId, now),

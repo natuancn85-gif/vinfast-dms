@@ -23,7 +23,7 @@ export const APPROVAL_REQUEST_KINDS = {
   ro_debt: 'Đóng lệnh xưởng cho khách nợ',
   vehicle_debt: 'Giao xe khi khách chưa trả đủ',
   price_date: 'Bán xe lấy giá ngày cũ',
-  shift_open_gap: 'Mở ca với tiền đầu ca ít hơn cuối ca trước',
+  shift_open_gap: 'Mở ca với tiền đầu ca khác cuối ca trước',
 } as const;
 
 /**
