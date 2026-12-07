@@ -7,3 +7,4 @@ coverage/
 # File xuất THẬT từ DMS: để ngoài repo (quy ước 05 mục 7)
 dms-that/
 *.real.xlsx
+packages/dms/tsconfig.tsbuildinfo
