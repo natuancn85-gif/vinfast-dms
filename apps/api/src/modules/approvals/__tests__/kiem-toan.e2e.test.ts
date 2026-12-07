@@ -236,7 +236,10 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
   });
 
   it('14. Kết ca đúng lúc đang thu tiền: khoản thu hoặc vào ca trước khi kết, hoặc bị từ chối', async () => {
-    await call('thungan3', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
+    // W15 két chung: tiền đầu ca = số đếm lúc kết ca gần nhất ở chi nhánh.
+    const last = (await pool.query(`select counted_cash::text c from cash_shifts where branch_id = $1 and counted_cash is not null order by closed_at desc limit 1`, [env.hb.branchId])).rows[0]?.c ?? '0';
+    const opening = Math.round(Number(last));
+    expect((await call('thungan3', 'POST', '/cash/shifts', { openingCash: String(opening) }, randomUUID())).status).toBe(201);
     const [sale, close] = await Promise.all([
       call('thungan3', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'cash', amount: '100000' }] }, randomUUID()),
       call('thungan3', 'POST', '/cash/shifts/close', { countedCash: '0' }),
@@ -244,7 +247,7 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
     const shift = (await pool.query(`select s.id, s.expected_cash from cash_shifts s join users u on u.id = s.user_id where u.username = 'thungan3'`)).rows[0];
     const inShift = (await pool.query(`select coalesce(sum(amount),0)::text s from payments where shift_id = $1`, [shift.id])).rows[0].s;
     expect(close.status).toBe(201);
-    if (sale.status === 201) expect(String(shift.expected_cash)).toBe(inShift);
+    if (sale.status === 201) expect(Number(shift.expected_cash) - opening).toBe(Number(inShift));
     else expect([sale.body.code, inShift]).toEqual(['SHIFT_NOT_OPEN', '0']);
   });
 });

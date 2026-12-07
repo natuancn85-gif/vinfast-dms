@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, customerCard, findCustomers, openShift, openShiftOf, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, customerCard, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -59,7 +59,7 @@ export class CashController {
   @Get('cash/shifts/mine')
   @Can('cash.collect')
   mine(@Req() req: Req) {
-    return openShiftOf(this.db, req.branchId, req.user.id);
+    return myOpenShift(this.db, req.branchId, req.user.id);
   }
 
   /** POST /api/v1/cash/shifts (Idempotency-Key) — mở ca, nhập tiền đầu ca. */

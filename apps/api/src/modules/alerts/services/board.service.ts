@@ -7,7 +7,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzl
 import { alias } from 'drizzle-orm/pg-core';
 import { agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
-import { pendingApprovalRequests } from '../../approvals/index.js';
+import { APPROVAL_DOMAIN_PERMISSION, hasBranchPermission, pendingApprovalRequests } from '../../approvals/index.js';
 import { countDiffValue } from '../../inventory/index.js';
 import { DomainError } from '../../../common/domain-error.js';
 
@@ -144,6 +144,11 @@ export async function snoozeAlert(db: Db, p: { branchId: string; id: string; use
   return db.transaction(async (tx) => {
     const a = await openAlert(tx, p.branchId, p.id);
     if (alertDef(a.code).severity === 'red' && p.days > 3) throw new DomainError('ALERT_SNOOZE_DAYS', 'Cảnh báo đỏ chỉ tạm ẩn tối đa 3 ngày.');
+    // W15: cảnh báo đỏ chỉ tạm ẩn MỘT lần; ẩn tiếp phải là chủ đại lý (không giấu mãi bằng cách ẩn lặp lại).
+    if (alertDef(a.code).severity === 'red' && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) {
+      const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(alertNotes).where(and(eq(alertNotes.alertId, a.id), eq(alertNotes.kind, 'snooze')));
+      if (n!.n > 0) throw new DomainError('ALERT_SNOOZE_AGAIN', 'Cảnh báo đỏ này đã tạm ẩn một lần. Xử lý hoặc nhờ chủ đại lý cho ẩn tiếp.', 403);
+    }
     const until = new Date(p.now.getTime() + p.days * 86_400_000);
     await tx.update(alerts).set({ snoozedUntil: until }).where(eq(alerts.id, a.id));
     await tx.insert(alertNotes).values({ alertId: a.id, kind: 'snooze', until, text: p.text, createdBy: p.userId });
@@ -187,7 +192,7 @@ export async function approvalsInbox(q: Q, branchId: string, now: Date) {
   const items = [
     ...shifts.map(({ s, who }) => ({ kind: 'shift_cash_diff' as const, id: s.id, title: `Ca của ${who} lệch tiền mặt ${new Decimal(s.diff ?? 0).toFixed(0)}đ`, amount: s.diff, level: levelFor('shift_cash_diff', new Decimal(s.diff ?? 0)), since: s.closedAt ?? s.openedAt, action: `POST /cash/shifts/${s.id}/approve` })),
     ...sales.map((s) => ({ kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${new Decimal(s.discount).toFixed(0)}đ đơn xe ${s.model}`, amount: s.discount, level: levelFor('vehicle_discount', new Decimal(s.discount)), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` })),
-    ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: levelFor(a.kind, a.amount ? new Decimal(a.amount) : null), since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
+    ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, approvalKind: a.kind, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: levelFor(a.kind, a.amount ? new Decimal(a.amount) : null), since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
     ...(await Promise.all(
       counts.map(async ({ c, diffLines }) => {
         const v = await countDiffValue(q, c);
@@ -228,7 +233,9 @@ export async function myWork(q: Q, p: { branchId: string; userId: string; now: D
   const isOwner = codes.includes('owner') || perms.includes('*');
   const mine = all.filter((a) => a.assignedTo === p.userId || (!a.assignedTo && (isOwner || a.owners.some((o) => codes.includes(o)))));
   const canApprove = isOwner || perms.includes('approve.manager');
-  const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => isOwner || x.level === 'manager') : [];
+  // W15: chỉ việc thuộc phần mình phụ trách (quyền chuyên môn của loại việc).
+  const inArea = (kind: string) => isOwner || !APPROVAL_DOMAIN_PERMISSION[kind] || perms.includes(APPROVAL_DOMAIN_PERMISSION[kind]!);
+  const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => (isOwner || x.level === 'manager') && inArea(('approvalKind' in x ? x.approvalKind : undefined) ?? x.kind)) : [];
   // W12: lệnh trợ lý chờ duyệt (ghi sổ bảo hành, GSM, đợt claim) — người khác xin; quyền cụ thể kiểm lúc bấm duyệt.
   const agent = canApprove
     ? await q
@@ -257,9 +264,15 @@ export async function alertStats(q: Q, branchId: string, now: Date) {
     where a.branch_id = ${branchId} and a.resolved_at >= ${since}
     order by a.resolved_at desc`)).rows as { id: string; code: string; message: string; by: string; note: string | null }[];
   const handClosedRed = hand
-    .filter((a) => alertDef(a.code).severity === 'red' && !alertDef(a.code).manual)
+    // W15: cảnh báo đỏ về tiền (đóng tay theo thiết kế: mở ca thiếu, cho đếm lại) cũng báo chủ khi bị đóng.
+    .filter((a) => alertDef(a.code).severity === 'red' && (!alertDef(a.code).manual || alertDef(a.code).area === 'cash'))
     .slice(0, 10)
     .map((a) => ({ id: a.id, code: a.code, title: alertDef(a.code).title, message: a.message, by: a.by, note: a.note }));
-  return { ...r!, open: open.summary, newRed: newRed.map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message })), handClosedRed };
+  // W15: cảnh báo đỏ đang tạm ẩn cũng lên báo sáng (ai ẩn, tới bao giờ).
+  const snoozedRed = open.items
+    .filter((a) => a.severity === 'red' && a.snoozed)
+    .slice(0, 10)
+    .map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message, until: a.snoozedUntil }));
+  return { ...r!, open: open.summary, newRed: newRed.map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message })), handClosedRed, snoozedRed };
 }
 

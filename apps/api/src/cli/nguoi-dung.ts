@@ -36,8 +36,8 @@ await db.transaction(async (tx) => {
   const [u] = await tx
     .insert(users)
     .values({ username: username.toLowerCase(), fullName, passwordHash: await hashPassword(pw), mustChangePassword: true })
-    // Chạy lại cho người đã có = đặt lại mật khẩu tạm (phải đổi khi đăng nhập lần sau).
-    .onConflictDoUpdate({ target: users.username, set: { fullName, passwordHash: await hashPassword(pw), mustChangePassword: true } })
+    // Chạy lại cho người đã có = đặt lại mật khẩu tạm (phải đổi khi đăng nhập lần sau); W15: mở lại tài khoản đã khóa.
+    .onConflictDoUpdate({ target: users.username, set: { fullName, passwordHash: await hashPassword(pw), mustChangePassword: true, active: true } })
     .returning();
   for (const b of bs) await tx.insert(userBranchRoles).values({ userId: u!.id, branchId: b.id, roleId: role.id }).onConflictDoNothing();
 });
