@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query
 import type { Db } from '@vin/db';
 import { bulkPriceDto, createItemDto, ITEM_KINDS, setPriceDto, updateItemDto, type ItemKind } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
+import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import type { CurrentUser } from '../../platform/index.js';
@@ -29,11 +30,11 @@ export class CatalogController {
     return lookupItem(this.db, req.branchId, code, new Date());
   }
 
-  /** POST /api/v1/catalog/items/prices/bulk — dán bảng giá nhiều mã một lần; dòng nào lỗi thì không lưu dòng nào. */
+  /** POST /api/v1/catalog/items/prices/bulk (Idempotency-Key) — dán bảng giá nhiều mã một lần; dòng nào lỗi thì không lưu dòng nào. */
   @Post('prices/bulk')
   @Can('price.manage')
-  bulkPrices(@Req() req: Req, @Body() body: unknown) {
-    return bulkSetPrices(this.db, req.branchId, parseBody(bulkPriceDto, body), { userId: req.user.id, actor: req.user.username }, new Date());
+  bulkPrices(@Req() req: Req & { headers: Record<string, string | string[] | undefined> }, @Body() body: unknown) {
+    return bulkSetPrices(this.db, req.branchId, idempotencyKey(req.headers), parseBody(bulkPriceDto, body), { userId: req.user.id, actor: req.user.username }, new Date());
   }
 
   /** POST /api/v1/catalog/items — thêm mã tay (hàng ngoài, công việc xưởng...). */

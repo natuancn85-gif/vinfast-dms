@@ -1,6 +1,6 @@
 /** T03 — danh mục hàng hóa, bảng giá: đọc, thêm, sửa. Ghi nhật ký mọi thay đổi trong cùng giao dịch. */
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
-import { branches, itemPrices, items, type Db, type Tx } from '@vin/db';
+import { auditLog, branches, itemPrices, items, type Db, type Tx } from '@vin/db';
 import { money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type BulkPrice, type Money, type SetPrice, type UpdateItem } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
@@ -252,9 +252,13 @@ async function insertPrice(
  * Dán bảng giá hàng loạt (W11, kiểm toán lần 3 điểm 13). Tất cả hoặc không:
  * mã không có trong danh mục, mã trùng trong bảng, giá 0 → báo lỗi từng dòng, không ghi gì.
  */
-export async function bulkSetPrices(db: Db, branchId: string, dto: BulkPrice, by: { userId: string | null; actor: string }, now: Date) {
+export async function bulkSetPrices(db: Db, branchId: string, key: string, dto: BulkPrice, by: { userId: string | null; actor: string }, now: Date) {
   const effectiveFrom = checkEffectiveFrom(dto.effectiveFrom, now);
   return db.transaction(async (tx) => {
+    // Chống gửi trùng (W11b): cùng Idempotency-Key → trả kết quả cũ, không thêm dòng giá.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'price-bulk:' + key}))`);
+    const [done] = await tx.select({ after: auditLog.after }).from(auditLog).where(and(eq(auditLog.entity, 'price_bulk'), eq(auditLog.entityId, key)));
+    if (done) return { ...(done.after as { saved: number; effectiveFrom: string; branchOnly: boolean }), duplicate: true };
     const companyId = await companyOf(tx, branchId);
     if (!dto.branchOnly) await assertCompanyPrice(tx, companyId, by.userId);
     const codes = dto.lines.map((l) => l.productCode.toUpperCase());
@@ -275,10 +279,22 @@ export async function bulkSetPrices(db: Db, branchId: string, dto: BulkPrice, by
       if (it?.kind === 'labor' && dto.kind === 'wholesale') errors.push({ line: i + 1, productCode: l.productCode, message: 'Công việc xưởng không có giá bán buôn' });
     });
     if (errors.length) throw new DomainError('PRICE_BULK_INVALID', `Bảng giá có ${errors.length} dòng lỗi, chưa lưu dòng nào.`, 400, { errors });
-    for (const l of dto.lines) {
-      await insertPrice(tx, branchId, byCode.get(l.productCode.toUpperCase())!, { kind: dto.kind, price: l.price, branchOnly: dto.branchOnly, note: dto.note }, effectiveFrom, by, 'set_price_bulk');
-    }
-    return { saved: dto.lines.length, effectiveFrom, branchOnly: dto.branchOnly };
+    // Một câu INSERT cho cả bảng và một dòng nhật ký (kèm danh sách mã, giá) thay vì 2 câu mỗi dòng.
+    await tx.insert(itemPrices).values(
+      dto.lines.map((l) => ({
+        itemId: byCode.get(l.productCode.toUpperCase())!.id,
+        kind: dto.kind,
+        branchId: dto.branchOnly ? branchId : null,
+        price: moneyToDb(money(l.price))!,
+        effectiveFrom,
+        source: 'manual' as const,
+        note: dto.note ?? null,
+        createdBy: by.userId,
+      })),
+    );
+    const result = { saved: dto.lines.length, effectiveFrom, branchOnly: dto.branchOnly };
+    await audit(tx, { actor: by.actor, action: 'set_price_bulk', entity: 'price_bulk', entityId: key, after: { ...result, kind: dto.kind, note: dto.note, lines: dto.lines.map((l) => ({ productCode: byCode.get(l.productCode.toUpperCase())!.productCode, price: l.price })) } });
+    return { ...result, duplicate: false };
   });
 }
 

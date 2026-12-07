@@ -195,6 +195,8 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
 }
 
 type PriceKey = 'code' | 'price';
+/** Bằng giới hạn của máy chủ (`bulkPriceDto`). */
+export const BULK_MAX = 2000;
 
 /** Đọc bảng dán: mỗi dòng mã + giá. Dòng giá đọc không được thì báo, không gửi. */
 export function bulkLines(p: PasteResult<PriceKey> | null) {
@@ -218,11 +220,14 @@ function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onC
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const { lines, bad } = bulkLines(paste);
+  // Một bảng dán = một khóa chống gửi trùng: bấm hai lần / mạng chập chờn gửi lại vẫn chỉ lưu một lần. Dán bảng khác thì khóa mới.
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const tooMany = lines.length > BULK_MAX;
   const go = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const r = await api<{ saved: number }>('/catalog/items/prices/bulk', { body: { kind: 'retail', branchOnly, note: note.trim() || undefined, lines } });
+      const r = await api<{ saved: number }>('/catalog/items/prices/bulk', { body: { kind: 'retail', branchOnly, note: note.trim() || undefined, lines }, idempotencyKey: key });
       onSaved(`Đã đặt giá mới cho ${r.saved} mã.`);
     } catch (e) {
       setErr(e as Error);
@@ -242,9 +247,14 @@ function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onC
       <PasteTable<PriceKey>
         want={{ code: ['Mã hàng', 'Mã', 'Mã phụ tùng'], price: ['Giá', 'Giá bán', 'Giá bán lẻ', 'Đơn giá'] }}
         required={['code', 'price']}
-        onParsed={setPaste}
+        onParsed={(r) => (setPaste(r), setKey(crypto.randomUUID()))}
         hint="Trong Excel: bôi đen 2 cột Mã hàng và Giá (kể cả dòng tiêu đề), bấm Ctrl+C, rồi dán vào đây. Giá mới có hiệu lực ngay, giá cũ vẫn giữ trong lịch sử."
       />
+      {tooMany && (
+        <p className="error" data-testid="bulk-too-many">
+          Bảng có {lines.length} mã, mỗi lần dán tối đa {BULK_MAX} mã. Trong Excel chia bảng thành nhiều phần (mỗi phần giữ dòng tiêu đề) rồi dán từng phần.
+        </p>
+      )}
       {bad.length > 0 && <p className="error">Không đọc được giá ở {bad.join(', ')}. Sửa rồi dán lại.</p>}
       <Field label="Ghi chú">
         <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
@@ -262,7 +272,7 @@ function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onC
           ))}
         </ul>
       )}
-      <Button busy={busy} disabled={!lines.length || bad.length > 0 || lines.length > 2000} onClick={go}>
+      <Button busy={busy} disabled={!lines.length || bad.length > 0 || tooMany} onClick={go}>
         Đặt giá cho {lines.length} mã
       </Button>
     </div>

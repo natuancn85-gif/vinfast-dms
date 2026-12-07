@@ -160,7 +160,7 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
     if (lines.some((l) => new Decimal(l.returnedQty).gt(0))) throw new DomainError('SALE_HAS_RETURNS', 'Đơn đã có hàng trả lại: làm "Trả lại hàng" cho phần còn lại thay vì hủy cả đơn.');
     const rev = await engine.cancel({ id: p.key, docId: s.docId!, reason: p.reason, by: p.userId }, tx);
     const paid = await tx.select().from(payments).where(and(eq(payments.docId, s.docId!), eq(payments.direction, 'in')));
-    const refunds: PaymentIn[] = paid.map((x) => ({ direction: 'out', method: x.method, amount: new Decimal(x.amount), source: 'refund', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: x.bankRef }));
+    const refunds: PaymentIn[] = paid.map((x) => ({ direction: 'out', method: x.method, amount: new Decimal(x.amount), source: 'cancel', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: x.bankRef }));
     await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: rev.doc.id, rows: refunds });
     await tx.update(retailSales).set({ status: 'cancelled', cancelReason: p.reason }).where(eq(retailSales.id, s.id));
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'retail_sales', entityId: s.id, after: { reason: p.reason, reversal: rev.doc.docNo } });
