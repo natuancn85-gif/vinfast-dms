@@ -12,7 +12,7 @@ import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { cancelSale, createSale, returnSale, salesOfDay, setInvoice } from '../services/pos.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
-const cancelDto = z.object({ reason: z.string().trim().min(1).max(300) });
+const cancelDto = z.object({ reason: z.string().trim().min(1).max(300), refundBankRef: z.string().trim().max(60).optional() });
 const invoiceDto = z.object({ invoiceNo: z.string().trim().min(1).max(40).nullable() });
 
 /** Bán quầy (T09). */
@@ -56,7 +56,7 @@ export class PosController {
   @Post(':id/cancel')
   @Can('docs.cancel')
   cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return cancelSale(this.db, this.engine, { saleId: id, key: idempotencyKey(req.headers), branchId: req.branchId, reason: parseBody(cancelDto, body).reason, userId: req.user.id, actor: req.user.username });
+    return cancelSale(this.db, this.engine, { saleId: id, key: idempotencyKey(req.headers), branchId: req.branchId, ...(({ reason, refundBankRef }) => ({ reason, refundBankRef }))(parseBody(cancelDto, body)), userId: req.user.id, actor: req.user.username });
   }
 
   /** PATCH /api/v1/pos/sales/:id/invoice — ghi số hóa đơn điện tử. */

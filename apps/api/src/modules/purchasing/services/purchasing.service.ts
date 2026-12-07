@@ -4,7 +4,7 @@
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
-import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrderLines, purchaseOrders, receiptLines, stockLedger, type Db, type Tx } from '@vin/db';
+import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrderLines, purchaseOrders, receiptLines, repairOrderLines, repairOrders, stockLedger, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, vnToUtc, type CreatePurchase } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -18,7 +18,54 @@ type Q = Db | Tx;
 /** Gợi ý đặt phụ tùng: số Min/Max của DMS + tồn thật PM (+ phụ tùng chờ cho LSC: T10). */
 export async function suggestions(q: Q, branchId: string) {
   const rows = await q.select().from(dmsMinmax).where(eq(dmsMinmax.branchId, branchId)).orderBy(asc(dmsMinmax.productCode));
-  return suggest(rows, await partsOnHand(q, branchId), new Map());
+  return suggest(rows, await partsOnHand(q, branchId), await partsWaitingForRo(q, branchId));
+}
+
+/** W22: phụ tùng các lệnh sửa chữa đang mở còn chờ xuất kho (đã có trên lệnh, chưa xuất): tính là đã giữ chỗ khi gợi ý đặt. */
+export async function partsWaitingForRo(q: Q, branchId: string) {
+  const rows = await q
+    .select({ code: repairOrderLines.productCode, n: sql<string>`sum(greatest(${repairOrderLines.qty} - ${repairOrderLines.qtyIssued} + ${repairOrderLines.qtyReturned}, 0))::text` })
+    .from(repairOrderLines)
+    .innerJoin(repairOrders, eq(repairOrders.id, repairOrderLines.roId))
+    .where(and(eq(repairOrders.branchId, branchId), inArray(repairOrders.status, ['draft', 'quoted', 'in_progress']), eq(repairOrderLines.lineType, 'part')))
+    .groupBy(repairOrderLines.productCode);
+  return new Map(rows.map((r) => [r.code, new Decimal(r.n)] as const).filter(([, n]) => n.gt(0)));
+}
+
+/** W22: PO trong file POSO chưa ghép phiếu nào, tạo từ lúc tải file đặt: để chọn (không gõ mã DMS). */
+export async function poCandidates(q: Q, branchId: string, id: string) {
+  const [o] = await q.select().from(purchaseOrders).where(eq(purchaseOrders.id, id));
+  if (!o || o.branchId !== branchId) throw new DomainError('PURCHASE_NOT_FOUND', 'Không tìm thấy phiếu đặt.', 404);
+  const rows = await q
+    .select()
+    .from(dmsPosoLines)
+    .where(and(eq(dmsPosoLines.branchId, branchId), sql`not exists (select 1 from ${purchaseOrders} p where p.dms_po_no = ${dmsPosoLines.dmsPoNo})`));
+  const by = new Map<string, { dmsPoNo: string; createdAt: Date | null; lines: { productCode: string; qty: number }[] }>();
+  for (const r of rows) {
+    if (o.exportedAt && r.dmsCreatedAt && r.dmsCreatedAt.getTime() < o.exportedAt.getTime() - 86_400_000) continue;
+    const p = by.get(r.dmsPoNo) ?? { dmsPoNo: r.dmsPoNo, createdAt: r.dmsCreatedAt, lines: [] };
+    p.lines.push({ productCode: r.productCode, qty: r.qtyOrdered });
+    by.set(r.dmsPoNo, p);
+  }
+  return [...by.values()];
+}
+
+/** W22: ghép tay phiếu đặt với số PO của DMS (đã sửa số lượng / bỏ mã trên DMS trước khi gửi nên không tự ghép được). */
+export async function linkOrder(db: Db, p: { id: string; branchId: string; dmsPoNo: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const [o] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, p.id)).for('update');
+    if (!o || o.branchId !== p.branchId) throw new DomainError('PURCHASE_NOT_FOUND', 'Không tìm thấy phiếu đặt.', 404);
+    if (o.status === 'matched' && o.dmsPoNo === p.dmsPoNo) return { order: o, duplicate: true };
+    if (o.status !== 'exported') throw new DomainError('PURCHASE_STATE', 'Chỉ ghép phiếu đã ra file, chưa ghép PO.');
+    const [po] = await tx.select({ no: dmsPosoLines.dmsPoNo }).from(dmsPosoLines).where(and(eq(dmsPosoLines.branchId, p.branchId), eq(dmsPosoLines.dmsPoNo, p.dmsPoNo))).limit(1);
+    if (!po) throw new DomainError('PO_NOT_IN_DMS', `Chưa thấy PO ${p.dmsPoNo} trong file POSO của chi nhánh: thả file POSO mới rồi ghép.`, 404);
+    const [taken] = await tx.select({ id: purchaseOrders.id }).from(purchaseOrders).where(eq(purchaseOrders.dmsPoNo, p.dmsPoNo));
+    if (taken) throw new DomainError('PO_TAKEN', `PO ${p.dmsPoNo} đã ghép với phiếu đặt khác.`, 409);
+    const [r] = await tx.update(purchaseOrders).set({ status: 'matched', dmsPoNo: p.dmsPoNo, matchedAt: p.now }).where(eq(purchaseOrders.id, o.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'link_po', entity: 'purchase_orders', entityId: o.id, after: { dmsPoNo: p.dmsPoNo } });
+    await syncPurchasingAlerts(tx, p.branchId, p.now);
+    return { order: r!, duplicate: false };
+  });
 }
 
 export async function createOrder(db: Db, p: { id: string; branchId: string; dto: CreatePurchase; userId: string; actor: string }) {

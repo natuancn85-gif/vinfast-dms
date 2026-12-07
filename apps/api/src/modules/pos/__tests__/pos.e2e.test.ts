@@ -139,7 +139,8 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
     const id = (await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '1' }], payments: [{ method: 'cash', amount: '110000' }] }, randomUUID())).body.sale.id;
     expect((await call('thungangia', 'POST', `/pos/sales/${id}/cancel`, { reason: 'khách đổi ý' }, randomUUID())).status).toBe(403);
     expect((await call('quanlygia', 'POST', `/pos/sales/${id}/cancel`, { reason: 'khách đổi ý' }, randomUUID())).body.code).toBe('SHIFT_NOT_OPEN');
-    await call('quanlygia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
+    // W22: trả tiền mặt cho khách không quá tiền trong két của ca người hủy.
+    await call('quanlygia', 'POST', '/cash/shifts', { openingCash: '110000' }, randomUUID());
     const c = await call('quanlygia', 'POST', `/pos/sales/${id}/cancel`, { reason: 'khách đổi ý' }, randomUUID());
     expect(c.body.docNo).toMatch(/-HUY$/);
     const st = (await pool.query(`select sum(qty)::text q from stock_ledger where product_code = 'PTGIA000001'`)).rows[0].q;

@@ -241,7 +241,8 @@ async function assertTillHas(tx: Tx, branchId: string, userId: string, amt: Deci
   const shift = await openShiftOf(tx, branchId, userId, true);
   if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân.');
   const inTill = expectedCash(new Decimal(shift.openingCash), await shiftRows(tx, shift.id));
-  if (amt.gt(inTill)) throw new DomainError('CASH_NOT_ENOUGH', `Két của ca chỉ có ${inTill.toFixed(0)}đ tiền mặt, không ${what} ${amt.toFixed(0)}đ được.`);
+  // W22: không nói số tiền đang có trong két (đếm mù: thu ngân không được biết số theo sổ trước khi kết ca).
+  if (amt.gt(inTill)) throw new DomainError('CASH_NOT_ENOUGH', `Két của ca không đủ tiền mặt để ${what} ${amt.toFixed(0)}đ. Kiểm lại số tiền, hoặc nhờ quản lý.`);
 }
 
 export interface PaymentIn {
@@ -364,6 +365,13 @@ export async function recordPayments(tx: Tx, p: { branchId: string; userId: stri
   for (const r of rows) if (r.method === 'bank' && r.bankRef?.trim() && !isReversal(r) && r.source !== 'deposit_bank') await assertBankRefFree(tx, p.branchId, r.bankRef, r.direction === 'in' ? { customerId: r.customerId, now: new Date() } : undefined);
   const shift = await openShiftOf(tx, p.branchId, p.userId, true);
   if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân. Mở ca rồi thu tiền.');
+  // W22: trả tiền mặt cho khách (hủy đơn, trả hàng, hoàn cọc xe) không quá tiền mặt đang có trong két của ca.
+  const cashOut = rows.filter((r) => r.direction === 'out' && r.method === 'cash' && r.source !== 'method_fix').reduce((s, r) => s.plus(r.amount), new Decimal(0));
+  if (cashOut.gt(0)) {
+    const cashIn = rows.filter((r) => r.direction === 'in' && r.method === 'cash').reduce((s, r) => s.plus(r.amount), new Decimal(0));
+    const inTill = expectedCash(new Decimal(shift.openingCash), await shiftRows(tx, shift.id)).plus(cashIn);
+    if (cashOut.gt(inTill)) throw new DomainError('CASH_NOT_ENOUGH', `Két của ca không đủ tiền mặt để trả khách ${cashOut.toFixed(0)}đ. Trả bằng chuyển khoản, hoặc nhờ người có ca đủ tiền làm.`);
+  }
   await tx.insert(payments).values(
     rows.map((r) => ({
       branchId: p.branchId,
@@ -634,7 +642,7 @@ export async function postVoucher(
       const shift = await openShiftOf(tx, p.branchId, p.userId, true);
       if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân.');
       const inTill = expectedCash(new Decimal(shift.openingCash), await shiftRows(tx, shift.id));
-      if (amt.gt(inTill)) throw new DomainError('DEPOSIT_OVER_CASH', `Két của ca chỉ có ${inTill.toFixed(0)}đ tiền mặt, không nộp ${amt.toFixed(0)}đ được.`);
+      if (amt.gt(inTill)) throw new DomainError('DEPOSIT_OVER_CASH', `Két của ca không đủ tiền mặt để nộp ${amt.toFixed(0)}đ. Kiểm lại số tiền.`);
       await approve('deposit_bank', `Nộp ${amt.toFixed(0)}đ tiền mặt vào ngân hàng, mã ${bankRef}`, 'DEPOSIT_NEEDS_APPROVAL', 'Nộp tiền mặt vào ngân hàng cần quản lý duyệt.');
       docType = 'PC';
       lines = [

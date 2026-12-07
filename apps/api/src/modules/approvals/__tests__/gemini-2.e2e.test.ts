@@ -164,11 +164,12 @@ describe.skipIf(!TEST_DB_URL)('W10: sửa theo kiểm toán Gemini lần 2', () 
 
   it('9. Xe nhận tạm (chưa có trên đơn giao hàng DMS, chưa có giá vốn) không giao được', async () => {
     expect((await call('thukho', 'POST', '/receiving/vehicles', { warehouseId: wh, vehicles: [{ vin: VIN_STUB, productCode: 'XE-TEST' }] }, randomUUID())).status).toBe(201);
-    const s = await call('thungan', 'POST', '/vehicle-sales', { customerId: cust, productCode: 'XE-TEST', model: 'Test', batteryService: 'Thuê pin', vin: VIN_STUB, payments: [{ method: 'cash', amount: '30000000' }] }, randomUUID());
+    const s = await call('thungan', 'POST', '/vehicle-sales', { customerId: cust, productCode: 'XE-TEST', model: 'Test', batteryService: 'Thuê pin', vin: VIN_STUB, payments: [{ method: 'bank', amount: '30000000', ref: 'FT26W10STUB01' }] }, randomUUID());
     expect(s.status).toBe(201);
     const ho = { checklist: ['Giấy tờ xe'], photos: ['anh-gia.jpg'], signature: 'chu-ky-gia.png' };
     expect((await call('thungan', 'POST', `/vehicle-sales/${s.body.sale.id}/deliver`, ho, randomUUID())).body.code).toBe('VIN_STUB_PENDING');
-    expect((await call('quanly', 'POST', `/vehicle-sales/${s.body.sale.id}/cancel`, { reason: 'thử xong', refund: true }, randomUUID())).status).toBe(201);
+    // W22: hoàn chuyển khoản ghi mã giao dịch chuyển trả.
+    expect((await call('quanly', 'POST', `/vehicle-sales/${s.body.sale.id}/cancel`, { reason: 'thử xong', refund: true, refundBankRef: 'FT26W10HOAN01' }, randomUUID())).status).toBe(201);
   });
 
   it('11. Trừ tiền cọc còn lại vào đơn mới: không qua két, không dùng quá phần còn lại', async () => {

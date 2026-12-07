@@ -244,6 +244,21 @@ export function Purchasing() {
       setErr(e as Error);
     }
   };
+  // W22: đã sửa số lượng / bỏ mã trên DMS trước khi gửi → không tự khớp: gõ số PO trên DMS để ghép tay.
+  const link = async (o: Order) => {
+    try {
+      const c = await api<{ dmsPoNo: string; createdAt: string | null; lines: { productCode: string; qty: number }[] }[]>(`/purchasing/orders/${o.id}/po-candidates`);
+      if (!c.length) return setErr(new Error('Chưa thấy PO nào chưa ghép trong file POSO: thả file POSO mới rồi ghép.'));
+      const list = c.map((p, i) => `${i + 1}. ${p.dmsPoNo} (${p.lines.length} mã: ${p.lines.slice(0, 3).map((l) => `${l.productCode}×${l.qty}`).join(', ')}${p.lines.length > 3 ? '…' : ''})`).join('\n');
+      const pick = Number(window.prompt(`Chọn PO trên DMS của phiếu này (gõ số thứ tự):\n${list}`));
+      const po = c[pick - 1];
+      if (!po) return;
+      await api(`/purchasing/orders/${o.id}/link`, { body: { dmsPoNo: po.dmsPoNo } });
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
   const cancel = async (o: Order) => {
     const reason = window.prompt('Lý do hủy phiếu?');
     if (!reason?.trim()) return;
@@ -284,6 +299,11 @@ export function Purchasing() {
                     <Button kind="secondary" onClick={() => file(o)}>
                       Tải file đặt
                     </Button>
+                    {o.status === 'exported' && (
+                      <Button kind="ghost" onClick={() => link(o)}>
+                        Ghép số PO
+                      </Button>
+                    )}
                     <Button kind="ghost" onClick={() => cancel(o)}>
                       Hủy
                     </Button>

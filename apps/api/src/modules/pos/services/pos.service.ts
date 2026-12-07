@@ -3,8 +3,8 @@
  * Chứng từ BL: kho (giá vốn bình quân) + Nợ tiền/ngân hàng/khách nợ, Có doanh thu bán quầy + thuế GTGT đầu ra; Nợ giá vốn / Có hàng tồn.
  */
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, gte, inArray, lt } from 'drizzle-orm';
-import { customers, items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
+import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { customers, documents, items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
@@ -152,21 +152,39 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
 }
 
 /** Hủy đơn bán quầy: chứng từ đảo (hàng về kho theo giá vốn cũ), tiền trả lại khách ghi ra ca của người hủy. */
-export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: string; key: string; branchId: string; reason: string; userId: string; actor: string }) {
+export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: string; key: string; branchId: string; reason: string; refundBankRef?: string; userId: string; actor: string }) {
   return db.transaction(async (tx) => {
     const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
-    if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
+    if (s.status === 'cancelled') {
+      // W22: bấm lại sau khi mạng rớt (cùng khóa) → trả kết quả cũ.
+      const [doc] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
+      if (doc || s.cancelReason === p.reason) return { docNo: doc?.docNo ?? null, duplicate: true };
+      throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
+    }
     if (s.invoiceNo) throw new DomainError('SALE_INVOICED', `Đơn đã xuất hóa đơn ${s.invoiceNo}: hủy hóa đơn trước.`);
     const lines = await tx.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id));
     if (lines.some((l) => new Decimal(l.returnedQty).gt(0))) throw new DomainError('SALE_HAS_RETURNS', 'Đơn đã có hàng trả lại: làm "Trả lại hàng" cho phần còn lại thay vì hủy cả đơn.');
     const rev = await engine.cancel({ id: p.key, docId: s.docId!, reason: p.reason, by: p.userId }, tx);
     const paid = await tx.select().from(payments).where(and(eq(payments.docId, s.docId!), eq(payments.direction, 'in')));
-    const refunds: PaymentIn[] = paid.map((x) => ({ direction: 'out', method: x.method, amount: new Decimal(x.amount), source: 'cancel', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: x.bankRef }));
+    // W22: khoản chuyển khoản đã khớp sao kê (tiền đã về thật) → hoàn là một lần chuyển khoản mới, cần mã giao dịch chuyển trả.
+    const settled = paid.filter((x) => x.method === 'bank' && x.reconciledAt);
+    if (settled.length && (p.refundBankRef ?? '').trim().length < 6)
+      throw new DomainError('REFUND_BANK_REF_REQUIRED', `Tiền chuyển khoản của đơn đã khớp sao kê: chuyển trả khách xong, ghi mã giao dịch chuyển trả rồi hủy.`);
+    const refunds: PaymentIn[] = paid.map((x) => ({
+      direction: 'out',
+      method: x.method,
+      amount: new Decimal(x.amount),
+      source: x.method === 'bank' && x.reconciledAt ? 'refund' : 'cancel',
+      refId: s.id,
+      customerId: s.customerId,
+      note: p.reason,
+      bankRef: x.method === 'bank' && x.reconciledAt ? p.refundBankRef!.trim() : x.bankRef,
+    }));
     await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: rev.doc.id, rows: refunds });
     await tx.update(retailSales).set({ status: 'cancelled', cancelReason: p.reason }).where(eq(retailSales.id, s.id));
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'retail_sales', entityId: s.id, after: { reason: p.reason, reversal: rev.doc.docNo } });
-    return { docNo: rev.doc.docNo };
+    return { docNo: rev.doc.docNo, duplicate: false };
   });
 }
 
@@ -233,7 +251,8 @@ export async function returnSale(
       message: 'Trả lại hàng cần quản lý duyệt.',
       now: p.now,
     });
-    // Đơn có nợ: trừ nợ khách trước, còn lại mới trả tiền.
+    // Đơn có nợ: trừ nợ khách trước, còn lại mới trả tiền. W22: khóa nợ của khách (thu nợ cùng lúc chờ nhau).
+    if (s.customerId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + s.customerId}))`);
     const owed = s.customerId && new Decimal(s.debt).gt(0) ? Decimal.max(0, await customerDebt(tx, s.customerId)) : new Decimal(0);
     const offDebt = Decimal.min(owed, new Decimal(s.debt), refund);
     const cashBack = refund.minus(offDebt);

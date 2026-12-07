@@ -3,7 +3,7 @@
  * Lệch → `COUNT_DIFF_PENDING` chờ quản lý duyệt → chứng từ Điều chỉnh kho (ADJ) qua bộ ghi sổ. Không duyệt → đóng, không ghi sổ.
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { locations, serialUnits, stockCountLines, stockCounts, stockLedger, type Db, type Tx } from '@vin/db';
+import { dmsDeliveryOrderLines, locations, serialUnits, stockCountLines, stockCounts, stockLedger, type Db, type Tx } from '@vin/db';
 import { Decimal, type CountEntry, type CreateCount } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -144,6 +144,8 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
   const diffs = countDiffs(await linesOf(q, c.id), c.kind === 'vehicle_scan');
   const stock: StockLine[] = [];
   const skipped: string[] = [];
+  // W22: thiếu cùng mã ở nhiều kệ: chia giá trị lần lượt trên phần còn lại (tổng đúng bằng giá trị sổ, không lệch làm tròn).
+  const left = new Map<string, { qty: Decimal; value: Decimal }>();
   for (const d of diffs) {
     if (d.serial) {
       const at = await whereIsSerial(q, d.serial);
@@ -160,12 +162,16 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
           skipped.push(`${d.serial} (chưa có thẻ xe, chờ file Kho Xe máy điện)`);
           continue;
         }
-        stock.push({ warehouseId: c.warehouseId, itemKind: 'vehicle', productCode: d.productCode, serial: d.serial, qty: new Decimal(1), value: new Decimal(0) });
+        // W22: không cộng xe thừa giá vốn 0 (giá vốn bán ra sẽ sai, thiếu nợ VinFast): xe có trong DO thì nhận ở màn Nhận hàng.
+        const [doLine] = await q.select({ no: dmsDeliveryOrderLines.dmsDoNo }).from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, d.serial)).limit(1);
+        skipped.push(doLine ? `${d.serial} (có trong DO ${doLine.no}: nhận xe ở màn Nhận hàng để ghi giá vốn và nợ VinFast)` : `${d.serial} (không rõ nguồn: nhập bằng phiếu hàng ngoài có giá vốn)`);
       }
     } else {
       const s = await stockByLocation(q, c.warehouseId, d.productCode);
       const kind = (s.itemKind ?? d.itemKind) as StockLine['itemKind'];
-      const unit = s.qty.gt(0) ? costOf(d.diff.abs(), s.qty, s.value) : new Decimal(0);
+      const rem = left.get(d.productCode) ?? { qty: s.qty, value: s.value };
+      const unit = rem.qty.gt(0) ? costOf(d.diff.abs(), rem.qty, rem.value) : new Decimal(0);
+      if (d.diff.isNeg()) left.set(d.productCode, { qty: rem.qty.minus(d.diff.abs()), value: rem.value.minus(unit) });
       stock.push({ warehouseId: c.warehouseId, locationId: d.locationId, itemKind: kind, productCode: d.productCode, qty: d.diff, value: d.diff.isNeg() ? unit.neg() : unit });
     }
   }

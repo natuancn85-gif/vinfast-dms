@@ -84,10 +84,25 @@ async function priceLines(tx: Tx, p: { branchId: string; userId: string; lines: 
     throw e;
   }
   const risky: { code: string; why: string; amount: Decimal; err: string }[] = [];
+  // W22: dòng cũ chỉ "đã duyệt" cho một dòng mới, và giảm số lượng thì tiền giảm phải giảm theo (không giữ nguyên số tiền giảm).
+  const usedPrev = new Set<number>();
   rows.forEach((r, i) => {
     const pl = priced.lines[i]!;
-    const same = p.prev?.some((o) => o.lineType === r.l.lineType && o.productCode === r.l.productCode && o.payType === (r.l.payType ?? 'customer') && D(o.unitPrice).eq(r.price) && D(o.discount).eq(pl.discount) && D(o.qty).gte(r.qty));
-    if (same) return;
+    const j = (p.prev ?? []).findIndex(
+      (o, k) =>
+        !usedPrev.has(k) &&
+        o.lineType === r.l.lineType &&
+        o.productCode === r.l.productCode &&
+        o.payType === (r.l.payType ?? 'customer') &&
+        D(o.unitPrice).eq(r.price) &&
+        D(o.qty).gte(r.qty) &&
+        D(o.qty).gt(0) &&
+        pl.discount.lte(D(o.discount).mul(r.qty).div(D(o.qty))),
+    );
+    if (j >= 0) {
+      usedPrev.add(j);
+      return;
+    }
     const pay = r.l.payType ?? 'customer';
     if (pay === 'customer' && pl.needsApproval) risky.push({ code: r.l.productCode, why: `giảm ${pl.discount.toFixed(0)}đ`, amount: pl.discount, err: 'DISCOUNT_NEEDS_APPROVAL' });
     if (pay !== 'warranty' && r.underList.gt(0)) risky.push({ code: r.l.productCode, why: `giá gõ ${r.price.toFixed(0)}đ thấp hơn bảng giá`, amount: r.underList, err: 'RO_PRICE_NEEDS_APPROVAL' });
