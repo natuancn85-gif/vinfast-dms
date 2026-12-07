@@ -29,6 +29,9 @@ export class ErrorFilter implements ExceptionFilter {
     const pg = pgCode(e);
     if (pg === '23505' || pg === '40P01' || pg === '40001')
       return res.status(409).json({ code: 'CONCURRENT_CHANGE', message: 'Có người vừa làm cùng việc này cùng lúc. Tải lại trang, kiểm tra rồi làm lại nếu cần.' });
+    // W17: ngày / số không hợp lệ lọt tới CSDL (30/02, ngày 31 tháng 4...): lỗi nhập, không phải lỗi hệ thống.
+    if (pg === '22008' || pg === '22007' || pg === '22P02' || pg === '22003')
+      return res.status(400).json({ code: 'VALIDATION_FAILED', message: 'Giá trị nhập không hợp lệ (ngày không có trên lịch hoặc số sai dạng).' });
     console.error(e);
     return res.status(500).json({ code: 'INTERNAL', message: 'Có lỗi hệ thống, thử lại sau.' });
   }

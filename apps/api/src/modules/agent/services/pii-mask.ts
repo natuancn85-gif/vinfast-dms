@@ -26,7 +26,11 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const MARKED_NAME_RE = /«[^»]*»/g;
 
 // W15: tên người gõ tự do sau từ xưng hô ("khách Nguyễn Văn An", "chị Lan"): 1–4 chữ viết hoa đầu liền nhau.
-const NAME_CTX_RE = /(?<![\p{L}])(khách hàng|khách|anh|chị|ông|bà|cô|chú|em|Khách hàng|Khách|Anh|Chị|Ông|Bà|Cô|Chú|Em)(\s+)\p{Lu}\p{Ll}*(?:\s+\p{Lu}\p{Ll}*){0,3}(?![\p{L}])/gu;
+// W17: kể cả tên viết IN HOA như trên CCCD ("khách NGUYỄN VĂN AN", "KHÁCH NGUYỄN VĂN AN").
+const NAME_CTX_RE = /(?<![\p{L}])(khách hàng|khách|anh|chị|ông|bà|cô|chú|em|Khách hàng|Khách|Anh|Chị|Ông|Bà|Cô|Chú|Em|KHÁCH HÀNG|KHÁCH|ANH|CHỊ|ÔNG|BÀ|CÔ|CHÚ|EM)(\s+)\p{Lu}\p{L}*(?:\s+\p{Lu}\p{L}*){0,3}(?![\p{L}])/gu;
+// W17: cụm 2–5 chữ IN HOA toàn bộ liền nhau có dấu tiếng Việt / dạng họ tên ("TRẦN THỊ BÌNH"): coi là họ tên, che. Không che mã (có số), từ 1 chữ.
+const UPPER_NAME_RE = /(?<![\p{L}\d])\p{Lu}{1,7}(?:\s+\p{Lu}{1,7}){1,4}(?![\p{L}\d])/gu;
+const VI_UPPER = /[ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ]/u;
 
 /** Che các tên khách (đã biết, lấy từ danh bạ khách của công ty) có trong câu. */
 export function maskNames(s: string, names: readonly string[]): string {
@@ -43,6 +47,7 @@ export function maskText(s: string): string {
   return s
     .replace(MARKED_NAME_RE, '«tên khách đã che»')
     .replace(NAME_CTX_RE, '$1$2[tên đã che]')
+    .replace(UPPER_NAME_RE, (m) => (VI_UPPER.test(m) ? '[tên đã che]' : m))
     .replace(EMAIL_RE, '[email đã che]')
     .replace(ID_CTX_RE, '$1$2[CCCD đã che]')
     .replace(CCCD_RE, '[CCCD đã che]')

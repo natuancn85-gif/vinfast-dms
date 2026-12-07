@@ -414,14 +414,17 @@ export async function closeShift(db: Db, engine: PostingEngine, p: { branchId: s
   return db.transaction(async (tx) => {
     const s = await openShiftOf(tx, p.branchId, p.userId, true);
     if (!s) {
-      // W14: mất mạng sau khi kết ca, bấm lại → trả lại ca vừa kết (cùng số đếm, trong 10 phút) thay vì báo lỗi.
+      // W14: mất mạng sau khi kết ca, bấm lại → trả lại ca vừa kết (cùng số đếm) thay vì báo lỗi.
+      // W17: không giới hạn 10 phút: ca gần nhất của người này (chưa mở ca mới), kết trong 12 giờ, cùng số đếm = bấm lại. Không ghi gì thêm.
       const [last] = await tx
         .select()
         .from(cashShifts)
-        .where(and(eq(cashShifts.branchId, p.branchId), eq(cashShifts.userId, p.userId), sql`${cashShifts.closedAt} >= ${new Date(p.now.getTime() - 10 * 60_000)}`))
-        .orderBy(desc(cashShifts.closedAt))
+        .where(and(eq(cashShifts.branchId, p.branchId), eq(cashShifts.userId, p.userId)))
+        .orderBy(desc(cashShifts.openedAt))
         .limit(1);
-      if (last && last.countedCash != null && new Decimal(last.countedCash).eq(money(p.counted))) return { ...last, duplicate: true };
+      if (last && last.closedAt && last.closedAt.getTime() >= p.now.getTime() - 12 * 3_600_000 && last.countedCash != null && new Decimal(last.countedCash).eq(money(p.counted))) return { ...last, duplicate: true };
+      if (last?.closedAt && last.closedAt.getTime() >= p.now.getTime() - 12 * 3_600_000)
+        throw new DomainError('SHIFT_NOT_OPEN', `Ca của bạn đã kết lúc ${last.closedAt.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' })} với số đếm ${new Decimal(last.countedCash ?? 0).toFixed(0)}đ. Không có ca đang mở.`);
       throw new DomainError('SHIFT_NOT_OPEN', 'Không có ca đang mở.');
     }
     const expected = expectedCash(new Decimal(s.openingCash), await shiftRows(tx, s.id));
@@ -457,6 +460,8 @@ export async function approveShift(db: Db, engine: PostingEngine, p: { branchId:
   return db.transaction(async (tx) => {
     const [s] = await tx.select().from(cashShifts).where(eq(cashShifts.id, p.shiftId)).for('update');
     if (!s || s.branchId !== p.branchId) throw new DomainError('SHIFT_NOT_FOUND', 'Không tìm thấy ca.', 404);
+    // W17: chính người này đã duyệt (bấm lại sau mất mạng) → trả lại kết quả, không báo lỗi, không ghi thêm.
+    if (s.status === 'closed' && s.approvedBy === p.userId) return { ...s, duplicate: true };
     if (s.status !== 'pending_approval') throw new DomainError('SHIFT_NOT_PENDING', 'Ca không chờ duyệt.');
     if (s.userId === p.userId) throw new DomainError('SHIFT_SELF_APPROVE', 'Không tự duyệt ca của mình.', 403);
     await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: 'shift_cash_diff' });

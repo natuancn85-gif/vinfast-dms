@@ -35,6 +35,8 @@ export async function morningBrief(db: Db, branchId: string, now: Date) {
     ...alerts.handClosedRed.slice(0, 5).map((a) => `- ${a.title} (${a.by}: ${a.note ?? ''}): ${a.message}`),
     ...(alerts.snoozedRed.length ? [`Cảnh báo đỏ đang tạm ẩn: ${alerts.snoozedRed.length}.`] : []),
     ...alerts.snoozedRed.slice(0, 5).map((a) => `- ${a.title}: ${a.message}`),
+    ...(alerts.snoozedYellowCount ? [`Cảnh báo vàng đang tạm ẩn: ${alerts.snoozedYellowCount}.`] : []),
+    ...alerts.snoozedYellow.slice(0, 3).map((a) => `- ${a.title}: ${a.message}`),
     approvals.length ? `Chờ duyệt: ${approvals.length} việc.` : 'Không có việc chờ duyệt.',
     `VinFast còn nợ (theo file DMS): ${fmt(vfDms.grand)}đ; theo sổ: ${fmt(vfOwesBook)}đ. Mình còn nợ VinFast: ${fmt(weOweVf)}đ.`,
   ].join('\n');

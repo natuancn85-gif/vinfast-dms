@@ -6,7 +6,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
-import { ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
+import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { APPROVAL_DOMAIN_PERMISSION, hasBranchPermission, pendingApprovalRequests } from '../../approvals/index.js';
 import { countDiffValue } from '../../inventory/index.js';
 import { DomainError } from '../../../common/domain-error.js';
@@ -144,6 +144,9 @@ export async function assignAlert(db: Db, p: { branchId: string; id: string; use
 }
 
 /** Tạm ẩn tối đa 7 ngày, phải ghi lý do (đang chờ VinFast, khách hẹn...). */
+/** W17 (TẠM): số lần tạm ẩn tối đa của cảnh báo vàng khi không phải chủ đại lý. */
+export const YELLOW_SNOOZE_MAX = 3;
+
 export async function snoozeAlert(db: Db, p: { branchId: string; id: string; userId: string; days: number; text: string; now: Date }) {
   if (p.days < 1 || p.days > 7) throw new DomainError('ALERT_SNOOZE_DAYS', 'Tạm ẩn từ 1 đến 7 ngày.');
   return db.transaction(async (tx) => {
@@ -153,6 +156,11 @@ export async function snoozeAlert(db: Db, p: { branchId: string; id: string; use
     if (alertDef(a.code).severity === 'red' && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) {
       const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(alertNotes).where(and(eq(alertNotes.alertId, a.id), eq(alertNotes.kind, 'snooze')));
       if (n!.n > 0) throw new DomainError('ALERT_SNOOZE_AGAIN', 'Cảnh báo đỏ này đã tạm ẩn một lần. Xử lý hoặc nhờ chủ đại lý cho ẩn tiếp.', 403);
+    }
+    // W17 (TẠM, chờ anh chốt): cảnh báo vàng tạm ẩn tối đa 3 lần; lần thứ 4 phải chủ đại lý.
+    if (alertDef(a.code).severity !== 'red' && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) {
+      const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(alertNotes).where(and(eq(alertNotes.alertId, a.id), eq(alertNotes.kind, 'snooze')));
+      if (n!.n >= YELLOW_SNOOZE_MAX) throw new DomainError('ALERT_SNOOZE_AGAIN', `Cảnh báo này đã tạm ẩn ${n!.n} lần. Xử lý hoặc nhờ chủ đại lý cho ẩn tiếp.`, 403);
     }
     const until = new Date(p.now.getTime() + p.days * 86_400_000);
     await tx.update(alerts).set({ snoozedUntil: until }).where(eq(alerts.id, a.id));
@@ -242,18 +250,30 @@ export async function myWork(q: Q, p: { branchId: string; userId: string; now: D
   const all = (await board(q, p.branchId, {}, p.now)).items;
   const isOwner = codes.includes('owner') || perms.includes('*');
   const mine = all.filter((a) => a.assignedTo === p.userId || (!a.assignedTo && (isOwner || a.owners.some((o) => codes.includes(o)))));
-  const canApprove = isOwner || perms.includes('approve.manager');
+  // W17: duyệt mức chủ theo QUYỀN approve.owner (vai trò tự đặt như "Phó giám đốc"), không chỉ theo mã vai trò 'owner'.
+  const canOwner = isOwner || perms.includes('approve.owner');
+  const canApprove = canOwner || perms.includes('approve.manager');
   // W15: chỉ việc thuộc phần mình phụ trách (quyền chuyên môn của loại việc).
   const inArea = (kind: string) => isOwner || !APPROVAL_DOMAIN_PERMISSION[kind] || perms.includes(APPROVAL_DOMAIN_PERMISSION[kind]!);
-  const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => (isOwner || x.level === 'manager') && inArea(('approvalKind' in x ? x.approvalKind : undefined) ?? x.kind)) : [];
-  // W12: lệnh trợ lý chờ duyệt (ghi sổ bảo hành, GSM, đợt claim) — người khác xin; quyền cụ thể kiểm lúc bấm duyệt.
-  const agent = canApprove
-    ? await q
-        .select({ id: agentCommands.id, kind: agentCommands.kind, prompt: agentCommands.prompt, createdAt: agentCommands.createdAt })
-        .from(agentCommands)
-        .where(and(eq(agentCommands.branchId, p.branchId), eq(agentCommands.status, 'pending'), isNull(agentCommands.decidedBy), sql`${agentCommands.requestedBy} is distinct from ${p.userId}`))
-        .orderBy(asc(agentCommands.createdAt))
-    : [];
+  const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => (canOwner || x.level === 'manager') && inArea(('approvalKind' in x ? x.approvalKind : undefined) ?? x.kind)) : [];
+  // W12: lệnh trợ lý chờ duyệt (ghi sổ bảo hành, GSM, đợt claim) — người khác xin.
+  // W17: theo quyền của chính loại lệnh (kế toán có claims.manage thấy, quản lý không có thì không), kể cả lệnh chạy dở chờ duyệt lại.
+  const agent = (
+    await q
+      .select({ id: agentCommands.id, kind: agentCommands.kind, prompt: agentCommands.prompt, createdAt: agentCommands.createdAt, decidedBy: agentCommands.decidedBy, decidedAt: agentCommands.decidedAt })
+      .from(agentCommands)
+      .where(
+        and(
+          eq(agentCommands.branchId, p.branchId),
+          eq(agentCommands.status, 'pending'),
+          sql`(${agentCommands.decidedBy} is null or ${agentCommands.decidedAt} < ${new Date(p.now.getTime() - 2 * 60_000)})`,
+          sql`${agentCommands.requestedBy} is distinct from ${p.userId}`,
+        ),
+      )
+      .orderBy(asc(agentCommands.createdAt))
+  )
+    .filter((c) => isOwner || (AGENT_APPROVE_PERMISSION[c.kind] ? perms.includes(AGENT_APPROVE_PERMISSION[c.kind]!) : perms.includes('approve.manager')))
+    .map((c) => ({ id: c.id, kind: c.kind, prompt: c.prompt, createdAt: c.createdAt, retry: !!c.decidedBy }));
   return { roles: codes, alerts: mine, summary: summarize(mine), approvals, agentCommands: agent };
 }
 
@@ -283,6 +303,16 @@ export async function alertStats(q: Q, branchId: string, now: Date) {
     .filter((a) => a.severity === 'red' && a.snoozed)
     .slice(0, 10)
     .map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message, until: a.snoozedUntil }));
-  return { ...r!, open: open.summary, newRed: newRed.map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message })), handClosedRed, snoozedRed };
+  // W17: cảnh báo vàng đang tạm ẩn cũng lên báo sáng (đếm + vài dòng), để không giấu mãi lệch kho / nợ xưởng.
+  const snoozedOther = open.items.filter((a) => a.severity !== 'red' && a.snoozed);
+  return {
+    ...r!,
+    open: open.summary,
+    newRed: newRed.map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message })),
+    handClosedRed,
+    snoozedRed,
+    snoozedYellowCount: snoozedOther.length,
+    snoozedYellow: snoozedOther.slice(0, 10).map((a) => ({ id: a.id, code: a.code, title: a.title, message: a.message, until: a.snoozedUntil })),
+  };
 }
 

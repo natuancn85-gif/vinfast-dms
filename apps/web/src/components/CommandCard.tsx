@@ -32,15 +32,19 @@ export function CommandCard({ cmd, title, onDone }: { cmd: AgentCommand; title: 
       {cmd.prompt && <span className="muted small">Câu hỏi: {cmd.prompt}</span>}
       {cmd.status === 'pending' ? (
         <>
-          <Input placeholder="Lý do (khi từ chối)" value={reason} onChange={(e) => setReason(e.target.value)} />
+          {/* W17: lệnh đã duyệt nhưng chạy dở (lỗi mạng / máy chủ): chỉ duyệt lại, không từ chối (chứng từ có thể đã ghi). */}
+          {cmd.decidedBy && cmd.error && <span className="error small">{cmd.error}</span>}
+          {!cmd.decidedBy && <Input placeholder="Lý do (khi từ chối)" value={reason} onChange={(e) => setReason(e.target.value)} />}
           <ErrorBox error={err} />
           <div className="row">
             <Button busy={busy} onClick={() => go('approve')}>
-              Duyệt và chạy
+              {cmd.decidedBy ? 'Duyệt lại và chạy' : 'Duyệt và chạy'}
             </Button>
-            <Button kind="secondary" busy={busy} disabled={reason.trim().length < 3} onClick={() => go('reject')}>
-              Từ chối
-            </Button>
+            {!cmd.decidedBy && (
+              <Button kind="secondary" busy={busy} disabled={reason.trim().length < 3} onClick={() => go('reject')}>
+                Từ chối
+              </Button>
+            )}
           </div>
         </>
       ) : (

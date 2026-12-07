@@ -47,15 +47,26 @@ export function priceSale(lines: readonly SaleLineIn[]) {
     const pct = gross.isZero() ? new Decimal(0) : l.discount.mul(100).div(gross);
     return { ...l, gross, amount, needsApproval: pct.gt(CASH_THRESHOLDS.discountPct), ...splitVat(amount, l.vatRate) };
   });
-  // W14: thuế GTGT tính trên TỔNG từng thuế suất (như hóa đơn điện tử), phần lẻ làm tròn dồn vào dòng lớn nhất cùng thuế suất.
+  // W14: thuế GTGT tính trên TỔNG từng thuế suất (như hóa đơn điện tử).
+  // W17: phần lẻ làm tròn chia mỗi dòng tối đa 1đ, ưu tiên dòng bị làm tròn lệch nhiều nhất (không dồn cả vào một dòng:
+  // nhiều dòng nhỏ thì dòng lớn nhất có thể ra thuế âm / tiền trước thuế lớn hơn giá bán).
   for (const rate of new Set(out.map((l) => l.vatRate))) {
     const group = out.filter((l) => l.vatRate === rate);
     const want = splitVat(group.reduce((s, l) => s.plus(l.amount), new Decimal(0)), rate).net;
-    const diff = want.minus(group.reduce((s, l) => s.plus(l.net), new Decimal(0)));
-    if (diff.isZero()) continue;
-    const big = group.reduce((a, b) => (b.amount.gt(a.amount) ? b : a));
-    big.net = big.net.plus(diff);
-    big.vat = big.vat.minus(diff);
+    let diff = want.minus(group.reduce((s, l) => s.plus(l.net), new Decimal(0))).toNumber();
+    if (diff === 0) continue;
+    const step = diff > 0 ? 1 : -1;
+    // Phần lẻ bị bỏ khi làm tròn từng dòng: dương = dòng bị làm tròn xuống (nhận +1đ trước), âm = làm tròn lên (nhận -1đ trước).
+    const rest = (l: (typeof group)[number]) => l.amount.mul(100).div(100 + rate).minus(l.net).toNumber() * step;
+    const order = [...group].sort((a, b) => rest(b) - rest(a));
+    for (const l of order) {
+      if (diff === 0) break;
+      const net = l.net.plus(step);
+      if (net.isNeg() || net.gt(l.amount)) continue;
+      l.net = net;
+      l.vat = l.amount.minus(net);
+      diff -= step;
+    }
   }
   const total = out.reduce((s, l) => s.plus(l.amount), new Decimal(0));
   const discount = out.reduce((s, l) => s.plus(l.discount), new Decimal(0));

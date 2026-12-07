@@ -10,18 +10,22 @@ rm -f "$OUT"/phan-*.txt "$OUT"/muc-luc.txt
 core=$( { git ls-files | grep -E '\.(ts|tsx|sql)$' | grep -v -E 'migrations/meta|\.d\.ts$'; git ls-files | grep -E '(^|/)package\.json$'; } | sort -u)
 viec=$(git ls-files 'docs/viec/*.md')
 ref="nhánh $(git branch --show-current) ($(git rev-parse --short HEAD))"
-head="Mã nguồn lõi vinfast-dms, $ref. Đọc KIEM-TRA.md và CLAUDE.md ở đầu."
+head="Mã nguồn lõi vinfast-dms, $ref. KIEM-TRA.md ở đầu; mã nghiệp vụ lõi (sổ cái, bán quầy, bán xe, xưởng, kho) trước, tài liệu docs/viec và kiểm thử ở cuối."
 block(){ local n=$1; [[ $n == /* ]] && n=$(basename "$n"); echo; echo "===== FILE: $n ====="; cat "$1"; }
-{ echo "$head"; for f in $KT CLAUDE.md $viec $core; do block "$f"; done; } > "$OUT/tat-ca.txt"
-
-# Thứ tự đọc: tài liệu → packages → api (mã) → web (mã) → kiểm thử, fixtures.
+# W17: thứ tự đọc — AI đọc bị cắt giữa chừng, nên phần lõi nghiệp vụ lên ĐẦU:
+# KIEM-TRA.md (ngắn) → sổ cái, bán quầy, bán xe, xưởng, kho, nhận hàng, mua hàng → quỹ, số dư đầu, claim, công nợ VF, danh mục, DMS
+# → các module còn lại → packages → web → CLAUDE.md, docs/viec → kiểm thử, fixtures.
 is_test(){ [[ $1 =~ (__tests__|/e2e/|/fixtures/|\.test\.tsx?$|test-kit/) ]]; }
+FIRST="ledger pos vehicle-sales workshop inventory receiving purchasing cash opening claims vf-ledger catalog dms-gateway approvals alerts agent"
 ordered=()
-for f in $KT CLAUDE.md $viec; do ordered+=("$f"); done
+[[ -n $KT ]] && ordered+=("$KT")
+for m in $FIRST; do for f in $(grep "^apps/api/src/modules/$m/" <<<"$core"); do is_test "$f" || ordered+=("$f"); done; done
+for f in $(grep '^apps/api/' <<<"$core"); do is_test "$f" || [[ " ${ordered[*]} " == *" $f "* ]] || ordered+=("$f"); done
 for f in $(grep -v '^apps/' <<<"$core"); do is_test "$f" || ordered+=("$f"); done
-for f in $(grep '^apps/api/' <<<"$core"); do is_test "$f" || ordered+=("$f"); done
 for f in $(grep '^apps/web/' <<<"$core"); do is_test "$f" || ordered+=("$f"); done
+for f in CLAUDE.md $viec; do ordered+=("$f"); done
 for f in $core; do is_test "$f" && ordered+=("$f"); done
+{ echo "$head"; for f in "${ordered[@]}"; do block "$f"; done; } > "$OUT/tat-ca.txt"
 
 max=$((MAXKB * 1024)); part=0; size=$max; cur=""
 for f in "${ordered[@]}"; do

@@ -190,7 +190,7 @@ export async function syncLeadAlerts(tx: Tx, branchId: string, now: Date) {
     .from(onlineLeads)
     .where(and(eq(onlineLeads.branchId, branchId), inArray(onlineLeads.status, ['new']), sql`${onlineLeads.createdAt} < ${new Date(now.getTime() - SHOP_THRESHOLDS.contactHours * 3_600_000)}`));
   const label = { consult: 'tư vấn', test_ride: 'lái thử', hold: 'giữ xe' } as const;
-  const current = late.map((l) => ({ code: 'LEAD_NOT_CONTACTED', refId: l.id, message: `Khách ${l.name} xin ${label[l.kind]} trên web từ ${Math.floor((now.getTime() - l.createdAt.getTime()) / 3_600_000)} giờ trước, chưa ai gọi.` }));
+  const current = late.map((l) => ({ code: 'LEAD_NOT_CONTACTED', refId: l.id, message: `Khách «${l.name}» xin ${label[l.kind]} trên web từ ${Math.floor((now.getTime() - l.createdAt.getTime()) / 3_600_000)} giờ trước, chưa ai gọi.` }));
   await syncAlerts(tx, { branchId, codes: LEAD_ALERTS, current, now, resolvedBy: 'tự động (đã gọi khách)' });
   return current;
 }

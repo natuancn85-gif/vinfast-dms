@@ -26,6 +26,13 @@ describe('thuế, tiền bán quầy', () => {
     expect([net.toString(), vat.toString()]).toEqual(['138889', '11111']);
     expect(r.lines.every((l) => l.net.plus(l.vat).eq(l.amount))).toBe(true);
   });
+  it('W17: nhiều dòng nhỏ (50 dòng 140đ, 10%): phần lẻ chia mỗi dòng ≤ 1đ, không dòng nào thuế âm', () => {
+    const r = priceSale(Array.from({ length: 50 }, (_, i) => ({ productCode: `P${i}`, qty: D(1), listPrice: D(140), discount: D(0), vatRate: 10 })));
+    const net = r.lines.reduce((s, l) => s.plus(l.net), D(0));
+    expect(net.toString()).toBe('6364');
+    expect(r.lines.every((l) => !l.vat.isNeg() && !l.net.gt(l.amount) && l.net.plus(l.vat).eq(l.amount))).toBe(true);
+    expect(r.lines.every((l) => l.net.minus(D(140).mul(100).div(110)).abs().lt(1))).toBe(true);
+  });
 });
 
 describe('kết ca', () => {
