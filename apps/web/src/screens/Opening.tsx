@@ -72,6 +72,7 @@ function Preview({ imp, onDone }: { imp: OpeningImport; onDone: (msg: string) =>
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const unknown = (imp.summary.unknownColumns as string[] | undefined) ?? [];
+  const badPhones = (imp.summary.badPhones as { rowNo: number; name: string; phone: string }[] | undefined) ?? [];
   const act = async (what: 'post' | 'discard') => {
     setBusy(true);
     setErr(null);
@@ -96,6 +97,12 @@ function Preview({ imp, onDone }: { imp: OpeningImport; onDone: (msg: string) =>
         ))}
       </dl>
       {unknown.length > 0 && <Notice tone="warn">Cột lạ, không đọc: {unknown.join(', ')}.</Notice>}
+      {badPhones.length > 0 && (
+        <Notice tone="warn">
+          {badPhones.length} khách có SĐT sai dạng, sẽ nhập KHÔNG có SĐT (dễ thành khách trùng): {badPhones.slice(0, 10).map((b) => `dòng ${b.rowNo} ${b.name} (${b.phone})`).join('; ')}
+          {badPhones.length > 10 ? '…' : ''}. Nên sửa trên KiotViet rồi xem trước lại.
+        </Notice>
+      )}
       {imp.errors.length > 0 ? (
         <>
           <Notice tone="warn">Còn {imp.errors.length} dòng lỗi. Sửa file (hoặc gõ giá vốn) rồi xem trước lại, chưa ghi được.</Notice>

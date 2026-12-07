@@ -72,7 +72,7 @@ export async function previewFile(db: Db, p: { branchId: string; kind: 'parts' |
     const phones = r.rows.map((x) => x.phone).filter((x): x is string => !!x);
     const have = phones.length ? await db.select({ phone: customers.phone }).from(customers).where(and(eq(customers.companyId, companyId), inArray(customers.phone, phones))) : [];
     const debt = r.rows.reduce((s, x) => s.plus(x.debt), new Decimal(0));
-    const summary = { customers: r.rows.length, alreadyInApp: have.length, debtTotal: debt.toFixed(0), withDebt: r.rows.filter((x) => new Decimal(x.debt).gt(0)).length, unknownColumns: r.unknownColumns };
+    const summary = { customers: r.rows.length, alreadyInApp: have.length, badPhones: r.badPhones ?? [], debtTotal: debt.toFixed(0), withDebt: r.rows.filter((x) => new Decimal(x.debt).gt(0)).length, unknownColumns: r.unknownColumns };
     return savePreview(db, { branchId: p.branchId, kind: 'customers', fileName: p.fileName, rows: r.rows, errors: r.errors, summary, userId: p.userId });
   } catch (e) {
     if (e instanceof KiotVietFileError) throw new DomainError('OPENING_FILE_INVALID', e.message);
@@ -177,6 +177,8 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
       for (const r of imp.rows as CustomerRow[]) {
         let id: string | undefined;
         if (r.phone) id = (await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, r.phone))))[0]?.id;
+        // W19: không có SĐT mà có mã số thuế → ghép khách đã có cùng mã số thuế (không tách nợ sang hồ sơ mới).
+        if (!id && r.taxCode) id = (await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.taxCode, r.taxCode))))[0]?.id;
         if (!id) {
           const [c] = await tx.insert(customers).values({ companyId, name: r.name, phone: r.phone, address: r.address, taxCode: r.taxCode }).returning({ id: customers.id });
           id = c!.id;

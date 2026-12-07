@@ -14,6 +14,8 @@ import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook,
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
 const reasonDto = z.object({ reason: z.string().trim().min(3).max(300) });
+// W19: cho đếm lại ca lệch: lý do tối thiểu 5 ký tự (ghi lệch ở khoản nào).
+const recountDto = z.object({ reason: z.string().trim().min(5).max(300) });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (s: string | undefined) => {
   if (!s) return vnDay(new Date());
@@ -93,7 +95,7 @@ export class CashController {
   @Post('cash/shifts/:id/recount')
   @Can('approve.manager')
   recount(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return reopenShift(this.db, { branchId: req.branchId, shiftId: id, userId: req.user.id, reason: parseBody(reasonDto, body).reason, actor: req.user.username, now: new Date() });
+    return reopenShift(this.db, { branchId: req.branchId, shiftId: id, userId: req.user.id, reason: parseBody(recountDto, body).reason, actor: req.user.username, now: new Date() });
   }
 
   /** GET /api/v1/cash/shifts?day=YYYY-MM-DD — kết ca cả cửa hàng (một màn hình). */

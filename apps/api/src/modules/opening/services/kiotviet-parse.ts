@@ -51,6 +51,8 @@ export interface ParseResult<T> {
   errors: { rowNo: number; message: string }[];
   missing: string[];
   unknownColumns: string[];
+  /** W19: SĐT sai dạng (khách vẫn nhập, không có SĐT) — báo ở bản xem trước. */
+  badPhones?: { rowNo: number; name: string; phone: string }[];
 }
 
 export class KiotVietFileError extends Error {}
@@ -101,7 +103,10 @@ const kindOf = (group: string | null): PartRow['kind'] => {
 
 function qtyOf(v: Cell): Decimal {
   if (v === null || v === undefined || v === '') return new Decimal(0);
-  const n = typeof v === 'number' ? new Decimal(v) : new Decimal(String(v).replace(/\./g, '').replace(',', '.'));
+  // W19: "1.5" là 1,5 (không phải 15). Chấm là dấu nghìn chỉ khi có dấu phẩy thập phân hoặc đúng nhóm 3 số ("1.500", "12.000.000").
+  const s = typeof v === 'number' ? '' : String(v).trim().replace(/\s/g, '');
+  const vn = s.includes(',') || /^-?\d{1,3}(\.\d{3})+$/.test(s);
+  const n = typeof v === 'number' ? new Decimal(v) : new Decimal(vn ? s.replace(/\./g, '').replace(',', '.') : s);
   return n.toDecimalPlaces(3);
 }
 
@@ -159,7 +164,11 @@ export async function parseCustomers(buf: Uint8Array): Promise<ParseResult<Custo
       const name = text(get(r, 'name'));
       if (!name) throw new NormalizeError('Tên khách hàng', null, 'thiếu Tên khách hàng');
       let p = phone(get(r, 'phone'));
-      if (p && !/^0\d{9}$/.test(p)) p = null; // số bàn, số sai: bỏ, giữ khách
+      // W19: nhận cả máy bàn 11 số (02…); số sai dạng: vẫn nhập khách (không SĐT) nhưng báo ở bản xem trước để sửa trên KiotViet.
+      if (p && !/^0\d{9}$|^02\d{9}$/.test(p)) {
+        res.badPhones = [...(res.badPhones ?? []), { rowNo, name, phone: p }];
+        p = null;
+      }
       if (p && phones.has(p)) throw new NormalizeError('Điện thoại', p, `SĐT ${p} lặp lại trong file`);
       if (p) phones.add(p);
       const debt = money(get(r, 'debt'), 'Nợ') ?? new Decimal(0);

@@ -60,4 +60,13 @@ describe('Hàng đợi khi mất mạng', () => {
     expect(queued()).toHaveLength(0);
     expect(f).toHaveBeenCalledTimes(1);
   });
+  it('W19: lệnh cũ không ghi người tạo không tự gửi dưới tên người đang đăng nhập', async () => {
+    localStorage.setItem('vin.queue', JSON.stringify([{ ...cmd, method: 'POST', at: new Date().toISOString() }]));
+    setQueueUser(B);
+    const f = v.fn(async (_u: string, _i?: RequestInit) => json({ ok: 1 }));
+    v.stubGlobal('fetch', f);
+    expect(await flushQueue()).toEqual({ sent: 0, left: 1 });
+    expect(f).not.toHaveBeenCalled();
+    expect(queued()[0]!.error).toMatch(/không ghi người tạo/);
+  });
 });

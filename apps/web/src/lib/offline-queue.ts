@@ -4,6 +4,7 @@
  * Máy chủ nhận trùng khóa thì trả kết quả cũ, nên gửi lại bao nhiêu lần cũng chỉ ra một chứng từ.
  * Lỗi nghiệp vụ khi gửi lại (4xx) thì giữ lại trong mục "Lỗi" để người làm xem, không tự bỏ.
  * Mỗi lệnh ghi người tạo: chỉ gửi khi chính người đó đang đăng nhập (máy dùng chung không gửi lệnh của A dưới tên B).
+ * W19: lệnh không ghi người tạo không bao giờ tự gửi; người khác đăng nhập thấy thông báo còn lệnh chưa gửi của ai (Queue, đầu trang).
  */
 import { api, ApiError, type ApiOptions } from './api';
 
@@ -76,6 +77,11 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
     for (const c of load()) {
       if (c.error) continue;
       if (!current || (c.owner && c.owner !== current.id)) continue;
+      // W19: lệnh cũ không ghi người tạo: không tự gửi dưới tên người đang đăng nhập — để ở mục "Lỗi" cho người xem quyết.
+      if (!c.owner) {
+        save(load().map((x) => (x.key === c.key ? { ...x, error: 'Lệnh cũ không ghi người tạo: không tự gửi. Người tạo kiểm tra rồi gửi lại hoặc bỏ.' } : x)));
+        continue;
+      }
       try {
         // Lệnh gửi theo chi nhánh lúc tạo, không theo chi nhánh đang chọn.
         await api(c.path, { method: c.method, body: c.body, idempotencyKey: c.key, branchId: c.branchId });
@@ -100,7 +106,7 @@ export function dropQueued(key: string) {
 export function startQueue() {
   window.addEventListener('online', () => void flushQueue());
   setInterval(() => {
-    if (navigator.onLine && load().some((c) => !c.error && current && (!c.owner || c.owner === current.id))) void flushQueue();
+    if (navigator.onLine && load().some((c) => !c.error && current && c.owner === current.id)) void flushQueue();
   }, 30_000);
   void flushQueue();
 }
