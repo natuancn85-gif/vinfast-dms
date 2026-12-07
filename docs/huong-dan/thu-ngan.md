@@ -4,7 +4,7 @@ Màn hình: **Bán hàng → Thu ngân, ca** (điện thoại hoặc máy tính)
 
 ## Đầu ca
 1. Mở **Thu ngân, ca** → gõ **Tiền mặt đầu ca** (đếm trong két) → **Mở ca**. Chưa mở ca thì không thu được tiền.
-   Tiền đầu ca khác số đếm lúc kết ca trước của anh/chị thì máy hỏi lý do (đưa ai, nộp đâu); ghi lý do rồi mở ca, quản lý sẽ thấy cảnh báo.
+   Cửa hàng dùng chung một két: tiền đầu ca khác số đếm lúc kết ca gần nhất (của bất kỳ ai) thì máy hỏi lý do (đưa ai, nộp đâu); ghi lý do rồi mở ca, quản lý sẽ thấy cảnh báo.
    Tiền đầu ca ÍT hơn cuối ca trước thì bấm "Xin quản lý duyệt" (quản lý xác nhận đã nhận tiền) rồi mới mở ca được.
    Chi tiền mặt, trả cọc tiền mặt không được quá số đang có trong két.
 

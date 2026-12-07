@@ -9,9 +9,9 @@ import { Decimal } from '@vin/shared';
 export const CASH_THRESHOLDS = { shiftDiff: new Decimal(50_000), discountPct: new Decimal(10), defaultVat: 10, expensePerDay: new Decimal(500_000), shiftShortMonth: new Decimal(200_000) };
 /**
  * W15 (chờ anh chốt): cách giữ két. 'shared' = cả chi nhánh một két ở quầy — tiền đầu ca so với lần kết ca gần nhất của BẤT KỲ ai;
- * 'per_person' = mỗi thu ngân một két — so với ca trước của chính người đó. Giữ 'per_person' tới khi anh chốt.
+ * 'per_person' = mỗi thu ngân một két — so với ca trước của chính người đó. Anh chốt két chung (07/12/2026).
  */
-export const TILL_MODE = 'per_person' as 'shared' | 'per_person';
+export const TILL_MODE = 'shared' as 'shared' | 'per_person';
 
 /** Tách thuế khỏi số tiền đã gồm thuế. */
 export function splitVat(amount: Decimal, vatRate: number): { net: Decimal; vat: Decimal } {
