@@ -31,7 +31,7 @@ export async function companyOfBranch(q: Q, branchId: string) {
   return b.c;
 }
 
-const OPTIONAL_FIELDS = ['taxCode', 'address', 'idNo', 'birthDate', 'gender', 'subPhone', 'email', 'customerType', 'companyName', 'province', 'ward', 'source', 'note', 'groupName'] as const;
+const OPTIONAL_FIELDS = ['taxCode', 'address', 'idNo', 'birthDate', 'gender', 'subPhone', 'email', 'customerType', 'companyName', 'province', 'ward', 'source', 'note', 'groupName', 'area'] as const;
 const blank = (v: string | undefined) => (v === undefined ? undefined : v.trim() === '' ? null : v.trim());
 
 function phoneOf(v: string | undefined, label = 'Số điện thoại') {
@@ -56,16 +56,22 @@ async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null
 }
 
 /** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
-export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string) {
+export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null) {
   const companyId = await companyOfBranch(db, branchId);
   const phone = phoneOf(dto.phone) ?? null;
   const subPhone = phoneOf(dto.subPhone, 'SĐT phụ') ?? null;
   const opt = Object.fromEntries(OPTIONAL_FIELDS.map((k) => [k, blank(dto[k]) ?? null]));
   return db.transaction(async (tx) => {
     await assertUnique(tx, companyId, { phone, idNo: opt.idNo });
+    // W29: mã khách KH… tự tăng; bỏ qua mã đã có (khách chuyển từ KiotViet giữ mã cũ).
+    let code = '';
+    for (let i = 0; i < 50; i++) {
+      code = (await tx.execute<{ c: string }>(sql`select 'KH' || lpad(nextval('customer_code_seq')::text, 6, '0') c`)).rows[0]!.c;
+      if (!(await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.code, code))))[0]) break;
+    }
     const [c] = await tx
       .insert(customers)
-      .values({ companyId, name: dto.name.trim(), ...opt, phone, subPhone })
+      .values({ companyId, name: dto.name.trim(), ...opt, phone, subPhone, createdBy: userId, code })
       .returning();
     await audit(tx, { actor, action: 'create', entity: 'customers', entityId: c!.id });
     return c!;
@@ -116,7 +122,7 @@ export async function findCustomers(q: Q, branchId: string, text: string) {
             : // W16/W27: gõ một đoạn số (đầu, giữa hay đuôi SĐT, CCCD) cũng tìm được, như KiotViet.
               /^\d{4,11}$/.test(t)
               ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'} or ${customers.idNo} like ${'%' + t + '%'})`
-              : sql`(${customers.name} ilike ${'%' + t + '%'} or ${customers.companyName} ilike ${'%' + t + '%'})`,
+              : sql`(${customers.name} ilike ${'%' + t + '%'} or ${customers.companyName} ilike ${'%' + t + '%'} or ${customers.code} ilike ${t})`,
       ),
     )
     .limit(20);
@@ -988,26 +994,36 @@ export async function saveBankAccount(db: Db, p: { branchId: string; id?: string
 // ---------------------------------------------------------------- W26: màn Khách hàng
 
 /** Danh sách khách (mới nhất trước): tìm theo tên / SĐT / CCCD, lọc nhóm; kèm số xe đã mua, tổng mua, nợ. */
-export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; limit?: number }) {
+/**
+ * Danh sách khách. W29: ô tìm khớp mọi thông tin của khách (tên, SĐT, SĐT phụ, CCCD, email, công ty, mã số thuế, khu vực,
+ * địa chỉ cũ, nguồn, nhóm, giới tính, ghi chú, người tạo) và số xe đã mua. Lọc nhóm, giới tính, khu vực, ngày tạo.
+ */
+export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; gender?: string; area?: string; from?: string; to?: string; limit?: number }) {
   const companyId = await companyOfBranch(q, branchId);
   const t = (o.text ?? '').trim();
   const digits = t.replace(/\D/g, '');
-  const cond = t
-    ? digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length
-      ? sql`(c.phone like ${'%' + digits.slice(-9)} or c.sub_phone like ${'%' + digits.slice(-9)} or c.id_no = ${digits})`
-      : sql`(c.name ilike ${'%' + t + '%'} or c.company_name ilike ${'%' + t + '%'})`
-    : sql`true`;
+  const like = `%${t.replace(/[\\%_]/g, (x) => '\\' + x)}%`;
+  const conds = [sql`c.company_id = ${companyId}`];
+  if (t)
+    conds.push(sql`(concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.id_no, c.email, c.company_name, c.tax_code, c.area, c.address, c.province, c.ward, c.source, c.group_name, c.gender, c.note, u.full_name, u.username) ilike ${like}
+      ${digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'} or c.id_no like ${'%' + digits + '%'}` : sql``}
+      or exists (select 1 from vehicle_sales v where v.customer_id = c.id and v.vin ilike ${like}))`);
+  if (o.group) conds.push(sql`c.group_name = ${o.group}`);
+  if (o.gender) conds.push(sql`c.gender = ${o.gender}`);
+  if (o.area) conds.push(sql`c.area ilike ${'%' + o.area + '%'}`);
+  if (o.from) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date >= ${o.from}::date`);
+  if (o.to) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date <= ${o.to}::date`);
   const rows = await q.execute<Record<string, string | null>>(sql`
-    select c.id, c.name, c.phone, c.group_name, c.province, c.source, c.created_at,
+    select c.id, c.code, c.name, c.phone, c.group_name, c.province, c.source, c.created_at, c.gender, c.area, c.id_no, u.full_name as created_by_name,
       (select count(*) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')::text vehicles,
       ((select coalesce(sum(total), 0) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')
         + (select coalesce(sum(total), 0) from retail_sales r where r.customer_id = c.id and r.status = 'posted')
         + (select coalesce(sum(customer_total), 0) from repair_orders o where o.customer_id = c.id and o.closed_at is not null))::text spent,
       (select coalesce(sum(amount), 0) from money_ledger m where m.account = 'ar_customer' and m.partner = c.id::text)::text debt
-    from customers c
-    where c.company_id = ${companyId} and ${cond} ${o.group ? sql`and c.group_name = ${o.group}` : sql``}
+    from customers c left join users u on u.id = c.created_by
+    where ${sql.join(conds, sql` and `)}
     order by c.created_at desc limit ${Math.min(o.limit ?? 100, 500)}`);
-  return rows.rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, groupName: r.group_name, province: r.province, source: r.source, createdAt: r.created_at, vehicles: Number(r.vehicles), spent: new Decimal(r.spent ?? '0').toFixed(0), debt: new Decimal(r.debt ?? '0').toFixed(0) }));
+  return rows.rows.map((r) => ({ id: r.id, code: r.code, name: r.name, phone: r.phone, groupName: r.group_name, province: r.province, source: r.source, createdAt: r.created_at, gender: r.gender, area: r.area, idNo: r.id_no, createdByName: r.created_by_name, vehicles: Number(r.vehicles), spent: new Decimal(r.spent ?? '0').toFixed(0), debt: new Decimal(r.debt ?? '0').toFixed(0) }));
 }
 
 /** Lịch sử mua của một khách: xe, hàng quầy, sửa chữa (mới nhất trước). */

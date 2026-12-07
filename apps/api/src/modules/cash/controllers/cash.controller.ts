@@ -44,14 +44,22 @@ export class CashController {
   @Post('customers')
   @Can('sales.manage')
   createCustomer(@Req() req: Req, @Body() body: unknown) {
-    return createCustomer(this.db, req.branchId, parseBody(createCustomerDto, body), req.user.username);
+    return createCustomer(this.db, req.branchId, parseBody(createCustomerDto, body), req.user.username, req.user.id);
   }
 
   /** GET /api/v1/customers/list?q=&group= — W26: màn Khách hàng (kèm số xe, tổng mua, nợ). */
   @Get('customers/list')
   @Can('sales.manage')
-  customerList(@Req() req: Req, @Query('q') q?: string, @Query('group') group?: string) {
-    return listCustomers(this.db, req.branchId, { text: q, group: group || undefined });
+  customerList(@Req() req: Req, @Query() p: Record<string, string | undefined>) {
+    const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
+    return listCustomers(this.db, req.branchId, {
+      text: p.q?.slice(0, 100),
+      group: p.group || undefined,
+      gender: p.gender === 'Nam' || p.gender === 'Nữ' ? p.gender : undefined,
+      area: p.area?.slice(0, 100) || undefined,
+      from: ymd(p.from),
+      to: ymd(p.to),
+    });
   }
 
   @Get('customers/groups')

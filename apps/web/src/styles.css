@@ -362,3 +362,14 @@ body {
 .tag { font-size: 0.75rem; padding: 1px 6px; border-radius: 8px; margin-left: 4px; }
 .table tr.is-open td { background: #eef3ff; }
 .issue-lines td { vertical-align: middle; }
+/* W29: Hóa đơn như KiotViet */
+.inv-time { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; cursor: pointer; }
+.inv-time .input, .inv-time select { flex: 1; }
+.inv-search { flex: 1; display: flex; align-items: center; gap: 6px; border: 1px solid var(--c-line); border-radius: 10px; background: #fff; padding: 0 6px 0 12px; min-height: 44px; }
+.inv-search input { flex: 1; border: 0; outline: 0; background: none; font: inherit; min-height: 40px; }
+.inv-search button { border: 0; background: none; cursor: pointer; font-size: 1.1rem; width: 36px; height: 36px; border-radius: 8px; color: var(--c-muted); }
+.inv-search button.on, .inv-search button:hover { background: var(--c-info-bg); color: var(--c-primary); }
+.inv-total td { font-weight: 700; background: #fffbea; }
+.inv-pager { display: flex; align-items: center; gap: 8px; padding: 10px 4px 0; }
+tr.muted td { color: var(--c-muted); text-decoration: line-through; }
+.inv-table td.num, .inv-table th, .inv-table td:nth-child(2) { white-space: nowrap; }

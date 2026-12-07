@@ -186,6 +186,8 @@ export const createCustomerDto = z.object({
   note: z.string().trim().max(2000).optional(),
   /** W26: nhóm khách. */
   groupName: z.string().trim().max(60).optional(),
+  /** W29: khu vực (thay tỉnh / xã / địa chỉ). */
+  area: z.string().trim().max(150).optional(),
 });
 /** W25: sửa thông tin khách (bổ sung sau). Ô gửi chuỗi rỗng = xóa ô đó. */
 export const updateCustomerDto = createCustomerDto.partial();
@@ -304,6 +306,13 @@ export const createRoDto = z.object({
   note: z.string().trim().max(500).optional(),
   lines: z.array(roLineDto).max(100).default([]),
   approvalId,
+});
+/** W29: màn Sửa chữa, bảo hành gộp (như Bán hàng): lập lệnh, xuất phụ tùng, (xong thì) thu tiền đóng lệnh trong một lần bấm. */
+export const roQuickDto = createRoDto.omit({ templateCode: true, promisedAt: true }).extend({
+  kind: z.enum(['repair', 'warranty']),
+  /** true = xe xong, thu tiền, đóng lệnh; false = lưu lệnh đang sửa. */
+  finish: z.boolean().default(false),
+  payments: z.array(payLineDto).max(8).default([]),
 });
 export const roLinesDto = z.object({ lines: z.array(roLineDto).max(100), approvalId, baseVersion: z.string().max(40).optional() });
 export const roIssueDto = z.object({

@@ -37,9 +37,16 @@ export const customers = pgTable(
     note: text('note'),
     /** W26: nhóm khách (Khách lẻ, Khách quen, Đại lý con…), như app kiot-dvnn. */
     groupName: text('group_name'),
+    /** W29: khu vực (anh dặn: bỏ tỉnh / xã / địa chỉ chi tiết trên màn khách, thay bằng một ô Khu vực). */
+    area: text('area'),
+    /** W29: người tạo khách. */
+    createdBy: uuid('created_by').references(() => users.id),
+    /** W29: mã khách như KiotViet (KH000001); khách chuyển từ KiotViet giữ mã cũ. */
+    code: text('code').default(sql`'KH' || lpad(nextval('customer_code_seq')::text, 6, '0')`),
     createdAt: created(),
   },
   (t) => [
+    uniqueIndex('customers_company_code_uq').on(t.companyId, t.code).where(sql`${t.code} is not null`),
     uniqueIndex('customers_company_phone_uq').on(t.companyId, t.phone).where(sql`${t.phone} is not null`),
     uniqueIndex('customers_company_id_no_uq').on(t.companyId, t.idNo).where(sql`${t.idNo} is not null`),
   ],

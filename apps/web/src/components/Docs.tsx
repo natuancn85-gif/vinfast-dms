@@ -52,14 +52,18 @@ export function DocInput({ value, onChange, onCccd, hint }: { value: { ref: stri
           setNote(null);
           try {
             const add = [];
+            let imgs = 0;
+            let found = false;
             for (const f of files) {
               if (onCccd && f.type.startsWith('image/')) {
+                imgs++;
                 const qr = await readQrFromImage(f);
-                if (qr && looksLikeCccdQr(qr)) (onCccd(qr), setNote(`Ảnh ${f.name} là căn cước: đã điền thông tin khách.`));
+                if (qr && looksLikeCccdQr(qr)) (onCccd(qr), (found = true), setNote(`Ảnh ${f.name} là căn cước: đã quét, cập nhật vào phần Khách hàng.`));
               }
               add.push({ ref: await uploadDoc(f), name: f.name.slice(0, 120) });
             }
             onChange([...value, ...add].slice(0, 10));
+            if (imgs && !found) setNote('Đã tải lên. Không thấy mã QR căn cước trong ảnh: nếu là căn cước thì chụp rõ mặt trước (thấy mã QR góc trên) rồi tải lại.');
           } catch (x) {
             setErr(x as Error);
           } finally {

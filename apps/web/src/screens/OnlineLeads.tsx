@@ -141,9 +141,20 @@ function LeadCard({ lead, onChange }: { lead: Lead; onChange: () => void }) {
 
 export function OnlineLeads() {
   const [status, setStatus] = useState('');
+  const [q, setQ] = useState('');
   const r = useApi<Lead[]>('/online-leads', { status: status || undefined });
+  // W29: tìm theo mọi thông tin khách để lại: tên, SĐT, xe quan tâm, ghi chú, người nhận, lý do.
+  const t = q.trim().toLowerCase();
+  const digits = t.replace(/\D/g, '');
+  const rows = (r.data ?? []).filter(
+    (l) =>
+      !t ||
+      [l.name, l.phone, l.productCode, l.note, l.assignee, l.closedReason, LEAD_KIND[l.kind], LEAD_STATUS[l.status]].some((v) => v?.toLowerCase().includes(t)) ||
+      (digits.length >= 3 && l.phone.includes(digits)),
+  );
   return (
     <Page title="Khách để lại thông tin trên web">
+      <Input aria-label="Tìm khách để lại thông tin" placeholder="Tìm theo tên, số điện thoại, xe quan tâm, ghi chú, người nhận…" value={q} onChange={(e) => setQ(e.target.value)} />
       <Select aria-label="Lọc trạng thái" value={status} onChange={(e) => setStatus(e.target.value)}>
         <option value="">Tất cả</option>
         {Object.entries(LEAD_STATUS).map(([k, v]) => (
@@ -154,9 +165,9 @@ export function OnlineLeads() {
       </Select>
       <ErrorBox error={r.error} onRetry={r.reload} />
       {r.loading && !r.data && <Loading />}
-      {r.data?.length === 0 && <p className="muted">Chưa có khách nào.</p>}
+      {r.data && rows.length === 0 && <p className="muted">{t ? 'Không có khách nào khớp.' : 'Chưa có khách nào.'}</p>}
       <div className="stack">
-        {r.data?.map((l) => (
+        {rows.map((l) => (
           <LeadCard key={l.id} lead={l} onChange={r.reload} />
         ))}
       </div>

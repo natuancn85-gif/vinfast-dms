@@ -29,14 +29,22 @@ export interface Customer {
   note?: string | null;
   /** W26: nhóm khách (như app kiot-dvnn). */
   groupName?: string | null;
+  /** W29: khu vực (thay tỉnh / xã / địa chỉ). */
+  area?: string | null;
+  createdByName?: string | null;
+  createdAt?: string;
 }
-const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'province', 'ward', 'address', 'source', 'groupName', 'note'] as const;
+/** W29: bỏ ô Tỉnh/Thành phố, Phường/Xã, Địa chỉ (anh dặn), thay bằng Khu vực. Dữ liệu cũ vẫn giữ trên máy chủ. */
+// `address` không còn ô trên màn, chỉ giữ địa chỉ đọc từ căn cước (khai VinFast cần).
+const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'area', 'address', 'source', 'groupName', 'note'] as const;
 type FormKey = 'name' | 'phone' | (typeof EXTRA_KEYS)[number];
 export type CustomerDraft = Record<FormKey, string>;
 type Form = CustomerDraft;
 export const emptyForm = (p: Partial<Form> = {}): Form => ({ name: '', phone: '', ...(Object.fromEntries(EXTRA_KEYS.map((k) => [k, ''])) as Record<(typeof EXTRA_KEYS)[number], string>), ...p });
 const formOf = (c: Customer): Form => emptyForm(Object.fromEntries((['name', 'phone', ...EXTRA_KEYS] as FormKey[]).map((k) => [k, (c as unknown as Record<string, string | null>)[k] ?? ''])));
 /** Nguồn khách: gợi ý chọn nhanh, gõ khác cũng được. */
+/** W29: khu vực gợi ý (gõ khác cũng được). */
+const AREAS = ['TP Hòa Bình', 'Kim Bôi', 'Lương Sơn', 'Cao Phong', 'Tân Lạc', 'Lạc Sơn', 'Lạc Thủy', 'Yên Thủy', 'Đà Bắc', 'Mai Châu'];
 const SOURCES = ['Khách đi ngang', 'Người quen giới thiệu', 'Facebook', 'Zalo', 'TikTok', 'Web cửa hàng', 'Khách cũ'];
 
 /** Các ô khách hàng. Chỉ Họ tên (và SĐT khi bán xe) bắt buộc; phần còn lại gấp trong "Thêm thông tin". */
@@ -50,6 +58,26 @@ export function CustomerForm({ form, setForm, requirePhone, openExtra }: { form:
       <Field label={requirePhone ? 'Số điện thoại *' : 'Số điện thoại'}>
         <Input inputMode="tel" value={form.phone} onChange={set('phone')} />
       </Field>
+      <div className="row">
+        <div className="field">
+          <span className="field-label">Giới tính</span>
+          <div className="chips" role="group" aria-label="Giới tính">
+            {['Nam', 'Nữ'].map((g) => (
+              <button key={g} type="button" className={`chip${form.gender === g ? ' on' : ''}`} onClick={() => setForm({ ...form, gender: form.gender === g ? '' : g })}>
+                {g}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Field label="Khu vực">
+          <Input aria-label="Khu vực" list="khu-vuc" value={form.area} onChange={set('area')} placeholder="VD: TP Hòa Bình, Kim Bôi, Lương Sơn…" />
+          <datalist id="khu-vuc">
+            {AREAS.map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </Field>
+      </div>
       <details open={openExtra}>
         <summary>Thêm thông tin (không bắt buộc)</summary>
         <div className="stack" style={{ marginTop: 8 }}>
@@ -71,13 +99,6 @@ export function CustomerForm({ form, setForm, requirePhone, openExtra }: { form:
             <Field label="Ngày sinh">
               <Input type="date" value={form.birthDate} onChange={set('birthDate')} />
             </Field>
-            <Field label="Giới tính">
-              <Select value={form.gender} onChange={set('gender')}>
-                <option value="">—</option>
-                <option>Nam</option>
-                <option>Nữ</option>
-              </Select>
-            </Field>
           </div>
           {form.customerType === 'Tổ chức' && (
             <div className="row">
@@ -91,17 +112,6 @@ export function CustomerForm({ form, setForm, requirePhone, openExtra }: { form:
           )}
           <Field label="Số CCCD (12 số, cần khi khai DMS)">
             <Input inputMode="numeric" value={form.idNo} onChange={set('idNo')} />
-          </Field>
-          <div className="row">
-            <Field label="Tỉnh/Thành phố">
-              <Input value={form.province} onChange={set('province')} />
-            </Field>
-            <Field label="Phường/Xã">
-              <Input value={form.ward} onChange={set('ward')} />
-            </Field>
-          </div>
-          <Field label="Địa chỉ (số nhà, đường, thôn)">
-            <Input value={form.address} onChange={set('address')} />
           </Field>
           <Field label="Khách biết cửa hàng qua">
             <Input list="customer-sources" value={form.source} onChange={set('source')} />
@@ -220,7 +230,7 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
       const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
       if (r.existing) return onChange(r.existing);
       setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
-      setForm(emptyForm({ name: r.info.name, idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' }));
+      setForm(emptyForm({ name: r.info.name, idNo: r.info.idNo, area: r.address.full, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' }));
     } catch (e) {
       setErr(e as Error);
     }
@@ -312,7 +322,7 @@ export function CustomerQuick({ value, onChange, draft, setDraft }: { value: Cus
       const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
       if (r.existing) return onChange(r.existing);
       setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
-      setDraft({ ...draft, name: draft.name || r.info.name, idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
+      setDraft({ ...draft, name: draft.name || r.info.name, idNo: r.info.idNo, area: r.address.full, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
     } catch (e) {
       setErr(e as Error);
     }

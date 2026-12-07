@@ -41,12 +41,26 @@ export class ReportsController {
   /** GET /api/v1/reports/invoices — W27: mọi hóa đơn (xe, bán đồ, sửa chữa) của chi nhánh, tìm theo mọi thông tin trên hóa đơn. */
   @Get('invoices')
   @Can('sales.manage')
-  invoices(@Req() req: { branchId: string }, @Query() q: Record<string, string | undefined>) {
+  async invoices(@Req() req: { branchId: string; user: CurrentUser }, @Query() q: Record<string, string | undefined>) {
     const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
     const uuid = (s?: string) => (s && /^[0-9a-f-]{36}$/i.test(s) ? s : undefined);
     const pick = <T extends string>(s: string | undefined, ok: readonly T[]) => (ok.includes(s as T) ? (s as T) : undefined);
+    const many = <T extends string>(s: string | undefined, ok: readonly T[]) => (s ?? '').split(',').filter((x): x is T => ok.includes(x as T));
+    // W29: lọc nhiều chi nhánh như KiotViet: chỉ những chi nhánh tài khoản này được xem hóa đơn.
+    let branchIds: string[] | undefined;
+    if (q.branches) {
+      const mine = (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'sales.manage')).map((b) => b.branchId);
+      branchIds = q.branches.split(',').filter((b) => mine.includes(b));
+      if (!branchIds.length) throw new DomainError('FORBIDDEN', 'Không có quyền xem hóa đơn của chi nhánh này.', 403);
+    }
     const p: InvoiceQuery = {
       branchId: req.branchId,
+      branchIds,
+      kinds: many(q.kinds, ['vehicle', 'goods', 'workshop'] as const),
+      groups: many(q.groups, ['done', 'open', 'cancelled'] as const),
+      returned: pick(q.returned, ['yes', 'no'] as const),
+      methods: many(q.methods, ['cash', 'bank', 'debt'] as const),
+      creatorId: uuid(q.creatorId),
       q: q.q?.slice(0, 100),
       from: day(q.from),
       to: day(q.to),

@@ -196,7 +196,9 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
         // W19: không có SĐT mà có mã số thuế → ghép khách đã có cùng mã số thuế (không tách nợ sang hồ sơ mới).
         if (!id && r.taxCode) id = (await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.taxCode, r.taxCode))))[0]?.id;
         if (!id) {
-          const [c] = await tx.insert(customers).values({ companyId, name: r.name, phone: r.phone, address: r.address, taxCode: r.taxCode }).returning({ id: customers.id });
+          // W29: giữ mã khách KiotViet (KH…) nếu chưa trùng mã khách khác.
+          const keep = r.code && !(await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.code, r.code))))[0];
+          const [c] = await tx.insert(customers).values({ companyId, name: r.name, phone: r.phone, address: r.address, taxCode: r.taxCode, ...(keep ? { code: r.code } : {}) }).returning({ id: customers.id });
           id = c!.id;
           created++;
         }

@@ -9,8 +9,20 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { Db } from '@vin/db';
 import { Decimal } from '@vin/shared';
 
+/** W29: nhóm trạng thái như KiotViet: Hoàn thành / Đang xử lý / Đã hủy. */
+export const INVOICE_STATUS_GROUPS = { done: ['delivered', 'posted', 'closed'], open: ['ordered', 'vin_matched', 'draft', 'quoted', 'in_progress', 'done'], cancelled: ['cancelled'] } as const;
+export type InvoiceStatusGroup = keyof typeof INVOICE_STATUS_GROUPS;
+
 export interface InvoiceQuery {
   branchId: string;
+  /** W29: lọc nhiều chi nhánh (đã kiểm quyền ở controller); trống = chi nhánh đang chọn. */
+  branchIds?: string[];
+  kinds?: ('vehicle' | 'goods' | 'workshop')[];
+  groups?: InvoiceStatusGroup[];
+  /** Trạng thái trả hàng: 'no' = không trả hàng, 'yes' = có trả hàng. */
+  returned?: 'yes' | 'no';
+  methods?: ('cash' | 'bank' | 'debt')[];
+  creatorId?: string;
   q?: string;
   from?: string;
   to?: string;
@@ -37,54 +49,76 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   if (p.from) conds.push(sql`(i.at at time zone 'Asia/Ho_Chi_Minh')::date >= ${p.from}::date`);
   if (p.to) conds.push(sql`(i.at at time zone 'Asia/Ho_Chi_Minh')::date <= ${p.to}::date`);
   if (p.kind) conds.push(sql`i.kind = ${p.kind}`);
+  if (p.kinds?.length) conds.push(sql`i.kind in (${sql.join(p.kinds.map((k) => sql`${k}`), sql`, `)})`);
+  if (p.groups?.length) {
+    const st = p.groups.flatMap((g) => INVOICE_STATUS_GROUPS[g]);
+    conds.push(sql`i.status in (${sql.join(st.map((s) => sql`${s}`), sql`, `)})`);
+  }
+  if (p.returned === 'yes') conds.push(sql`ret.nos is not null`);
+  if (p.returned === 'no') conds.push(sql`ret.nos is null`);
+  if (p.methods?.length)
+    conds.push(
+      sql`(${sql.join(
+        p.methods.map((m) => (m === 'debt' ? sql`(i.total > i.paid and i.status <> 'cancelled')` : sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${m})`)),
+        sql` or `,
+      )})`,
+    );
+  if (p.creatorId) conds.push(sql`i.cid = ${p.creatorId}::uuid`);
   if (p.status) conds.push(sql`i.status = ${p.status}`);
   if (p.method === 'debt') conds.push(sql`i.total > i.paid and i.status <> 'cancelled'`);
   else if (p.method) conds.push(sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${p.method})`);
   if (p.bankAccountId) conds.push(sql`exists (select 1 from payments x where x.ref_id = i.id and x.bank_account_id = ${p.bankAccountId}::uuid)`);
   if (p.sellerId) conds.push(sql`i.uid = ${p.sellerId}::uuid`);
-  add(sql`i.no`, p.no);
-  add(sql`concat_ws(' ', c.name, c.phone, c.sub_phone, c.id_no, c.company_name)`, p.customer);
+  add(sql`concat_ws(' ', i.no, ret.nos)`, p.no);
+  add(sql`concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.id_no, c.company_name)`, p.customer);
   add(sql`i.items`, p.product);
   add(sql`i.vehicle`, p.vehicle);
   add(sql`pay.refs`, p.bankRef);
   const q = p.q?.trim();
   if (q) {
     const digits = q.replace(/[.\s,đ₫]/g, '');
-    conds.push(sql`(concat_ws(' ', i.no, i.title, i.items, i.vehicle, i.note, c.name, c.phone, c.sub_phone, c.id_no, c.company_name, u.full_name, pay.refs, pay.accounts, i.total::text) ilike ${like(q)}
+    // Mã KH (KH000123) chỉ khớp khi gõ có chữ: gõ đuôi số khung không lẫn sang mã khách.
+    conds.push(sql`((${/[a-z]/i.test(q)} and c.code ilike ${like(q)}) or concat_ws(' ', i.no, ret.nos, i.title, i.items, i.vehicle, i.note, c.name, c.phone, c.sub_phone, c.id_no, c.company_name, u.full_name, pay.refs, pay.accounts, i.total::text) ilike ${like(q)}
       or (${digits} ~ '^[0-9]{4,}$' and (i.total::text like ${digits + '%'} or c.phone like ${'%' + digits + '%'})))`);
   }
+  const ids = p.branchIds?.length ? p.branchIds : [p.branchId];
+  const inB = (col: SQL) => sql`${col} in (${sql.join(ids.map((b) => sql`${b}::uuid`), sql`, `)})`;
   const rows = await db.execute<Record<string, string | null>>(sql`
     with i as (
-      select 'vehicle' as kind, v.id, v.created_at as at, 'XE' || upper(substr(v.id::text, 1, 6)) as no, v.customer_id, v.salesperson_id as uid,
-        v.total, v.paid, v.status::text as status,
+      select 'vehicle' as kind, v.id, v.created_at as at, 'XE' || upper(substr(v.id::text, 1, 6)) as no, v.customer_id, v.salesperson_id as uid, v.created_by as cid, v.branch_id,
+        v.total, v.paid, v.status::text as status, v.discount + v.vf_discount as discount,
         concat_ws(' · ', v.model, v.color) as title,
         concat_ws(' ', v.product_code, v.model, v.color, v.battery_service,
           (select string_agg(concat_ws(' ', e->>'productCode', e->>'name'), ' ') from jsonb_array_elements(coalesce(v.extras, '[]'::jsonb)) e)) as items,
         concat_ws(' ', v.vin, (select su.engine_no from serial_units su where su.serial = v.vin limit 1)) as vehicle,
         v.cancel_reason as note
-      from vehicle_sales v where v.branch_id = ${p.branchId}
+      from vehicle_sales v where ${inB(sql`v.branch_id`)}
       union all
-      select 'goods', r.id, r.created_at, coalesce(d.doc_no, 'BL' || upper(substr(r.id::text, 1, 6))), r.customer_id, r.created_by,
-        r.total, r.paid, r.status::text,
+      select 'goods', r.id, r.created_at, coalesce(d.doc_no, 'BL' || upper(substr(r.id::text, 1, 6))), r.customer_id, r.created_by, r.created_by, r.branch_id,
+        r.total, r.paid, r.status::text, r.discount,
         (select string_agg(l.name || case when l.qty <> 1 then ' x' || trim_scale(l.qty)::text else '' end, ', ') from retail_sale_lines l where l.sale_id = r.id),
         (select string_agg(l.product_code || ' ' || l.name, ' ') from retail_sale_lines l where l.sale_id = r.id),
         null, concat_ws(' ', r.invoice_no, r.cancel_reason)
-      from retail_sales r left join documents d on d.id = r.doc_id where r.branch_id = ${p.branchId}
+      from retail_sales r left join documents d on d.id = r.doc_id where ${inB(sql`r.branch_id`)}
       union all
-      select 'workshop', o.id, coalesce(o.closed_at, o.opened_at), o.ro_no, o.customer_id, o.advisor_id,
+      select 'workshop', o.id, coalesce(o.closed_at, o.opened_at), o.ro_no, o.customer_id, o.advisor_id, o.advisor_id, o.branch_id,
         coalesce(o.customer_total, o.total_amount, 0), coalesce(o.paid, 0), o.status::text,
+        (select coalesce(sum(l.discount), 0) from repair_order_lines l where l.ro_id = o.id and l.pay_type = 'customer'),
         concat_ws(' · ', o.service_type, o.plate_no),
         concat_ws(' ', o.service_type, o.dms_ro_no, (select string_agg(l.product_code || ' ' || l.name, ' ') from repair_order_lines l where l.ro_id = o.id)),
         concat_ws(' ', o.vin, o.plate_no),
         concat_ws(' ', o.note, o.cancel_reason)
-      from repair_orders o where o.branch_id = ${p.branchId}
+      from repair_orders o where ${inB(sql`o.branch_id`)}
     )
-    select i.kind, i.id, i.at, i.no, i.title, i.total::text as total, i.paid::text as paid, i.status, i.vehicle,
-      c.id as customer_id, c.name as customer_name, c.phone as customer_phone, u.full_name as seller,
+    select i.kind, i.id, i.at, i.no, i.title, i.total::text as total, i.paid::text as paid, i.status, i.vehicle, i.discount::text as discount,
+      c.id as customer_id, c.code as customer_code, c.name as customer_name, c.phone as customer_phone, u.full_name as seller, cu.full_name as creator, b.name as branch_name, ret.nos as return_nos,
       pay.cash::text as cash, pay.bank::text as bank, pay.refs, pay.accounts
     from i
     left join customers c on c.id = i.customer_id
     left join users u on u.id = i.uid
+    left join users cu on cu.id = i.cid
+    left join branches b on b.id = i.branch_id
+    left join lateral (select string_agg(d.doc_no, ', ' order by d.created_at) as nos from documents d where d.doc_type = 'TH' and i.kind = 'goods' and d.payload->>'saleId' = i.id::text) ret on true
     left join lateral (
       select coalesce(sum(x.amount) filter (where x.method = 'cash' and x.direction = 'in'), 0) - coalesce(sum(x.amount) filter (where x.method = 'cash' and x.direction = 'out'), 0) as cash,
         coalesce(sum(x.amount) filter (where x.method = 'bank' and x.direction = 'in'), 0) - coalesce(sum(x.amount) filter (where x.method = 'bank' and x.direction = 'out'), 0) as bank,
@@ -102,6 +136,13 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
     title: r.title ?? '',
     vehicle: r.vehicle?.trim() || null,
     total: new Decimal(r.total ?? '0').toFixed(0),
+    discount: new Decimal(r.discount ?? '0').toFixed(0),
+    /** Tổng tiền hàng (trước giảm giá), như cột KiotViet. */
+    gross: new Decimal(r.total ?? '0').plus(r.discount ?? '0').toFixed(0),
+    customerCode: r.customer_code,
+    creator: r.creator,
+    branchName: r.branch_name,
+    returnNos: r.return_nos,
     paid: new Decimal(r.paid ?? '0').toFixed(0),
     cash: new Decimal(r.cash ?? '0').toFixed(0),
     bank: new Decimal(r.bank ?? '0').toFixed(0),
@@ -119,6 +160,8 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
     summary: {
       count: live.length,
       total: live.reduce((s, x) => s.plus(x.total), new Decimal(0)).toFixed(0),
+      gross: live.reduce((s, x) => s.plus(x.gross), new Decimal(0)).toFixed(0),
+      discount: live.reduce((s, x) => s.plus(x.discount), new Decimal(0)).toFixed(0),
       paid: live.reduce((s, x) => s.plus(x.paid), new Decimal(0)).toFixed(0),
       due: live.reduce((s, x) => s.plus(Decimal.max(0, new Decimal(x.total).minus(x.paid))), new Decimal(0)).toFixed(0),
     },
@@ -130,6 +173,7 @@ export async function invoiceSellers(db: Db, branchId: string) {
   const r = await db.execute<{ id: string; name: string }>(sql`
     select distinct u.id, u.full_name as name from users u where u.id in (
       select salesperson_id from vehicle_sales where branch_id = ${branchId}
+      union select created_by from vehicle_sales where branch_id = ${branchId}
       union select created_by from retail_sales where branch_id = ${branchId}
       union select advisor_id from repair_orders where branch_id = ${branchId}) order by 2`);
   return r.rows;

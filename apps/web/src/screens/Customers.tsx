@@ -2,7 +2,7 @@
  * W26 — 4. Khách hàng (theo màn Khách hàng app kiot-dvnn / KiotViet): danh sách, tìm theo tên / SĐT / CCCD, lọc nhóm,
  * thêm và sửa thông tin, lịch sử mua (xe, phụ tùng, sửa chữa), công nợ.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CustomerForm, customerBody, emptyForm, type Customer } from '../components/CustomerPicker';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
@@ -12,12 +12,16 @@ import { useApi } from '../lib/use-api';
 
 interface Row {
   id: string;
+  code: string | null;
   name: string;
   phone: string | null;
   groupName: string | null;
   province: string | null;
   source: string | null;
   createdAt: string;
+  gender: string | null;
+  area: string | null;
+  createdByName: string | null;
   vehicles: number;
   spent: string;
   debt: string;
@@ -130,13 +134,26 @@ function NewCustomer({ onDone }: { onDone: (id: string) => void }) {
   );
 }
 
+/**
+ * W29: danh sách khách như KiotViet: cột lọc trái (nhóm, giới tính, khu vực, ngày tạo), ô tìm gõ tới đâu lọc tới đó, tìm mọi thông tin
+ * của khách (tên, SĐT, CCCD, email, công ty, khu vực, nguồn, nhóm, ghi chú, người tạo, số khung xe đã mua).
+ */
 export function Customers() {
   const [q, setQ] = useState('');
   const [text, setText] = useState('');
   const [group, setGroup] = useState('');
+  const [gender, setGender] = useState('');
+  const [area, setArea] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const list = useApi<Row[]>('/customers/list', { q: text || undefined, group: group || undefined });
+  useEffect(() => {
+    const t = setTimeout(() => setText(q.trim()), 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  const params = Object.fromEntries(Object.entries({ q: text, group, gender, area, from, to }).filter(([, v]) => v)) as Record<string, string>;
+  const list = useApi<Row[]>('/customers/list', params);
   const groups = useApi<{ name: string; count: number }[]>('/customers/groups');
   return (
     <Page
@@ -148,39 +165,78 @@ export function Customers() {
       }
     >
       {adding && <NewCustomer onDone={(id) => (setAdding(false), setOpen(id), list.reload(), groups.reload())} />}
-      <div className="row">
-        <Input placeholder="Tìm theo tên, số điện thoại, CCCD" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setText(q.trim())} style={{ flex: 1 }} />
-        <Select aria-label="Nhóm khách" value={group} onChange={(e) => setGroup(e.target.value)} style={{ width: 'auto' }}>
-          <option value="">Tất cả nhóm</option>
-          {(groups.data ?? []).map((g) => (
-            <option key={g.name} value={g.name}>
-              {g.name} ({g.count})
-            </option>
-          ))}
-        </Select>
-        <Button kind="secondary" onClick={() => setText(q.trim())}>
-          Tìm
-        </Button>
-      </div>
       {open && <Detail id={open} onSaved={() => (list.reload(), groups.reload())} onClose={() => setOpen(null)} />}
-      <ErrorBox error={list.error} onRetry={list.reload} />
-      {list.loading && !list.data && <Loading />}
-      {list.data && (
-        <DataTable
-          rows={list.data}
-          rowKey={(x) => x.id}
-          onRow={(x) => (setOpen(x.id), setAdding(false), window.scrollTo({ top: 0, behavior: 'smooth' }))}
-          columns={[
-            { key: 'n', label: 'Tên khách', render: (x) => <strong>{x.name}</strong> },
-            { key: 'p', label: 'Điện thoại', render: (x) => x.phone ?? '' },
-            { key: 'g', label: 'Nhóm', render: (x) => x.groupName ?? '' },
-            { key: 'a', label: 'Khu vực', render: (x) => x.province ?? '' },
-            { key: 'v', label: 'Số xe đã mua', align: 'right', render: (x) => x.vehicles || '' },
-            { key: 's', label: 'Tổng mua', align: 'right', render: (x) => fmtMoney(x.spent) },
-            { key: 'd', label: 'Còn nợ', align: 'right', render: (x) => (x.debt !== '0' ? <span className="error">{fmtMoney(x.debt)}</span> : '') },
-          ]}
-        />
-      )}
+      <div className="inv-layout">
+        <aside className="card inv-filter">
+          <div>
+            <h3>Nhóm khách</h3>
+            <Select aria-label="Nhóm khách" value={group} onChange={(e) => setGroup(e.target.value)}>
+              <option value="">Tất cả nhóm</option>
+              {(groups.data ?? []).map((g) => (
+                <option key={g.name} value={g.name}>
+                  {g.name} ({g.count})
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <h3>Giới tính</h3>
+            <div className="chips">
+              {['', 'Nam', 'Nữ'].map((g) => (
+                <button key={g} type="button" className={`chip${gender === g ? ' on' : ''}`} onClick={() => setGender(g)}>
+                  {g || 'Tất cả'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <h3>Khu vực</h3>
+            <Input aria-label="Lọc khu vực" placeholder="Gõ khu vực" value={area} onChange={(e) => setArea(e.target.value)} />
+          </div>
+          <div>
+            <h3>Ngày tạo</h3>
+            <Input type="date" aria-label="Tạo từ ngày" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <Input type="date" aria-label="Tạo đến ngày" value={to} onChange={(e) => setTo(e.target.value)} style={{ marginTop: 6 }} />
+          </div>
+          <Button kind="ghost" onClick={() => (setQ(''), setGroup(''), setGender(''), setArea(''), setFrom(''), setTo(''))}>
+            Bỏ hết lọc
+          </Button>
+        </aside>
+        <div>
+          <Input aria-label="Tìm khách" placeholder="Tìm theo mã KH, tên, SĐT, CCCD, email, công ty, khu vực, nhóm, nguồn, ghi chú, người tạo, số khung xe đã mua…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <ErrorBox error={list.error} onRetry={list.reload} />
+          {list.loading && !list.data && <Loading />}
+          {list.data && (
+            <>
+              <div className="inv-sum">
+                <span>
+                  Số khách: <b>{list.data.length}</b>
+                </span>
+              </div>
+              <div className="inv-table">
+                <DataTable
+                  rows={list.data}
+                  rowKey={(x) => x.id}
+                  onRow={(x) => (setOpen(x.id), setAdding(false), window.scrollTo({ top: 0, behavior: 'smooth' }))}
+                  columns={[
+                    { key: 'c', label: 'Mã KH', render: (x) => x.code ?? '' },
+                    { key: 'n', label: 'Tên khách', render: (x) => <strong>{x.name}</strong> },
+                    { key: 'p', label: 'Điện thoại', render: (x) => x.phone ?? '' },
+                    { key: 'x', label: 'Giới tính', render: (x) => x.gender ?? '' },
+                    { key: 'a', label: 'Khu vực', render: (x) => x.area ?? '' },
+                    { key: 'g', label: 'Nhóm', render: (x) => x.groupName ?? '' },
+                    { key: 'v', label: 'Số xe đã mua', align: 'right', render: (x) => x.vehicles || '' },
+                    { key: 's', label: 'Tổng mua', align: 'right', render: (x) => fmtMoney(x.spent) },
+                    { key: 'd', label: 'Còn nợ', align: 'right', render: (x) => (x.debt !== '0' ? <span className="error">{fmtMoney(x.debt)}</span> : '') },
+                    { key: 'u', label: 'Người tạo', render: (x) => x.createdByName ?? '' },
+                    { key: 't', label: 'Ngày tạo', render: (x) => fmtDate(x.createdAt) },
+                  ]}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
     </Page>
   );
 }

@@ -202,7 +202,7 @@ const lineAmount = (r: ExtraRow) => {
  * W26/W27: tìm hàng trong kho của chi nhánh (gõ là ra). `onHand`: main = Kho phụ tùng, gift = Kho quà tặng, sale = cả hai.
  * `onlyInStock`: chỉ hiện mã còn hàng (quà chỉ lấy trong Kho quà tặng).
  */
-function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInStock, disabled, onPick }: { label: string; placeholder: string; kinds?: string; gift?: boolean; onHand: 'main' | 'gift' | 'sale'; onlyInStock?: boolean; disabled?: boolean; onPick: (it: CatalogItem) => void }) {
+export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInStock, disabled, onPick }: { label: string; placeholder: string; kinds?: string; gift?: boolean; onHand: 'main' | 'gift' | 'sale'; onlyInStock?: boolean; disabled?: boolean; onPick: (it: CatalogItem) => void }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [found, setFound] = useState<CatalogItem[]>([]);
@@ -253,13 +253,15 @@ function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInStock, dis
  * W27: ô khách của màn bán hàng (theo màn bán hàng KiotViet / kiot-dvnn): tìm khách cũ (tên, SĐT, CCCD), nút "+ Thêm khách mới",
  * quét / tải ảnh căn cước tự điền. Không chọn khách = Khách lẻ (chỉ bán đồ; bán xe phải có khách).
  */
-function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding, needCustomer, pendingQr, clearQr }: { cust: Customer | null; setCust: (c: Customer | null) => void; draft: CustomerDraft; setDraft: (d: CustomerDraft) => void; adding: boolean; setAdding: (b: boolean) => void; needCustomer: boolean; pendingQr: string | null; clearQr: () => void }) {
+export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding, needCustomer, pendingQr, clearQr }: { cust: Customer | null; setCust: (c: Customer | null) => void; draft: CustomerDraft; setDraft: (d: CustomerDraft) => void; adding: boolean; setAdding: (b: boolean) => void; needCustomer: boolean; pendingQr: string | null; clearQr: () => void }) {
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Customer[]>([]);
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const pick = useRef<HTMLInputElement>(null);
+  const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
   useEffect(() => {
     if (!open || q.trim().length < 2) return setFound([]);
     let live = true;
@@ -273,9 +275,23 @@ function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding, needCu
     setErr(null);
     try {
       const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
-      if (r.existing) return (setCust(r.existing), setAdding(false));
+      if (r.existing) return (setCust(r.existing), setAdding(false), setInfo(`Căn cước của khách cũ ${r.existing.name}: đã chọn khách này.`));
+      // W29 (anh dặn): đã chọn khách mà khách chưa có CCCD → ảnh căn cước tải lên cập nhật luôn vào khách đó (chỉ điền ô còn trống).
+      if (cust && !cust.idNo) {
+        const patch: Record<string, string> = { idNo: r.info.idNo };
+        if (!cust.birthDate && r.info.birthDate) patch.birthDate = r.info.birthDate;
+        if (!cust.gender && r.info.gender) patch.gender = r.info.gender;
+        if (!cust.area && r.address.full) patch.area = r.address.full;
+        if (!cust.address && r.address.full) patch.address = r.address.full;
+        const c = await api<Customer>(`/customers/${cust.id}`, { method: 'PATCH', body: patch });
+        setCust(c);
+        setInfo(`Đã cập nhật căn cước vào khách ${c.name}: số CCCD${patch.birthDate ? ', ngày sinh' : ''}${patch.gender ? ', giới tính' : ''}${patch.area ? ', khu vực' : ''}.`);
+        return setWarn(norm(r.info.name) !== norm(cust.name) ? `Tên trên căn cước là "${r.info.name}", khác tên khách "${cust.name}": kiểm tra lại.` : null);
+      }
+      if (cust) setCust(null);
+      setInfo(cust ? 'Căn cước này là người khác khách đang chọn: đã điền thành khách mới.' : 'Đã điền thông tin khách từ căn cước.');
       setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
-      setDraft({ ...draft, name: r.info.name, idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
+      setDraft({ ...draft, name: r.info.name, idNo: r.info.idNo, address: r.address.full, area: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
       setAdding(true);
     } catch (e) {
       setErr(e as Error);
@@ -296,18 +312,26 @@ function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding, needCu
   }, [pendingQr]);
   if (cust)
     return (
-      <div className="cust-chosen">
-        <div>
-          <strong>{cust.name}</strong>
-          <span className="small muted">
-            {' '}
-            · {cust.phone ?? 'chưa có SĐT'}
-            {cust.idNo ? ` · CCCD ${cust.idNo}` : ''}
-          </span>
+      <div className="stack">
+        <div className="cust-chosen">
+          <div>
+            <strong>{cust.name}</strong>
+            <span className="small muted">
+              {' '}
+              · {cust.phone ?? 'chưa có SĐT'}
+              {cust.idNo ? ` · CCCD ${cust.idNo}` : ''}
+              {cust.birthDate ? ` · sinh ${cust.birthDate.split('-').reverse().join('/')}` : ''}
+              {cust.gender ? ` · ${cust.gender}` : ''}
+              {cust.area ? ` · ${cust.area}` : ''}
+            </span>
+          </div>
+          <Button kind="ghost" onClick={() => (setCust(null), setInfo(null), setWarn(null))}>
+            Đổi khách
+          </Button>
         </div>
-        <Button kind="ghost" onClick={() => setCust(null)}>
-          Đổi khách
-        </Button>
+        {info && <Notice tone="ok">{info}</Notice>}
+        {warn && <Notice tone="warn">{warn}</Notice>}
+        <ErrorBox error={err} />
       </div>
     );
   return (
@@ -337,6 +361,7 @@ function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding, needCu
           <Button onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>+ Thêm khách mới</Button>
         </div>
       )}
+      {info && <Notice tone="ok">{info}</Notice>}
       {adding && (
         <>
           <CustomerForm form={draft} setForm={setDraft} requirePhone={needCustomer} />
@@ -355,7 +380,7 @@ function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding, needCu
           <ScanInput mode="raw" continuous={false} label="Quét QR trên CCCD gắn chip" onScan={(s) => void fromQr(s)} />
         </details>
       </div>
-      {!adding && <p className="small muted">{needCustomer ? 'Bán xe phải có khách: tìm khách cũ hoặc thêm khách mới.' : 'Không chọn khách = Khách lẻ (bán đồ).'}</p>}
+      {!adding && <p className="small muted">{needCustomer ? 'Phải có khách (bán xe, sửa xe): tìm khách cũ hoặc thêm khách mới.' : 'Không chọn khách = Khách lẻ (bán đồ).'}</p>}
       <ErrorBox error={err} />
     </div>
   );

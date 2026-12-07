@@ -19,7 +19,8 @@ import { Cash } from './screens/Cash';
 import { OnlineLeads } from './screens/OnlineLeads';
 import { Pos } from './screens/Pos';
 import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
-import { NewRepairOrder, RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
+import { RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
+import { WorkshopDesk } from './screens/WorkshopDesk';
 import { Warranty, WarrantyClaim } from './screens/Warranty';
 import { ClaimBatch, Claims } from './screens/Claims';
 import { DailyReport, Money } from './screens/Money';
@@ -112,7 +113,7 @@ export const ROUTES: {
   {
     pattern: '/workshop/new',
     perm: 'workshop.ro.manage',
-    render: () => <NewRepairOrder />,
+    render: () => <WorkshopDesk />,
   },
   {
     pattern: '/workshop/tech',
@@ -201,6 +202,8 @@ function activeItem(path: string) {
   // "/sales/vehicles/<id>" là chi tiết đơn, không phải "Bán xe" mới.
   // Chi tiết đơn xe, danh sách cũ, bán quầy cũ: thuộc mục Hóa đơn / Bán hàng.
   if (path.startsWith('/sales/vehicles') && !path.startsWith('/sales/vehicles/new')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
+  // W29: lệnh sửa chữa, thợ, xuất phụ tùng, bảo hành cũ: thuộc mục "Sửa chữa, bảo hành".
+  if (/^\/(workshop|warranty)(\/|$)/.test(path)) return ALL_ITEMS.find((i) => i.path === '/workshop/new') ?? best;
   if (path === '/pos') return ALL_ITEMS.find((i) => i.path === '/sales/vehicles/new') ?? best;
   return best;
 }

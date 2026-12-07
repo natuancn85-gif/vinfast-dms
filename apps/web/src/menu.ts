@@ -33,7 +33,6 @@ export const MENU: MenuGroup[] = [
     items: [
       { path: '/sales/vehicles/new', label: 'Bán hàng (xe, đồ)', perm: 'sales.manage', ready: true },
       { path: '/invoices', label: 'Hóa đơn', perm: 'sales.manage', ready: true },
-      { path: '/online-leads', label: 'Khách để lại thông tin trên web', perm: 'sales.manage', mobile: true, ready: true },
       { path: '/shop-listings', label: 'Xe đăng web', perm: 'catalog.manage', ready: true },
     ],
   },
@@ -62,7 +61,10 @@ export const MENU: MenuGroup[] = [
   {
     label: 'Khách hàng',
     icon: '☺',
-    items: [{ path: '/customers', label: 'Khách hàng', perm: 'sales.manage', ready: true }],
+    items: [
+      { path: '/customers', label: 'Khách hàng', perm: 'sales.manage', ready: true },
+      { path: '/online-leads', label: 'Khách để lại thông tin trên web', perm: 'sales.manage', mobile: true, ready: true },
+    ],
   },
   {
     label: 'Kế toán',
@@ -80,11 +82,8 @@ export const MENU: MenuGroup[] = [
     label: 'Bảo hành, sửa chữa',
     icon: '🔧',
     items: [
-      { path: '/workshop/new', label: 'Tiếp nhận xe', perm: 'workshop.ro.manage', ready: true },
-      { path: '/workshop', label: 'Lệnh sửa chữa', perm: 'workshop.ro.manage', ready: true },
-      { path: '/warranty', label: 'Bảo hành', perm: 'workshop.ro.manage', ready: true },
-      { path: '/workshop/tech', label: 'Thợ: việc của tôi', perm: 'workshop.tech', mobile: true, ready: true },
-      { path: '/workshop/parts', label: 'Xuất phụ tùng cho xưởng', perm: 'workshop.parts.issue', mobile: true, ready: true },
+      // W29 (anh dặn): một khung như Bán hàng, chọn Sửa chữa hoặc Bảo hành; bỏ các mục cũ riêng lẻ.
+      { path: '/workshop/new', label: 'Sửa chữa, bảo hành', perm: 'workshop.ro.manage', ready: true },
     ],
   },
   {

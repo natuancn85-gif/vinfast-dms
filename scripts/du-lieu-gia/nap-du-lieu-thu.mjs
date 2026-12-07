@@ -238,6 +238,18 @@ for (const [i, [kind, productCode]] of [...PARTS, ...GIFTS.map((g) => ['gift', g
     await call(`/catalog/items/${it.id}`, { method: 'PATCH', body: { groupName: group, brand: kind === 'gift' ? 'Hàng ngoài' : 'VinFast', location: `Kệ ${'ABC'[i % 3]}${(i % 4) + 1}`, supplier: kind === 'gift' ? 'Nhà cung cấp giả' : undefined, minStock: kind === 'gift' ? '30' : '15', maxStock: '120' } });
   });
 out(`  ✓ ${PARTS.length} mã phụ tùng / phụ kiện, ${GIFTS.length} mã quà`);
+// W29: công việc xưởng (màn Sửa chữa, bảo hành tìm công việc).
+for (const [productCode, name, price] of [
+  ['CV-GIA-BD', 'Bảo dưỡng định kỳ', '150000'],
+  ['CV-GIA-PHANH', 'Thay má phanh', '50000'],
+  ['CV-GIA-DIEN', 'Kiểm tra hệ thống điện', '80000'],
+  ['CV-GIA-LOP', 'Thay lốp', '40000'],
+  ['CV-GIA-RUA', 'Rửa xe, vệ sinh', '30000'],
+])
+  await step(`công việc ${productCode}`, async () => {
+    const it = (await call('/catalog/items', { method: 'POST', body: { kind: 'labor', productCode, name: `${name} (giả)` } }).catch(() => null)) ?? (await call(`/catalog/items?q=${productCode}`)).find((x) => x.productCode === productCode);
+    if (it) await call(`/catalog/items/${it.id}/prices`, { method: 'POST', body: { price } });
+  });
 mine = await whs();
 await step('nhập Kho phụ tùng', async () => {
   await call('/receiving/manual', { method: 'POST', body: { warehouseId: kho('main').id, supplier: 'Nhà cung cấp giả', note: 'Dữ liệu giả W26', lines: PARTS.map(([, c, , p]) => ({ productCode: c, qty: '20', unitCost: String(Math.round(Number(p) * 0.6)) })) } });
@@ -261,12 +273,13 @@ const accounts = (await step('đọc tài khoản', () => call('/bank-accounts')
 out(`  ✓ ${accounts.length} tài khoản`);
 
 out('== 9. 30 khách giả');
+const AREAS = ['TP Hòa Bình', 'Kim Bôi', 'Lương Sơn', 'Cao Phong', 'Tân Lạc', 'Lạc Sơn'];
 const custs = [];
 for (let i = 1; i <= 30; i++) {
   const c = await step(`khách ${i}`, () =>
     call('/customers', {
       method: 'POST',
-      body: { name: `Khách Giả ${HO[i % HO.length]} ${TEN[(i * 7) % TEN.length]} ${String(i).padStart(2, '0')}`, phone: `0900026${String(i).padStart(3, '0')}`, groupName: GROUPS[i % GROUPS.length], province: 'Hòa Bình', source: SOURCES[i % SOURCES.length] },
+      body: { name: `Khách Giả ${HO[i % HO.length]} ${TEN[(i * 7) % TEN.length]} ${String(i).padStart(2, '0')}`, phone: `0900026${String(i).padStart(3, '0')}`, groupName: GROUPS[i % GROUPS.length], area: AREAS[i % AREAS.length], gender: i % 3 ? 'Nam' : 'Nữ', source: SOURCES[i % SOURCES.length] },
     }),
   );
   if (c) custs.push(c);
