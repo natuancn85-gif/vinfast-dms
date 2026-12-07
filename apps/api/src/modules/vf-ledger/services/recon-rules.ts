@@ -97,18 +97,21 @@ const norm = (s: string) => s.trim().toUpperCase();
  */
 export function reconcile(vf: VfLine[], pm: PmItem[], group: PmItem['group']): { lines: ReconLine[]; agreeAll: boolean; vfTotal: Decimal; pmTotal: Decimal } {
   const byRef = new Map<string, PmItem>();
-  for (const it of pm) for (const r of [it.key, ...it.refs]) byRef.set(norm(r), it);
-  const groups = new Map<string, { item: PmItem; rows: VfLine[] }>();
+  // W21: chỉ khớp khoản cùng nhóm đang đối chiếu (một lần chuyển khoản có thể có phần xe và phần phụ tùng).
+  for (const it of pm) if (it.group === group || it.group === 'other') for (const r of [it.key, ...it.refs]) if (it.group === group || !byRef.has(norm(r))) byRef.set(norm(r), it);
+  const anyRef = new Map<string, PmItem>();
+  for (const it of pm) for (const r of [it.key, ...it.refs]) if (!anyRef.has(norm(r))) anyRef.set(norm(r), it);
+  const groups = new Map<PmItem, { item: PmItem; rows: VfLine[] }>();
   const lines: ReconLine[] = [];
   for (const v of vf) {
-    const it = byRef.get(norm(v.ref));
+    const it = byRef.get(norm(v.ref)) ?? anyRef.get(norm(v.ref));
     if (!it) {
       lines.push({ rowNo: v.rowNo, ref: v.ref, vfDate: v.date, description: v.description, vfNet: v.net, pmNet: null, result: 'vf_only', reason: 'Sổ đại lý không có chứng từ này' });
       continue;
     }
-    const g = groups.get(it.key) ?? { item: it, rows: [] };
+    const g = groups.get(it) ?? { item: it, rows: [] };
     g.rows.push(v);
-    groups.set(it.key, g);
+    groups.set(it, g);
   }
   for (const { item, rows } of groups.values()) {
     const sum = rows.reduce((s, r) => s.plus(r.net), new Decimal(0));
@@ -128,7 +131,7 @@ export function reconcile(vf: VfLine[], pm: PmItem[], group: PmItem['group']): {
   }
   const seen = new Set(groups.keys());
   for (const it of pm) {
-    if (seen.has(it.key) || !it.inPeriod || it.group !== group || it.net.isZero()) continue;
+    if (seen.has(it) || !it.inPeriod || it.group !== group || it.net.isZero()) continue;
     lines.push({ rowNo: 0, ref: it.key, vfDate: null, description: null, vfNet: null, pmNet: it.net, result: 'pm_only', reason: `Đại lý đã ghi ${fmt(it.net)} (chứng từ PM ${it.docNos.join(', ')}), VinFast chưa có` });
   }
   lines.sort((a, b) => (a.rowNo || 1e9) - (b.rowNo || 1e9) || a.ref.localeCompare(b.ref));

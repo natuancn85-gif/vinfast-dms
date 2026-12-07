@@ -1,11 +1,15 @@
 /** Phiên đăng nhập: token ký HMAC-SHA256 (không trạng thái), hết hạn sau 12 giờ. */
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 export interface TokenClaims {
   sub: string; // user id
   usr: string; // username
   exp: number; // giây
+  /** W21: dấu của mật khẩu lúc đăng nhập; đổi / đặt lại mật khẩu → token cũ hết hiệu lực ngay. */
+  pv: string;
 }
+
+export const passwordStamp = (passwordHash: string) => createHash('sha256').update(passwordHash).digest('base64url').slice(0, 16);
 
 export const TOKEN_TTL_SECONDS = 12 * 3600;
 
@@ -23,7 +27,7 @@ export function verifyToken(token: string, secret: string, now = Date.now()): To
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
   try {
     const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as TokenClaims;
-    if (typeof c.exp !== 'number' || c.exp * 1000 < now) return null;
+    if (typeof c.exp !== 'number' || c.exp * 1000 < now || typeof c.pv !== 'string') return null;
     return c;
   } catch {
     return null;

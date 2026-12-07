@@ -6,6 +6,7 @@
  * - tiền VinFast trả / trả VinFast / bù trừ (chứng từ TV), gắn vào từng khoản;
  * - đối soát hằng tháng (QT-12): dán bảng DMS → so từng dòng → soạn câu trả lời; người làm tự bấm trên DMS.
  */
+import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
 import { dmsGsmClaims, dmsWarrantyClaims, gsmBookings, repairOrderLines, repairOrders, vfReconLines, vfRecons, wtyBookings, type Db, type Tx } from '@vin/db';
@@ -46,18 +47,24 @@ interface Row {
   dcNo: string | null;
 }
 
+/**
+ * W21: phiếu tiền với VinFast có "Ngày giao dịch" (tiền về 30/11, nhập 02/12) tính vào kỳ theo ngày đó, không theo lúc nhập.
+ * Phiếu đảo (hủy) không mang ngày này: tính theo lúc hủy.
+ */
+const EFFECTIVE_TIME = sql`coalesce(((d.payload->>'txnDate')::date)::timestamp at time zone 'Asia/Ho_Chi_Minh', ml.txn_time)`;
+
 async function ledgerRows(q: Q, branchId: string, to?: Date): Promise<Row[]> {
   const r = await q.execute(sql`
     select ml.account, ml.amount::text amount, ml.dms_ref "dmsRef", ml.memo, d.id "docId", d.doc_no "docNo", d.doc_type "docType",
-           o.doc_no "origNo", o.doc_type "origType", ml.txn_time "txnTime", coalesce(o.payload, d.payload) payload,
+           o.doc_no "origNo", o.doc_type "origType", ${EFFECTIVE_TIME} "txnTime", coalesce(o.payload, d.payload) payload,
            exists (select 1 from stock_ledger s where s.doc_id = coalesce(o.id, d.id) and s.item_kind in ('vehicle','battery')) "vehicleStock",
            (select cb.dms_dc_no from claim_batches cb where ml.account = 'ar_vf_dc' and cb.id::text = coalesce(o.payload, d.payload)->>'batchId') "dcNo"
     from money_ledger ml
     join documents d on d.id = ml.doc_id
     left join documents o on o.id = d.reverses_id
     where ml.branch_id = ${branchId} and ml.account in (${sql.join(VF_ACCOUNTS.map((a) => sql`${a}`), sql`, `)})
-      ${to ? sql`and ml.txn_time < ${to}` : sql``}
-    order by ml.txn_time, d.doc_no, ml.line_no`);
+      ${to ? sql`and ${EFFECTIVE_TIME} < ${to}` : sql``}
+    order by ${EFFECTIVE_TIME}, d.doc_no, ml.line_no`);
   return (r.rows as any[]).map((x) => ({ ...x, txnTime: new Date(x.txnTime) }));
 }
 
@@ -131,7 +138,13 @@ export async function pendingBookings(q: Q, branchId: string) {
     .select()
     .from(dmsGsmClaims)
     .where(and(eq(dmsGsmClaims.branchId, branchId), sql`not exists (select 1 from ${gsmBookings} b where b.dms_gsm_no = ${dmsGsmClaims.dmsGsmNo})`));
+  // W21: đã ghi sổ mà sau đó VinFast khóa / từ chối / đổi số duyệt → ghi lại theo DMS.
+  const booked = await q.select({ b: wtyBookings, wc: dmsWarrantyClaims }).from(wtyBookings).leftJoin(dmsWarrantyClaims, eq(dmsWarrantyClaims.dmsWcNo, wtyBookings.dmsWcNo)).where(eq(wtyBookings.branchId, branchId));
+  const changed = booked
+    .filter(({ b, wc }) => wc && (isWcRejected(wc.dmsStatus, wc.locked) || !D(wc.approvedAmount).eq(D(b.approved))))
+    .map(({ b, wc }) => ({ dmsWcNo: b.dmsWcNo, booked: b.approved, approved: isWcRejected(wc!.dmsStatus, wc!.locked) ? '0' : (wc!.approvedAmount ?? '0'), dmsStatus: wc!.dmsStatus }));
   return {
+    changed,
     warranty: wcs.filter((x) => !isWcRejected(x.wc.dmsStatus, x.wc.locked)).map((x) => ({ dmsWcNo: x.wc.dmsWcNo, roNo: x.roNo, dmsRoNo: x.wc.dmsRoNo, approved: x.wc.approvedAmount, requested: x.wc.totalRequested })),
     gsm: gsm.filter((g) => /duyệt|hoàn thành|đã thanh toán/i.test(g.dmsStatus) && !/chờ|từ chối|hủy|huỷ/i.test(g.dmsStatus)).map((g) => ({ dmsGsmNo: g.dmsGsmNo, amount: g.amount, dmsStatus: g.dmsStatus })),
   };
@@ -187,6 +200,36 @@ export async function bookWarranty(db: Db, engine: PostingEngine, p: { key: stri
   });
 }
 
+/**
+ * W21: ĐXBH đã ghi sổ mà VinFast khóa / từ chối / đổi số duyệt: hủy chứng từ BV cũ (có lý do) rồi ghi lại theo số DMS hiện tại
+ * (không còn duyệt thì chỉ hủy). VinFast đã trả tiền khoản này thì không hủy được.
+ */
+export async function rebookWarranty(db: Db, engine: PostingEngine, p: { key: string; branchId: string; dmsWcNo: string; userId: string; actor: string; reason: string }) {
+  const r = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book:' + p.dmsWcNo}))`);
+    const [again] = (await tx.execute(sql`select 1 from documents where id = ${p.key}`)).rows;
+    if (again) return { duplicate: true, rebook: false };
+    const [done] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
+    if (!done || done.branchId !== p.branchId) throw new DomainError('WTY_NOT_BOOKED', `ĐXBH ${p.dmsWcNo} chưa ghi sổ.`, 404);
+    const [wc] = await tx.select().from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsWcNo, p.dmsWcNo));
+    const nowOk = wc && !isWcRejected(wc.dmsStatus, wc.locked) && D(wc.approvedAmount).gt(0);
+    if (nowOk && D(wc.approvedAmount).eq(D(done.approved))) throw new DomainError('WTY_UNCHANGED', `ĐXBH ${p.dmsWcNo}: số VinFast duyệt trên DMS vẫn là ${done.approved}đ, không cần ghi lại.`);
+    const [paid] = (
+      await tx.execute(sql`
+        select coalesce(sum(ml.amount), 0)::text paid from money_ledger ml join documents d on d.id = ml.doc_id left join documents o on o.id = d.reverses_id
+        where ml.branch_id = ${p.branchId} and ml.account = 'ar_vf_warranty' and ml.dms_ref = ${p.dmsWcNo} and coalesce(o.doc_type, d.doc_type) = 'TV'`)
+    ).rows as { paid: string }[];
+    if (!D(paid?.paid).isZero()) throw new DomainError('WTY_PAID', `VinFast đã trả tiền ĐXBH ${p.dmsWcNo}: chênh lệch ghi bằng phiếu bù trừ / thu tiền, không ghi lại.`, 409);
+    await engine.cancel({ id: p.key, docId: done.docId, reason: `Ghi lại ĐXBH ${p.dmsWcNo} theo DMS: ${p.reason}`, by: p.userId }, tx);
+    await tx.delete(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
+    await audit(tx, { actor: p.actor, action: 'rebook', entity: 'wty_bookings', entityId: p.dmsWcNo, before: done, after: { reason: p.reason, approvedNow: nowOk ? wc!.approvedAmount : '0' } });
+    return { duplicate: false, rebook: !!nowOk };
+  });
+  if (!r.rebook) return { duplicate: r.duplicate, booking: null };
+  const b = await bookWarranty(db, engine, { key: randomUUID(), branchId: p.branchId, dmsWcNo: p.dmsWcNo, userId: p.userId, actor: p.actor });
+  return { duplicate: false, booking: b.booking, docNo: b.docNo };
+}
+
 // ---------------------------------------------------------------- tiền với VinFast
 
 export async function recordVfPayment(
@@ -202,6 +245,11 @@ export async function recordVfPayment(
     }
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vf-pay:' + p.branchId}))`);
     const { kind, lines } = p.dto;
+    if (p.dto.txnDate) {
+      const today = vnDay(p.now);
+      const oldest = vnDay(new Date(p.now.getTime() - 92 * 86_400_000));
+      if (p.dto.txnDate > today || p.dto.txnDate < oldest) throw new DomainError('VF_TXN_DATE', 'Ngày giao dịch không được sau hôm nay hay cũ hơn 3 tháng.');
+    }
     for (const l of lines) {
       if (kind === 'in' && l.account === 'ap_vf') throw new DomainError('VF_PAYMENT_ACCOUNT', 'Tiền VinFast trả chỉ gắn vào khoản VinFast nợ (DC, bảo hành, GSM, khác).');
       if (kind === 'out' && l.account !== 'ap_vf') throw new DomainError('VF_PAYMENT_ACCOUNT', 'Trả tiền VinFast chỉ gắn vào khoản phải trả VinFast.');
@@ -237,25 +285,26 @@ export async function recordVfPayment(
 export async function pmItems(q: Q, branchId: string, period: string): Promise<PmItem[]> {
   const [from, to] = periodRange(period);
   const rows = await ledgerRows(q, branchId, to);
-  const items = new Map<string, PmItem & { groupSet: boolean }>();
+  const items = new Map<string, PmItem>();
   const groupByRef = new Map<string, PmItem['group']>();
-  for (const r of rows) if ((r.origType ?? r.docType) !== 'TV') groupByRef.set(itemKey(r), groupOf(r));
+  // Nhóm của khoản được trả: xét cả chứng từ sau kỳ (phiếu ghi ngày giao dịch sớm hơn ngày nhập DO).
+  for (const r of await ledgerRows(q, branchId)) if ((r.origType ?? r.docType) !== 'TV') groupByRef.set(itemKey(r), groupOf(r));
   for (const r of rows) {
     const isPay = (r.origType ?? r.docType) === 'TV';
-    const payload = (r.payload ?? {}) as { bankRef?: string | null };
+    const payload = (r.payload ?? {}) as { bankRef?: string | null; kind?: string };
     const key = isPay ? (payload.bankRef ?? r.origNo ?? r.docNo) : itemKey(r);
-    const it = items.get(key) ?? { key, refs: key.split(',').map((s) => s.trim()).filter(Boolean), net: new Decimal(0), inPeriod: false, group: 'other' as PmItem['group'], docNos: [], groupSet: false };
+    // W21: một lần chuyển khoản trả cả xe lẫn phụ tùng → tách theo nhóm của từng khoản được trả (đối chiếu từng nhóm riêng).
+    const group = isPay ? (groupByRef.get(itemKey(r)) ?? groupOf(r)) : groupOf(r);
+    // Bù trừ (không có tiền đi qua ngân hàng) giữ một khoản: hai bên bằng nhau, tổng 0.
+    const id = isPay && payload.kind === 'offset' ? key : `${key}|${group}`;
+    const it = items.get(id) ?? { key, refs: key.split(',').map((s) => s.trim()).filter(Boolean), net: new Decimal(0), inPeriod: false, group, docNos: [] };
     it.net = it.net.minus(r.amount);
     if (r.txnTime >= from) it.inPeriod = true;
-    if (!it.groupSet) {
-      it.group = isPay ? (groupByRef.get(itemKey(r)) ?? 'other') : groupOf(r);
-      it.groupSet = true;
-    }
     const no = r.origNo ?? r.docNo;
     if (!it.docNos.includes(no)) it.docNos.push(no);
-    items.set(key, it);
+    items.set(id, it);
   }
-  return [...items.values()].map(({ groupSet: _g, ...x }) => x);
+  return [...items.values()];
 }
 
 export async function pasteRecon(db: Db, p: { branchId: string; userId: string; actor: string; now: Date; dto: { period: string; group: PmItem['group']; text: string } }) {

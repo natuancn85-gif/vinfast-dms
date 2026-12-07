@@ -79,6 +79,8 @@ export const claimBatches = pgTable(
     sentDocId: uuid('sent_doc_id').references(() => documents.id),
     sendCount: integer('send_count').notNull().default(0),
     dmsDcNo: text('dms_dc_no'),
+    /** W21: Mã đề nghị của các lần gửi trước (bị từ chối, đã mở lại): không gắn lại vào đợt. */
+    prevDcNos: text('prev_dc_nos').array().notNull().default(sql`'{}'::text[]`),
     dmsStatus: text('dms_status'),
     dmsReason: text('dms_reason'),
     reopenReason: text('reopen_reason'),

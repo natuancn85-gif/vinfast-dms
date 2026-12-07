@@ -22,9 +22,9 @@ export function ChangePassword({ forced }: { forced?: boolean }) {
         setBusy(true);
         setErr(null);
         try {
-          await api('/auth/change-password', { body: { oldPassword: oldPw, newPassword: n1 } });
+          const r = await api<{ token?: string }>('/auth/change-password', { body: { oldPassword: oldPw, newPassword: n1 } });
           setDone(true);
-          passwordChanged();
+          passwordChanged(r?.token);
           if (!forced) setTimeout(() => navigate('/'), 800);
         } catch (x) {
           setErr(x as Error);

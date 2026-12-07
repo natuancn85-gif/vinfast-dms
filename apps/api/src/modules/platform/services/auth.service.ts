@@ -3,7 +3,7 @@ import { branches, roles, userBranchRoles, users, type Db } from '@vin/db';
 import { hasPermission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from './password.js';
-import { signToken } from './token.js';
+import { passwordStamp, signToken } from './token.js';
 
 export interface CurrentUser {
   id: string;
@@ -23,7 +23,7 @@ export class AuthService {
       throw new DomainError('AUTH_FAILED', 'Sai tên đăng nhập hoặc mật khẩu', 401);
     }
     return {
-      token: signToken({ sub: u.id, usr: u.username }, this.secret),
+      token: signToken({ sub: u.id, usr: u.username, pv: passwordStamp(u.passwordHash) }, this.secret),
       mustChangePassword: u.mustChangePassword,
       branches: await this.branchesOf(u.id),
     };
@@ -39,7 +39,10 @@ export class AuthService {
     const u = await this.db.query.users.findFirst({ where: eq(users.id, userId) });
     if (!u || !(await verifyPassword(oldPw, u.passwordHash))) throw new DomainError('AUTH_FAILED', 'Mật khẩu cũ không đúng', 401);
     if (newPw.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu mới cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự`);
-    await this.db.update(users).set({ passwordHash: await hashPassword(newPw), mustChangePassword: false }).where(eq(users.id, userId));
+    const passwordHash = await hashPassword(newPw);
+    await this.db.update(users).set({ passwordHash, mustChangePassword: false }).where(eq(users.id, userId));
+    // W21: token cũ (máy khác) hết hiệu lực; máy đang đổi nhận token mới.
+    return { token: signToken({ sub: u.id, usr: u.username, pv: passwordStamp(passwordHash) }, this.secret) };
   }
 
   /** Chi nhánh và quyền của người dùng. */

@@ -41,14 +41,14 @@ export class CatalogController {
   @Post()
   @Can('catalog.manage')
   create(@Req() req: Req, @Body() body: unknown) {
-    return createItem(this.db, req.branchId, parseBody(createItemDto, body), req.user.username);
+    return createItem(this.db, req.branchId, parseBody(createItemDto, body), req.user.username, req.user.id);
   }
 
   /** PATCH /api/v1/catalog/items/:id — sửa tên, đơn vị, mã vạch, thuế, ngừng bán. */
   @Patch(':id')
   @Can('catalog.manage')
   update(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return updateItem(this.db, req.branchId, id, parseBody(updateItemDto, body), req.user.username, new Date());
+    return updateItem(this.db, req.branchId, id, parseBody(updateItemDto, body), req.user.username, new Date(), req.user.id);
   }
 
   /** GET /api/v1/catalog/items/:id/prices — lịch sử giá. */

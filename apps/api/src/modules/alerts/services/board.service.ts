@@ -173,7 +173,8 @@ export async function snoozeAlert(db: Db, p: { branchId: string; id: string; use
  * Đóng tay. Mã tự kiểm (manual = false) cũng đóng được, nhưng lần kiểm sau còn lệch thì mở lại — trả `willReopen` để màn hình báo.
  */
 /** W16: cảnh báo về chính quyết định của quản lý (cho đếm lại ca lệch): chỉ chủ đại lý đóng. */
-const OWNER_CLOSES = new Set(['SHIFT_REOPENED']);
+/** W21: tiền mặt sửa thành chuyển khoản là việc của quản lý (docs.cancel) → quản lý không tự đóng cảnh báo về việc mình làm. */
+const OWNER_CLOSES = new Set(['SHIFT_REOPENED', 'PAYMENT_FIXED_TO_BANK']);
 
 export async function resolveAlert(db: Db, p: { branchId: string; id: string; userId: string; username: string; text: string; now: Date }) {
   return db.transaction(async (tx) => {

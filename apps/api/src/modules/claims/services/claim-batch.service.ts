@@ -282,6 +282,8 @@ export async function uploadClaimFiles(db: Db, p: { branchId: string; userId: st
       if (line) touched.add(line.batchId);
       out.push({ fileName: f.name, status: line ? 'linked' : 'unmatched', vin: line?.vin, invoiceNo: invoiceNo ?? undefined, fileId: row!.id });
     }
+    // W21: đợt đã tạo hồ sơ mà thêm file → hồ sơ cũ không còn đúng: về nháp, tạo lại hồ sơ.
+    if (touched.size) await tx.update(claimBatches).set({ status: 'draft', dossier: null }).where(and(inArray(claimBatches.id, [...touched]), eq(claimBatches.status, 'built')));
     for (const b of touched) await refreshBatch(tx, b);
     await audit(tx, { actor: p.actor, action: 'upload', entity: 'claim_files', entityId: p.branchId, after: { kind: p.kind, files: out.map((o) => ({ name: o.fileName, status: o.status })) } });
     return { files: out };
@@ -374,12 +376,34 @@ export async function reopenBatch(db: Db, engine: PostingEngine, p: { key: strin
   return db.transaction(async (tx) => {
     const b = await lockBatch(tx, p.branchId, p.batchId);
     if (!['built', 'sent', 'rejected'].includes(b.status)) throw new DomainError('CLAIM_BATCH_STATE', 'Chỉ mở lại đợt đã tạo hồ sơ, đã gửi hoặc bị từ chối.');
+    if (b.sentDocId) await assertBatchUnpaid(tx, b);
     if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Mở lại đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
-    await tx.update(claimBatches).set({ status: 'draft', sentDocId: null, dossier: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
+    // W21: Mã đề nghị cũ (bị từ chối) không còn là của đợt; gửi lại DMS cấp mã mới, file DMS về sẽ gắn mã mới.
+    const prevDcNos = b.dmsDcNo && !b.prevDcNos.includes(b.dmsDcNo) ? [...b.prevDcNos, b.dmsDcNo] : b.prevDcNos;
+    await tx
+      .update(claimBatches)
+      .set({ status: 'draft', sentDocId: null, dossier: null, dmsDcNo: null, dmsStatus: null, dmsReason: null, prevDcNos, reopenReason: p.reason, updatedAt: p.now })
+      .where(eq(claimBatches.id, b.id));
     await refreshBatch(tx, b.id);
     await audit(tx, { actor: p.actor, action: 'reopen', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
     return batchView(tx, p.branchId, b.id);
   });
+}
+
+/** W21: VinFast đã trả (một phần) tiền đợt này → không hủy chứng từ ghi nợ (sổ VinFast nợ sẽ âm). */
+async function assertBatchUnpaid(tx: Tx, b: typeof claimBatches.$inferSelect) {
+  const [cl] = await tx.execute(sql`select doc_no "docNo" from documents where id = ${b.sentDocId}`).then((r) => r.rows as { docNo: string }[]);
+  const refs = [b.dmsDcNo, cl?.docNo].filter((x): x is string => !!x);
+  if (!refs.length) return;
+  const [r] = (
+    await tx.execute(sql`
+      select coalesce(sum(ml.amount), 0)::text paid from money_ledger ml join documents d on d.id = ml.doc_id
+      left join documents o on o.id = d.reverses_id
+      where ml.branch_id = ${b.branchId} and ml.account = 'ar_vf_dc' and coalesce(o.doc_type, d.doc_type) = 'TV'
+        and ml.dms_ref in (${sql.join(refs.map((x) => sql`${x}`), sql`, `)})`)
+  ).rows as { paid: string }[];
+  if (!D(r?.paid ?? '0').isZero())
+    throw new DomainError('CLAIM_BATCH_PAID', `VinFast đã trả ${D(r!.paid).neg().toFixed(0)}đ cho đợt ${b.batchNo}. Hủy phiếu thu tiền VinFast trước (nếu thu nhầm), hoặc lập đợt mới cho xe còn thiếu.`, 409);
 }
 
 export async function cancelBatch(db: Db, engine: PostingEngine, p: { key: string; branchId: string; batchId: string; userId: string; actor: string; reason: string; now: Date }) {
@@ -387,6 +411,7 @@ export async function cancelBatch(db: Db, engine: PostingEngine, p: { key: strin
     const b = await lockBatch(tx, p.branchId, p.batchId);
     if (b.status === 'approved') throw new DomainError('CLAIM_BATCH_STATE', 'Đợt VinFast đã duyệt, không hủy được.');
     if (b.status === 'cancelled') return { batch: b, duplicate: true };
+    if (b.sentDocId) await assertBatchUnpaid(tx, b);
     if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Hủy đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
     await tx.update(claimBatches).set({ status: 'cancelled', sentDocId: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
@@ -412,7 +437,14 @@ export async function syncBatchesFromDms(tx: Tx, branchId: string, now: Date) {
         .select({ dc: dmsClaimOrders.dmsDcNo, n: sql<number>`count(*)::int` })
         .from(claimBatchLines)
         .innerJoin(dmsClaimOrders, eq(dmsClaimOrders.dmsSoCode, claimBatchLines.dmsSoCode))
-        .where(and(eq(claimBatchLines.batchId, b.id), eq(claimBatchLines.included, true), isNotNull(dmsClaimOrders.dmsDcNo)))
+        .where(
+          and(
+            eq(claimBatchLines.batchId, b.id),
+            eq(claimBatchLines.included, true),
+            isNotNull(dmsClaimOrders.dmsDcNo),
+            b.prevDcNos.length ? sql`${dmsClaimOrders.dmsDcNo} <> all(${sql`array[${sql.join(b.prevDcNos.map((x) => sql`${x}`), sql`, `)}]::text[]`})` : sql`true`,
+          ),
+        )
         .groupBy(dmsClaimOrders.dmsDcNo)
         .orderBy(desc(sql`count(*)`));
       dcNo = r?.dc ?? null;

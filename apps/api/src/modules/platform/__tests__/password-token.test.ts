@@ -12,7 +12,7 @@ it('mật khẩu: băm và kiểm', async () => {
 });
 
 it('token: ký, kiểm, hết hạn, bị sửa', () => {
-  const t = signToken({ sub: 'u1', usr: 'a' }, SECRET, 0);
+  const t = signToken({ sub: 'u1', usr: 'a', pv: 'x' }, SECRET, 0);
   expect(verifyToken(t, SECRET, 1000)?.sub).toBe('u1');
   expect(verifyToken(t, SECRET, 13 * 3600 * 1000)).toBeNull();
   expect(verifyToken(t, 'y'.repeat(40), 1000)).toBeNull();

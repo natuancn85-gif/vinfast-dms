@@ -195,15 +195,22 @@ describe.skipIf(!TEST_DB_URL)('T12B: claim DC, GSM', () => {
     expect(await alerts('CLAIM_AMOUNT_DIFF')).toEqual(['N64703VSO26129002']);
 
     const ro = await call('ketoangia', 'POST', `/claim-batches/${batchId}/reopen`, { reason: 'HO từ chối, sửa xe 2' }, randomUUID());
-    expect(ro.body.batch.status).toBe('draft');
+    expect([ro.body.batch.status, ro.body.batch.dmsDcNo]).toEqual(['draft', null]); // W21: bỏ mã đề nghị cũ (bị từ chối)
     expect(await acct('ar_vf_dc')).toBe('0');
     v = await call('ketoangia', 'POST', `/claim-batches/${batchId}/lines`, { lines: [{ vehicleSaleId: sale.s2, included: false }] });
     expect(v.body.batch.total).toBe('1500000');
     expect(await alerts('CLAIM_AMOUNT_DIFF')).toEqual(['N64703VSO26129002']); // vẫn lệch tới khi chính sách / DMS sửa xong
     await call('ketoangia', 'POST', `/claim-batches/${batchId}/dossier`);
-    const s2 = await call('ketoangia', 'POST', `/claim-batches/${batchId}/sent`, { dmsDcNo: 'DCGIA0002' }, randomUUID());
-    expect([s2.body.batch.status, s2.body.batch.sendCount, s2.body.batch.dmsDcNo]).toEqual(['sent', 2, 'DCGIA0002']);
+    // W21: gửi lại không gõ mã đề nghị mới; file DMS cũ (xe 1 vẫn ghi DCGIA0001) không kéo đợt về "bị từ chối".
+    const s2 = await call('ketoangia', 'POST', `/claim-batches/${batchId}/sent`, {}, randomUUID());
+    expect([s2.body.batch.status, s2.body.batch.sendCount, s2.body.batch.dmsDcNo]).toEqual(['sent', 2, null]);
     expect(await acct('ar_vf_dc')).toBe('1500000');
+    await dropDms('claim_dc', [{ dealerCode: 'N64703', dmsDcNo: 'DCGIA0001', dmsStatus: 'Bị HO từ chối', createdAt: dmy(now), claimTotal: '3.000.000', reason: 'Sai số tiền xe 2 (file cũ)' }]);
+    v = await call('ketoangia', 'GET', `/claim-batches/${batchId}`);
+    expect([v.body.batch.status, v.body.batch.dmsDcNo]).toEqual(['sent', null]);
+    await dropDms('claim_orders', [
+      { dealerCode: 'N64703', dmsSoCode: 'N64703VSO26129001', vin: VIN1, claimStatus: 'Đã tạo', claimAmount: '1.500.000', dmsDcNo: 'DCGIA0002', dmsEinvoiceNo: '0000101', invoicedAt: dmy(now) },
+    ]);
     await dropDms('claim_dc', [{ dealerCode: 'N64703', dmsDcNo: 'DCGIA0002', dmsStatus: 'SAP phê duyệt', createdAt: dmy(now), claimTotal: '1.500.000' }]);
     v = await call('ketoangia', 'GET', `/claim-batches/${batchId}`);
     expect(v.body.batch.status).toBe('approved');

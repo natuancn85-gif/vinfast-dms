@@ -25,7 +25,8 @@ interface Session {
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
   selectBranch: (id: string) => void;
-  passwordChanged: () => void;
+  /** W21: máy chủ trả token mới khi đổi mật khẩu (token cũ hết hiệu lực). */
+  passwordChanged: (token?: string) => void;
 }
 
 const Ctx = createContext<Session | null>(null);
@@ -102,7 +103,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         store.branchId = id;
         setBranchId(id);
       },
-      passwordChanged: () => setMustChange(false),
+      passwordChanged: (token?: string) => {
+        if (token) store.token = token;
+        setMustChange(false);
+      },
     };
   }, [loading, user, branches, branchId, mustChange, logout]);
 
