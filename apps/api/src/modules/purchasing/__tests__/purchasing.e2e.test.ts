@@ -83,7 +83,7 @@ describe.skipIf(!TEST_DB_URL)('T06: đặt hàng', () => {
     const id = randomUUID();
     const c = await call('POST', '/purchasing/orders', { desiredDate: '2026-12-10', lines: [{ productCode: 'PTGIA000001', qty: 6 }, { productCode: 'PTGIA000002', qty: 4, suggestedQty: 6 }, { productCode: 'PTGIA000003', qty: 2 }] }, id);
     expect(c.status).toBe(201);
-    const f = await call('GET', `/purchasing/orders/${id}/file`);
+    const f = await call('POST', `/purchasing/orders/${id}/file`);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(f.body as Buffer);
     const rows = (wb.worksheets[0]!.getSheetValues() as unknown[][]).filter(Boolean).map((r) => r.slice(1));
@@ -109,7 +109,7 @@ describe.skipIf(!TEST_DB_URL)('T06: đặt hàng', () => {
   it('ra file 2 ngày chưa thấy PO trên DMS → nhắc; hủy phiếu → hết nhắc', async () => {
     const id = randomUUID();
     await call('POST', '/purchasing/orders', { lines: [{ productCode: 'PTGIA000003', qty: 9 }] }, id);
-    await call('GET', `/purchasing/orders/${id}/file`);
+    await call('POST', `/purchasing/orders/${id}/file`);
     await pool.query(`update purchase_orders set exported_at = now() - interval '3 days' where id = $1`, [id]);
     await env.db.transaction((tx) => syncPurchasing(tx, env.hb.branchId, new Date()));
     expect(await alerts('PR_NO_PO')).toEqual([id]);

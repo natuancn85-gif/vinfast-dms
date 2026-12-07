@@ -115,8 +115,8 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
 }
 
 /** Tải file về máy (Excel, PDF) qua API có đăng nhập. */
-export async function download(path: string, fileName: string, query?: ApiOptions['query']) {
-  const b = await api<Blob>(path, { query, blob: true });
+export async function download(path: string, fileName: string, query?: ApiOptions['query'], method: 'GET' | 'POST' = 'GET') {
+  const b = await api<Blob>(path, { query, blob: true, method });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(b);
   a.download = fileName;

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
 import { createPurchaseDto } from '@vin/shared';
@@ -44,8 +44,9 @@ export class PurchasingController {
     return createOrder(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createPurchaseDto, body), userId: req.user.id, actor: req.user.username });
   }
 
-  /** GET /api/v1/purchasing/orders/:id/file — Tạo file đặt (Excel nhập vào DMS). */
-  @Get('orders/:id/file')
+  /** POST /api/v1/purchasing/orders/:id/file — Tạo file đặt (Excel nhập vào DMS). W17: POST vì lần đầu đổi phiếu sang "chờ ghép PO". */
+  @Post('orders/:id/file')
+  @HttpCode(200)
   @Can('purchase.manage')
   async file(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: { setHeader: (k: string, v: string) => void }) {
     const f = await exportOrderFile(this.db, { id, branchId: req.branchId, actor: req.user.username, now: new Date() });

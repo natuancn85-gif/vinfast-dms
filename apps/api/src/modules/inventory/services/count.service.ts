@@ -152,7 +152,8 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
         stock.push({ warehouseId: c.warehouseId, itemKind: at.itemKind, productCode: at.productCode, serial: d.serial, qty: new Decimal(-1), value: at.value.neg() });
       } else {
         if (at) {
-          skipped.push(`${d.serial} (sổ ghi ở kho khác: làm phiếu chuyển)`);
+          // W18: xe nhập / chuyển vào chính kho này sau lúc mở phiên: sổ đã đúng, không ghi thừa (không cộng thêm xe giá 0).
+          skipped.push(at.warehouseId === c.warehouseId ? `${d.serial} (đã nhập kho này sau lúc mở phiên: sổ đã đúng)` : `${d.serial} (sổ ghi ở kho khác: làm phiếu chuyển)`);
           continue;
         }
         if (d.productCode === '?') {
