@@ -35,9 +35,21 @@ export const customers = pgTable(
     /** Khách biết cửa hàng qua đâu (Đi ngang, Facebook, Người quen giới thiệu…). */
     source: text('source'),
     note: text('note'),
+    /** W26: nhóm khách (Khách lẻ, Khách quen, Đại lý con…), như app kiot-dvnn. */
+    groupName: text('group_name'),
+    /** W29: khu vực (anh dặn: bỏ tỉnh / xã / địa chỉ chi tiết trên màn khách, thay bằng một ô Khu vực). */
+    area: text('area'),
+    /** W29: người tạo khách. */
+    createdBy: uuid('created_by').references(() => users.id),
+    /** W29: mã khách như KiotViet (KH000001); khách chuyển từ KiotViet giữ mã cũ. */
+    code: text('code').default(sql`'KH' || lpad(nextval('customer_code_seq')::text, 6, '0')`),
+    /** W39 (KiotViet): người phụ trách khách, Facebook. */
+    ownerUserId: uuid('owner_user_id').references(() => users.id),
+    facebook: text('facebook'),
     createdAt: created(),
   },
   (t) => [
+    uniqueIndex('customers_company_code_uq').on(t.companyId, t.code).where(sql`${t.code} is not null`),
     uniqueIndex('customers_company_phone_uq').on(t.companyId, t.phone).where(sql`${t.phone} is not null`),
     uniqueIndex('customers_company_id_no_uq').on(t.companyId, t.idNo).where(sql`${t.idNo} is not null`),
   ],
@@ -73,6 +85,26 @@ export const cashShifts = pgTable(
 export const paymentDirection = pgEnum('payment_direction', ['in', 'out']);
 export const paymentMethod = pgEnum('payment_method', ['cash', 'bank']);
 
+/** W26: tài khoản ngân hàng của cửa hàng (nhiều tài khoản; quản lý thêm / sửa ở Kế toán → Tài khoản ngân hàng). */
+export const bankAccounts = pgTable(
+  'bank_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    /** Trống = dùng cho mọi chi nhánh. */
+    branchId: uuid('branch_id').references(() => branches.id),
+    bankName: text('bank_name').notNull(),
+    accountNo: text('account_no').notNull(),
+    accountName: text('account_name').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex('bank_accounts_no_uq').on(t.companyId, t.bankName, t.accountNo)],
+);
+
 /** Phiếu thu / chi (mỗi dòng một hình thức). Thu chuyển khoản, quẹt thẻ = `bank`. */
 export const payments = pgTable(
   'payments',
@@ -89,12 +121,16 @@ export const payments = pgTable(
     source: text('source').notNull(),
     refId: uuid('ref_id'),
     customerId: uuid('customer_id').references(() => customers.id),
+    /** W32: tên người nộp / người nhận trên phiếu thu chi (khi không phải khách trong danh sách, hoặc ghi rõ người nộp thay). */
+    partyName: text('party_name'),
     docId: uuid('doc_id')
       .notNull()
       .references(() => documents.id),
     note: text('note'),
     /** Mã giao dịch ngân hàng (bắt buộc với chuyển khoản, nộp tiền vào ngân hàng) để đối chiếu sao kê. */
     bankRef: text('bank_ref'),
+    /** W26: tài khoản ngân hàng nhận / chi (cửa hàng có nhiều tài khoản). */
+    bankAccountId: uuid('bank_account_id').references(() => bankAccounts.id),
     /** Đã khớp với một dòng sao kê ngân hàng. */
     reconciledAt: ts('reconciled_at'),
     reconciledBy: uuid('reconciled_by').references(() => users.id),
@@ -130,6 +166,8 @@ export const retailSales = pgTable(
     docId: uuid('doc_id').references(() => documents.id),
     cancelReason: text('cancel_reason'),
     createdBy: uuid('created_by').references(() => users.id),
+    /** W34: người bán (người chốt khách); trống = người tạo. */
+    sellerId: uuid('seller_id').references(() => users.id),
     createdAt: created(),
   },
   (t) => [index('retail_sales_branch_idx').on(t.branchId, t.createdAt)],

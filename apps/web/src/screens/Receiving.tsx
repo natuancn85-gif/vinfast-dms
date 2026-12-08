@@ -7,11 +7,18 @@ import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
 import { Button, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, ApiError, newKey } from '../lib/api';
-import { fmtDate, fmtMoney } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { sendOrQueue } from '../lib/offline-queue';
 import { useSession } from '../lib/session';
+import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
+import { Link } from '../lib/router';
 import { useApi } from '../lib/use-api';
+import { SupplierPick } from './Suppliers';
+import { Decimal } from '@vin/shared';
+import { ItemSearch, specOf } from '../components/ItemSearch';
+import type { ProductRow } from './Products';
 import { useWarehouses, whLabel } from '../lib/warehouses';
+import { NewItem } from './Catalog';
 
 interface ScannedVehicle {
   vin: string;
@@ -19,76 +26,185 @@ interface ScannedVehicle {
   dmsDoNo: string | null;
   productCode: string | null;
   productName: string | null;
+  uom?: string | null;
+  spec?: string;
   unitCost: string | null;
   engineNo: string | null;
   batterySerials: string[];
+}
+interface DoLineView {
+  productCode: string;
+  productName: string | null;
+  /** Tên trên file DMS (khi khác tên trong Hàng hóa). */
+  dmsName?: string | null;
+  uom?: string | null;
+  spec?: string;
+  location?: string | null;
+  qty: number;
 }
 interface PendingDo {
   dmsDoNo: string;
   pgiAt: string | null;
   received: boolean;
   dmsConfirmed: boolean;
-  lines: { productCode: string; productName: string | null; qty: number }[];
+  lines: DoLineView[];
 }
 
 const STATUS: Record<ScannedVehicle['status'], string> = { on_do: 'Có trên DO', stub: 'Chưa có trên file DMS: nhận tạm', in_stock: 'Đã ở trong kho' };
 
-export function WarehousePick({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+/** W26: xe nhập vào Kho xe, phụ tùng / pin / phụ kiện vào Kho phụ tùng; quà, hàng ngoài chọn kho (có Kho quà tặng). */
+export function WarehousePick({ value, onChange, prefer = 'main', verb = 'Nhập vào' }: { value: string; onChange: (v: string) => void; prefer?: 'main' | 'showroom' | 'gift'; verb?: string }) {
   const w = useWarehouses();
-  const mainId = w.main?.id;
+  const mainId = (w.of(prefer) ?? w.main)?.id;
   useEffect(() => {
     if (!value && mainId) onChange(mainId);
   }, [value, mainId, onChange]);
   return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Nhập vào kho">
+    <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={`${verb} kho`}>
       {w.mine.map((x) => (
         <option key={x.id} value={x.id}>
-          Nhập vào: {whLabel(x)}
+          {verb}: {whLabel(x)}
         </option>
       ))}
     </Select>
   );
 }
 
-function Vehicles() {
+type Tab = 'veh' | 'parts' | 'manual';
+const TABS: [Tab, string][] = [
+  ['veh', 'Xe (quét số khung)'],
+  ['parts', 'Phụ tùng theo DO'],
+  ['manual', 'Hàng ngoài'],
+];
+
+/** Phần trên của phiếu nhập: quay lại, tiêu đề, loại phiếu, ô tìm/quét. */
+function Head({ tab, setTab, children }: { tab: Tab; setTab: (t: Tab) => void; children?: React.ReactNode }) {
+  return (
+    <>
+      <div className="row">
+        <Link to="/receiving" aria-label="Quay lại danh sách">
+          ←
+        </Link>
+        <strong>Nhập hàng</strong>
+        <div className="chips" style={{ margin: 0 }}>
+          {TABS.map(([k, l]) => (
+            <button key={k} type="button" className={`chip${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      {children}
+    </>
+  );
+}
+
+function SideTop() {
+  const { branch, user } = useSession();
+  return (
+    <div className="small muted">
+      {branch?.name} · {user?.username}
+    </div>
+  );
+}
+
+/** W37: một dòng xe trên phiếu: chọn dòng xe (mã hàng) rồi gõ số khung, hoặc quét số khung lấy từ DMS. */
+interface VehLine extends ScannedVehicle {
+  key: string;
+  /** Đang chờ gõ số khung (dòng xe đã chọn, chưa có số khung). */
+  draft?: boolean;
+  warn?: string;
+  /** Số khung không nhận được (sai, trùng, đã trong kho…). */
+  bad?: boolean;
+}
+const lineKey = () => crypto.randomUUID();
+const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
+
+function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const { branch } = useSession();
   const [wh, setWh] = useState('');
-  const [list, setList] = useState<ScannedVehicle[]>([]);
+  const [list, setList] = useState<VehLine[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const focusKey = useRef<string | null>(null);
+
+  /** Hỏi máy chủ số khung: có trên DO / chưa có trên DMS / đã ở trong kho. */
+  const lookup = async (vin: string): Promise<ScannedVehicle | string> => {
+    try {
+      const v = await api<ScannedVehicle>(`/receiving/vehicles/${encodeURIComponent(vin)}`);
+      if (v.status === 'in_stock') return `${vin}: xe đã ở trong kho, không nhận lại.`;
+      return v;
+    } catch (e) {
+      // Mất mạng lúc quét: vẫn cho nhận tạm, máy chủ kiểm lại khi gửi.
+      if (e instanceof ApiError && e.code === 'NETWORK') return { vin, status: 'stub', dmsDoNo: null, productCode: null, productName: null, unitCost: null, engineNo: null, batterySerials: [] };
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
 
   const scan = async (vin: string) => {
     setErr(null);
     setDone(null);
     setQueued(false);
-    if (list.some((v) => v.vin === vin)) return setErr(`${vin} đã quét rồi.`);
-    try {
-      const v = await api<ScannedVehicle>(`/receiving/vehicles/${encodeURIComponent(vin)}`);
-      if (v.status === 'in_stock') return setErr(`${vin}: xe đã ở trong kho, không nhận lại.`);
-      setList((l) => [v, ...l]);
-    } catch (e) {
-      // Mất mạng lúc quét: vẫn cho nhận tạm, máy chủ kiểm lại khi gửi.
-      if (e instanceof ApiError && e.code === 'NETWORK') setList((l) => [{ vin, status: 'stub', dmsDoNo: null, productCode: null, productName: null, unitCost: null, engineNo: null, batterySerials: [] }, ...l]);
-      else setErr(e instanceof Error ? e.message : String(e));
-    }
+    if (list.some((v) => v.vin === vin)) return setErr(`${vin} đã có trên phiếu.`);
+    const v = await lookup(vin);
+    if (typeof v === 'string') return setErr(v);
+    if (v.status === 'stub' && !v.productCode) return setErr(`${vin} chưa có trên file DMS. Tìm dòng xe ở ô trên, chọn, rồi gõ số khung vào dòng đó để nhận tạm.`);
+    setList((l) => [...l, { ...v, key: lineKey() }]);
+  };
+
+  /** Chọn dòng xe: thêm một dòng chờ gõ số khung. */
+  const pick = (p: ProductRow) => {
+    setErr(null);
+    setDone(null);
+    const k = lineKey();
+    focusKey.current = k;
+    setList((l) => [...l, { key: k, draft: true, vin: '', status: 'stub', dmsDoNo: null, productCode: p.productCode, productName: p.name, uom: p.uom, spec: specOf(p), unitCost: null, engineNo: null, batterySerials: [] }]);
+  };
+
+  const set = (k: string, patch: Partial<VehLine>) => setList((l) => l.map((x) => (x.key === k ? { ...x, ...patch } : x)));
+
+  /** Gõ xong số khung ở dòng đã chọn dòng xe: kiểm với DMS. */
+  const confirmVin = async (line: VehLine, raw: string) => {
+    const vin = raw.trim().toUpperCase();
+    if (!vin) return;
+    if (!VIN_RE.test(vin)) return set(line.key, { vin, bad: true, warn: 'Số khung 17 ký tự, không có I, O, Q.' });
+    if (list.some((x) => x.key !== line.key && x.vin === vin)) return set(line.key, { vin, bad: true, warn: 'Số khung này đã có ở dòng khác.' });
+    const v = await lookup(vin);
+    if (typeof v === 'string') return set(line.key, { vin, bad: true, warn: v });
+    const other = v.productCode && v.productCode !== line.productCode;
+    set(line.key, {
+      ...v,
+      productCode: v.productCode ?? line.productCode,
+      productName: v.productCode ? v.productName : line.productName,
+      uom: v.uom ?? line.uom,
+      spec: v.spec || line.spec,
+      // Xe chưa có trên DMS: giữ số máy, pin anh gõ tay.
+      engineNo: v.engineNo ?? line.engineNo,
+      batterySerials: v.batterySerials.length ? v.batterySerials : line.batterySerials,
+      draft: false,
+      bad: false,
+      warn: other ? `DMS ghi xe này là ${v.productCode}, đã đổi theo DMS.` : undefined,
+    });
   };
 
   const receive = async () => {
     setBusy(true);
     setErr(null);
     try {
+      const ok = list.filter((v) => !v.draft && !v.bad && VIN_RE.test(v.vin));
       const r = await sendOrQueue<{ receipt: { docNo?: string } }>({
         path: '/receiving/vehicles',
         key,
-        label: `Nhận ${list.length} xe`,
+        label: `Nhận ${ok.length} xe`,
         branchId: branch!.branchId,
-        body: { warehouseId: wh, vehicles: list.map((v) => ({ vin: v.vin, engineNo: v.engineNo ?? undefined, batterySerial: v.batterySerials[0], productCode: v.productCode ?? undefined })) },
+        body: { warehouseId: wh, vehicles: ok.map((v) => ({ vin: v.vin, engineNo: v.engineNo || undefined, batterySerial: v.batterySerials[0] || undefined, productCode: v.productCode ?? undefined })) },
       });
       if (r.queued) setQueued(true);
-      else setDone(`Đã nhận ${list.length} xe.`);
+      else setDone(`Đã nhận ${ok.length} xe.`);
       setList([]);
       setKey(crypto.randomUUID());
     } catch (e) {
@@ -97,57 +213,174 @@ function Vehicles() {
       setBusy(false);
     }
   };
+  const ready = list.filter((v) => !v.draft && !v.bad && VIN_RE.test(v.vin));
+  const pending = list.filter((v) => v.draft || v.bad || !VIN_RE.test(v.vin));
+  const total = ready.reduce((s, v) => s.plus(v.unitCost ?? 0), new Decimal(0));
+  const dos = [...new Set(list.map((v) => v.dmsDoNo).filter(Boolean))];
 
   return (
-    <div className="stack">
-      <WarehousePick value={wh} onChange={setWh} />
-      <ScanInput mode="vin" label="Quét số khung" onScan={scan} autoFocus />
-      {err && <Notice tone="warn">{err}</Notice>}
-      {done && <Notice tone="ok">{done}</Notice>}
-      {queued && <Queued />}
-      {list.length > 0 && (
-        <>
-          <ul className="scan-list">
-            {list.map((v) => (
-              <li key={v.vin} className={v.status === 'stub' ? 'warn' : undefined}>
-                <strong className="mono">{v.vin}</strong>
-                <span className="small">{v.productName ?? v.productCode ?? ''}</span>
-                <span className="small muted">
-                  {STATUS[v.status]}
-                  {v.dmsDoNo && ` · DO ${v.dmsDoNo}`}
-                  {v.unitCost && ` · ${fmtMoney(v.unitCost)}`}
-                </span>
-                <button type="button" className="btn btn-ghost small" onClick={() => setList((l) => l.filter((x) => x.vin !== v.vin))}>
-                  Bỏ
-                </button>
-              </li>
-            ))}
-          </ul>
-          <Button busy={busy} disabled={!wh} onClick={receive}>
-            Nhận {list.length} xe
-          </Button>
-        </>
-      )}
+    <div className="tf-grid">
+      <div className="card stack">
+        <Head tab={tab} setTab={setTab}>
+          <div className="rcv-find">
+            <ItemSearch label="Tìm dòng xe" placeholder="Tìm xe theo tên, mã hàng, dòng xe, màu, số khung…" kinds="vehicle" showPrice onPick={pick} />
+            <button type="button" className="btn btn-secondary rcv-plus" title="Thêm mã xe mới vào Hàng hóa" aria-label="Thêm hàng hóa mới" onClick={() => setAdding(true)}>
+              +
+            </button>
+            <ScanInput mode="vin" label="Quét số khung" onScan={scan} />
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            Xe có trên file DMS: quét số khung là đủ. Xe mới chưa có trên DMS: tìm dòng xe, chọn, rồi gõ số khung, số máy, số pin của từng xe.
+          </p>
+        </Head>
+        {adding && <NewItem kinds={['vehicle']} onCancel={() => setAdding(false)} onSaved={(it) => (setAdding(false), pick({ ...(it as ProductRow), onHand: '0', byWarehouse: {} } as ProductRow))} />}
+        {err && <Notice tone="warn">{err}</Notice>}
+        <div className="inv-table">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>STT</th>
+                <th>Hàng</th>
+                <th>Số khung</th>
+                <th>Số máy</th>
+                <th>Số pin</th>
+                <th>Số DO</th>
+                <th className="num">Giá nhập</th>
+                <th>Trạng thái</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {list.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="muted">
+                    Chưa có xe. Tìm dòng xe ở ô trên (tên, mã, màu…) hoặc quét số khung.
+                  </td>
+                </tr>
+              )}
+              {list.map((v, i) => {
+                const fromDms = v.status === 'on_do';
+                return (
+                  <tr key={v.key} className={v.bad ? 'warn' : undefined}>
+                    <td>{i + 1}</td>
+                    <td>
+                      {v.productName ?? ''}
+                      <div className="small muted">
+                        <span className="mono">{v.productCode ?? ''}</span>
+                        {v.spec ? ` · ${v.spec}` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      {v.draft || !fromDms ? (
+                        <Input
+                          aria-label={`Số khung dòng ${i + 1}`}
+                          className="mono rcv-vin"
+                          autoFocus={focusKey.current === v.key}
+                          placeholder="Gõ 17 ký tự số khung"
+                          defaultValue={v.vin}
+                          maxLength={17}
+                          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                          onBlur={(e) => void confirmVin(v, e.target.value)}
+                        />
+                      ) : (
+                        <span className="mono">{v.vin}</span>
+                      )}
+                      {v.warn && <div className="small warn-text">{v.warn}</div>}
+                    </td>
+                    <td>
+                      {fromDms && v.engineNo ? (
+                        <span className="mono small">{v.engineNo}</span>
+                      ) : (
+                        <Input aria-label={`Số máy dòng ${i + 1}`} className="mono rcv-sm" value={v.engineNo ?? ''} maxLength={40} onChange={(e) => set(v.key, { engineNo: e.target.value.toUpperCase() })} />
+                      )}
+                    </td>
+                    <td>
+                      {fromDms && v.batterySerials.length ? (
+                        <span className="mono small">{v.batterySerials.join(', ')}</span>
+                      ) : (
+                        <Input aria-label={`Số pin dòng ${i + 1}`} className="mono rcv-sm" value={v.batterySerials[0] ?? ''} maxLength={40} onChange={(e) => set(v.key, { batterySerials: e.target.value ? [e.target.value.toUpperCase()] : [] })} />
+                      )}
+                    </td>
+                    <td>{v.dmsDoNo ?? ''}</td>
+                    <td className="num">{v.unitCost ? fmtMoney(v.unitCost) : ''}</td>
+                    <td className="small">{v.draft ? 'Chờ gõ số khung' : STATUS[v.status]}</td>
+                    <td className="nowrap">
+                      {v.productCode && (
+                        <button type="button" className="link-btn" title="Thêm một xe cùng dòng" onClick={() => pick({ productCode: v.productCode!, name: v.productName ?? '', uom: v.uom ?? null, model: null, color: null } as ProductRow)}>
+                          +1
+                        </button>
+                      )}
+                      <button type="button" className="x-btn" aria-label={`Bỏ dòng ${i + 1}`} onClick={() => setList((l) => l.filter((x) => x.key !== v.key))}>
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <aside className="card stack tf-side">
+        <SideTop />
+        <span className="field-label">Kho nhập</span>
+        <WarehousePick value={wh} onChange={setWh} prefer="showroom" />
+        <dl className="tf-dl">
+          <dt>Mã phiếu nhập</dt>
+          <dd className="muted">Mã phiếu tự động</dd>
+          <dt>Nhà cung cấp</dt>
+          <dd>VinFast</dd>
+          <dt>Số DO</dt>
+          <dd>{dos.join(', ') || '—'}</dd>
+          <dt>Số xe</dt>
+          <dd>{ready.length}</dd>
+          <dt>Tổng giá nhập</dt>
+          <dd>{fmtMoney(total.toFixed(0))}</dd>
+        </dl>
+        {pending.length > 0 && <Notice tone="warn">Còn {pending.length} dòng chưa có số khung đúng.</Notice>}
+        {done && <Notice tone="ok">{done}</Notice>}
+        {queued && <Queued />}
+        <Button busy={busy} disabled={!wh || !ready.length || pending.length > 0} onClick={receive}>
+          Hoàn thành ({ready.length} xe)
+        </Button>
+      </aside>
     </div>
   );
 }
 
-function DoCard({ d, warehouseId, onDone }: { d: PendingDo; warehouseId: string; onDone: () => void }) {
+function Parts({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const { branch } = useSession();
-  const [open, setOpen] = useState(false);
+  const [wh, setWh] = useState('');
+  const dos = useApi<PendingDo[]>('/receiving/dos');
+  const todo = (dos.data ?? []).filter((d) => !d.received);
+  const [pick, setPick] = useState('');
+  const d = todo.find((x) => x.dmsDoNo === pick) ?? todo[0];
   const [qty, setQty] = useState<Record<string, string>>({});
-  const [key] = useState(() => crypto.randomUUID());
+  const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
-  const edits = d.lines.filter((l) => qty[l.productCode] !== undefined && qty[l.productCode] !== String(l.qty)).map((l) => ({ productCode: l.productCode, qty: qty[l.productCode] || '0', reason: 'Nhận lệch DO' }));
+  const [q, setQ] = useState('');
+  const choose = (no: string) => (setPick(no), setQty({}), setKey(crypto.randomUUID()), setOk(null), setErr(null));
+  const lines = d ? d.lines.filter((l) => matchText(q, [l.productCode, l.productName, l.dmsName, l.spec, l.location])) : [];
+  const edits = d ? d.lines.filter((l) => qty[l.productCode] !== undefined && qty[l.productCode] !== String(l.qty)).map((l) => ({ productCode: l.productCode, qty: qty[l.productCode] || '0', reason: 'Nhận lệch DO' })) : [];
+  const totalDo = d ? d.lines.reduce((s, l) => s + l.qty, 0) : 0;
+  const totalGot = d ? d.lines.reduce((s, l) => s + Number(qty[l.productCode] ?? l.qty), 0) : 0;
   const go = async () => {
+    if (!d) return;
     setBusy(true);
     setErr(null);
     try {
-      const r = await sendOrQueue({ path: `/receiving/dos/${encodeURIComponent(d.dmsDoNo)}`, key, label: `Nhận DO ${d.dmsDoNo}`, branchId: branch!.branchId, body: { warehouseId, edits } });
+      const r = await sendOrQueue({ path: `/receiving/dos/${encodeURIComponent(d.dmsDoNo)}`, key, label: `Nhận DO ${d.dmsDoNo}`, branchId: branch!.branchId, body: { warehouseId: wh, edits } });
       if (r.queued) setQueued(true);
-      else onDone();
+      else {
+        setOk(`Đã nhận DO ${d.dmsDoNo}.`);
+        setQty({});
+        setPick('');
+        setKey(crypto.randomUUID());
+        dos.reload();
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -155,59 +388,96 @@ function DoCard({ d, warehouseId, onDone }: { d: PendingDo; warehouseId: string;
     }
   };
   return (
-    <div className="card stack">
-      <div className="row">
-        <strong>DO {d.dmsDoNo}</strong>
-        <span className="muted small">{d.pgiAt ? `xuất ${fmtDate(d.pgiAt)}` : ''} · {d.lines.length} dòng</span>
-        <span className="spacer" />
-        <Button kind="ghost" onClick={() => setOpen((o) => !o)}>
-          {open ? 'Thu gọn' : 'Xem / sửa lệch'}
-        </Button>
+    <div className="tf-grid">
+      <div className="card stack">
+        <Head tab={tab} setTab={setTab}>
+          <div className="row">
+            <Select aria-label="Chọn DO" value={d?.dmsDoNo ?? ''} onChange={(e) => choose(e.target.value)} style={{ maxWidth: 360 }}>
+              {!todo.length && <option value="">Không có DO chờ nhận</option>}
+              {todo.map((x) => (
+                <option key={x.dmsDoNo} value={x.dmsDoNo}>
+                  DO {x.dmsDoNo}
+                  {x.pgiAt ? ` · xuất ${fmtDate(x.pgiAt)}` : ''} · {x.lines.length} mã
+                </option>
+              ))}
+            </Select>
+            <Input aria-label="Tìm hàng trong DO" placeholder="Tìm mã, tên, thông số trong DO" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1 }} />
+          </div>
+        </Head>
+        <ErrorBox error={dos.error} onRetry={dos.reload} />
+        {dos.loading && !dos.data && <Loading />}
+        {dos.data && !todo.length && <Empty>Không có DO phụ tùng nào đang chờ nhận. Thả file Đơn giao hàng ở "Việc DMS hôm nay" để cập nhật.</Empty>}
+        {d && (
+          <div className="inv-table">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th>Mã hàng</th>
+                  <th>Tên hàng</th>
+                  <th>ĐVT</th>
+                  <th>Thông số</th>
+                  <th>Vị trí</th>
+                  <th className="num">SL trên DO</th>
+                  <th style={{ width: 100 }}>SL nhận</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((l, i) => {
+                  const v = qty[l.productCode] ?? String(l.qty);
+                  return (
+                    <tr key={l.productCode} className={v !== String(l.qty) ? 'warn' : undefined}>
+                      <td>{i + 1}</td>
+                      <td className="mono">{l.productCode}</td>
+                      <td>
+                        {l.productName ?? ''}
+                        {l.dmsName && l.dmsName !== l.productName ? <div className="small muted">DMS: {l.dmsName}</div> : null}
+                      </td>
+                      <td>{l.uom ?? ''}</td>
+                      <td className="small">{l.spec ?? ''}</td>
+                      <td>{l.location ?? ''}</td>
+                      <td className="num">{l.qty}</td>
+                      <td>
+                        <Input type="number" inputMode="decimal" min={0} aria-label={`Số nhận ${l.productCode}`} value={v} onChange={(e) => setQty((x) => ({ ...x, [l.productCode]: e.target.value }))} style={{ width: 80, textAlign: 'center' }} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
-      {open && (
-        <ul className="scan-list">
-          {d.lines.map((l) => (
-            <li key={l.productCode}>
-              <span className="mono">{l.productCode}</span>
-              <span className="small">{l.productName}</span>
-              <Input
-                type="number"
-                inputMode="decimal"
-                min={0}
-                aria-label={`Số nhận ${l.productCode}`}
-                value={qty[l.productCode] ?? String(l.qty)}
-                onChange={(e) => setQty((q) => ({ ...q, [l.productCode]: e.target.value }))}
-                style={{ width: 90 }}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      {err && <ErrorBox error={err} />}
-      {queued ? (
-        <Queued />
-      ) : (
-        <Button busy={busy} disabled={!warehouseId} onClick={go}>
-          {edits.length ? `Nhận, ghi lệch ${edits.length} dòng` : 'Nhận đủ'}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function Parts() {
-  const [wh, setWh] = useState('');
-  const dos = useApi<PendingDo[]>('/receiving/dos');
-  const todo = (dos.data ?? []).filter((d) => !d.received);
-  return (
-    <div className="stack">
-      <WarehousePick value={wh} onChange={setWh} />
-      <ErrorBox error={dos.error} onRetry={dos.reload} />
-      {dos.loading && !dos.data && <Loading />}
-      {dos.data && !todo.length && <Empty>Không có DO phụ tùng nào đang chờ nhận. Thả file Đơn giao hàng ở "Việc DMS hôm nay" để cập nhật.</Empty>}
-      {todo.map((d) => (
-        <DoCard key={d.dmsDoNo} d={d} warehouseId={wh} onDone={dos.reload} />
-      ))}
+      <aside className="card stack tf-side">
+        <SideTop />
+        <span className="field-label">Kho nhập</span>
+        <WarehousePick value={wh} onChange={setWh} />
+        <dl className="tf-dl">
+          <dt>Mã phiếu nhập</dt>
+          <dd className="muted">Mã phiếu tự động</dd>
+          <dt>Nhà cung cấp</dt>
+          <dd>VinFast</dd>
+          <dt>Số DO</dt>
+          <dd>{d?.dmsDoNo ?? '—'}</dd>
+          <dt>Số mã</dt>
+          <dd>{d?.lines.length ?? 0}</dd>
+          <dt>SL trên DO</dt>
+          <dd>{totalDo}</dd>
+          <dt>SL nhận</dt>
+          <dd>{totalGot}</dd>
+          <dt>Dòng lệch</dt>
+          <dd>{edits.length}</dd>
+        </dl>
+        {err && <ErrorBox error={err} />}
+        {ok && <Notice tone="ok">{ok}</Notice>}
+        {queued ? (
+          <Queued />
+        ) : (
+          <Button busy={busy} disabled={!wh || !d} onClick={go}>
+            {edits.length ? `Hoàn thành, ghi lệch ${edits.length} dòng` : 'Hoàn thành (nhận đủ)'}
+          </Button>
+        )}
+      </aside>
     </div>
   );
 }
@@ -215,34 +485,47 @@ function Parts() {
 interface ManualLine {
   productCode: string;
   name: string;
+  uom: string | null;
+  spec: string;
+  onHand: string;
   qty: string;
   unitCost: string;
 }
 
 /** Hàng ngoài VinFast (mũ, áo mưa, phụ kiện mua ngoài): nhà cung cấp, mã, số lượng, giá nhập. Ghi phải trả nhà cung cấp. */
-function Manual() {
+function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const [wh, setWh] = useState('');
+  const [addingItem, setAddingItem] = useState(false);
   const [supplier, setSupplier] = useState('');
+  const [supplierId, setSupplierId] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<ManualLine[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const key = useRef(newKey());
-  const add = async (code: string) => {
+  const add = (p: ProductRow) => {
     setErr(null);
     setOk(null);
+    setLines((ls) => (ls.some((l) => l.productCode === p.productCode) ? ls : [...ls, { productCode: p.productCode, name: p.name, uom: p.uom, spec: specOf(p), onHand: p.onHand, qty: '1', unitCost: p.lastCost ? String(Math.round(Number(p.lastCost))) : '' }]));
+  };
+  const scan = async (code: string) => {
+    setErr(null);
     try {
       const it = await api<{ productCode: string; name: string; kind: string }>(`/catalog/items/lookup/${encodeURIComponent(code)}`);
       if (it.kind === 'vehicle' || it.kind === 'battery') throw new Error(`${it.productCode} là hàng VinFast theo số khung/serial: nhận theo đơn giao hàng.`);
       if (it.kind === 'labor') throw new Error(`${it.productCode} là công việc xưởng, không nhập kho.`);
-      setLines((ls) => (ls.some((l) => l.productCode === it.productCode) ? ls : [...ls, { productCode: it.productCode, name: it.name, qty: '1', unitCost: '' }]));
+      const r = await api<{ rows: ProductRow[] }>('/catalog/products', { query: { code: it.productCode, limit: '1', ...(wh ? { warehouseId: wh } : {}) } });
+      const p = r.rows.find((x) => x.productCode === it.productCode);
+      if (p) add(p);
     } catch (e) {
       setErr(e as Error);
     }
   };
   const set = (i: number, patch: Partial<ManualLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const total = lines.reduce((s, l) => (l.unitCost && /^\d+(\.\d+)?$/.test(l.qty) ? s + BigInt(l.unitCost) * BigInt(Math.round(Number(l.qty) * 1000)) : s), 0n) / 1000n;
+  const lineValue = (l: ManualLine) => (l.unitCost && /^\d+(\.\d+)?$/.test(l.qty) ? new Decimal(l.unitCost).times(l.qty) : new Decimal(0));
+  const total = lines.reduce((s, l) => s.plus(lineValue(l)), new Decimal(0));
+  const totalQty = lines.reduce((s, l) => s.plus(/^\d+(\.\d+)?$/.test(l.qty) ? l.qty : 0), new Decimal(0));
   const save = async () => {
     setBusy(true);
     setErr(null);
@@ -250,7 +533,7 @@ function Manual() {
       const r = await api<{ docNo: string }>('/receiving/manual', {
         method: 'POST',
         idempotencyKey: key.current,
-        body: { warehouseId: wh, supplier: supplier.trim(), note: note.trim() || undefined, lines: lines.map((l) => ({ productCode: l.productCode, qty: l.qty, unitCost: l.unitCost })) },
+        body: { warehouseId: wh, supplier: supplier.trim(), supplierId: supplierId || undefined, note: note.trim() || undefined, lines: lines.map((l) => ({ productCode: l.productCode, qty: l.qty, unitCost: l.unitCost })) },
       });
       key.current = newKey();
       setOk(`Đã nhập kho, phiếu ${r.docNo}.`);
@@ -264,55 +547,283 @@ function Manual() {
   };
   const ready = !!wh && supplier.trim() && lines.length > 0 && lines.every((l) => /^\d+(\.\d{1,3})?$/.test(l.qty) && Number(l.qty) > 0 && /^\d+$/.test(l.unitCost));
   return (
-    <div className="stack">
-      <Notice>Chỉ cho hàng mua ngoài VinFast. Mã chưa có: thêm ở Kho → Danh mục, bảng giá.</Notice>
-      {ok && <Notice tone="ok">{ok}</Notice>}
-      <WarehousePick value={wh} onChange={setWh} />
-      <Field label="Nhà cung cấp">
-        <Input value={supplier} maxLength={200} onChange={(e) => setSupplier(e.target.value)} />
-      </Field>
-      <ScanInput label="Quét hoặc gõ mã hàng ngoài" onScan={(c) => void add(c)} />
-      {lines.map((l, i) => (
-        <div className="card row" key={l.productCode}>
-          <div style={{ flex: 1 }}>
-            <strong>{l.productCode}</strong>
-            <div className="muted small">{l.name}</div>
+    <div className="tf-grid">
+      <div className="card stack">
+        <Head tab={tab} setTab={setTab}>
+          <div className="row">
+            <ItemSearch label="Tìm hàng nhập" placeholder="Tìm theo mã, tên, mã vạch, nhóm, thương hiệu, vị trí…" warehouseId={wh || undefined} kinds="part,accessory,external" showPrice onPick={add} />
+            <button type="button" className="btn btn-secondary rcv-plus" title="Thêm hàng hóa mới" aria-label="Thêm hàng hóa mới" onClick={() => setAddingItem(true)}>
+              +
+            </button>
+            <ScanInput label="Quét mã vạch" onScan={(c) => void scan(c)} />
           </div>
-          <Input aria-label={`Số lượng ${l.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 80 }} />
-          <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} style={{ width: 120 }} />
-          <Button kind="ghost" aria-label={`Bỏ ${l.productCode}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
-            ×
-          </Button>
+        </Head>
+        {addingItem && <NewItem onCancel={() => setAddingItem(false)} onSaved={(it) => (setAddingItem(false), add({ ...(it as ProductRow), onHand: '0', byWarehouse: {}, lastCost: null } as ProductRow))} />}
+        <ErrorBox error={err} />
+        <div className="inv-table">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>STT</th>
+                <th>Mã hàng</th>
+                <th>Tên hàng</th>
+                <th>ĐVT</th>
+                <th>Thông số</th>
+                <th className="num">Tồn kho</th>
+                <th style={{ width: 90 }}>Số lượng</th>
+                <th style={{ width: 130 }}>Đơn giá</th>
+                <th className="num">Thành tiền</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {lines.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="muted">
+                    Tìm hoặc quét hàng ở ô trên. Mã chưa có: thêm ở Hàng hóa.
+                  </td>
+                </tr>
+              )}
+              {lines.map((l, i) => (
+                <tr key={l.productCode}>
+                  <td>{i + 1}</td>
+                  <td className="mono">{l.productCode}</td>
+                  <td>{l.name}</td>
+                  <td>{l.uom ?? ''}</td>
+                  <td className="small">{l.spec}</td>
+                  <td className="num">{fmtQty(l.onHand)}</td>
+                  <td>
+                    <Input aria-label={`Số lượng ${l.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 80, textAlign: 'center' }} />
+                  </td>
+                  <td>
+                    <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} style={{ width: 120, textAlign: 'right' }} />
+                  </td>
+                  <td className="num">{fmtMoney(lineValue(l).toFixed(0))}</td>
+                  <td>
+                    <button type="button" className="x-btn" aria-label={`Bỏ ${l.productCode}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      ))}
-      {lines.length > 0 && <p className="total">Tổng tiền nhập: <strong>{fmtMoney(total.toString())}</strong></p>}
-      <Field label="Ghi chú (số hóa đơn nhà cung cấp…)">
-        <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
-      </Field>
-      <ErrorBox error={err} />
-      <Button busy={busy} disabled={!ready} onClick={save}>
-        Nhập kho {lines.length} mã
-      </Button>
+      </div>
+      <aside className="card stack tf-side">
+        <SideTop />
+        <span className="field-label">Kho nhập</span>
+        <WarehousePick value={wh} onChange={setWh} />
+        <Field label="Nhà cung cấp" hint="Chọn trong danh mục để công nợ NCC tự cộng. NCC chưa có: chọn «+ Thêm nhà cung cấp mới».">
+          <SupplierPick value={supplierId} allowNew onChange={(id, s) => (setSupplierId(id), setSupplier(s?.name ?? ''))} />
+        </Field>
+        <dl className="tf-dl">
+          <dt>Mã phiếu nhập</dt>
+          <dd className="muted">Mã phiếu tự động</dd>
+          <dt>Số mã</dt>
+          <dd>{lines.length}</dd>
+          <dt>Tổng số lượng</dt>
+          <dd>{fmtQty(totalQty.toString())}</dd>
+          <dt>Tổng tiền hàng</dt>
+          <dd>{fmtMoney(total.toFixed(0))}</dd>
+          <dt>Cần trả nhà cung cấp</dt>
+          <dd>{fmtMoney(total.toFixed(0))}</dd>
+        </dl>
+        <Field label="Ghi chú (số hóa đơn nhà cung cấp…)">
+          <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        {ok && <Notice tone="ok">{ok}</Notice>}
+        <Button busy={busy} disabled={!ready} onClick={save}>
+          Hoàn thành
+        </Button>
+      </aside>
     </div>
   );
 }
 
-export function Receiving() {
-  const [tab, setTab] = useState<'veh' | 'parts' | 'manual'>('veh');
+export function ReceivingNew() {
+  const [tab, setTab] = useState<Tab>('veh');
   return (
-    <Page title="Nhận hàng">
-      <div className="chips">
-        <button type="button" className={`chip${tab === 'veh' ? ' on' : ''}`} onClick={() => setTab('veh')}>
-          Xe (quét số khung)
-        </button>
-        <button type="button" className={`chip${tab === 'parts' ? ' on' : ''}`} onClick={() => setTab('parts')}>
-          Phụ tùng theo DO
-        </button>
-        <button type="button" className={`chip${tab === 'manual' ? ' on' : ''}`} onClick={() => setTab('manual')}>
-          Hàng ngoài
-        </button>
-      </div>
-      {tab === 'veh' ? <Vehicles /> : tab === 'parts' ? <Parts /> : <Manual />}
+    <Page title="Nhập hàng">
+      {tab === 'veh' ? <Vehicles tab={tab} setTab={setTab} /> : tab === 'parts' ? <Parts tab={tab} setTab={setTab} /> : <Manual tab={tab} setTab={setTab} />}
+    </Page>
+  );
+}
+
+interface ReceiptRow {
+  id: string;
+  docNo: string | null;
+  kind: 'do_vehicle' | 'do_parts' | 'manual';
+  createdAt: string;
+  warehouse: string;
+  supplier: string | null;
+  note: string | null;
+  createdByName: string | null;
+  dos: string | null;
+  qty: string;
+  value: string;
+  lines: { productCode: string; name: string | null; uom?: string | null; spec?: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+}
+const RKIND = [
+  ['do_vehicle', 'Xe theo DO'],
+  ['do_parts', 'Phụ tùng theo DO'],
+  ['manual', 'Hàng ngoài'],
+] as const;
+const RKIND_LABEL = Object.fromEntries(RKIND) as Record<ReceiptRow['kind'], string>;
+
+/** W31: danh sách phiếu nhập hàng như KiotViet: lọc loại, kho, thời gian, nhà cung cấp, người nhập; dòng tổng; nút "+ Nhập hàng". */
+export function Receiving() {
+  const { can } = useSession();
+  const r = useApi<ReceiptRow[]>('/receiving/receipts');
+  const [text, setText] = useState('');
+  const [kinds, setKinds] = useState<ReceiptRow['kind'][]>([]);
+  const [whs, setWhs] = useState<string[]>([]);
+  const [sups, setSups] = useState<string[]>([]);
+  const [people, setPeople] = useState<string[]>([]);
+  const [time, setTime] = useState(timeDefault('month'));
+  const [open, setOpen] = useState<string | null>(null);
+  const all = r.data ?? [];
+  const opts = (f: (x: ReceiptRow) => string | null) => [...new Set(all.map(f).filter((v): v is string => !!v))].map((v) => [v, v] as const);
+  const rows = all.filter(
+    (x) =>
+      (!kinds.length || kinds.includes(x.kind)) &&
+      (!whs.length || whs.includes(x.warehouse)) &&
+      (!sups.length || sups.includes(x.supplier ?? '')) &&
+      (!people.length || people.includes(x.createdByName ?? '')) &&
+      inTime(x.createdAt, time) &&
+      matchText(text, [x.docNo, x.supplier, x.note, x.dos, x.warehouse, x.createdByName, ...x.lines.flatMap((l) => [l.productCode, l.name, l.serial])]),
+  );
+  const total = rows.reduce((a, x) => a + BigInt(x.value || '0'), 0n);
+  const qty = rows.reduce((a, x) => a + Number(x.qty || 0), 0);
+  const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, kinds, whs, sups, people, time]));
+  return (
+    <Page title="Nhập hàng">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Loại phiếu">
+              <CheckList options={RKIND} value={kinds} onChange={setKinds} />
+            </FilterGroup>
+            <FilterGroup title="Thời gian">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <FilterGroup title="Kho nhập">
+              <CheckList options={opts((x) => x.warehouse)} value={whs} onChange={setWhs} />
+            </FilterGroup>
+            <FilterGroup title="Nhà cung cấp">
+              <CheckList options={opts((x) => x.supplier)} value={sups} onChange={setSups} />
+            </FilterGroup>
+            <FilterGroup title="Người nhập">
+              <CheckList options={opts((x) => x.createdByName)} value={people} onChange={setPeople} />
+            </FilterGroup>
+            <Button kind="ghost" onClick={() => (setKinds([]), setWhs([]), setSups([]), setPeople([]), setText(''), setTime(timeDefault('month')))}>
+              Bỏ hết lọc
+            </Button>
+          </>
+        }
+        search={<SearchBar label="Tìm phiếu nhập" placeholder="Theo mã phiếu, số DO, mã / tên hàng, số khung, nhà cung cấp, ghi chú…" value={text} onChange={setText} />}
+        actions={
+          can('stock.transfer') && (
+            <Link to="/receiving/new" className="btn btn-primary">
+              + Nhập hàng
+            </Link>
+          )
+        }
+      >
+        <ErrorBox error={r.error} onRetry={r.reload} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Mã nhập hàng</th>
+                  <th>Thời gian</th>
+                  <th>Loại</th>
+                  <th>Nhà cung cấp</th>
+                  <th>Số DO</th>
+                  <th>Kho nhập</th>
+                  <th className="num">Số lượng</th>
+                  <th className="num">Cần trả NCC</th>
+                  <th>Người nhập</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} phiếu</td>
+                  <td colSpan={5} />
+                  <td className="num">{fmtQty(String(qty))}</td>
+                  <td className="num">{fmtMoney(total.toString())}</td>
+                  <td />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="muted">
+                      Không có phiếu nhập nào khớp điều kiện tìm.
+                    </td>
+                  </tr>
+                )}
+                {view.map((x) => [
+                  <tr key={x.id} className="clickable" onClick={() => setOpen(open === x.id ? null : x.id)}>
+                    <td className="mono">
+                      <strong>{x.docNo ?? ''}</strong>
+                    </td>
+                    <td>{fmtDateTime(x.createdAt)}</td>
+                    <td>{RKIND_LABEL[x.kind]}</td>
+                    <td>{x.supplier ?? ''}</td>
+                    <td className="mono small">{x.dos ?? ''}</td>
+                    <td>{x.warehouse}</td>
+                    <td className="num">{fmtQty(x.qty)}</td>
+                    <td className="num">{fmtMoney(x.value)}</td>
+                    <td>{x.createdByName ?? ''}</td>
+                  </tr>,
+                  open === x.id && (
+                    <tr key={`${x.id}-d`} className="inv-detail">
+                      <td colSpan={9}>
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Mã hàng</th>
+                              <th>Tên hàng</th>
+                              <th>ĐVT</th>
+                              <th>Thông số</th>
+                              <th>Số khung / serial</th>
+                              <th className="num">SL trên DO</th>
+                              <th className="num">SL nhận</th>
+                              <th className="num">Đơn giá</th>
+                              <th className="num">Thành tiền</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {x.lines.map((l, i) => (
+                              <tr key={i}>
+                                <td className="mono">{l.productCode}</td>
+                                <td>{l.name ?? ''}</td>
+                                <td>{l.uom ?? ''}</td>
+                                <td className="small">{l.spec ?? ''}</td>
+                                <td className="mono">
+                                  {l.serial ?? ''}
+                                  {l.stub ? <span className="tag tag-warn"> nhận tạm</span> : null}
+                                </td>
+                                <td className="num">{l.qtyExpected ? fmtQty(l.qtyExpected) : ''}</td>
+                                <td className="num">{fmtQty(l.qty)}</td>
+                                <td className="num">{fmtMoney(l.unitCost)}</td>
+                                <td className="num">{fmtMoney(l.value)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {x.note && <p className="small">Ghi chú: {x.note}</p>}
+                      </td>
+                    </tr>
+                  ),
+                ])}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
     </Page>
   );
 }

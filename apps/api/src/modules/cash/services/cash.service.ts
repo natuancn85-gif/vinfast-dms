@@ -3,7 +3,7 @@
  * Mọi khoản thu trên PM (bán quầy, xưởng T10, bán xe T08, thu nợ) vào ca đang mở của người thu (`recordPayments`).
  */
 import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
-import { alerts, branches, cashShifts, customers, documents, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { alerts, bankAccounts, branches, cashCategories, cashShifts, customers, documents, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { phone as phoneDigits } from '@vin/dms';
 import { CccdQrError, Decimal, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnDay, vnToUtc, type CccdInfo, type CustomerIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -11,6 +11,8 @@ import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { assertApproveDomain, assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
+import { companyOf } from '../../catalog/index.js';
+import { getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
 import { CASH_THRESHOLDS, expectedCash, TILL_MODE } from './cash-rules.js';
 
 type Q = Db | Tx;
@@ -31,7 +33,7 @@ export async function companyOfBranch(q: Q, branchId: string) {
   return b.c;
 }
 
-const OPTIONAL_FIELDS = ['taxCode', 'address', 'idNo', 'birthDate', 'gender', 'subPhone', 'email', 'customerType', 'companyName', 'province', 'ward', 'source', 'note'] as const;
+const OPTIONAL_FIELDS = ['taxCode', 'address', 'idNo', 'birthDate', 'gender', 'subPhone', 'email', 'customerType', 'companyName', 'province', 'ward', 'source', 'note', 'groupName', 'area', 'ownerUserId', 'facebook'] as const;
 const blank = (v: string | undefined) => (v === undefined ? undefined : v.trim() === '' ? null : v.trim());
 
 function phoneOf(v: string | undefined, label = 'Số điện thoại') {
@@ -56,16 +58,22 @@ async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null
 }
 
 /** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
-export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string) {
+export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null) {
   const companyId = await companyOfBranch(db, branchId);
   const phone = phoneOf(dto.phone) ?? null;
   const subPhone = phoneOf(dto.subPhone, 'SĐT phụ') ?? null;
   const opt = Object.fromEntries(OPTIONAL_FIELDS.map((k) => [k, blank(dto[k]) ?? null]));
   return db.transaction(async (tx) => {
     await assertUnique(tx, companyId, { phone, idNo: opt.idNo });
+    // W29: mã khách KH… tự tăng; bỏ qua mã đã có (khách chuyển từ KiotViet giữ mã cũ).
+    let code = '';
+    for (let i = 0; i < 50; i++) {
+      code = (await tx.execute<{ c: string }>(sql`select 'KH' || lpad(nextval('customer_code_seq')::text, 6, '0') c`)).rows[0]!.c;
+      if (!(await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.code, code))))[0]) break;
+    }
     const [c] = await tx
       .insert(customers)
-      .values({ companyId, name: dto.name.trim(), ...opt, phone, subPhone })
+      .values({ companyId, name: dto.name.trim(), ...opt, phone, subPhone, createdBy: userId, code })
       .returning();
     await audit(tx, { actor, action: 'create', entity: 'customers', entityId: c!.id });
     return c!;
@@ -113,10 +121,10 @@ export async function findCustomers(q: Q, branchId: string, text: string) {
           ? eq(customers.phone, phone)
           : /^\d{12}$/.test(t)
             ? eq(customers.idNo, t)
-            : // W16: gõ 4–9 số cuối SĐT (khách hay nhớ đuôi số) cũng tìm được.
-              /^\d{4,9}$/.test(t)
-              ? sql`${customers.phone} like ${'%' + t}`
-              : sql`${customers.name} ilike ${'%' + t + '%'}`,
+            : // W16/W27: gõ một đoạn số (đầu, giữa hay đuôi SĐT, CCCD) cũng tìm được, như KiotViet.
+              /^\d{4,11}$/.test(t)
+              ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'} or ${customers.idNo} like ${'%' + t + '%'})`
+              : sql`(${customers.name} ilike ${'%' + t + '%'} or ${customers.companyName} ilike ${'%' + t + '%'} or ${customers.code} ilike ${t})`,
       ),
     )
     .limit(20);
@@ -287,9 +295,13 @@ export interface PaymentIn {
   source: string;
   refId?: string | null;
   customerId?: string | null;
+  /** W32: tên người nộp / nhận ghi tay. */
+  partyName?: string | null;
   note?: string | null;
   /** Mã giao dịch ngân hàng. */
   bankRef?: string | null;
+  /** W26: tài khoản ngân hàng nhận / chi. Trống = tài khoản mặc định (nếu có). */
+  bankAccountId?: string | null;
 }
 
 /** Mã giao dịch đã chuẩn hóa trong SQL (W15): bỏ dấu cách / gạch / chấm như `refKey` — "FT26-123456" trùng "FT26123456". */
@@ -407,6 +419,12 @@ export async function recordPayments(tx: Tx, p: { branchId: string; userId: stri
     const inTill = expectedCash(new Decimal(shift.openingCash), await shiftRows(tx, shift.id)).plus(cashIn);
     if (cashOut.gt(inTill)) throw new DomainError('CASH_NOT_ENOUGH', `Két của ca không đủ tiền mặt để trả khách ${cashOut.toFixed(0)}đ. Trả bằng chuyển khoản, hoặc nhờ người có ca đủ tiền làm.`);
   }
+  // W26: chuyển khoản ghi vào tài khoản ngân hàng được chọn (phải của công ty, đang dùng, đúng chi nhánh); không chọn thì tài khoản mặc định.
+  const usable = rows.some((r) => r.method === 'bank') ? await usableBankAccounts(tx, p.branchId) : [];
+  const accounts = new Map(usable.map((a) => [a.id, a.id]));
+  const defaultAccount = usable.find((a) => a.isDefault)?.id ?? (usable.length === 1 ? usable[0]!.id : null);
+  for (const r of rows)
+    if (r.method === 'bank' && r.bankAccountId && !accounts.has(r.bankAccountId)) throw new DomainError('BANK_ACCOUNT_INVALID', 'Tài khoản ngân hàng không dùng được ở chi nhánh này.');
   await tx.insert(payments).values(
     rows.map((r) => ({
       branchId: p.branchId,
@@ -417,9 +435,11 @@ export async function recordPayments(tx: Tx, p: { branchId: string; userId: stri
       source: r.source,
       refId: r.refId ?? null,
       customerId: r.customerId ?? null,
+      partyName: r.partyName?.trim() || null,
       docId: p.docId,
       note: r.note ?? null,
       bankRef: r.bankRef?.trim() || null,
+      bankAccountId: r.method === 'bank' ? (accounts.get(r.bankAccountId ?? '') ?? defaultAccount) : null,
       createdBy: p.userId,
     })),
   );
@@ -607,10 +627,15 @@ export async function postVoucher(
     canApprove?: boolean;
     approvalId?: string;
     now?: Date;
-    kind: 'debt' | 'expense' | 'deposit_bank' | 'deposit_refund';
+    kind: 'debt' | 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay' | 'other_in';
     method: 'cash' | 'bank';
     amount: string;
     customerId?: string;
+    /** W39: loại thu / chi trong danh mục; NCC khi chi trả NCC. */
+    categoryId?: string;
+    supplierId?: string;
+    /** W32: người nộp / người nhận (ghi tay, hoặc người nộp thay khách). */
+    partyName?: string;
     note?: string;
     bankRef?: string;
   },
@@ -636,7 +661,35 @@ export async function postVoucher(
     let lines: MoneyLine[];
     let docType: 'PT' | 'PC' | 'HX';
     let pay: PaymentIn[];
-    if (p.kind === 'debt') {
+    // W39 (KiotViet): loại thu / chi trong danh mục quyết định cờ hạch toán KQKD; không chọn thì lấy loại mặc định của kiểu phiếu.
+    const direction = p.kind === 'debt' || p.kind === 'other_in' ? 'in' : 'out';
+    const category = await voucherCategory(tx, p.branchId, direction, p.kind, p.categoryId);
+    let supplierName: string | null = null;
+    if (p.kind === 'supplier_pay') {
+      if (!p.supplierId) throw new DomainError('VALIDATION_FAILED', 'Chọn nhà cung cấp nhận tiền.');
+      const sup = await getSupplier(tx, await companyOf(tx, p.branchId), p.supplierId);
+      supplierName = sup.name;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'supplier:' + sup.id}))`);
+      const owe = await supplierDebt(tx, sup.id);
+      if (amt.gt(owe)) throw new DomainError('SUPPLIER_OVERPAID', `Đại lý chỉ còn nợ NCC «${sup.name}» ${owe.toFixed(0)}đ.`);
+      if (method === 'cash') await assertTillHas(tx, p.branchId, p.userId, amt, 'chi');
+      docType = 'PC';
+      const memo = `Trả nợ NCC ${sup.name}`;
+      lines = [
+        { account: 'ap_supplier', partner: supplierPartner(sup.id), amount: amt, memo },
+        { account: method, amount: amt.neg(), memo },
+      ];
+      pay = [{ direction: 'out', method, amount: amt, source: 'supplier_pay', note: p.note, bankRef }];
+    } else if (p.kind === 'other_in') {
+      if (!p.note || p.note.trim().length < 3) throw new DomainError('VALIDATION_FAILED', 'Ghi nội dung thu (thu tiền gì, của ai).');
+      if (p.customerId) await getCustomer(tx, p.branchId, p.customerId);
+      docType = 'PT';
+      lines = [
+        { account: method, amount: amt, memo: p.note },
+        { account: 'other_income', amount: amt.neg(), memo: p.note },
+      ];
+      pay = [{ direction: 'in', method, amount: amt, source: 'other_in', customerId: p.customerId ?? null, note: p.note, bankRef }];
+    } else if (p.kind === 'debt') {
       if (!p.customerId) throw new DomainError('VALIDATION_FAILED', 'Chọn khách trả nợ.');
       await getCustomer(tx, p.branchId, p.customerId);
       // W15: khóa theo khách (hai người cùng thu nợ một khách, kể cả khác chi nhánh): lần sau thấy nợ đã giảm.
@@ -672,7 +725,9 @@ export async function postVoucher(
         { account: 'dealer_expense', amount: amt, memo: p.note },
         { account: method, amount: amt.neg(), memo: p.note },
       ];
-      pay = [{ direction: 'out', method, amount: amt, source: 'expense', note: p.note, bankRef }];
+      // W32: phiếu chi ghi người nhận: chọn khách trong danh sách (liên kết Khách hàng) hoặc gõ tên.
+      if (p.customerId) await getCustomer(tx, p.branchId, p.customerId);
+      pay = [{ direction: 'out', method, amount: amt, source: 'expense', customerId: p.customerId ?? null, note: p.note, bankRef }];
     } else if (p.kind === 'deposit_bank') {
       const shift = await openShiftOf(tx, p.branchId, p.userId, true);
       if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân.');
@@ -701,8 +756,10 @@ export async function postVoucher(
       ];
       pay = [{ direction: 'out', method, amount: amt, source: 'deposit_refund', customerId: p.customerId, note: p.note, bankRef }];
     }
-    const r = await engine.post({ id: p.id, docType, branchId: p.branchId, createdBy: p.userId, stock: [], money: lines, payload: { kind: p.kind, note: p.note ?? null, bankRef } }, tx);
-    await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: r.doc.id, rows: pay });
+    const partyName = p.partyName?.trim() || supplierName;
+    const payload = { kind: p.kind, note: p.note ?? null, bankRef, partyName, categoryId: category.id, categoryName: category.name, affectPnl: category.affectPnl, supplierId: p.supplierId ?? null };
+    const r = await engine.post({ id: p.id, docType, branchId: p.branchId, createdBy: p.userId, stock: [], money: lines, payload }, tx);
+    await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: r.doc.id, rows: pay.map((x) => ({ ...x, partyName })) });
     if (p.kind !== 'debt') await audit(tx, { actor: p.actor, action: p.kind, entity: 'documents', entityId: r.doc.id, after: { amount: amt.toFixed(0), method, note: p.note ?? null, bankRef } });
     return { docNo: r.doc.docNo, duplicate: false };
   });
@@ -746,7 +803,28 @@ export async function cashBook(q: Q, branchId: string, account: 'cash' | 'bank',
     .from(moneyLedger)
     .where(and(eq(moneyLedger.branchId, branchId), eq(moneyLedger.account, account), lt(moneyLedger.txnTime, from)));
   const rows = await q
-    .select({ at: moneyLedger.txnTime, docNo: documents.docNo, docType: documents.docType, amount: moneyLedger.amount, memo: moneyLedger.memo })
+    .select({
+      at: moneyLedger.txnTime,
+      docNo: documents.docNo,
+      docType: documents.docType,
+      amount: moneyLedger.amount,
+      memo: moneyLedger.memo,
+      // W32: người nộp / người nhận của phiếu: tên ghi tay, không thì khách liên kết (bấm sang Khách hàng).
+      partyName: sql<string | null>`(select coalesce(p.party_name, c.name) from payments p left join customers c on c.id = p.customer_id
+        where p.doc_id = ${documents.id} and (p.party_name is not null or p.customer_id is not null) order by p.created_at limit 1)`,
+      customerId: sql<string | null>`(select p.customer_id from payments p where p.doc_id = ${documents.id} and p.customer_id is not null order by p.created_at limit 1)`,
+      customerCode: sql<string | null>`(select c.code from payments p join customers c on c.id = p.customer_id where p.doc_id = ${documents.id} order by p.created_at limit 1)`,
+      // W38: để tìm phiếu chặt hơn: SĐT khách, mã giao dịch chuyển khoản, hình thức, người lập phiếu.
+      customerPhone: sql<string | null>`(select c.phone from payments p join customers c on c.id = p.customer_id where p.doc_id = ${documents.id} order by p.created_at limit 1)`,
+      bankRef: sql<string | null>`(select p.bank_ref from payments p where p.doc_id = ${documents.id} and p.bank_ref is not null order by p.created_at limit 1)`,
+      createdByName: sql<string | null>`(select coalesce(u.full_name, u.username) from users u where u.id = ${documents.createdBy})`,
+      // W39: loại thu chi, cờ hạch toán KQKD, kiểu phiếu, trạng thái (phiếu đã hủy / phiếu đảo).
+      categoryName: sql<string | null>`${documents.payload}->>'categoryName'`,
+      affectPnl: sql<boolean | null>`(${documents.payload}->>'affectPnl')::boolean`,
+      kind: sql<string | null>`${documents.payload}->>'kind'`,
+      status: documents.status,
+      reversesId: documents.reversesId,
+    })
     .from(moneyLedger)
     .innerJoin(documents, eq(documents.id, moneyLedger.docId))
     .where(and(eq(moneyLedger.branchId, branchId), eq(moneyLedger.account, account), gte(moneyLedger.txnTime, from), lt(moneyLedger.txnTime, to)))
@@ -927,4 +1005,159 @@ export async function shiftPayments(q: Q, branchId: string, shiftId: string) {
     .where(and(eq(payments.branchId, branchId), eq(payments.shiftId, shiftId)))
     .orderBy(asc(payments.createdAt));
   return rows.map(({ p, docNo }) => ({ ...p, docNo }));
+}
+
+// ---------------------------------------------------------------- W26: tài khoản ngân hàng
+
+/** Tài khoản ngân hàng đang dùng được ở chi nhánh (của chi nhánh hoặc dùng chung). */
+export async function usableBankAccounts(q: Q, branchId: string) {
+  const companyId = await companyOfBranch(q, branchId);
+  return q
+    .select()
+    .from(bankAccounts)
+    .where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.active, true), sql`(${bankAccounts.branchId} is null or ${bankAccounts.branchId} = ${branchId})`))
+    .orderBy(desc(bankAccounts.isDefault), asc(bankAccounts.bankName));
+}
+
+/** Danh sách tài khoản (cả ngừng dùng) kèm số tiền vào / ra qua từng tài khoản. */
+export async function listBankAccounts(q: Q, branchId: string) {
+  const companyId = await companyOfBranch(q, branchId);
+  const rows = await q.execute<{ id: string; bank_name: string; account_no: string; account_name: string; branch_id: string | null; is_default: boolean; active: boolean; money_in: string; money_out: string }>(sql`
+    select a.id, a.bank_name, a.account_no, a.account_name, a.branch_id, a.is_default, a.active,
+      coalesce(sum(p.amount) filter (where p.direction = 'in'), 0)::text as money_in,
+      coalesce(sum(p.amount) filter (where p.direction = 'out'), 0)::text as money_out
+    from bank_accounts a left join payments p on p.bank_account_id = a.id
+    where a.company_id = ${companyId}
+    group by a.id order by a.active desc, a.is_default desc, a.bank_name`);
+  return rows.rows.map((r) => ({ id: r.id, bankName: r.bank_name, accountNo: r.account_no, accountName: r.account_name, branchId: r.branch_id, isDefault: r.is_default, active: r.active, moneyIn: r.money_in, moneyOut: r.money_out, balance: new Decimal(r.money_in).minus(r.money_out).toFixed(0) }));
+}
+
+export async function saveBankAccount(db: Db, p: { branchId: string; id?: string; actor: string; dto: { bankName: string; accountNo: string; accountName: string; branchId?: string; isDefault: boolean; active: boolean } }) {
+  const companyId = await companyOfBranch(db, p.branchId);
+  return db.transaction(async (tx) => {
+    if (p.dto.branchId && (await companyOfBranch(tx, p.dto.branchId)) !== companyId) throw new DomainError('BRANCH_UNKNOWN', 'Chi nhánh không thuộc công ty.');
+    if (p.dto.isDefault) await tx.update(bankAccounts).set({ isDefault: false }).where(eq(bankAccounts.companyId, companyId));
+    const v = { bankName: p.dto.bankName, accountNo: p.dto.accountNo.replace(/\s+/g, ''), accountName: p.dto.accountName.toUpperCase(), branchId: p.dto.branchId ?? null, isDefault: p.dto.isDefault, active: p.dto.active };
+    let id = p.id;
+    if (id) {
+      const [old] = await tx.select().from(bankAccounts).where(eq(bankAccounts.id, id));
+      if (!old || old.companyId !== companyId) throw new DomainError('BANK_ACCOUNT_NOT_FOUND', 'Không tìm thấy tài khoản.', 404);
+      await tx.update(bankAccounts).set(v).where(eq(bankAccounts.id, id));
+    } else {
+      const [dup] = await tx.select({ id: bankAccounts.id }).from(bankAccounts).where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.bankName, v.bankName), eq(bankAccounts.accountNo, v.accountNo)));
+      if (dup) throw new DomainError('BANK_ACCOUNT_TAKEN', 'Tài khoản này đã có.', 409);
+      id = (await tx.insert(bankAccounts).values({ companyId, ...v }).returning())[0]!.id;
+    }
+    await audit(tx, { actor: p.actor, action: p.id ? 'update' : 'create', entity: 'bank_accounts', entityId: id, after: v });
+    const [r] = await tx.select().from(bankAccounts).where(eq(bankAccounts.id, id));
+    return r!;
+  });
+}
+
+// ---------------------------------------------------------------- W26: màn Khách hàng
+
+/** Danh sách khách (mới nhất trước): tìm theo tên / SĐT / CCCD, lọc nhóm; kèm số xe đã mua, tổng mua, nợ. */
+/**
+ * Danh sách khách. W29: ô tìm khớp mọi thông tin của khách (tên, SĐT, SĐT phụ, CCCD, email, công ty, mã số thuế, khu vực,
+ * địa chỉ cũ, nguồn, nhóm, giới tính, ghi chú, người tạo) và số xe đã mua. Lọc nhóm, giới tính, khu vực, ngày tạo.
+ */
+export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; gender?: string; area?: string; from?: string; to?: string; owner?: string; limit?: number }) {
+  const companyId = await companyOfBranch(q, branchId);
+  const t = (o.text ?? '').trim();
+  const digits = t.replace(/\D/g, '');
+  const like = `%${t.replace(/[\\%_]/g, (x) => '\\' + x)}%`;
+  const conds = [sql`c.company_id = ${companyId}`];
+  if (t)
+    conds.push(sql`(concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.id_no, c.email, c.company_name, c.tax_code, c.area, c.address, c.province, c.ward, c.source, c.group_name, c.gender, c.note, c.facebook, u.full_name, u.username, ow.full_name, ow.username) ilike ${like}
+      ${digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'} or c.id_no like ${'%' + digits + '%'}` : sql``}
+      or exists (select 1 from vehicle_sales v where v.customer_id = c.id and v.vin ilike ${like}))`);
+  if (o.group) conds.push(sql`c.group_name = ${o.group}`);
+  if (o.owner) conds.push(o.owner === '-' ? sql`c.owner_user_id is null` : sql`c.owner_user_id = ${o.owner}::uuid`);
+  if (o.gender) conds.push(sql`c.gender = ${o.gender}`);
+  if (o.area) conds.push(sql`c.area ilike ${'%' + o.area + '%'}`);
+  if (o.from) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date >= ${o.from}::date`);
+  if (o.to) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date <= ${o.to}::date`);
+  const rows = await q.execute<Record<string, string | null>>(sql`
+    select c.id, c.code, c.name, c.phone, c.group_name, c.province, c.source, c.created_at, c.gender, c.area, c.id_no, u.full_name as created_by_name, c.owner_user_id, coalesce(ow.full_name, ow.username) owner_name,
+      (select count(*) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')::text vehicles,
+      ((select coalesce(sum(total), 0) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')
+        + (select coalesce(sum(total), 0) from retail_sales r where r.customer_id = c.id and r.status = 'posted')
+        + (select coalesce(sum(customer_total), 0) from repair_orders o where o.customer_id = c.id and o.closed_at is not null))::text spent,
+      (select coalesce(sum(amount), 0) from money_ledger m where m.account = 'ar_customer' and m.partner = c.id::text)::text debt
+    from customers c left join users u on u.id = c.created_by left join users ow on ow.id = c.owner_user_id
+    where ${sql.join(conds, sql` and `)}
+    order by c.created_at desc limit ${Math.min(o.limit ?? 100, 500)}`);
+  return rows.rows.map((r) => ({ id: r.id, code: r.code, name: r.name, phone: r.phone, groupName: r.group_name, province: r.province, source: r.source, createdAt: r.created_at, gender: r.gender, area: r.area, idNo: r.id_no, createdByName: r.created_by_name, ownerUserId: r.owner_user_id, ownerName: r.owner_name, vehicles: Number(r.vehicles), spent: new Decimal(r.spent ?? '0').toFixed(0), debt: new Decimal(r.debt ?? '0').toFixed(0) }));
+}
+
+/** Lịch sử mua của một khách: xe, hàng quầy, sửa chữa (mới nhất trước). */
+export async function customerHistory(q: Q, branchId: string, id: string) {
+  await getCustomer(q, branchId, id);
+  const rows = await q.execute<{ kind: string; id: string; at: string; title: string; amount: string; status: string }>(sql`
+    select 'vehicle' kind, v.id, v.created_at at, concat(v.model, coalesce(' · ' || v.color, ''), coalesce(' · ' || v.vin, '')) title, v.total::text amount, v.status::text status
+      from vehicle_sales v where v.customer_id = ${id}
+    union all
+    select 'pos', r.id, r.created_at, coalesce(d.doc_no, 'Bán quầy'), r.total::text, r.status::text
+      from retail_sales r left join documents d on d.id = r.doc_id where r.customer_id = ${id}
+    union all
+    select 'workshop', o.id, o.opened_at, concat(o.ro_no, ' · ', coalesce(o.plate_no, o.vin)), coalesce(o.customer_total, 0)::text, o.status::text
+      from repair_orders o where o.customer_id = ${id}
+    order by 3 desc limit 200`);
+  return rows.rows;
+}
+
+export async function customerGroups(q: Q, branchId: string) {
+  const companyId = await companyOfBranch(q, branchId);
+  const rows = await q.execute<{ g: string; n: string }>(sql`select group_name g, count(*)::text n from customers where company_id = ${companyId} and group_name is not null group by 1 order by 1`);
+  return rows.rows.map((r) => ({ name: r.g, count: Number(r.n) }));
+}
+
+// ---------------------------------------------------------------- W39 loại thu / loại chi (KiotViet: danh mục có cờ hạch toán KQKD)
+
+/** Loại mặc định theo kiểu phiếu: tạo sẵn lần đầu cho công ty (thu nợ, trả NCC, nộp ngân hàng không phải doanh thu / chi phí). */
+const DEFAULT_CATEGORIES: { kind: string; direction: 'in' | 'out'; name: string; affectPnl: boolean }[] = [
+  { kind: 'debt', direction: 'in', name: 'Thu tiền khách trả', affectPnl: false },
+  { kind: 'other_in', direction: 'in', name: 'Thu khác', affectPnl: true },
+  { kind: 'expense', direction: 'out', name: 'Chi phí hoạt động', affectPnl: true },
+  { kind: 'supplier_pay', direction: 'out', name: 'Chi trả nhà cung cấp', affectPnl: false },
+  { kind: 'deposit_bank', direction: 'out', name: 'Nộp tiền vào ngân hàng', affectPnl: false },
+  { kind: 'deposit_refund', direction: 'out', name: 'Trả lại tiền cọc khách', affectPnl: false },
+];
+
+async function ensureDefaultCategories(q: Q, companyId: string) {
+  await q
+    .insert(cashCategories)
+    .values(DEFAULT_CATEGORIES.map((c) => ({ companyId, direction: c.direction, name: c.name, affectPnl: c.affectPnl })))
+    .onConflictDoNothing();
+}
+
+export async function listCashCategories(q: Q, branchId: string) {
+  const companyId = await companyOf(q, branchId);
+  await ensureDefaultCategories(q, companyId);
+  const rows = await q.select().from(cashCategories).where(eq(cashCategories.companyId, companyId)).orderBy(asc(cashCategories.direction), asc(cashCategories.createdAt));
+  return rows.map((c) => ({ ...c, defaultFor: DEFAULT_CATEGORIES.find((d) => d.name === c.name && d.direction === c.direction)?.kind ?? null }));
+}
+
+export async function createCashCategory(db: Db, p: { branchId: string; actor: string; direction: 'in' | 'out'; name: string; affectPnl: boolean }) {
+  return db.transaction(async (tx) => {
+    const companyId = await companyOf(tx, p.branchId);
+    const [c] = await tx.insert(cashCategories).values({ companyId, direction: p.direction, name: p.name.trim(), affectPnl: p.affectPnl }).onConflictDoNothing().returning();
+    if (!c) throw new DomainError('CATEGORY_TAKEN', `Đã có loại ${p.direction === 'in' ? 'thu' : 'chi'} «${p.name.trim()}».`, 409);
+    await audit(tx, { actor: p.actor, action: 'create', entity: 'cash_categories', entityId: c.id, after: c });
+    return c;
+  });
+}
+
+async function voucherCategory(q: Q, branchId: string, direction: 'in' | 'out', kind: string, id?: string) {
+  const companyId = await companyOf(q, branchId);
+  await ensureDefaultCategories(q, companyId);
+  if (id) {
+    const [c] = await q.select().from(cashCategories).where(and(eq(cashCategories.id, id), eq(cashCategories.companyId, companyId)));
+    if (!c || !c.active) throw new DomainError('CATEGORY_UNKNOWN', 'Loại thu / chi không có trong danh mục.');
+    if (c.direction !== direction) throw new DomainError('CATEGORY_WRONG_DIRECTION', `«${c.name}» là loại ${c.direction === 'in' ? 'thu' : 'chi'}, không dùng cho phiếu này.`);
+    return c;
+  }
+  const d = DEFAULT_CATEGORIES.find((x) => x.kind === kind)!;
+  const [c] = await q.select().from(cashCategories).where(and(eq(cashCategories.companyId, companyId), eq(cashCategories.direction, d.direction), eq(cashCategories.name, d.name)));
+  return c!;
 }

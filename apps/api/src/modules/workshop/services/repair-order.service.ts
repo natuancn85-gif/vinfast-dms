@@ -4,7 +4,7 @@
  * Chứng từ: XL (Nợ phụ tùng ở lệnh / Có hàng tồn), TL (ngược lại), DV (thu tiền, doanh thu xưởng, giá vốn theo Phân loại TT).
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, like, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, like, sql } from 'drizzle-orm';
 import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -21,7 +21,7 @@ import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP
 type Q = Db | Tx;
 type Ro = typeof repairOrders.$inferSelect;
 type Line = typeof repairOrderLines.$inferSelect;
-type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string };
+type Pay = { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string };
 
 export interface RoLineIn {
   lineType: 'labor' | 'part';
@@ -507,7 +507,7 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
       branchId: p.branchId,
       userId: p.userId,
       docId: doc.doc.id,
-      rows: tillRows(p.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId, bankRef: x.ref })),
+      rows: tillRows(p.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'workshop', refId: ro.id, customerId: ro.customerId, bankRef: x.ref, bankAccountId: x.bankAccountId })),
     });
     const [r] = await tx
       .update(repairOrders)
@@ -624,12 +624,28 @@ export async function activeJobs(q: Q, branchId: string, userId: string) {
   }));
 }
 
-export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string }) {
+export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string; all?: boolean }) {
   const conds = [eq(repairOrders.branchId, branchId)];
   if (o.status) conds.push(sql`${repairOrders.status} = ${o.status}`);
-  else conds.push(sql`(${repairOrders.status} in ('draft','quoted','in_progress','done') or ${repairOrders.openedAt} > now() - interval '30 days')`);
+  else if (!o.all) conds.push(sql`(${repairOrders.status} in ('draft','quoted','in_progress','done') or ${repairOrders.openedAt} > now() - interval '30 days')`);
   if (o.vin) conds.push(eq(repairOrders.vin, o.vin.toUpperCase()));
-  return q.select().from(repairOrders).where(and(...conds)).orderBy(desc(repairOrders.openedAt)).limit(200);
+  // W31: kèm tên khách cho màn danh sách lệnh (tìm theo khách).
+  return q
+    .select({
+      ...getTableColumns(repairOrders),
+      customerName: sql<string | null>`(select c.name from customers c where c.id = ${repairOrders.customerId})`,
+      customerPhone: sql<string | null>`(select c.phone from customers c where c.id = ${repairOrders.customerId})`,
+      // W32: một danh sách gộp Sửa chữa + Bảo hành: lệnh có dòng VinFast trả (bảo hành) là lệnh Bảo hành.
+      kind: sql<'repair' | 'warranty'>`case when exists (select 1 from repair_order_lines l where l.ro_id = ${repairOrders.id} and l.pay_type = 'warranty') or ${repairOrders.serviceType} = 'Bảo hành' then 'warranty' else 'repair' end`,
+      warrantyAmount: sql<string>`(select coalesce(sum(l.amount), 0)::text from repair_order_lines l where l.ro_id = ${repairOrders.id} and l.pay_type = 'warranty')`,
+      // ĐXBH trên DMS (theo số LSC): số, trạng thái nguyên chữ.
+      dmsWcNo: sql<string | null>`(select w.dms_wc_no from dms_warranty_claims w where ${repairOrders.dmsRoNo} is not null and w.dms_ro_no = ${repairOrders.dmsRoNo} order by w.dms_created_at desc nulls last limit 1)`,
+      dmsWcStatus: sql<string | null>`(select w.dms_status from dms_warranty_claims w where ${repairOrders.dmsRoNo} is not null and w.dms_ro_no = ${repairOrders.dmsRoNo} order by w.dms_created_at desc nulls last limit 1)`,
+    })
+    .from(repairOrders)
+    .where(and(...conds))
+    .orderBy(desc(repairOrders.openedAt))
+    .limit(o.all ? 2000 : 200);
 }
 
 /** Bảng chép sang DMS: `open` = lần ngồi 1 (tạo LSC, Phát hành) · `return` = lần ngồi 2 (Xuất phụ tùng theo LSC, Hoàn thành, Xuất phiếu thu). */

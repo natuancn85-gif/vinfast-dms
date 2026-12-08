@@ -2,14 +2,16 @@
  * Công nợ VinFast (T12A, T13): bảng tiền VinFast còn nợ, khoản còn mở, chờ ghi sổ (bảo hành, GSM đã duyệt),
  * ghi tiền VinFast trả / trả VinFast / bù trừ, sổ theo kỳ (tải Excel), dán bảng đối soát công nợ từ DMS.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { copyText } from '../components/CopySheet';
 import { MoneyInput } from '../components/Payments';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, download } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';
+import { FilterGroup, ListLayout, SearchBar, matchText } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
+import { KvCol, KvGrid, KvRow, KvSection, Modal } from '../components/Modal';
 
 type Account = 'ap_vf' | 'ar_vf_dc' | 'ar_vf_warranty' | 'ar_vf_gsm' | 'ar_vf_other';
 export const ACCOUNT_LABEL: Record<Account, string> = {
@@ -67,7 +69,7 @@ const thisPeriod = () => {
   return `${d.getMonth() + 1}/${d.getFullYear()}`;
 };
 
-function Owed() {
+function Owed({ q = '' }: { q?: string }) {
   const r = useApi<Receivables>('/vf-receivables');
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -87,7 +89,7 @@ function Owed() {
         ]}
       />
       <DataTable
-        rows={r.data.items}
+        rows={r.data.items.filter((i) => matchText(q, [i.dmsRef, i.stage, i.dmsStatus, i.kind]))}
         rowKey={(i) => `${i.kind}-${i.dmsRef}`}
         columns={[
           { key: 'r', label: 'Mã DMS', render: (i) => (i.red ? <strong className="error">{i.dmsRef}</strong> : i.dmsRef) },
@@ -100,17 +102,18 @@ function Owed() {
   );
 }
 
-function PaymentForm({ preset, onDone }: { preset: OpenItem[]; onDone: () => void }) {
+function PaymentForm({ preset, onDone, onClose }: { preset: OpenItem[]; onDone: () => void; onClose: () => void }) {
   const [kind, setKind] = useState<'in' | 'out' | 'offset'>('in');
   const [method, setMethod] = useState<'bank' | 'cash'>('bank');
   const [txnDate, setDate] = useState('');
   const [bankRef, setBankRef] = useState('');
-  const [lines, setLines] = useState(() => preset.map((p) => ({ account: p.account, ref: p.ref, amount: p.open })));
+  const [lines, setLines] = useState(() => (preset.length ? preset.map((p) => ({ account: p.account, ref: p.ref, amount: p.open })) : [{ account: 'ar_vf_other' as Account, ref: '', amount: '' }]));
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const total = lines.reduce((s, l) => s + BigInt(l.amount || '0'), 0n);
+  const needRef = kind !== 'offset' && method === 'bank';
   const go = async () => {
     setBusy(true);
     setErr(null);
@@ -125,78 +128,130 @@ function PaymentForm({ preset, onDone }: { preset: OpenItem[]; onDone: () => voi
       setBusy(false);
     }
   };
-  if (ok) return <Notice tone="ok">{ok}</Notice>;
+  const setLine = (i: number, p: Partial<(typeof lines)[number]>) => setLines(lines.map((x, j) => (j === i ? { ...x, ...p } : x)));
   return (
-    <div className="card stack">
-      <h2>Ghi tiền với VinFast</h2>
-      <div className="row">
-        <Select aria-label="Loại" value={kind} onChange={(e) => setKind(e.target.value as 'in' | 'out' | 'offset')}>
-          <option value="in">VinFast trả tiền cho đại lý</option>
-          <option value="out">Đại lý trả tiền VinFast</option>
-          <option value="offset">VinFast bù trừ công nợ</option>
-        </Select>
-        {kind !== 'offset' && (
-          <Select aria-label="Hình thức" value={method} onChange={(e) => setMethod(e.target.value as 'bank' | 'cash')}>
-            <option value="bank">Chuyển khoản</option>
-            <option value="cash">Tiền mặt</option>
-          </Select>
-        )}
-      </div>
-      <div className="row">
-        <Input type="date" aria-label="Ngày" value={txnDate} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto' }} />
-        <Input placeholder="Số tham chiếu ngân hàng" value={bankRef} onChange={(e) => setBankRef(e.target.value)} style={{ flex: 1 }} />
-      </div>
-      {lines.map((l, i) => (
-        <div key={i} className="row">
-          <Select aria-label="Tài khoản" value={l.account} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, account: e.target.value as Account } : x)))} style={{ width: 'auto' }}>
-            {Object.entries(ACCOUNT_LABEL).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </Select>
-          <Input aria-label="Mã khoản" placeholder="Mã DMS / số chứng từ" value={l.ref} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, ref: e.target.value } : x)))} style={{ flex: 1 }} />
-          <div style={{ width: 140 }}>
-            <MoneyInput label={`Số tiền dòng ${i + 1}`} value={l.amount} onChange={(v) => setLines(lines.map((x, j) => (j === i ? { ...x, amount: v } : x)))} />
-          </div>
-          <Button kind="ghost" aria-label="Bỏ dòng" onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-            ✕
+    <Modal
+      title="Ghi tiền với VinFast"
+      size="lg"
+      note="Mỗi dòng là một khoản công nợ VinFast (mã DMS / số chứng từ). Chuyển khoản bắt buộc số tham chiếu ngân hàng để đối chiếu sao kê."
+      onClose={onClose}
+      footer={
+        <>
+          <Button kind="secondary" onClick={onClose}>
+            {ok ? 'Đóng' : 'Bỏ qua'}
           </Button>
-        </div>
-      ))}
-      <Button kind="ghost" onClick={() => setLines([...lines, { account: 'ar_vf_other', ref: '', amount: '' }])}>
-        + Thêm dòng
-      </Button>
-      <p className="total">
-        Tổng: <strong>{fmtMoney(total.toString())}</strong>
-      </p>
-      <ErrorBox error={err} />
-      <Button busy={busy} disabled={(kind !== 'offset' && method === 'bank' && bankRef.trim().length < 3) || !lines.length || lines.some((l) => !l.ref.trim() || !l.amount)} onClick={go}>
-        Ghi sổ
-      </Button>
-    </div>
+          {!ok && (
+            <Button busy={busy} disabled={(needRef && bankRef.trim().length < 3) || !lines.length || lines.some((l) => !l.ref.trim() || !l.amount)} onClick={go}>
+              Ghi sổ
+            </Button>
+          )}
+        </>
+      }
+    >
+      {ok ? (
+        <Notice tone="ok">{ok}</Notice>
+      ) : (
+        <>
+          <KvGrid>
+            <KvCol>
+              <KvRow label="Mã phiếu">
+                <Input aria-label="Mã phiếu" value="Tự động" disabled />
+              </KvRow>
+              <KvRow label="Loại" req>
+                <Select aria-label="Loại" value={kind} onChange={(e) => setKind(e.target.value as 'in' | 'out' | 'offset')}>
+                  <option value="in">VinFast trả tiền cho đại lý</option>
+                  <option value="out">Đại lý trả tiền VinFast</option>
+                  <option value="offset">VinFast bù trừ công nợ</option>
+                </Select>
+              </KvRow>
+              {kind !== 'offset' && (
+                <KvRow label="Hình thức" req>
+                  <Select aria-label="Hình thức" value={method} onChange={(e) => setMethod(e.target.value as 'bank' | 'cash')}>
+                    <option value="bank">Chuyển khoản</option>
+                    <option value="cash">Tiền mặt</option>
+                  </Select>
+                </KvRow>
+              )}
+            </KvCol>
+            <KvCol>
+              <KvRow label="Ngày" hint="Trống = hôm nay.">
+                <Input type="date" aria-label="Ngày" value={txnDate} onChange={(e) => setDate(e.target.value)} />
+              </KvRow>
+              <KvRow label="Số tham chiếu" req={needRef} hint={needRef ? 'Ít nhất 3 ký tự.' : undefined}>
+                <Input aria-label="Số tham chiếu ngân hàng" placeholder="Mã giao dịch ngân hàng" value={bankRef} maxLength={100} onChange={(e) => setBankRef(e.target.value)} />
+              </KvRow>
+              <KvRow label="Tổng tiền">
+                <strong>{fmtMoney(total.toString())}</strong>
+              </KvRow>
+            </KvCol>
+          </KvGrid>
+          <KvSection title="Các khoản">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Loại công nợ</th>
+                  <th>Mã DMS / số chứng từ</th>
+                  <th className="num">Số tiền</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((l, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <td>
+                      <Select aria-label="Tài khoản" value={l.account} onChange={(e) => setLine(i, { account: e.target.value as Account })}>
+                        {Object.entries(ACCOUNT_LABEL).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </Select>
+                    </td>
+                    <td>
+                      <Input aria-label="Mã khoản" placeholder="Mã DMS / số chứng từ" value={l.ref} onChange={(e) => setLine(i, { ref: e.target.value })} />
+                    </td>
+                    <td style={{ width: 160 }}>
+                      <MoneyInput label={`Số tiền dòng ${i + 1}`} value={l.amount} onChange={(v) => setLine(i, { amount: v })} />
+                    </td>
+                    <td>
+                      <Button kind="ghost" aria-label="Bỏ dòng" onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+                        ✕
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <Button kind="ghost" onClick={() => setLines([...lines, { account: 'ar_vf_other', ref: '', amount: '' }])}>
+              + Thêm dòng
+            </Button>
+          </KvSection>
+          <ErrorBox error={err} />
+        </>
+      )}
+    </Modal>
   );
 }
 
-function OpenItems() {
+function OpenItems({ q = '', openForm = 0 }: { q?: string; openForm?: number }) {
   const { can } = useSession();
   const r = useApi<OpenItem[]>('/vf-ledger/open');
   const [picked, setPicked] = useState<string[]>([]);
   const [form, setForm] = useState<OpenItem[] | null>(null);
+  useEffect(() => {
+    if (openForm && r.data) setForm(r.data.filter((i) => picked.includes(`${i.account}|${i.ref}`)));
+  }, [openForm, !!r.data]);
   const k = (i: OpenItem) => `${i.account}|${i.ref}`;
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   return (
     <div className="stack">
-      {form ? (
-        <PaymentForm preset={form} onDone={() => (r.reload(), setPicked([]))} />
-      ) : (
-        can('vf.ledger.manage') && (
-          <Button onClick={() => setForm(r.data!.filter((i) => picked.includes(k(i))))}>{picked.length ? `Ghi tiền cho ${picked.length} khoản đã chọn` : 'Ghi tiền với VinFast'}</Button>
-        )
-      )}
+      {form && <PaymentForm preset={form} onClose={() => setForm(null)} onDone={() => (r.reload(), setPicked([]))} />}
+      {can('vf.ledger.manage') && <Button onClick={() => setForm(r.data!.filter((i) => picked.includes(k(i))))}>{picked.length ? `Ghi tiền cho ${picked.length} khoản đã chọn` : 'Ghi tiền với VinFast'}</Button>}
       <DataTable
-        rows={r.data}
+        rows={r.data.filter((i) => matchText(q, [i.ref, i.name, ACCOUNT_LABEL[i.account], ...i.docNos]))}
         rowKey={k}
         columns={[
           {
@@ -475,22 +530,35 @@ function Recons() {
 
 const TABS = { owed: 'VinFast còn nợ', open: 'Khoản còn mở', pending: 'Chờ ghi sổ', ledger: 'Sổ theo kỳ', recon: 'Đối soát' } as const;
 
+/** W31: khuôn chung: chọn sổ ở cột trái, ô tìm ở trên (lọc mã khoản, mã DMS, chứng từ), nút "+ Ghi tiền với VinFast". */
 export function VfLedger() {
+  const { can } = useSession();
   const [tab, setTab] = useState<keyof typeof TABS>('owed');
+  const [q, setQ] = useState('');
+  const [pay, setPay] = useState(0);
   return (
     <Page title="Công nợ VinFast">
-      <div className="row tabs">
-        {(Object.keys(TABS) as (keyof typeof TABS)[]).map((t) => (
-          <Button key={t} kind={tab === t ? 'primary' : 'secondary'} onClick={() => setTab(t)}>
-            {TABS[t]}
-          </Button>
-        ))}
-      </div>
-      {tab === 'owed' && <Owed />}
-      {tab === 'open' && <OpenItems />}
-      {tab === 'pending' && <PendingBook />}
-      {tab === 'ledger' && <PeriodLedger />}
-      {tab === 'recon' && <Recons />}
+      <ListLayout
+        filters={
+          <FilterGroup title="Xem">
+            <div className="radio-list">
+              {(Object.keys(TABS) as (keyof typeof TABS)[]).map((t) => (
+                <label key={t}>
+                  <input type="radio" name="vf-tab" checked={tab === t} onChange={() => setTab(t)} /> {TABS[t]}
+                </label>
+              ))}
+            </div>
+          </FilterGroup>
+        }
+        search={<SearchBar label="Tìm công nợ VinFast" placeholder="Theo mã DMS, mã khoản, số chứng từ, bước đang chờ…" value={q} onChange={setQ} />}
+        actions={can('vf.ledger.manage') && <Button onClick={() => (setTab('open'), setPay((n) => n + 1))}>+ Ghi tiền với VinFast</Button>}
+      >
+        {tab === 'owed' && <Owed q={q} />}
+        {tab === 'open' && <OpenItems q={q} openForm={pay} />}
+        {tab === 'pending' && <PendingBook />}
+        {tab === 'ledger' && <PeriodLedger />}
+        {tab === 'recon' && <Recons />}
+      </ListLayout>
     </Page>
   );
 }

@@ -6,6 +6,7 @@ import { IdempotencyLockInterceptor } from '../../common/idempotency-lock.interc
 import { DB } from '../../db.provider.js';
 import { AuthController } from './controllers/auth.controller.js';
 import { HealthController } from './controllers/health.controller.js';
+import { StaffController } from './controllers/staff.controller.js';
 import { AUTH_SECRET, AuthGuard } from './services/auth.guard.js';
 import { AuthService } from './services/auth.service.js';
 import { authSecret } from './services/token.js';
@@ -13,7 +14,7 @@ import { authSecret } from './services/token.js';
 /** Nền tảng: đăng nhập, phân quyền theo chi nhánh, lỗi `{ code, message }`. */
 @Global()
 @Module({
-  controllers: [AuthController, HealthController],
+  controllers: [AuthController, HealthController, StaffController],
   providers: [
     { provide: AUTH_SECRET, useFactory: authSecret },
     { provide: AuthService, inject: [DB, AUTH_SECRET], useFactory: (db: Db, s: string) => new AuthService(db, s) },

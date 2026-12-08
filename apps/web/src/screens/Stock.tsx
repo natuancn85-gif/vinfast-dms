@@ -2,14 +2,19 @@
  * Kho (T04, T06): tồn theo kho (tìm mã, giá trị nếu có quyền xem giá vốn), thẻ xe/pin theo số khung,
  * đặt phụ tùng (gợi ý DMS + PM, lập phiếu, tải file đặt nhập DMS, theo dõi PO → POSO → DO), gợi ý đặt xe.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
+import { ItemSearch, specOf } from '../components/ItemSearch';
 import { ScanInput } from '../components/ScanInput';
+import { Link, navigate } from '../lib/router';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, download } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
-import { useWarehouses, whLabel } from '../lib/warehouses';
+import { DOC_TYPES } from '@vin/shared';
+import type { ProductRow } from './Products';
+import { MAIN_KINDS, useWarehouses, WAREHOUSE_KIND, whLabel } from '../lib/warehouses';
 
 interface StockRow {
   productCode: string;
@@ -26,6 +31,8 @@ interface SerialCard {
 interface Suggestion {
   productCode: string;
   productName: string;
+  uom?: string | null;
+  spec?: string;
   dmsStock: number;
   pmStock: string;
   onOrder: number;
@@ -44,7 +51,7 @@ interface Order {
   desiredDate: string | null;
   createdAt: string;
   exportedAt: string | null;
-  lines: { productCode: string; qty: number; suggestedQty: number | null }[];
+  lines: { productCode: string; name: string | null; uom: string | null; spec: string | null; qty: number; suggestedQty: number | null }[];
   tracking: { productCode: string; ordered: number; confirmed: number | null; delivered: number; received: string }[] | null;
 }
 interface VehicleSuggestion {
@@ -108,72 +115,48 @@ function SerialLookup() {
   );
 }
 
-export function Stock() {
-  const w = useWarehouses();
-  const [wh, setWh] = useState('');
-  const [q, setQ] = useState('');
-  const [search, setSearch] = useState('');
-  const whId = wh || w.main?.id || '';
-  const r = useApi<StockRow[]>(whId ? '/inventory/stock' : null, { warehouseId: whId, q: search || undefined });
-  const hasValue = r.data?.some((x) => x.value !== undefined);
+/** W26: thẻ kho một mã (từng lần nhập / xuất, tồn sau mỗi lần). */
+function StockCard({ warehouseId, productCode, onClose }: { warehouseId: string; productCode: string; onClose: () => void }) {
+  const r = useApi<{ docNo: string; docType: string; txnTime: string; qty: string; serial: string | null; balance: string }[]>('/inventory/stock-card', { warehouseId, productCode });
   return (
-    <Page title="Tồn kho">
+    <div className="card stack">
       <div className="row">
-        <Select aria-label="Kho" value={whId} onChange={(e) => setWh(e.target.value)} style={{ width: 'auto' }}>
-          {w.all.map((x) => (
-            <option key={x.id} value={x.id}>
-              {whLabel(x)}
-            </option>
-          ))}
-        </Select>
-        <Input placeholder="Tìm mã" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setSearch(q)} style={{ flex: 1 }} />
-        <Button kind="secondary" onClick={() => setSearch(q)}>
-          Tìm
+        <h2 style={{ flex: 1, margin: 0 }}>Thẻ kho · {productCode}</h2>
+        <Button kind="ghost" onClick={onClose}>
+          Đóng
         </Button>
       </div>
-      <SerialLookup />
-      <ErrorBox error={r.error ?? w.error} onRetry={r.reload} />
-      {r.loading && !r.data && <Loading />}
+      <ErrorBox error={r.error} />
       {r.data && (
         <DataTable
-          rows={r.data}
-          rowKey={(x) => x.productCode}
+          rows={[...r.data].reverse()}
+          rowKey={(x) => `${x.docNo}|${x.txnTime}|${x.serial ?? ''}|${x.qty}`}
           columns={[
-            { key: 'c', label: 'Mã', render: (x) => x.productCode },
-            { key: 'k', label: 'Loại', render: (x) => KIND[x.itemKind] ?? x.itemKind },
-            { key: 'q', label: 'Tồn', align: 'right', render: (x) => fmtQty(x.qty) },
-            ...(hasValue ? [{ key: 'v', label: 'Giá trị', align: 'right' as const, render: (x: StockRow) => fmtMoney(x.value) }] : []),
-            { key: 's', label: 'Số khung / số pin', render: (x) => (x.serials.length ? x.serials.slice(0, 5).join(', ') + (x.serials.length > 5 ? ` … (${x.serials.length})` : '') : '') },
+            { key: 't', label: 'Thời gian', render: (x) => fmtDateTime(x.txnTime) },
+            { key: 'd', label: 'Chứng từ', render: (x) => `${x.docNo} · ${(DOC_TYPES as Record<string, string>)[x.docType] ?? x.docType}` },
+            { key: 's', label: 'Số khung / serial', render: (x) => x.serial ?? '' },
+            { key: 'q', label: 'Nhập / xuất', align: 'right', render: (x) => (Number(x.qty) > 0 ? `+${fmtQty(x.qty)}` : fmtQty(x.qty)) },
+            { key: 'b', label: 'Tồn sau', align: 'right', render: (x) => fmtQty(x.balance) },
           ]}
         />
       )}
-    </Page>
+    </div>
   );
 }
 
-function NewOrder({ onDone }: { onDone: () => void }) {
-  const s = useApi<Suggestion[]>('/purchasing/suggestions');
-  const [qty, setQty] = useState<Record<string, string>>({});
-  const [extra, setExtra] = useState<{ productCode: string; qty: string }[]>([]);
-  const [type, setType] = useState<'reserve' | 'urgent'>('reserve');
-  const [ro, setRo] = useState('');
-  const [desired, setDesired] = useState('');
+/** W26: Kho xe không nhận phụ tùng; xe đang nằm ở Kho phụ tùng, quà nằm lẫn → chuyển về đúng kho (phiếu chuyển kho thật). */
+function TidyButton({ onDone }: { onDone: () => void }) {
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<Error | null>(null);
-  const val = (x: Suggestion) => qty[x.productCode] ?? String(x.qty);
-  const lines = [
-    ...(s.data ?? []).map((x) => ({ productCode: x.productCode, qty: Number(val(x)) || 0, suggestedQty: x.dmsSuggested })),
-    ...extra.map((x) => ({ productCode: x.productCode.trim().toUpperCase(), qty: Number(x.qty) || 0 })),
-  ].filter((l) => l.productCode && l.qty > 0);
   const go = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await api('/purchasing/orders', { body: { orderType: type, dmsRoNo: ro || undefined, desiredDate: desired || undefined, lines }, idempotencyKey: key });
+      const r = await api<{ moved: { what: string; count: number; docNo: string }[] }>('/inventory/tidy', { body: {}, idempotencyKey: key });
       setKey(crypto.randomUUID());
-      setExtra([]);
-      setQty({});
+      setMsg(r.moved.length ? r.moved.map((m) => `${m.what === 'xe' ? 'Chuyển' : 'Chuyển'} ${m.count} ${m.what === 'xe' ? 'xe sang Kho xe' : 'mã quà sang Kho quà tặng'} (phiếu ${m.docNo})`).join('; ') : 'Các kho đã đúng chỗ, không cần chuyển.');
       onDone();
     } catch (e) {
       setErr(e as Error);
@@ -182,50 +165,265 @@ function NewOrder({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <div className="card stack">
-      <h2>Lập phiếu đặt phụ tùng</h2>
-      <div className="row">
-        <Select aria-label="Loại đơn" value={type} onChange={(e) => setType(e.target.value as 'reserve' | 'urgent')} style={{ width: 'auto' }}>
-          <option value="reserve">Đơn dự trữ</option>
-          <option value="urgent">Đơn khẩn (theo LSC)</option>
-        </Select>
-        {type === 'urgent' && <Input placeholder="Số LSC tham chiếu" value={ro} onChange={(e) => setRo(e.target.value)} style={{ flex: 1 }} />}
-        <Input type="date" aria-label="Ngày mong muốn nhận" value={desired} onChange={(e) => setDesired(e.target.value)} style={{ width: 'auto' }} />
-      </div>
-      <ErrorBox error={s.error} />
-      {s.data && s.data.length === 0 && <p className="muted">Không có gợi ý đặt (thả file Gợi ý đặt hàng min-max của DMS để có số).</p>}
-      {s.data && s.data.length > 0 && (
-        <DataTable
-          rows={s.data}
-          rowKey={(x) => x.productCode}
-          columns={[
-            { key: 'c', label: 'Mã', render: (x) => (x.differs ? <strong title="Số PM khác số DMS">{x.productCode} ⚠</strong> : x.productCode) },
-            { key: 'n', label: 'Tên', render: (x) => x.productName },
-            { key: 's', label: 'Tồn DMS / PM', align: 'right', render: (x) => `${x.dmsStock} / ${fmtQty(x.pmStock)}` },
-            { key: 'o', label: 'Đang về', align: 'right', render: (x) => String(x.onOrder) },
-            { key: 'g', label: 'Gợi ý DMS / PM', align: 'right', render: (x) => `${x.dmsSuggested} / ${x.pmSuggested}` },
-            {
-              key: 'q',
-              label: 'Đặt',
-              render: (x) => <Input aria-label={`Đặt ${x.productCode}`} inputMode="numeric" value={val(x)} onChange={(e) => setQty({ ...qty, [x.productCode]: e.target.value.replace(/\D/g, '') })} style={{ width: 70 }} />,
-            },
-          ]}
-        />
-      )}
-      {extra.map((x, i) => (
-        <div key={i} className="row">
-          <Input placeholder="Mã phụ tùng" value={x.productCode} onChange={(e) => setExtra(extra.map((y, j) => (j === i ? { ...y, productCode: e.target.value } : y)))} style={{ flex: 1 }} />
-          <Input aria-label="Số lượng" inputMode="numeric" value={x.qty} onChange={(e) => setExtra(extra.map((y, j) => (j === i ? { ...y, qty: e.target.value.replace(/\D/g, '') } : y)))} style={{ width: 70 }} />
-        </div>
-      ))}
-      <Button kind="ghost" onClick={() => setExtra([...extra, { productCode: '', qty: '1' }])}>
-        + Thêm mã ngoài gợi ý
+    <>
+      <Button kind="secondary" busy={busy} onClick={() => void go()}>
+        Xếp hàng về đúng kho
       </Button>
+      {msg && <Notice tone="ok">{msg}</Notice>}
       <ErrorBox error={err} />
-      <Button busy={busy} disabled={!lines.length || (type === 'urgent' && !ro.trim())} onClick={go}>
-        Lập phiếu ({lines.length} mã)
-      </Button>
-    </div>
+    </>
+  );
+}
+
+/** W31: Thẻ kho theo khuôn chung: lọc trái (kho, loại hàng, còn hàng), tìm gõ là ra, dòng tổng, chia trang; bấm dòng xem thẻ kho. */
+export function Stock() {
+  const w = useWarehouses();
+  const { can } = useSession();
+  const [wh, setWh] = useState('');
+  const [q, setQ] = useState('');
+  const [search, setSearch] = useState('');
+  const [kinds, setKinds] = useState<string[]>([]);
+  const [card, setCard] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  const whId = wh || w.vehicles?.id || w.main?.id || '';
+  const r = useApi<StockRow[]>(whId ? '/inventory/stock' : null, { warehouseId: whId, q: search || undefined });
+  const hasValue = r.data?.some((x) => x.value !== undefined);
+  const cur = w.all.find((x) => x.id === whId);
+  const kindOpts = [...new Set((r.data ?? []).map((x) => x.itemKind))].map((k) => [k, KIND[k] ?? k] as const);
+  const rows = (r.data ?? []).filter((x) => !kinds.length || kinds.includes(x.itemKind));
+  const total = rows.reduce((a, x) => a + Number(x.qty), 0);
+  const value = rows.reduce((a, x) => a + BigInt(x.value ?? '0'), 0n);
+  const { view, pager } = usePager(rows, 'mã', JSON.stringify([whId, search, kinds]));
+  return (
+    <Page title="Thẻ kho, tìm số khung">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Kho">
+              <div className="radio-list">
+                {w.mine.map((x) => (
+                  <label key={x.id}>
+                    <input type="radio" name="tk-kho" checked={x.id === whId} onChange={() => (setWh(x.id), setCard(null), setKinds([]))} /> {whLabel(x)}
+                  </label>
+                ))}
+              </div>
+            </FilterGroup>
+            <FilterGroup title="Loại hàng">{kindOpts.length ? <CheckList options={kindOpts} value={kinds} onChange={setKinds} /> : <span className="small muted">Kho trống</span>}</FilterGroup>
+          </>
+        }
+        search={<SearchBar label="Tìm hàng trong kho" placeholder="Tìm mã hoặc tên hàng trong kho đang chọn" value={q} onChange={setQ} />}
+        actions={can('stock.transfer') ? <TidyButton onDone={r.reload} /> : undefined}
+      >
+        {card && whId && <StockCard warehouseId={whId} productCode={card} onClose={() => setCard(null)} />}
+        <ErrorBox error={r.error ?? w.error} onRetry={r.reload} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Mã hàng</th>
+                  <th>Loại</th>
+                  <th className="num">Tồn</th>
+                  {hasValue && <th className="num">Giá trị</th>}
+                  <th>Số khung / số pin</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>
+                    {rows.length} mã {cur ? `· ${whLabel(cur)}` : ''}
+                  </td>
+                  <td />
+                  <td className="num">{fmtQty(String(total))}</td>
+                  {hasValue && <td className="num">{fmtMoney(value.toString())}</td>}
+                  <td className="small muted">Bấm một dòng để xem thẻ kho</td>
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={hasValue ? 5 : 4} className="muted">
+                      Không có hàng nào khớp.
+                    </td>
+                  </tr>
+                )}
+                {view.map((x) => (
+                  <tr key={x.productCode} className="clickable" onClick={() => setCard(x.productCode)}>
+                    <td className="mono">{x.productCode}</td>
+                    <td>{KIND[x.itemKind] ?? x.itemKind}</td>
+                    <td className="num">{fmtQty(x.qty)}</td>
+                    {hasValue && <td className="num">{fmtMoney(x.value)}</td>}
+                    <td className="mono small">{x.serials.length ? x.serials.slice(0, 5).join(', ') + (x.serials.length > 5 ? ` … (${x.serials.length})` : '') : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+        <SerialLookup />
+      </ListLayout>
+    </Page>
+  );
+}
+
+/** Mã hiển thị của phiếu đặt: DPT + ngày giờ lập (phiếu đặt không có số chứng từ). */
+const codeOf = (o: Order) => {
+  const d = new Date(new Date(o.createdAt).getTime() + 7 * 3600_000).toISOString();
+  return `DPT${d.slice(2, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${d.slice(11, 13)}${d.slice(14, 16)}`;
+};
+
+interface OrderLine {
+  productCode: string;
+  name: string;
+  uom: string | null;
+  spec: string;
+  onHand: string;
+  onOrder: number | null;
+  suggested: string;
+  qty: string;
+  suggestedQty?: number;
+}
+
+/**
+ * W32: màn lập phiếu đặt phụ tùng như KiotViet: tìm hàng theo trường Hàng hóa (mã, tên, nhóm, loại xe…) ở trên;
+ * bảng STT, Mã, Tên, ĐVT, Thông số, Tồn, Đang về, Gợi ý, SL đặt; cột phải: loại đơn, số LSC, ngày mong muốn, tổng, Lưu.
+ * Nút "Lấy gợi ý DMS" điền sẵn các mã DMS gợi ý (min-max).
+ */
+export function PurchasingNew() {
+  const { branch, user } = useSession();
+  const s = useApi<Suggestion[]>('/purchasing/suggestions');
+  const [lines, setLines] = useState<OrderLine[]>([]);
+  const [type, setType] = useState<'reserve' | 'urgent'>('reserve');
+  const [ro, setRo] = useState('');
+  const [desired, setDesired] = useState('');
+  const [key] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const sugOf = (c: string) => s.data?.find((x) => x.productCode === c);
+  const add = (p: ProductRow) =>
+    setLines((ls) => {
+      if (ls.some((l) => l.productCode === p.productCode)) return ls;
+      const g = sugOf(p.productCode);
+      return [...ls, { productCode: p.productCode, name: p.name, uom: p.uom, spec: specOf(p), onHand: p.onHand, onOrder: g?.onOrder ?? null, suggested: g ? `${g.dmsSuggested} / ${g.pmSuggested}` : '', qty: String(g?.qty || 1), suggestedQty: g?.dmsSuggested }];
+    });
+  const fromSuggest = () =>
+    setLines((ls) => [
+      ...ls,
+      ...(s.data ?? [])
+        .filter((g) => g.qty > 0 && !ls.some((l) => l.productCode === g.productCode))
+        .map((g) => ({ productCode: g.productCode, name: g.productName, uom: g.uom ?? null, spec: g.spec ?? '', onHand: g.pmStock, onOrder: g.onOrder, suggested: `${g.dmsSuggested} / ${g.pmSuggested}`, qty: String(g.qty), suggestedQty: g.dmsSuggested })),
+    ]);
+  const ok = lines.filter((l) => Number(l.qty) > 0);
+  const total = ok.reduce((a, l) => a + Number(l.qty), 0);
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('/purchasing/orders', {
+        body: { orderType: type, dmsRoNo: ro || undefined, desiredDate: desired || undefined, lines: ok.map((l) => ({ productCode: l.productCode, qty: Number(l.qty), ...(l.suggestedQty !== undefined ? { suggestedQty: l.suggestedQty } : {}) })) },
+        idempotencyKey: key,
+      });
+      navigate('/purchasing');
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Page title="Đặt phụ tùng">
+      <div className="tf-grid">
+        <div className="card stack">
+          <div className="row">
+            <Link to="/purchasing" aria-label="Quay lại danh sách">
+              ←
+            </Link>
+            <strong>Đặt phụ tùng</strong>
+            <ItemSearch label="Tìm hàng đặt" placeholder="Tìm theo mã, tên, mã vạch, nhóm, loại xe, màu, vị trí…" kinds="part,accessory,battery" onPick={add} />
+            <Button kind="secondary" disabled={!s.data?.length} onClick={fromSuggest}>
+              Lấy gợi ý DMS{s.data?.length ? ` (${s.data.filter((g) => g.qty > 0).length})` : ''}
+            </Button>
+          </div>
+          <ErrorBox error={s.error} />
+          <div className="inv-table">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th>Mã hàng</th>
+                  <th>Tên hàng</th>
+                  <th>ĐVT</th>
+                  <th>Thông số</th>
+                  <th className="num">Tồn kho</th>
+                  <th className="num">Đang về</th>
+                  <th className="num">Gợi ý DMS / PM</th>
+                  <th style={{ width: 90 }}>SL đặt</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {lines.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="muted">
+                      Tìm hàng ở ô trên, hoặc bấm "Lấy gợi ý DMS" để điền sẵn.
+                    </td>
+                  </tr>
+                )}
+                {lines.map((l, i) => (
+                  <tr key={l.productCode}>
+                    <td>{i + 1}</td>
+                    <td className="mono">{l.productCode}</td>
+                    <td>{l.name}</td>
+                    <td>{l.uom ?? ''}</td>
+                    <td className="small">{l.spec}</td>
+                    <td className="num">{fmtQty(l.onHand)}</td>
+                    <td className="num">{l.onOrder ?? ''}</td>
+                    <td className="num">{l.suggested}</td>
+                    <td>
+                      <Input aria-label={`SL đặt ${l.productCode}`} inputMode="numeric" value={l.qty} style={{ width: 70, textAlign: 'center' }} onChange={(e) => setLines((ls) => ls.map((x) => (x.productCode === l.productCode ? { ...x, qty: e.target.value.replace(/\D/g, '') } : x)))} />
+                    </td>
+                    <td>
+                      <button type="button" className="x-btn" aria-label={`Bỏ ${l.productCode}`} onClick={() => setLines((ls) => ls.filter((x) => x.productCode !== l.productCode))}>
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <aside className="card stack tf-side">
+          <div className="small muted">
+            {branch?.name} · {user?.username}
+          </div>
+          <dl className="tf-dl">
+            <dt>Mã phiếu đặt</dt>
+            <dd className="muted">Mã phiếu tự động</dd>
+            <dt>Số mã</dt>
+            <dd>{ok.length}</dd>
+            <dt>Tổng số lượng</dt>
+            <dd>{total}</dd>
+          </dl>
+          <span className="field-label">Loại đơn</span>
+          <Select aria-label="Loại đơn" value={type} onChange={(e) => setType(e.target.value as 'reserve' | 'urgent')}>
+            <option value="reserve">Đơn dự trữ</option>
+            <option value="urgent">Đơn khẩn (theo LSC)</option>
+          </Select>
+          {type === 'urgent' && <Input aria-label="Số LSC tham chiếu" placeholder="Số LSC tham chiếu (bắt buộc)" value={ro} onChange={(e) => setRo(e.target.value)} />}
+          <span className="field-label">Ngày mong muốn nhận</span>
+          <Input type="date" aria-label="Ngày mong muốn nhận" value={desired} onChange={(e) => setDesired(e.target.value)} />
+          <ErrorBox error={err} />
+          <Button busy={busy} disabled={!ok.length || (type === 'urgent' && !ro.trim())} onClick={save}>
+            Lưu phiếu đặt
+          </Button>
+          <p className="small muted">Lưu xong, ở danh sách bấm "Tải file đặt" rồi nhập file vào DMS (Đặt hàng phụ tùng → Nhập Excel). PM tự khớp khi file PO về.</p>
+        </aside>
+      </div>
+    </Page>
   );
 }
 
@@ -234,7 +432,11 @@ export function Purchasing() {
   const r = useApi<Order[]>('/purchasing/orders');
   const v = useApi<VehicleSuggestion[]>('/purchasing/vehicle-suggestions');
   const [err, setErr] = useState<Error | null>(null);
-  const [showNew, setShowNew] = useState(false);
+  const [text, setText] = useState('');
+  const [sts, setSts] = useState<Order['status'][]>(['draft', 'exported', 'matched']);
+  const [types, setTypes] = useState<Order['orderType'][]>([]);
+  const [time, setTime] = useState(timeDefault('all'));
+  const [open, setOpen] = useState<string | null>(null);
   const file = async (o: Order) => {
     setErr(null);
     try {
@@ -269,50 +471,161 @@ export function Purchasing() {
       setErr(e as Error);
     }
   };
+  const all = r.data ?? [];
+  const rows = all.filter(
+    (o) =>
+      (!sts.length || sts.includes(o.status)) &&
+      (!types.length || types.includes(o.orderType)) &&
+      inTime(o.createdAt, time) &&
+      matchText(text, [o.dmsPoNo, o.dmsRoNo, codeOf(o), ...o.lines.flatMap((l) => [l.productCode, l.name, l.spec])]),
+  );
+  const pcs = rows.reduce((a, o) => a + o.lines.reduce((s, l) => s + l.qty, 0), 0);
+  const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, sts, types, time]));
   return (
-    <Page title="Đặt phụ tùng" actions={can('purchase.manage') && <Button onClick={() => setShowNew(!showNew)}>{showNew ? 'Đóng' : 'Lập phiếu đặt'}</Button>}>
-      {showNew && <NewOrder onDone={() => (setShowNew(false), r.reload())} />}
-      <ErrorBox error={err ?? r.error} />
-      {r.loading && !r.data && <Loading />}
-      {r.data && (
-        <DataTable
-          rows={r.data}
-          rowKey={(o) => o.id}
-          columns={[
-            { key: 'd', label: 'Ngày', render: (o) => fmtDate(o.createdAt) },
-            { key: 't', label: 'Loại', render: (o) => (o.orderType === 'urgent' ? `Khẩn · ${o.dmsRoNo ?? ''}` : 'Dự trữ') },
-            { key: 'l', label: 'Mã', render: (o) => `${o.lines.length} mã, ${o.lines.reduce((s, l) => s + l.qty, 0)} cái` },
-            { key: 's', label: 'Trạng thái', render: (o) => ORDER_STATUS[o.status] + (o.dmsPoNo ? ` · ${o.dmsPoNo}` : '') },
-            {
-              key: 'k',
-              label: 'Theo dõi',
-              render: (o) =>
-                o.tracking ? `nhận ${o.tracking.filter((l) => Number(l.received) >= (l.confirmed ?? l.ordered)).length}/${o.tracking.length} mã` : '',
-            },
-            {
-              key: 'b',
-              label: '',
-              render: (o) =>
-                can('purchase.manage') &&
-                o.status !== 'matched' && (
-                  <span className="row">
-                    <Button kind="secondary" onClick={() => file(o)}>
-                      Tải file đặt
-                    </Button>
-                    {o.status === 'exported' && (
-                      <Button kind="ghost" onClick={() => link(o)}>
-                        Ghép số PO
-                      </Button>
-                    )}
-                    <Button kind="ghost" onClick={() => cancel(o)}>
-                      Hủy
-                    </Button>
-                  </span>
-                ),
-            },
-          ]}
-        />
-      )}
+    <Page title="Đặt phụ tùng">
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Trạng thái">
+              <CheckList options={Object.entries(ORDER_STATUS) as [Order['status'], string][]} value={sts} onChange={setSts} />
+            </FilterGroup>
+            <FilterGroup title="Loại đơn">
+              <CheckList
+                options={
+                  [
+                    ['reserve', 'Dự trữ'],
+                    ['urgent', 'Khẩn (theo LSC)'],
+                  ] as const
+                }
+                value={types}
+                onChange={setTypes}
+              />
+            </FilterGroup>
+            <FilterGroup title="Thời gian">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <Button kind="ghost" onClick={() => (setSts([]), setTypes([]), setText(''), setTime(timeDefault('all')))}>
+              Bỏ hết lọc
+            </Button>
+          </>
+        }
+        search={<SearchBar label="Tìm phiếu đặt" placeholder="Theo mã phiếu, số PO, số LSC, mã / tên phụ tùng…" value={text} onChange={setText} />}
+        actions={
+          can('purchase.manage') && (
+            <Link to="/purchasing/new" className="btn btn-primary">
+              + Đặt phụ tùng
+            </Link>
+          )
+        }
+      >
+        <ErrorBox error={err ?? r.error} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-table card">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Mã phiếu đặt</th>
+                  <th>Ngày đặt</th>
+                  <th>Loại</th>
+                  <th>Số PO trên DMS</th>
+                  <th className="num">Số mã</th>
+                  <th className="num">Số lượng</th>
+                  <th>Đã nhận</th>
+                  <th>Trạng thái</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="inv-total">
+                  <td>{rows.length} phiếu</td>
+                  <td colSpan={4} />
+                  <td className="num">{pcs}</td>
+                  <td colSpan={3} />
+                </tr>
+                {view.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="muted">
+                      Không có phiếu đặt nào khớp điều kiện tìm.
+                    </td>
+                  </tr>
+                )}
+                {view.map((o) => [
+                  <tr key={o.id} className="clickable" onClick={() => setOpen(open === o.id ? null : o.id)}>
+                    <td className="mono">
+                      <strong>{codeOf(o)}</strong>
+                    </td>
+                    <td>{fmtDate(o.createdAt)}</td>
+                    <td>{o.orderType === 'urgent' ? `Khẩn · ${o.dmsRoNo ?? ''}` : 'Dự trữ'}</td>
+                    <td className="mono">{o.dmsPoNo ?? ''}</td>
+                    <td className="num">{o.lines.length}</td>
+                    <td className="num">{o.lines.reduce((s, l) => s + l.qty, 0)}</td>
+                    <td>{o.tracking ? `${o.tracking.filter((l) => Number(l.received) >= (l.confirmed ?? l.ordered)).length}/${o.tracking.length} mã` : ''}</td>
+                    <td>{ORDER_STATUS[o.status]}</td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      {can('purchase.manage') && o.status !== 'matched' && o.status !== 'cancelled' && (
+                        <span className="row">
+                          <Button kind="secondary" onClick={() => file(o)}>
+                            Tải file đặt
+                          </Button>
+                          {o.status === 'exported' && (
+                            <Button kind="ghost" onClick={() => link(o)}>
+                              Ghép số PO
+                            </Button>
+                          )}
+                          <Button kind="ghost" onClick={() => cancel(o)}>
+                            Hủy
+                          </Button>
+                        </span>
+                      )}
+                    </td>
+                  </tr>,
+                  open === o.id && (
+                    <tr key={`${o.id}-d`} className="inv-detail">
+                      <td colSpan={9}>
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Mã hàng</th>
+                              <th>Tên hàng</th>
+                              <th>ĐVT</th>
+                              <th>Thông số</th>
+                              <th className="num">Gợi ý</th>
+                              <th className="num">Đặt</th>
+                              <th className="num">VinFast xác nhận</th>
+                              <th className="num">Đã giao</th>
+                              <th className="num">Đã nhận</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {o.lines.map((l) => {
+                              const t = o.tracking?.find((x) => x.productCode === l.productCode);
+                              return (
+                                <tr key={l.productCode}>
+                                  <td className="mono">{l.productCode}</td>
+                                  <td>{l.name ?? ''}</td>
+                                  <td>{l.uom ?? ''}</td>
+                                  <td className="small">{l.spec ?? ''}</td>
+                                  <td className="num">{l.suggestedQty ?? ''}</td>
+                                  <td className="num">{l.qty}</td>
+                                  <td className="num">{t?.confirmed ?? ''}</td>
+                                  <td className="num">{t ? t.delivered : ''}</td>
+                                  <td className="num">{t ? fmtQty(t.received) : ''}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  ),
+                ])}
+              </tbody>
+            </table>
+            {pager}
+          </div>
+        )}
+      </ListLayout>
       {(r.data?.some((o) => o.status === 'draft') ?? false) && <Notice>Tải file đặt rồi nhập vào DMS (Đặt hàng phụ tùng → Nhập Excel). PM tự khớp khi file PO về.</Notice>}
       <details className="card">
         <summary>Gợi ý đặt xe (để chốt với quản lý vùng)</summary>

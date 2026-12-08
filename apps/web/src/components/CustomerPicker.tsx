@@ -9,6 +9,8 @@ import { api } from '../lib/api';
 import { maskPhone } from '../lib/format';
 import { ScanInput } from './ScanInput';
 import { Button, ErrorBox, Field, Input, Notice, Select } from './ui';
+import { KvRow, Modal } from './Modal';
+import { useApi } from '../lib/use-api';
 
 export interface Customer {
   id: string;
@@ -27,93 +29,124 @@ export interface Customer {
   ward?: string | null;
   source?: string | null;
   note?: string | null;
+  /** W26: nhóm khách (như app kiot-dvnn). */
+  groupName?: string | null;
+  /** W29: khu vực (thay tỉnh / xã / địa chỉ). */
+  area?: string | null;
+  /** W39: người phụ trách (tài khoản nhân viên), Facebook. */
+  ownerUserId?: string | null;
+  facebook?: string | null;
+  createdByName?: string | null;
+  createdAt?: string;
 }
-const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'province', 'ward', 'address', 'source', 'note'] as const;
+/** W29: bỏ ô Tỉnh/Thành phố, Phường/Xã, Địa chỉ (anh dặn), thay bằng Khu vực. Dữ liệu cũ vẫn giữ trên máy chủ. */
+// `address` không còn ô trên màn, chỉ giữ địa chỉ đọc từ căn cước (khai VinFast cần).
+const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'area', 'address', 'source', 'groupName', 'note', 'ownerUserId', 'facebook'] as const;
 type FormKey = 'name' | 'phone' | (typeof EXTRA_KEYS)[number];
 export type CustomerDraft = Record<FormKey, string>;
 type Form = CustomerDraft;
 export const emptyForm = (p: Partial<Form> = {}): Form => ({ name: '', phone: '', ...(Object.fromEntries(EXTRA_KEYS.map((k) => [k, ''])) as Record<(typeof EXTRA_KEYS)[number], string>), ...p });
 const formOf = (c: Customer): Form => emptyForm(Object.fromEntries((['name', 'phone', ...EXTRA_KEYS] as FormKey[]).map((k) => [k, (c as unknown as Record<string, string | null>)[k] ?? ''])));
 /** Nguồn khách: gợi ý chọn nhanh, gõ khác cũng được. */
+/** W29: khu vực gợi ý (gõ khác cũng được). */
+const AREAS = ['TP Hòa Bình', 'Kim Bôi', 'Lương Sơn', 'Cao Phong', 'Tân Lạc', 'Lạc Sơn', 'Lạc Thủy', 'Yên Thủy', 'Đà Bắc', 'Mai Châu'];
 const SOURCES = ['Khách đi ngang', 'Người quen giới thiệu', 'Facebook', 'Zalo', 'TikTok', 'Web cửa hàng', 'Khách cũ'];
 
-/** Các ô khách hàng. Chỉ Họ tên (và SĐT khi bán xe) bắt buộc; phần còn lại gấp trong "Thêm thông tin". */
-export function CustomerForm({ form, setForm, requirePhone, openExtra }: { form: Form; setForm: (f: Form) => void; requirePhone?: boolean; openExtra?: boolean }) {
+/**
+ * Các ô khách hàng. W38 (anh dặn, như KiotViet "Thêm khách hàng"): hai cột nhãn trái / ô phải, đủ trường, không gấp.
+ * Chỉ Họ tên (và SĐT khi bán xe) bắt buộc.
+ */
+export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setForm: (f: Form) => void; requirePhone?: boolean; openExtra?: boolean }) {
   const set = (k: FormKey) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  const org = form.customerType === 'Tổ chức';
   return (
-    <div className="stack">
-      <Field label="Họ tên *">
-        <Input value={form.name} onChange={set('name')} autoFocus />
-      </Field>
-      <Field label={requirePhone ? 'Số điện thoại *' : 'Số điện thoại'}>
-        <Input inputMode="tel" value={form.phone} onChange={set('phone')} />
-      </Field>
-      <details open={openExtra}>
-        <summary>Thêm thông tin (không bắt buộc)</summary>
-        <div className="stack" style={{ marginTop: 8 }}>
-          <div className="row">
-            <Field label="SĐT phụ / Zalo">
-              <Input inputMode="tel" value={form.subPhone} onChange={set('subPhone')} />
-            </Field>
-            <Field label="Email">
-              <Input type="email" value={form.email} onChange={set('email')} />
-            </Field>
-          </div>
-          <div className="row">
-            <Field label="Loại khách">
-              <Select value={form.customerType} onChange={set('customerType')}>
-                <option value="">Cá nhân</option>
-                <option>Tổ chức</option>
-              </Select>
-            </Field>
-            <Field label="Ngày sinh">
-              <Input type="date" value={form.birthDate} onChange={set('birthDate')} />
-            </Field>
-            <Field label="Giới tính">
-              <Select value={form.gender} onChange={set('gender')}>
-                <option value="">—</option>
-                <option>Nam</option>
-                <option>Nữ</option>
-              </Select>
-            </Field>
-          </div>
-          {form.customerType === 'Tổ chức' && (
-            <div className="row">
-              <Field label="Tên công ty (xuất hóa đơn)">
-                <Input value={form.companyName} onChange={set('companyName')} />
-              </Field>
-              <Field label="Mã số thuế">
-                <Input value={form.taxCode} onChange={set('taxCode')} />
-              </Field>
-            </div>
-          )}
-          <Field label="Số CCCD (12 số, cần khi khai DMS)">
-            <Input inputMode="numeric" value={form.idNo} onChange={set('idNo')} />
-          </Field>
-          <div className="row">
-            <Field label="Tỉnh/Thành phố">
-              <Input value={form.province} onChange={set('province')} />
-            </Field>
-            <Field label="Phường/Xã">
-              <Input value={form.ward} onChange={set('ward')} />
-            </Field>
-          </div>
-          <Field label="Địa chỉ (số nhà, đường, thôn)">
-            <Input value={form.address} onChange={set('address')} />
-          </Field>
-          <Field label="Khách biết cửa hàng qua">
-            <Input list="customer-sources" value={form.source} onChange={set('source')} />
-            <datalist id="customer-sources">
-              {SOURCES.map((x) => (
-                <option key={x} value={x} />
-              ))}
-            </datalist>
-          </Field>
-          <Field label="Ghi chú">
-            <Input value={form.note} onChange={set('note')} />
-          </Field>
-        </div>
-      </details>
+    <div className="kv-grid">
+      <div className="kv-col">
+        <KvRow label="Mã khách hàng">
+          <Input aria-label="Mã khách hàng" disabled placeholder="Mã tự động" />
+        </KvRow>
+        <KvRow req label="Tên khách hàng">
+          <Input aria-label="Tên khách hàng" value={form.name} onChange={set('name')} autoFocus maxLength={120} />
+        </KvRow>
+        <KvRow req={requirePhone} label="Điện thoại">
+          <Input aria-label="Điện thoại" inputMode="tel" value={form.phone} onChange={set('phone')} maxLength={14} />
+        </KvRow>
+        <KvRow label="SĐT phụ, Zalo">
+          <Input aria-label="SĐT phụ" inputMode="tel" value={form.subPhone} onChange={set('subPhone')} maxLength={14} />
+        </KvRow>
+        <KvRow label="Ngày sinh">
+          <Input aria-label="Ngày sinh" type="date" value={form.birthDate} onChange={set('birthDate')} />
+        </KvRow>
+        <KvRow label="Giới tính">
+          <span className="kv-inline" role="group" aria-label="Giới tính">
+            {['Nam', 'Nữ'].map((g) => (
+              <label key={g} className="row">
+                <input type="radio" name="kh-gioi-tinh" checked={form.gender === g} onChange={() => setForm({ ...form, gender: g })} /> {g}
+              </label>
+            ))}
+          </span>
+        </KvRow>
+        <KvRow label="Số CCCD" hint="12 số, cần khi khai DMS">
+          <Input aria-label="Số CCCD" inputMode="numeric" value={form.idNo} onChange={set('idNo')} maxLength={12} />
+        </KvRow>
+        <KvRow label="Email">
+          <Input aria-label="Email" type="email" value={form.email} onChange={set('email')} maxLength={120} />
+        </KvRow>
+      </div>
+      <div className="kv-col">
+        <KvRow label="Loại khách">
+          <span className="kv-inline">
+            {['Cá nhân', 'Tổ chức'].map((t) => (
+              <label key={t} className="row">
+                <input type="radio" name="kh-loai" checked={(form.customerType || 'Cá nhân') === t} onChange={() => setForm({ ...form, customerType: t === 'Cá nhân' ? '' : t })} /> {t}
+              </label>
+            ))}
+          </span>
+        </KvRow>
+        {org && (
+          <>
+            <KvRow label="Tên công ty" hint="Để xuất hóa đơn">
+              <Input aria-label="Tên công ty" value={form.companyName} onChange={set('companyName')} />
+            </KvRow>
+            <KvRow label="Mã số thuế">
+              <Input aria-label="Mã số thuế" value={form.taxCode} onChange={set('taxCode')} />
+            </KvRow>
+          </>
+        )}
+        <KvRow label="Khu vực">
+          <Input aria-label="Khu vực" list="khu-vuc" value={form.area} onChange={set('area')} placeholder="VD: TP Hòa Bình, Kim Bôi…" />
+          <datalist id="khu-vuc">
+            {AREAS.map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </KvRow>
+        <KvRow label="Nhóm khách">
+          <Input aria-label="Nhóm khách" list="customer-groups" value={form.groupName} onChange={set('groupName')} placeholder="Khách VIP, Khách sỉ…" />
+          <datalist id="customer-groups">
+            {['Khách lẻ', 'Khách VIP', 'Khách sỉ', 'Shipper', 'Nhân viên'].map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </KvRow>
+        <KvRow label="Biết cửa hàng qua">
+          <Input aria-label="Nguồn khách" list="customer-sources" value={form.source} onChange={set('source')} />
+          <datalist id="customer-sources">
+            {SOURCES.map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </KvRow>
+        <KvRow label="Người phụ trách" hint="Nhân viên chăm sóc khách này.">
+          <OwnerPick value={form.ownerUserId} onChange={(v) => set('ownerUserId')({ target: { value: v } })} />
+        </KvRow>
+        <KvRow label="Facebook">
+          <Input aria-label="Facebook khách" placeholder="Tên hoặc đường dẫn Facebook" value={form.facebook} onChange={set('facebook')} maxLength={200} />
+        </KvRow>
+        <KvRow label="Ghi chú">
+          <Input aria-label="Ghi chú khách" value={form.note} onChange={set('note')} maxLength={500} />
+        </KvRow>
+      </div>
     </div>
   );
 }
@@ -128,7 +161,7 @@ export function customerBody(form: Form, forUpdate = false) {
   return out;
 }
 
-interface CccdScan {
+export interface CccdScan {
   info: { idNo: string; name: string; birthDate: string | null; gender: 'Nam' | 'Nữ' | null; rawAddress: string };
   address: { full: string; needsCheck: boolean };
   existing: Customer | null;
@@ -180,17 +213,23 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
         </div>
         {requirePhone && !value.phone && !edit && <Notice tone="warn">Bán xe cần SĐT của khách (DMS gửi mã OTP về số này): bấm Bổ sung thông tin.</Notice>}
         {edit && (
-          <>
-            <CustomerForm form={edit} setForm={setEdit} requirePhone={requirePhone} openExtra />
-            <div className="row">
-              <Button busy={busy} disabled={!edit.name.trim()} onClick={saveEdit}>
-                Lưu thông tin
-              </Button>
-              <Button kind="ghost" onClick={() => setEdit(null)}>
-                Thôi
-              </Button>
-            </div>
-          </>
+          <Modal
+            title="Sửa thông tin khách hàng"
+            onClose={() => setEdit(null)}
+            footer={
+              <>
+                <Button kind="ghost" onClick={() => setEdit(null)}>
+                  Bỏ qua
+                </Button>
+                <Button busy={busy} disabled={!edit.name.trim()} onClick={saveEdit}>
+                  Lưu
+                </Button>
+              </>
+            }
+          >
+            <CustomerForm form={edit} setForm={setEdit} requirePhone={requirePhone} />
+            <ErrorBox error={err} />
+          </Modal>
         )}
         <ErrorBox error={err} />
       </div>
@@ -210,7 +249,7 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
       const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
       if (r.existing) return onChange(r.existing);
       setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
-      setForm(emptyForm({ name: r.info.name, idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' }));
+      setForm(emptyForm({ name: r.info.name, idNo: r.info.idNo, area: r.address.full, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' }));
     } catch (e) {
       setErr(e as Error);
     }
@@ -259,14 +298,25 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
         </ul>
       )}
       {form && (
-        <div className="stack">
+        <Modal
+          title="Thêm khách hàng"
+          onClose={() => setForm(null)}
+          footer={
+            <>
+              <Button kind="ghost" onClick={() => setForm(null)}>
+                Bỏ qua
+              </Button>
+              <Button busy={busy} disabled={!form.name.trim() || (requireIdCard && !form.idNo) || (requirePhone && !form.phone.trim())} onClick={create}>
+                Lưu
+              </Button>
+            </>
+          }
+        >
           {warn && <Notice tone="warn">{warn}</Notice>}
-          <CustomerForm form={form} setForm={setForm} requirePhone={requirePhone} openExtra={!!form.idNo} />
+          <CustomerForm form={form} setForm={setForm} requirePhone={requirePhone} />
           {requireIdCard && !form.idNo && <Notice tone="warn">Bán xe cần số CCCD (DMS bắt buộc).</Notice>}
-          <Button busy={busy} disabled={!form.name.trim() || (requireIdCard && !form.idNo) || (requirePhone && !form.phone.trim())} onClick={create}>
-            Lưu khách
-          </Button>
-        </div>
+          <ErrorBox error={err} />
+        </Modal>
       )}
       <ErrorBox error={err} />
     </div>
@@ -302,7 +352,7 @@ export function CustomerQuick({ value, onChange, draft, setDraft }: { value: Cus
       const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
       if (r.existing) return onChange(r.existing);
       setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
-      setDraft({ ...draft, name: draft.name || r.info.name, idNo: r.info.idNo, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
+      setDraft({ ...draft, name: draft.name || r.info.name, idNo: r.info.idNo, area: r.address.full, address: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
     } catch (e) {
       setErr(e as Error);
     }
@@ -328,5 +378,20 @@ export function CustomerQuick({ value, onChange, draft, setDraft }: { value: Cus
       </details>
       <ErrorBox error={err} />
     </div>
+  );
+}
+
+/** W39: chọn người phụ trách khách trong nhân viên đang làm ở chi nhánh. */
+export function OwnerPick({ value, onChange, label = 'Người phụ trách', emptyLabel = 'Chưa giao' }: { value: string; onChange: (id: string) => void; label?: string; emptyLabel?: string }) {
+  const r = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
+  return (
+    <select className="input" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{emptyLabel}</option>
+      {(r.data ?? []).map((u) => (
+        <option key={u.id} value={u.id}>
+          {u.name} ({u.username})
+        </option>
+      ))}
+    </select>
   );
 }

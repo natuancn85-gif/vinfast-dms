@@ -1,6 +1,6 @@
 /** T03 — danh mục hàng hóa, bảng giá: đọc, thêm, sửa. Ghi nhật ký mọi thay đổi trong cùng giao dịch. */
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
-import { auditLog, branches, itemPrices, items, type Db, type Tx } from '@vin/db';
+import { auditLog, branches, itemGroups, itemPrices, items, priceBookItems, priceBooks, type Db, type Tx } from '@vin/db';
 import { money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type BulkPrice, type Money, type SetPrice, type UpdateItem } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
@@ -33,14 +33,31 @@ async function priceRows(q: Q, itemIds: string[], kind: PriceKind) {
  * Giá có hiệu lực của nhiều mã tại thời điểm `at` (bán xe: `at` = Ngày lấy giá). Dùng cho bán quầy, xưởng, bán xe.
  * Không có giá → không có trong kết quả.
  */
-export async function pricesAt(q: Q, itemIds: string[], o: { kind?: PriceKind; branchId: string | null; at: Date }): Promise<Map<string, Money>> {
+export async function pricesAt(q: Q, itemIds: string[], o: { kind?: PriceKind; branchId: string | null; at: Date; bookId?: string | null }): Promise<Map<string, Money>> {
   const all = await priceRows(q, itemIds, o.kind ?? 'retail');
   const out = new Map<string, Money>();
   for (const [id, rows] of all) {
     const p = pickPrice(rows, o.at, o.branchId);
     if (p) out.set(id, p.price);
   }
+  // W30: bảng giá riêng (bán buôn, khách quen…): mã có trong bảng thì lấy giá bảng, không có thì giá chung.
+  if (o.bookId && itemIds.length) {
+    const book = await usableBook(q, o.bookId, o.branchId, o.at);
+    const rows = await q.select().from(priceBookItems).where(and(eq(priceBookItems.bookId, book.id), inArray(priceBookItems.itemId, itemIds)));
+    for (const r of rows) out.set(r.itemId, money(r.price));
+  }
   return out;
+}
+
+/** W30: bảng giá còn dùng được ở chi nhánh, vào ngày `at` (giờ Việt Nam). */
+export async function usableBook(q: Q, bookId: string, branchId: string | null, at: Date) {
+  const [b] = await q.select().from(priceBooks).where(eq(priceBooks.id, bookId));
+  if (!b) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
+  if (branchId && b.companyId !== (await companyOf(q, branchId))) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
+  const day = new Date(at.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+  if (!b.active || (b.validFrom && day < b.validFrom) || (b.validTo && day > b.validTo)) throw new DomainError('PRICE_BOOK_INACTIVE', `Bảng giá "${b.name}" chưa áp dụng hoặc đã hết hạn.`);
+  if (branchId && b.branchIds.length && !b.branchIds.includes(branchId)) throw new DomainError('PRICE_BOOK_INACTIVE', `Bảng giá "${b.name}" không áp dụng ở chi nhánh này.`);
+  return b;
 }
 
 export interface ItemView {
@@ -63,8 +80,8 @@ export interface ItemView {
   retailPrice: string | null;
 }
 
-async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: string, now: Date): Promise<ItemView[]> {
-  const prices = await pricesAt(q, rows.map((r) => r.id), { branchId, at: now });
+async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: string, now: Date, bookId?: string): Promise<ItemView[]> {
+  const prices = await pricesAt(q, rows.map((r) => r.id), { branchId, at: now, bookId });
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -85,12 +102,17 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
 }
 
 /** Tìm theo mã, tên, mã vạch (không phân biệt hoa thường). */
-export async function searchItems(q: Q, branchId: string, o: { text?: string; kind?: ItemKind; gift?: boolean; includeInactive?: boolean; limit?: number; now: Date }) {
+export async function searchItems(
+  q: Q,
+  branchId: string,
+  o: { text?: string; kind?: ItemKind; kinds?: ItemKind[]; gift?: boolean; includeInactive?: boolean; limit?: number; now: Date; onHandIn?: 'main' | 'gift' | 'sale'; bookId?: string },
+) {
   const companyId = await companyOf(q, branchId);
   const conds = [eq(items.companyId, companyId)];
   if (o.gift) conds.push(eq(items.isGift, true));
   if (!o.includeInactive) conds.push(eq(items.active, true));
   if (o.kind) conds.push(eq(items.kind, o.kind));
+  if (o.kinds?.length) conds.push(sql`${items.kind} in (${sql.join(o.kinds.map((k) => sql`${k}`), sql`, `)})`);
   const t = o.text?.trim();
   if (t) {
     const like = `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
@@ -102,7 +124,15 @@ export async function searchItems(q: Q, branchId: string, o: { text?: string; ki
     .where(and(...conds))
     .orderBy(asc(items.productCode))
     .limit(Math.min(Math.max(o.limit ?? 50, 1), 200));
-  return withPrices(q, rows, branchId, o.now);
+  const out = await withPrices(q, rows, branchId, o.now, o.bookId);
+  if (!o.onHandIn || !out.length) return out;
+  // W26: tồn ở kho của chi nhánh (main = Kho phụ tùng, gift = Kho quà tặng, sale = cả hai: hàng bán được) để nhân viên thấy còn hàng không.
+  const codes = sql.join(out.map((x) => sql`${x.productCode}`), sql`, `);
+  const qty = await q.execute<{ code: string; n: string }>(sql`
+    select sl.product_code code, coalesce(sum(sl.qty), 0)::text n from stock_ledger sl join warehouses w on w.id = sl.warehouse_id
+    where w.branch_id = ${branchId} and ${o.onHandIn === 'sale' ? sql`w.kind in ('main', 'gift')` : sql`w.kind = ${o.onHandIn}`} and sl.product_code in (${codes}) group by sl.product_code`);
+  const m = new Map(qty.rows.map((r) => [r.code, r.n]));
+  return out.map((x) => ({ ...x, onHand: m.get(x.productCode) ?? '0' }));
 }
 
 /** Quét mã: đúng mã hàng hoặc mã vạch. */
@@ -152,6 +182,15 @@ async function assertVatChange(tx: Q, branchId: string, userId: string | null, f
   throw new DomainError('VAT_RATE_NEEDS_OWNER', `Đổi thuế suất VAT (${from ?? DEFAULT_VAT}% → ${to ?? DEFAULT_VAT}%) chỉ chủ đại lý làm.`, 403);
 }
 
+/** W35: kho để hàng phải là kho có thật (tên chung mọi chi nhánh). Trả loại kho. */
+async function homeKind(tx: Q, companyId: string, name: string) {
+  const r = await tx.execute<{ kind: string }>(sql`
+    select w.kind from warehouses w join branches b on b.id = w.branch_id
+    where b.company_id = ${companyId} and w.name = ${name} and w.kind <> 'in_transit' limit 1`);
+  if (!r.rows[0]) throw new DomainError('WAREHOUSE_UNKNOWN', `Không có kho "${name}".`, 400);
+  return r.rows[0].kind;
+}
+
 export async function createItem(db: Db, branchId: string, dto: CreateItem, actor: string, userId: string | null = null) {
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
@@ -163,6 +202,7 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
     if (dup) throw new DomainError('ITEM_CODE_TAKEN', `Mã ${dto.productCode} đã có trong danh mục.`, 409);
     const barcodes = [...new Set(dto.barcodes ?? [])];
     await assertBarcodesFree(tx, companyId, barcodes, null);
+    const hk = dto.homeWarehouse ? await homeKind(tx, companyId, dto.homeWarehouse) : null;
     const [it] = await tx
       .insert(items)
       .values({
@@ -173,13 +213,22 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
         uom: dto.uom ?? null,
         model: dto.model ?? null,
         color: dto.color ?? null,
-        isGift: dto.isGift ?? false,
+        isGift: dto.isGift ?? hk === 'gift',
+        homeWarehouse: dto.homeWarehouse || null,
         barcodes,
         vatRate: dto.vatRate ?? null,
         tracking: trackingOf(dto.kind),
         source: 'manual',
+        groupName: dto.groupName || null,
+        brand: dto.brand || null,
+        location: dto.location || null,
+        supplier: dto.supplier || null,
+        minStock: dto.minStock ?? null,
+        maxStock: dto.maxStock ?? null,
+        note: dto.note || null,
       })
       .returning();
+    if (dto.groupName) await ensureGroup(tx, companyId, dto.groupName);
     await audit(tx, { actor, action: 'create', entity: 'items', entityId: it!.id, after: dto });
     return it!;
   });
@@ -196,8 +245,17 @@ export async function updateItem(db: Db, branchId: string, id: string, dto: Upda
     if (dto.model !== undefined) set.model = dto.model;
     if (dto.color !== undefined) set.color = dto.color;
     if (dto.isGift !== undefined) set.isGift = dto.isGift;
+    if (dto.homeWarehouse !== undefined) {
+      set.homeWarehouse = dto.homeWarehouse || null;
+      if (dto.homeWarehouse && dto.isGift === undefined) set.isGift = (await homeKind(tx, companyId, dto.homeWarehouse)) === 'gift';
+      else if (dto.homeWarehouse) await homeKind(tx, companyId, dto.homeWarehouse);
+    }
     if (dto.vatRate !== undefined) set.vatRate = dto.vatRate;
     if (dto.active !== undefined) set.active = dto.active;
+    for (const k of ['groupName', 'brand', 'location', 'supplier', 'note'] as const) if (dto[k] !== undefined) set[k] = dto[k] || null;
+    if (dto.minStock !== undefined) set.minStock = dto.minStock;
+    if (dto.maxStock !== undefined) set.maxStock = dto.maxStock;
+    if (dto.groupName) await ensureGroup(tx, companyId, dto.groupName);
     if (dto.barcodes !== undefined) {
       set.barcodes = [...new Set(dto.barcodes)];
       await assertBarcodesFree(tx, companyId, set.barcodes, id);
@@ -384,4 +442,26 @@ export async function itemKindsOf(q: Q, companyId: string, codes: string[]): Pro
   if (!codes.length) return new Map();
   const rows = await q.select({ code: items.productCode, kind: items.kind }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
   return new Map(rows.map((r) => [r.code, r.kind]));
+}
+
+/** W32: thông tin hàng để hiện trên mọi phiếu (tên, ĐVT, thông số, vị trí) theo mã: hàng DMS tự lấy từ danh mục. */
+export interface ItemInfo {
+  name: string;
+  uom: string | null;
+  spec: string;
+  location: string | null;
+}
+export async function itemInfoOf(q: Q, companyId: string, codes: string[]): Promise<Map<string, ItemInfo>> {
+  const uniq = [...new Set(codes)];
+  if (!uniq.length) return new Map();
+  const rows = await q
+    .select({ code: items.productCode, name: items.name, uom: items.uom, groupName: items.groupName, model: items.model, color: items.color, brand: items.brand, location: items.location })
+    .from(items)
+    .where(and(eq(items.companyId, companyId), inArray(items.productCode, uniq)));
+  return new Map(rows.map((r) => [r.code, { name: r.name, uom: r.uom, spec: [r.groupName, r.model, r.color, r.brand].filter(Boolean).join(' · '), location: r.location }]));
+}
+
+/** W28: nhóm hàng có sẵn trong danh sách (gõ nhóm mới khi sửa hàng thì tự thêm). */
+export async function ensureGroup(q: Q, companyId: string, name: string) {
+  await q.insert(itemGroups).values({ companyId, name: name.trim() }).onConflictDoNothing();
 }

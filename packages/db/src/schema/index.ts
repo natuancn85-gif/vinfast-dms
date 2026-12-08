@@ -15,3 +15,5 @@ export * from './alerts-board.js';
 export * from './agent.js';
 export * from './shop.js';
 export * from './photos.js';
+export * from './staff.js';
+export * from './partners.js';

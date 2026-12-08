@@ -9,8 +9,9 @@ import { branches, companies, createDb, roles, warehouses } from '@vin/db';
 import { DEFAULT_ROLES } from '@vin/shared';
 
 export const WAREHOUSE_KINDS = [
-  ['main', 'Kho chính'],
-  ['showroom', 'Trưng bày'],
+  ['main', 'Kho phụ tùng'],
+  ['showroom', 'Kho xe'],
+  ['gift', 'Kho quà tặng'],
   ['scrap', 'Kho xác'],
   ['in_transit', 'Đi đường'],
   ['consignment', 'Ký gửi'],

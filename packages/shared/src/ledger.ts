@@ -22,6 +22,7 @@ export const MONEY_ACCOUNTS = {
   wty_pending: 'Phụ tùng bảo hành chờ VinFast duyệt (giá vốn)',
   vat_output: 'Thuế GTGT đầu ra',
   dealer_expense: 'Chi phí đại lý chịu',
+  other_income: 'Thu nhập khác (phiếu thu khác)',
   opening_balance: 'Đối ứng số dư đầu kỳ (khi chuyển từ KiotViet)',
 } as const;
 export type MoneyAccount = keyof typeof MONEY_ACCOUNTS;
@@ -59,6 +60,8 @@ export const DOC_TYPES = {
   TH: 'Khách trả lại hàng bán quầy (một phần)',
   SK: 'Sửa hình thức thu/chi (tiền mặt ↔ chuyển khoản)',
   GC: 'Giữ tiền khách đã trả thành tiền cọc (mở lại lệnh xưởng đã đóng)',
+  XN: 'Xuất dùng nội bộ',
+  XH: 'Xuất hủy',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';

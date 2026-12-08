@@ -3,13 +3,15 @@
  * đặt giá bán lẻ mới (thêm dòng, không sửa giá cũ; chung mọi chi nhánh hoặc riêng chi nhánh đang chọn), xem lịch sử giá.
  * Mã VinFast (xe, pin, phụ tùng) tự vào danh mục khi thả file DMS; ở đây chủ yếu đặt giá và thêm mã ngoài VinFast.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ITEM_KIND_LABEL, ITEM_KINDS, parseVnMoney, type ItemKind } from '@vin/shared';
 import { PasteTable, type PasteResult } from '../components/PasteTable';
 import { Button, DataTable, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney } from '../lib/format';
 import { useApi } from '../lib/use-api';
+import { useSession } from '../lib/session';
+import { KvRow, Modal } from '../components/Modal';
 
 export interface CatalogRow {
   id: string;
@@ -25,6 +27,101 @@ export interface CatalogRow {
   model?: string | null;
   color?: string | null;
   isGift?: boolean;
+  /** W28 */
+  barcodes?: string[];
+  groupName?: string | null;
+  brand?: string | null;
+  location?: string | null;
+  /** W35 */
+  homeWarehouse?: string | null;
+  supplier?: string | null;
+  minStock?: string | null;
+  maxStock?: string | null;
+  note?: string | null;
+}
+
+/** W28: thông tin thêm như KiotViet: nhóm hàng, thương hiệu, vị trí, nhà cung cấp, định mức tồn, mã vạch, ghi chú. */
+export interface Extra {
+  groupName: string;
+  brand: string;
+  location: string;
+  homeWarehouse: string;
+  supplier: string;
+  minStock: string;
+  maxStock: string;
+  barcodes: string;
+  note: string;
+}
+export const extraOf = (it?: CatalogRow): Extra => ({
+  groupName: it?.groupName ?? '',
+  brand: it?.brand ?? '',
+  location: it?.location ?? '',
+  homeWarehouse: it?.homeWarehouse ?? '',
+  supplier: it?.supplier ?? '',
+  minStock: it?.minStock ? String(Number(it.minStock)) : '',
+  maxStock: it?.maxStock ? String(Number(it.maxStock)) : '',
+  barcodes: (it?.barcodes ?? []).join(', '),
+  note: it?.note ?? '',
+});
+const extraBody = (e: Extra, patch: boolean) => {
+  const t = (s: string) => s.trim() || (patch ? '' : undefined);
+  const n = (s: string) => (s.trim() ? s.trim() : patch ? null : undefined);
+  return {
+    groupName: t(e.groupName),
+    brand: t(e.brand),
+    location: t(e.location),
+    homeWarehouse: t(e.homeWarehouse),
+    supplier: t(e.supplier),
+    minStock: n(e.minStock),
+    maxStock: n(e.maxStock),
+    note: t(e.note),
+    barcodes: e.barcodes.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean),
+  };
+};
+function ExtraFields({ v, set }: { v: Extra; set: (v: Extra) => void }) {
+  const groups = useApi<{ id: string; name: string }[]>('/catalog/groups');
+  return (
+    <>
+      <div className="row">
+        <Field label="Nhóm hàng">
+          <Input aria-label="Nhóm hàng" list="nhom-hang" value={v.groupName} maxLength={80} onChange={(e) => set({ ...v, groupName: e.target.value })} placeholder="Chọn hoặc gõ nhóm mới" />
+        </Field>
+        <datalist id="nhom-hang">
+          {(groups.data ?? []).map((g) => (
+            <option key={g.id} value={g.name} />
+          ))}
+        </datalist>
+        <Field label="Thương hiệu">
+          <Input aria-label="Thương hiệu" value={v.brand} maxLength={80} onChange={(e) => set({ ...v, brand: e.target.value })} />
+        </Field>
+        <Field label="Kho">
+          <WarehousePick value={v.homeWarehouse} onChange={(n) => set({ ...v, homeWarehouse: n })} />
+        </Field>
+        <Field label="Vị trí (kệ)">
+          <LocationPick value={v.location} onChange={(x) => set({ ...v, location: x })} />
+        </Field>
+      </div>
+      <div className="row">
+        <Field label="Nhà cung cấp">
+          <Input aria-label="Nhà cung cấp" value={v.supplier} maxLength={120} onChange={(e) => set({ ...v, supplier: e.target.value })} />
+        </Field>
+        <Field label="Định mức tồn ít nhất">
+          <Input aria-label="Định mức tồn ít nhất" inputMode="numeric" value={v.minStock} onChange={(e) => set({ ...v, minStock: digits(e.target.value) })} style={{ width: 110 }} />
+        </Field>
+        <Field label="Định mức tồn nhiều nhất">
+          <Input aria-label="Định mức tồn nhiều nhất" inputMode="numeric" value={v.maxStock} onChange={(e) => set({ ...v, maxStock: digits(e.target.value) })} style={{ width: 110 }} />
+        </Field>
+      </div>
+      <div className="row">
+        <Field label="Mã vạch" hint="Nhiều mã cách nhau dấu phẩy">
+          <Input aria-label="Mã vạch" value={v.barcodes} maxLength={300} onChange={(e) => set({ ...v, barcodes: e.target.value })} />
+        </Field>
+        <Field label="Ghi chú">
+          <Input aria-label="Ghi chú hàng" value={v.note} maxLength={500} onChange={(e) => set({ ...v, note: e.target.value })} />
+        </Field>
+      </div>
+    </>
+  );
 }
 interface PriceRow {
   id: string;
@@ -40,15 +137,133 @@ interface PriceRow {
 export const MANUAL_KINDS = ITEM_KINDS.filter((k) => k !== 'vehicle' && k !== 'battery');
 const digits = (s: string) => s.replace(/\D/g, '');
 
-function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onCancel: () => void }) {
-  const [d, setD] = useState({ kind: 'external' as ItemKind, productCode: '', name: '', uom: 'Cái', vat: '10', price: '' });
+interface WhType {
+  kind: string;
+  name: string;
+  branches: number;
+}
+const WH_PURPOSE: [string, string][] = [
+  ['main', 'Để phụ tùng, phụ kiện, hàng ngoài'],
+  ['gift', 'Để quà tặng'],
+  ['showroom', 'Để xe'],
+  ['consignment', 'Hàng ký gửi'],
+  ['scrap', 'Hàng xác, hỏng'],
+];
+
+/**
+ * W35 (anh dặn): ô chọn Kho (Kho phụ tùng, Kho quà tặng, Kho xe…). Danh sách kho giống nhau ở mọi chi nhánh;
+ * chủ thêm kho ở đây thì mọi chi nhánh cùng có kho đó. Tồn, thẻ kho vẫn riêng từng kho của từng chi nhánh.
+ */
+export function WarehousePick({ value, onChange }: { value: string; onChange: (name: string, kind: string | null) => void }) {
+  const { can } = useSession();
+  const types = useApi<WhType[]>('/inventory/warehouse-types');
+  const [adding, setAdding] = useState(false);
+  const [nw, setNw] = useState({ name: '', kind: 'main' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const list = (types.data ?? []).filter((t) => t.kind !== 'in_transit');
+  const add = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('/inventory/warehouses', { method: 'POST', body: { name: nw.name.trim(), kind: nw.kind } });
+      types.reload();
+      onChange(nw.name.trim(), nw.kind);
+      setAdding(false);
+      setNw({ name: '', kind: 'main' });
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (adding)
+    return (
+      <span className="wh-add">
+        <span className="kv-inline">
+          <Input aria-label="Tên kho mới" autoFocus placeholder="VD: Kho phụ kiện" value={nw.name} maxLength={60} onChange={(e) => setNw({ ...nw, name: e.target.value })} />
+          <Select aria-label="Kho dùng để" value={nw.kind} onChange={(e) => setNw({ ...nw, kind: e.target.value })}>
+            {WH_PURPOSE.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </Select>
+        </span>
+        <span className="small muted">Kho mới được tạo ở mọi chi nhánh cùng lúc. Tồn từng chi nhánh tính riêng.</span>
+        <ErrorBox error={err} />
+        <span className="kv-inline">
+          <Button busy={busy} disabled={nw.name.trim().length < 2} onClick={add}>
+            Tạo kho
+          </Button>
+          <Button kind="ghost" onClick={() => setAdding(false)}>
+            Thôi
+          </Button>
+        </span>
+      </span>
+    );
+  return (
+    <span className="kv-inline">
+      <Select
+        aria-label="Kho"
+        value={value}
+        onChange={(e) => {
+          if (e.target.value === '+') return setAdding(true);
+          onChange(e.target.value, list.find((t) => t.name === e.target.value)?.kind ?? null);
+        }}
+      >
+        <option value="">Theo loại hàng (Kho phụ tùng)</option>
+        {list.map((t) => (
+          <option key={t.name} value={t.name}>
+            {t.name}
+          </option>
+        ))}
+        {can('org.manage') && <option value="+">+ Thêm kho mới (mọi chi nhánh)…</option>}
+      </Select>
+    </span>
+  );
+}
+
+/** W35 (anh dặn): ô chọn vị trí kho (kệ) từ các vị trí đã có, hoặc gõ vị trí mới. */
+export function LocationPick({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const f = useApi<{ locations: string[] }>('/catalog/product-filters');
+  const list = f.data?.locations ?? [];
+  const [typing, setTyping] = useState(false);
+  if (typing || (value && !list.includes(value) && f.data))
+    return (
+      <div className="kv-inline">
+        <Input aria-label="Vị trí mới" autoFocus value={value} maxLength={80} placeholder="VD: Kệ A1, Tủ kính 2" onChange={(e) => onChange(e.target.value)} />
+        <button type="button" className="link-btn" onClick={() => (setTyping(false), onChange(''))}>
+          Chọn có sẵn
+        </button>
+      </div>
+    );
+  return (
+    <Select aria-label="Vị trí" value={value} onChange={(e) => (e.target.value === '+' ? (setTyping(true), onChange('')) : onChange(e.target.value))}>
+      <option value="">Chưa xếp vị trí</option>
+      {list.map((l) => (
+        <option key={l} value={l}>
+          {l}
+        </option>
+      ))}
+      <option value="+">+ Thêm vị trí mới…</option>
+    </Select>
+  );
+}
+
+/** W37: `kinds` giới hạn loại hàng được thêm (VD: nhập xe thì chỉ Xe máy điện); mặc định hàng thêm tay. */
+export function NewItem({ onSaved, onCancel, kinds = MANUAL_KINDS }: { onSaved: (it: CatalogRow) => void; onCancel: () => void; kinds?: readonly ItemKind[] }) {
+  const [d, setD] = useState({ kind: kinds[0] ?? ('external' as ItemKind), productCode: '', name: '', uom: 'Cái', vat: '10', price: '', model: '', color: '' });
+  const [ex, setEx] = useState<Extra>(extraOf());
+  const groups = useApi<{ id: string; name: string }[]>('/catalog/groups');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const it = await api<CatalogRow>('/catalog/items', { method: 'POST', body: { kind: d.kind, productCode: d.productCode.trim(), name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? undefined : Number(d.vat) } });
+      const it = await api<CatalogRow>('/catalog/items', { method: 'POST', body: { kind: d.kind, productCode: d.productCode.trim(), name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? undefined : Number(d.vat), ...(d.kind === 'vehicle' ? { model: d.model.trim() || undefined, color: d.color.trim() || undefined } : {}), ...extraBody(ex, false) } });
+      // Giá bán lẻ mới: chung mọi chi nhánh.
       if (d.price) await api(`/catalog/items/${it.id}/prices`, { method: 'POST', body: { kind: 'retail', price: d.price, branchOnly: false } });
       onSaved({ ...it, retailPrice: d.price || null });
     } catch (e) {
@@ -58,52 +273,101 @@ function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onC
     }
   };
   return (
-    <div className="card stack">
-      <h2>Thêm mã</h2>
-      <div className="row">
-        <Field label="Loại">
-          <Select aria-label="Loại mã mới" value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as ItemKind })}>
-            {MANUAL_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {ITEM_KIND_LABEL[k]}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Mã hàng" hint="Chữ không dấu, số, . _ - /">
-          <Input value={d.productCode} maxLength={60} onChange={(e) => setD({ ...d, productCode: e.target.value.toUpperCase() })} />
-        </Field>
-      </div>
-      <Field label="Tên hàng">
-        <Input value={d.name} maxLength={200} onChange={(e) => setD({ ...d, name: e.target.value })} />
-      </Field>
-      <div className="row">
-        <Field label="Đơn vị">
-          <Input value={d.uom} maxLength={20} onChange={(e) => setD({ ...d, uom: e.target.value })} style={{ width: 100 }} />
-        </Field>
-        <Field label="Thuế VAT (%)">
-          <Input inputMode="numeric" value={d.vat} onChange={(e) => setD({ ...d, vat: digits(e.target.value).slice(0, 3) })} style={{ width: 90 }} />
-        </Field>
-        <Field label="Giá bán lẻ (đ)">
-          <Input inputMode="numeric" value={d.price} onChange={(e) => setD({ ...d, price: digits(e.target.value) })} />
-        </Field>
-      </div>
-      <ErrorBox error={err} />
-      <div className="row">
-        <Button busy={busy} disabled={!d.productCode.trim() || !d.name.trim()} onClick={save}>
-          Lưu mã
-        </Button>
-        <Button kind="ghost" onClick={onCancel}>
-          Thôi
-        </Button>
-      </div>
-    </div>
+    <Modal
+      title="Thêm hàng hóa"
+      note="Hàng tạo một lần, dùng chung mọi chi nhánh, mọi thông tin giống nhau. Chỉ tồn kho là riêng từng chi nhánh, đổi khi nhập, xuất, chuyển hàng."
+      onClose={onCancel}
+      footer={
+        <>
+          <Button kind="ghost" onClick={onCancel}>
+            Bỏ qua
+          </Button>
+          <Button busy={busy} disabled={!d.productCode.trim() || !d.name.trim()} onClick={save}>
+            Lưu
+          </Button>
+        </>
+      }
+    >
+        <div className="kv-grid">
+          <div className="kv-col">
+            <KvRow label="Loại">
+              <Select aria-label="Loại mã mới" value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as ItemKind })}>
+                {kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {ITEM_KIND_LABEL[k]}
+                  </option>
+                ))}
+              </Select>
+            </KvRow>
+            <KvRow req label="Mã hàng" hint="Chữ không dấu, số, . _ - /">
+              <Input aria-label="Mã hàng" value={d.productCode} maxLength={60} onChange={(e) => setD({ ...d, productCode: e.target.value.toUpperCase() })} />
+            </KvRow>
+            <KvRow req label="Tên hàng">
+              <Input aria-label="Tên hàng" value={d.name} maxLength={200} onChange={(e) => setD({ ...d, name: e.target.value })} />
+            </KvRow>
+            {d.kind === 'vehicle' && (
+              <KvRow label="Dòng xe, màu">
+                <span className="kv-inline">
+                  <Input aria-label="Dòng xe" placeholder="Evo, Feliz…" value={d.model} maxLength={60} onChange={(e) => setD({ ...d, model: e.target.value })} />
+                  <Input aria-label="Màu" placeholder="Màu" value={d.color} maxLength={60} onChange={(e) => setD({ ...d, color: e.target.value })} />
+                </span>
+              </KvRow>
+            )}
+            <KvRow label="Nhóm hàng">
+              <Input aria-label="Nhóm hàng" list="nhom-hang-moi" value={ex.groupName} maxLength={80} onChange={(e) => setEx({ ...ex, groupName: e.target.value })} placeholder="Chọn hoặc gõ nhóm mới" />
+              <datalist id="nhom-hang-moi">
+                {(groups.data ?? []).map((g) => (
+                  <option key={g.id} value={g.name} />
+                ))}
+              </datalist>
+            </KvRow>
+            <KvRow label="Thương hiệu">
+              <Input aria-label="Thương hiệu" value={ex.brand} maxLength={80} onChange={(e) => setEx({ ...ex, brand: e.target.value })} />
+            </KvRow>
+            <KvRow label="Kho">
+              <WarehousePick value={ex.homeWarehouse} onChange={(n) => setEx({ ...ex, homeWarehouse: n })} />
+            </KvRow>
+            <KvRow label="Vị trí (kệ)">
+              <LocationPick value={ex.location} onChange={(v) => setEx({ ...ex, location: v })} />
+            </KvRow>
+          </div>
+          <div className="kv-col">
+            <KvRow label="Giá bán lẻ (đ)">
+              <Input aria-label="Giá bán lẻ" inputMode="numeric" value={d.price ? Number(d.price).toLocaleString('vi-VN') : ''} onChange={(e) => setD({ ...d, price: digits(e.target.value) })} />
+            </KvRow>
+            <KvRow label="Đơn vị tính">
+              <Input aria-label="Đơn vị" value={d.uom} maxLength={20} onChange={(e) => setD({ ...d, uom: e.target.value })} />
+            </KvRow>
+            <KvRow label="Thuế VAT (%)">
+              <Input aria-label="Thuế VAT" inputMode="numeric" value={d.vat} onChange={(e) => setD({ ...d, vat: digits(e.target.value).slice(0, 3) })} />
+            </KvRow>
+            <KvRow label="Nhà cung cấp">
+              <Input aria-label="Nhà cung cấp" value={ex.supplier} maxLength={120} onChange={(e) => setEx({ ...ex, supplier: e.target.value })} />
+            </KvRow>
+            <KvRow label="Định mức tồn">
+              <span className="kv-inline">
+                <Input aria-label="Định mức tồn ít nhất" inputMode="numeric" placeholder="Ít nhất" value={ex.minStock} onChange={(e) => setEx({ ...ex, minStock: digits(e.target.value) })} />
+                <span className="muted">đến</span>
+                <Input aria-label="Định mức tồn nhiều nhất" inputMode="numeric" placeholder="Nhiều nhất" value={ex.maxStock} onChange={(e) => setEx({ ...ex, maxStock: digits(e.target.value) })} />
+              </span>
+            </KvRow>
+            <KvRow label="Mã vạch" hint="Nhiều mã cách nhau dấu phẩy">
+              <Input aria-label="Mã vạch" value={ex.barcodes} maxLength={300} onChange={(e) => setEx({ ...ex, barcodes: e.target.value })} />
+            </KvRow>
+          </div>
+        </div>
+        <KvRow label="Ghi chú">
+          <Input aria-label="Ghi chú hàng" value={ex.note} maxLength={500} onChange={(e) => setEx({ ...ex, note: e.target.value })} />
+        </KvRow>
+        <ErrorBox error={err} />
+    </Modal>
   );
 }
 
-function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg: string) => void; onClose: () => void }) {
+export function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg: string) => void; onClose: () => void }) {
   const hist = useApi<PriceRow[]>(`/catalog/items/${item.id}/prices`);
   const [d, setD] = useState({ name: item.name, uom: item.uom ?? '', vat: item.vatRate == null ? '' : String(item.vatRate), active: item.active, model: item.model ?? '', color: item.color ?? '', isGift: !!item.isGift });
+  const [ex, setEx] = useState<Extra>(extraOf(item));
   const vehicle = item.kind === 'vehicle';
   const stockable = ['part', 'accessory', 'external'].includes(item.kind);
   const [price, setPrice] = useState('');
@@ -115,7 +379,7 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
     setBusy('info');
     setErr(null);
     try {
-      await api(`/catalog/items/${item.id}`, { method: 'PATCH', body: { name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? null : Number(d.vat), active: d.active, ...(vehicle ? { model: d.model.trim() || undefined, color: d.color.trim() || undefined } : {}), ...(stockable ? { isGift: d.isGift } : {}) } });
+      await api(`/catalog/items/${item.id}`, { method: 'PATCH', body: { name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? null : Number(d.vat), active: d.active, ...(vehicle ? { model: d.model.trim() || undefined, color: d.color.trim() || undefined } : {}), ...(stockable && ex.homeWarehouse === (item.homeWarehouse ?? '') ? { isGift: d.isGift } : {}), ...extraBody(ex, true) } });
       // W23: đã gõ giá mới mà chưa bấm đặt giá: lưu luôn giá (không đóng khung làm mất giá vừa gõ).
       if (price && price !== '0') {
         await api(`/catalog/items/${item.id}/prices`, { method: 'POST', body: { kind: 'retail', price, branchOnly, note: note.trim() || undefined } });
@@ -182,6 +446,7 @@ function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved: (msg:
           </Field>
         </div>
       )}
+      {item.kind !== 'labor' && <ExtraFields v={ex} set={setEx} />}
       <div className="row">
         <Button kind="secondary" busy={busy === 'info'} disabled={!d.name.trim() || !!busy} onClick={saveInfo}>
           Lưu thông tin
@@ -242,7 +507,7 @@ export function bulkLines(p: PasteResult<PriceKey> | null) {
 }
 
 /** Dán bảng giá nhiều mã một lần (W11): chép từ Excel 2 cột Mã hàng, Giá. Lỗi một dòng thì không lưu dòng nào. */
-function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onCancel: () => void }) {
+export function BulkPrices({ onSaved, onCancel }: { onSaved: (msg: string) => void; onCancel: () => void }) {
   const [paste, setPaste] = useState<PasteResult<PriceKey> | null>(null);
   const [branchOnly, setBranchOnly] = useState(false);
   const [note, setNote] = useState('');

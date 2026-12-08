@@ -48,7 +48,7 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: (Permissi
   { code: 'cashier', name: 'Thu ngân', permissions: ['cash.collect', 'sales.manage', 'docs.view'] },
   { code: 'service_advisor', name: 'Cố vấn dịch vụ', permissions: ['workshop.ro.manage', 'workshop.tech', 'stock.view', 'docs.view', 'alerts.view', 'purchase.manage'] },
   { code: 'technician', name: 'Kỹ thuật viên', permissions: ['docs.view', 'workshop.tech'] },
-  { code: 'accountant', name: 'Kế toán', permissions: ['money.view', 'cost.view', 'docs.view', 'alerts.view', 'dms.import', 'claims.manage', 'vf.ledger.manage', 'agent.use'] },
+  { code: 'accountant', name: 'Kế toán', permissions: ['money.view', 'stock.view', 'cost.view', 'docs.view', 'alerts.view', 'dms.import', 'claims.manage', 'vf.ledger.manage', 'agent.use'] },
 ];
 
 export function hasPermission(granted: readonly string[], need: string): boolean {
@@ -61,3 +61,100 @@ export const AGENT_APPROVE_PERMISSION: Record<string, Permission> = {
   'gsm.book': 'claims.manage',
   'warranty.book': 'vf.ledger.manage',
 };
+
+// ================================================================ W33: phân quyền nhân viên (màn tick bật / tắt)
+
+/** Nhóm quyền để hiện trên màn tick (thứ tự như menu). */
+export const PERMISSION_GROUPS: { title: string; perms: Permission[] }[] = [
+  { title: 'Bán hàng', perms: ['sales.manage', 'price.manage'] },
+  { title: 'Kho', perms: ['stock.view', 'cost.view', 'catalog.manage', 'stock.transfer', 'stock.count', 'purchase.manage'] },
+  { title: 'Sửa chữa, bảo hành', perms: ['workshop.ro.manage', 'workshop.parts.issue', 'workshop.tech'] },
+  { title: 'Tiền, kế toán', perms: ['cash.collect', 'money.view', 'vf.ledger.manage', 'claims.manage'] },
+  { title: 'Chứng từ, cảnh báo, DMS', perms: ['docs.view', 'docs.cancel', 'alerts.view', 'alerts.resolve', 'dms.import'] },
+  { title: 'Duyệt', perms: ['approve.manager', 'approve.owner'] },
+  { title: 'Hệ thống', perms: ['users.manage', 'audit.view', 'org.manage', 'agent.use'] },
+];
+
+/**
+ * Quyền đi kèm: bật quyền bên trái phải có đủ các quyền bên phải (đủ điều kiện mới mở).
+ * Ví dụ đặt giá bán phải xem được giá vốn; hủy chứng từ phải là người duyệt của quản lý.
+ */
+export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
+  'docs.cancel': ['docs.view', 'approve.manager'],
+  'alerts.resolve': ['alerts.view'],
+  'cost.view': ['stock.view'],
+  'catalog.manage': ['stock.view'],
+  'price.manage': ['catalog.manage', 'cost.view'],
+  'stock.transfer': ['stock.view', 'docs.view'],
+  'stock.count': ['stock.view'],
+  'purchase.manage': ['stock.view'],
+  'workshop.parts.issue': ['stock.view', 'docs.view'],
+  'workshop.ro.manage': ['docs.view'],
+  'workshop.tech': ['docs.view'],
+  'sales.manage': ['docs.view'],
+  'cash.collect': ['docs.view'],
+  'money.view': ['docs.view'],
+  'vf.ledger.manage': ['money.view'],
+  'claims.manage': ['docs.view'],
+  'approve.manager': ['alerts.view', 'docs.view'],
+  'approve.owner': ['approve.manager'],
+  'users.manage': ['audit.view'],
+  'dms.import': ['alerts.view'],
+  'agent.use': ['docs.view'],
+};
+
+/** Chỉ chủ đại lý (toàn quyền) mới cấp được: quản lý người dùng, công ty / chi nhánh, duyệt của chủ. */
+export const OWNER_ONLY_PERMISSIONS: readonly Permission[] = ['users.manage', 'org.manage', 'approve.owner'];
+
+export const isPermission = (p: string): p is Permission => Object.hasOwn(PERMISSIONS, p);
+
+/** Quyền thiếu điều kiện: [quyền, các quyền đi kèm còn thiếu]. */
+export function missingRequires(perms: readonly string[]): { perm: Permission; needs: Permission[] }[] {
+  if (perms.includes(ALL)) return [];
+  const have = new Set(perms);
+  const out: { perm: Permission; needs: Permission[] }[] = [];
+  for (const p of perms) {
+    if (!isPermission(p)) continue;
+    const needs = (PERMISSION_REQUIRES[p] ?? []).filter((n) => !have.has(n));
+    if (needs.length) out.push({ perm: p, needs });
+  }
+  return out;
+}
+
+/** Bật một quyền kèm đủ quyền đi kèm (lồng nhau). */
+export function withRequires(perms: readonly string[]): Permission[] {
+  const out = new Set<Permission>();
+  const add = (p: Permission) => {
+    if (out.has(p)) return;
+    out.add(p);
+    for (const n of PERMISSION_REQUIRES[p] ?? []) add(n);
+  };
+  for (const p of perms) if (isPermission(p)) add(p);
+  return [...out];
+}
+
+/** Tắt một quyền thì các quyền cần nó cũng phải tắt (lồng nhau). */
+export function dependentsOf(perm: Permission): Permission[] {
+  const out = new Set<Permission>();
+  const walk = (x: Permission) => {
+    for (const [p, needs] of Object.entries(PERMISSION_REQUIRES) as [Permission, Permission[]][]) {
+      if (needs.includes(x) && !out.has(p)) {
+        out.add(p);
+        walk(p);
+      }
+    }
+  };
+  walk(perm);
+  return [...out];
+}
+
+/**
+ * Người làm (có quyền `actor`) có cấp / sửa được bộ quyền `target` không: không cấp quyền mình không có,
+ * quyền chỉ chủ đại lý cấp, và toàn quyền ('*') chỉ chủ đại lý. Trả các quyền vượt (rỗng = được).
+ */
+export function beyondActor(actor: readonly string[], target: readonly string[]): string[] {
+  if (actor.includes(ALL)) return [];
+  return target.filter((p) => p === ALL || !actor.includes(p) || (OWNER_ONLY_PERMISSIONS as readonly string[]).includes(p));
+}
+
+export const permLabel = (p: string) => (p === ALL ? 'Toàn quyền (chủ đại lý)' : isPermission(p) ? PERMISSIONS[p] : p);

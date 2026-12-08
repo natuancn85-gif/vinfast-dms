@@ -42,9 +42,12 @@ export const branches = pgTable('branches', {
   createdAt: created(),
 });
 
-export const warehouseKind = pgEnum('warehouse_kind', ['main', 'showroom', 'scrap', 'in_transit', 'consignment']);
+export const warehouseKind = pgEnum('warehouse_kind', ['main', 'showroom', 'scrap', 'in_transit', 'consignment', 'gift']);
 
-/** Kho của chi nhánh: chính, trưng bày, xác (phụ tùng cũ bảo hành), đi đường, ký gửi (pin MAX). */
+/**
+ * Kho của chi nhánh. W26 (anh dặn: mỗi chi nhánh 3 kho rõ mục đích): main = Kho phụ tùng (phụ tùng, phụ kiện, pin, hàng ngoài),
+ * showroom = Kho xe, gift = Kho quà tặng. Kho phụ: xác (phụ tùng cũ bảo hành), đi đường, ký gửi (pin MAX).
+ */
 export const warehouses = pgTable(
   'warehouses',
   {
@@ -58,7 +61,8 @@ export const warehouses = pgTable(
     dmsWarehouseName: text('dms_warehouse_name'),
     createdAt: created(),
   },
-  (t) => [uniqueIndex('warehouses_branch_kind_name_uq').on(t.branchId, t.kind, t.name)],
+  // W35 (anh dặn): mọi chi nhánh có cùng danh sách kho; tên kho là khóa chung giữa các chi nhánh.
+  (t) => [uniqueIndex('warehouses_branch_kind_name_uq').on(t.branchId, t.kind, t.name), uniqueIndex('warehouses_branch_name_uq').on(t.branchId, t.name)],
 );
 
 /** Vị trí: kệ, ngăn. */

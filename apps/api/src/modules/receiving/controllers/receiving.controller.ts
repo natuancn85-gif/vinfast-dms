@@ -7,7 +7,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { pendingDos, receiveDo, receiveManual, receiveVehicles, scanVehicle } from '../services/receiving.service.js';
+import { listReceipts, pendingDos, receiveDo, receiveManual, receiveVehicles, scanVehicle } from '../services/receiving.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 
@@ -34,6 +34,13 @@ export class ReceivingController {
     return receiveVehicles(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, warehouseId: b.warehouseId, vehicles: b.vehicles, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
+  /** GET /api/v1/receiving/receipts — W31: danh sách phiếu nhập hàng (mới trước). */
+  @Get('receipts')
+  @Can('stock.view')
+  receipts(@Req() req: Req) {
+    return listReceipts(this.db, req.branchId);
+  }
+
   /** GET /api/v1/receiving/dos — đơn giao hàng phụ tùng, pin, phụ kiện đang về. */
   @Get('dos')
   @Can('stock.view')
@@ -54,6 +61,6 @@ export class ReceivingController {
   @Can('stock.transfer')
   manual(@Req() req: Req, @Body() body: unknown) {
     const b = parseBody(receiveManualDto, body);
-    return receiveManual(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, warehouseId: b.warehouseId, supplier: b.supplier, lines: b.lines, note: b.note, userId: req.user.id, actor: req.user.username, now: new Date() });
+    return receiveManual(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, warehouseId: b.warehouseId, supplier: b.supplier, supplierId: b.supplierId, lines: b.lines, note: b.note, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 }

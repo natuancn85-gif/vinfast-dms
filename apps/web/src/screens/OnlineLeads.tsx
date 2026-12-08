@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { navigate } from '../lib/router';
 import { useSession } from '../lib/session';
+import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 
 export interface Lead {
@@ -139,27 +140,69 @@ function LeadCard({ lead, onChange }: { lead: Lead; onChange: () => void }) {
   );
 }
 
+/** W31: khuôn danh sách như các mục khác: lọc trái (trạng thái, loại yêu cầu, thời gian), tìm, dòng tổng, chia trang. */
 export function OnlineLeads() {
-  const [status, setStatus] = useState('');
-  const r = useApi<Lead[]>('/online-leads', { status: status || undefined });
+  const [sts, setSts] = useState<Lead['status'][]>([]);
+  const [kinds, setKinds] = useState<Lead['kind'][]>([]);
+  const [time, setTime] = useState(timeDefault('all'));
+  const [q, setQ] = useState('');
+  const r = useApi<Lead[]>('/online-leads');
+  const digits = q.replace(/\D/g, '');
+  const rows = (r.data ?? []).filter(
+    (l) =>
+      (!sts.length || sts.includes(l.status)) &&
+      (!kinds.length || kinds.includes(l.kind)) &&
+      inTime(l.createdAt, time) &&
+      (matchText(q, [l.name, l.phone, l.productCode, l.note, l.assignee, l.closedReason, LEAD_KIND[l.kind], LEAD_STATUS[l.status]]) || (digits.length >= 3 && l.phone.includes(digits))),
+  );
+  const { view, pager } = usePager(rows, 'khách', JSON.stringify([q, sts, kinds, time]));
   return (
     <Page title="Khách để lại thông tin trên web">
-      <Select aria-label="Lọc trạng thái" value={status} onChange={(e) => setStatus(e.target.value)}>
-        <option value="">Tất cả</option>
-        {Object.entries(LEAD_STATUS).map(([k, v]) => (
-          <option key={k} value={k}>
-            {v}
-          </option>
-        ))}
-      </Select>
-      <ErrorBox error={r.error} onRetry={r.reload} />
-      {r.loading && !r.data && <Loading />}
-      {r.data?.length === 0 && <p className="muted">Chưa có khách nào.</p>}
-      <div className="stack">
-        {r.data?.map((l) => (
-          <LeadCard key={l.id} lead={l} onChange={r.reload} />
-        ))}
-      </div>
+      <ListLayout
+        filters={
+          <>
+            <FilterGroup title="Trạng thái">
+              <CheckList options={Object.entries(LEAD_STATUS) as [Lead['status'], string][]} value={sts} onChange={setSts} />
+            </FilterGroup>
+            <FilterGroup title="Khách muốn">
+              <CheckList options={Object.entries(LEAD_KIND) as [Lead['kind'], string][]} value={kinds} onChange={setKinds} />
+            </FilterGroup>
+            <FilterGroup title="Thời gian">
+              <TimeFilter value={time} onChange={setTime} />
+            </FilterGroup>
+            <Button kind="ghost" onClick={() => (setSts([]), setKinds([]), setQ(''), setTime(timeDefault('all')))}>
+              Bỏ hết lọc
+            </Button>
+          </>
+        }
+        search={<SearchBar label="Tìm khách để lại thông tin" placeholder="Tìm theo tên, số điện thoại, xe quan tâm, ghi chú, người nhận…" value={q} onChange={setQ} />}
+      >
+        <ErrorBox error={r.error} onRetry={r.reload} />
+        {r.loading && !r.data && <Loading />}
+        {r.data && (
+          <div className="inv-sum">
+            <span>
+              Số khách: <b>{rows.length}</b>
+            </span>
+            <span>
+              Mới: <b>{rows.filter((l) => l.status === 'new').length}</b>
+            </span>
+            <span>
+              Đã hẹn: <b>{rows.filter((l) => l.status === 'appointment').length}</b>
+            </span>
+            <span>
+              Đã mua: <b>{rows.filter((l) => l.status === 'won').length}</b>
+            </span>
+          </div>
+        )}
+        {r.data && rows.length === 0 && <p className="muted">{q ? 'Không có khách nào khớp.' : 'Chưa có khách nào.'}</p>}
+        <div className="stack">
+          {view.map((l) => (
+            <LeadCard key={l.id} lead={l} onChange={r.reload} />
+          ))}
+        </div>
+        {rows.length > 0 && <div className="card">{pager}</div>}
+      </ListLayout>
     </Page>
   );
 }

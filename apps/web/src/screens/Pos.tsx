@@ -28,6 +28,8 @@ export interface CatalogItem {
   vatRate?: number | null;
   /** Tên trên DMS (xe: tên phiên bản, vd FELIZ_2025_HT_Marble_Green_GNW). */
   dmsName?: string | null;
+  /** W26: tồn ở kho chi nhánh khi tìm với `onHand`. */
+  onHand?: string;
 }
 interface Line {
   item: CatalogItem;

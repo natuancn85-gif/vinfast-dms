@@ -4,6 +4,7 @@ import { hasPermission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from './password.js';
 import { passwordStamp, signToken } from './token.js';
+import { LoginLimiter } from './login-limit.js';
 
 export interface CurrentUser {
   id: string;
@@ -16,12 +17,19 @@ export class AuthService {
     private readonly secret: string,
   ) {}
 
-  async login(username: string, password: string) {
-    const u = await this.db.query.users.findFirst({ where: eq(users.username, username.trim().toLowerCase()) });
+  readonly limiter = new LoginLimiter();
+
+  async login(username: string, password: string, ip = '?') {
+    const name = username.trim().toLowerCase();
+    const wait = this.limiter.waitMinutes(name, ip);
+    if (wait > 0) throw new DomainError('LOGIN_LOCKED', `Đăng nhập sai nhiều lần. Thử lại sau ${wait} phút.`, 429);
+    const u = await this.db.query.users.findFirst({ where: eq(users.username, name) });
     // Cùng một câu cho sai tên và sai mật khẩu.
     if (!u || !u.active || !(await verifyPassword(password, u.passwordHash))) {
+      this.limiter.fail(name, ip);
       throw new DomainError('AUTH_FAILED', 'Sai tên đăng nhập hoặc mật khẩu', 401);
     }
+    this.limiter.ok(name);
     return {
       token: signToken({ sub: u.id, usr: u.username, pv: passwordStamp(u.passwordHash) }, this.secret),
       mustChangePassword: u.mustChangePassword,

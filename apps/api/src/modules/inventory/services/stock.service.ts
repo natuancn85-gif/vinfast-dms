@@ -159,8 +159,87 @@ export async function serialCard(q: Q, companyId: string, serial: string) {
   return { card: card ?? null, inStock: at ? { warehouseId: at.warehouseId, branchId: at.branchId } : null, history };
 }
 
+/** W26: thẻ kho một mã hàng trong một kho: từng lần nhập / xuất, tồn sau mỗi lần (như Thẻ kho KiotViet). */
+export async function stockCard(q: Q, warehouseId: string, productCode: string) {
+  const rows = await q
+    .select({ docNo: documents.docNo, docType: documents.docType, txnTime: stockLedger.txnTime, qty: stockLedger.qty, serial: stockLedger.serial })
+    .from(stockLedger)
+    .innerJoin(documents, eq(documents.id, stockLedger.docId))
+    .where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode)))
+    .orderBy(asc(stockLedger.txnTime), asc(stockLedger.lineNo))
+    .limit(2000);
+  let bal = new Decimal(0);
+  return rows.map((r) => {
+    bal = bal.plus(r.qty);
+    return { ...r, balance: bal.toString() };
+  });
+}
+
 /** Kho của cả công ty (chọn kho nhận khi chuyển), kèm kệ đang dùng (đếm xoay vòng). Kho chi nhánh đang chọn lên trước. */
+/** W26: mỗi chi nhánh có Kho quà tặng (tạo lần đầu cần dùng). Trả id kho quà của chi nhánh. */
+export async function ensureGiftWarehouses(q: Q, companyId: string) {
+  await q.execute(sql`
+    insert into warehouses (branch_id, kind, name)
+    select b.id, 'gift', 'Kho quà tặng' from branches b
+    where b.company_id = ${companyId} and not exists (select 1 from warehouses w where w.branch_id = b.id and w.kind = 'gift')
+    on conflict do nothing`);
+}
+
+/** W26: kho theo mục đích của chi nhánh: 'showroom' = Kho xe, 'main' = Kho phụ tùng, 'gift' = Kho quà tặng. */
+export async function branchWarehouse(q: Q, branchId: string, kind: 'main' | 'showroom' | 'gift') {
+  const pick = async () => (await q.select({ id: warehouses.id }).from(warehouses).where(and(eq(warehouses.branchId, branchId), eq(warehouses.kind, kind))).orderBy(asc(warehouses.createdAt)).limit(1))[0];
+  let w = await pick();
+  if (!w && kind === 'gift') {
+    const [b] = await q.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
+    if (b) await ensureGiftWarehouses(q, b.companyId);
+    w = await pick();
+  }
+  if (!w) throw new DomainError('WAREHOUSE_NOT_FOUND', `Chi nhánh chưa có ${kind === 'showroom' ? 'Kho xe' : kind === 'gift' ? 'Kho quà tặng' : 'Kho phụ tùng'}.`);
+  return w.id;
+}
+
+/** Tồn một mã (không serial) trong một kho. */
+export async function qtyIn(q: Q, warehouseId: string, productCode: string) {
+  const [r] = await q.select({ s: sql<string>`coalesce(sum(${stockLedger.qty}), 0)` }).from(stockLedger).where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode), isNull(stockLedger.serial)));
+  return new Decimal(r!.s);
+}
+
+/**
+ * W35 (anh dặn): mọi chi nhánh có cùng danh sách kho. Kho nào có ở một chi nhánh mà chi nhánh khác thiếu thì thêm vào (cùng loại, cùng tên).
+ * Tồn và thẻ kho vẫn tính riêng từng kho của từng chi nhánh (stock_ledger theo warehouse_id).
+ */
+export async function syncWarehouses(q: Q, companyId: string) {
+  await ensureGiftWarehouses(q, companyId);
+  await q.execute(sql`
+    insert into warehouses (branch_id, kind, name)
+    select b.id, t.kind, t.name from branches b
+    cross join (select distinct w.kind, w.name from warehouses w join branches b2 on b2.id = w.branch_id where b2.company_id = ${companyId}) t
+    where b.company_id = ${companyId} and not exists (select 1 from warehouses w where w.branch_id = b.id and w.name = t.name)
+    on conflict do nothing`);
+}
+
+/** W35: thêm kho mới: tạo cùng lúc ở mọi chi nhánh của công ty, tên không trùng. */
+export async function createWarehouseAll(q: Q, companyId: string, dto: { name: string; kind: string }) {
+  const dup = await q.execute(sql`select 1 from warehouses w join branches b on b.id = w.branch_id where b.company_id = ${companyId} and lower(w.name) = lower(${dto.name}) limit 1`);
+  if (dup.rows.length) throw new DomainError('WAREHOUSE_NAME_TAKEN', `Đã có kho "${dto.name}".`, 409);
+  const r = await q.execute<{ id: string }>(sql`
+    insert into warehouses (branch_id, kind, name)
+    select b.id, ${dto.kind}::warehouse_kind, ${dto.name} from branches b where b.company_id = ${companyId} returning id`);
+  return { name: dto.name, kind: dto.kind, branches: r.rows.length };
+}
+
+/** W35: danh sách kho chung (một dòng một tên kho), kèm số chi nhánh có kho đó. */
+export async function warehouseTypes(q: Q, companyId: string) {
+  await syncWarehouses(q, companyId);
+  const r = await q.execute<{ kind: string; name: string; n: number }>(sql`
+    select w.kind, w.name, count(*)::int n from warehouses w join branches b on b.id = w.branch_id
+    where b.company_id = ${companyId} group by w.kind, w.name
+    order by case w.kind when 'main' then 1 when 'showroom' then 2 when 'gift' then 3 when 'consignment' then 4 when 'scrap' then 5 else 6 end, w.name`);
+  return r.rows.map((x) => ({ kind: x.kind, name: x.name, branches: x.n }));
+}
+
 export async function companyWarehouses(q: Q, companyId: string, branchId: string) {
+  await syncWarehouses(q, companyId);
   const ws = await q
     .select({ id: warehouses.id, branchId: warehouses.branchId, branchName: branches.name, dealerCode: branches.dmsDealerCode, kind: warehouses.kind, name: warehouses.name })
     .from(warehouses)
@@ -173,4 +252,56 @@ export async function companyWarehouses(q: Q, companyId: string, branchId: strin
   return ws
     .map((w) => ({ ...w, mine: w.branchId === branchId, locations: locs.filter((l) => l.warehouseId === w.id).map((l) => ({ id: l.id, code: l.code })) }))
     .sort((a, b) => Number(b.mine) - Number(a.mine));
+}
+
+/**
+ * W36 (anh dặn, kiểu KiotViet): thẻ kho một mã hàng ở một chi nhánh, gồm mọi kho của chi nhánh:
+ * mọi chứng từ nhập, xuất, bán, trả, chuyển, hủy, kiểm kho đã ghi sổ. Tồn cuối tính dồn cho cả chi nhánh và cho từng kho.
+ */
+export async function itemCard(q: Q, branchId: string, productCode: string, o: { warehouse?: string; withValue: boolean; limit?: number }) {
+  const r = await q.execute<{ doc_no: string; doc_type: string; txn_time: Date; qty: string; value: string; serial: string | null; warehouse: string; reason: string | null }>(sql`
+    select d.doc_no, d.doc_type, sl.txn_time, sl.qty::text qty, sl.value::text value, sl.serial, w.name warehouse, d.reason
+    from stock_ledger sl join documents d on d.id = sl.doc_id join warehouses w on w.id = sl.warehouse_id
+    where sl.branch_id = ${branchId} and sl.product_code = ${productCode}
+    order by sl.txn_time, d.doc_no, sl.line_no`);
+  let bal = new Decimal(0);
+  const byWh = new Map<string, Decimal>();
+  const all = r.rows.map((x) => {
+    bal = bal.plus(x.qty);
+    const w = (byWh.get(x.warehouse) ?? new Decimal(0)).plus(x.qty);
+    byWh.set(x.warehouse, w);
+    return {
+      docNo: x.doc_no,
+      docType: x.doc_type,
+      txnTime: x.txn_time,
+      warehouse: x.warehouse,
+      serial: x.serial,
+      qty: new Decimal(x.qty).toString(),
+      unitCost: o.withValue && !new Decimal(x.qty).isZero() ? new Decimal(x.value).div(x.qty).abs().toFixed(0) : null,
+      balance: bal.toString(),
+      whBalance: w.toString(),
+      note: x.reason,
+    };
+  });
+  const rows = (o.warehouse ? all.filter((x) => x.warehouse === o.warehouse) : all).reverse();
+  return { total: rows.length, rows: rows.slice(0, Math.min(o.limit ?? 200, 1000)) };
+}
+
+/** W36: tồn một mã ở mọi chi nhánh, từng kho (kể cả kho đang 0), kèm tổng chi nhánh. */
+export async function itemStockAll(q: Q, companyId: string, productCode: string) {
+  await syncWarehouses(q, companyId);
+  const r = await q.execute<{ branch_id: string; branch: string; warehouse: string; kind: string; qty: string }>(sql`
+    select b.id branch_id, b.name branch, w.name warehouse, w.kind, coalesce(sum(sl.qty), 0)::text qty
+    from branches b join warehouses w on w.branch_id = b.id
+    left join stock_ledger sl on sl.warehouse_id = w.id and sl.product_code = ${productCode}
+    where b.company_id = ${companyId} and w.kind <> 'in_transit'
+    group by b.id, b.name, b.dms_dealer_code, w.name, w.kind order by b.dms_dealer_code, w.name`);
+  const out = new Map<string, { branchId: string; branch: string; total: string; warehouses: { name: string; kind: string; qty: string }[] }>();
+  for (const x of r.rows) {
+    const b = out.get(x.branch_id) ?? { branchId: x.branch_id, branch: x.branch, total: '0', warehouses: [] };
+    b.warehouses.push({ name: x.warehouse, kind: x.kind, qty: new Decimal(x.qty).toString() });
+    b.total = new Decimal(b.total).plus(x.qty).toString();
+    out.set(x.branch_id, b);
+  }
+  return [...out.values()];
 }

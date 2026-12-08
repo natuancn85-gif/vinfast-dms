@@ -3,13 +3,14 @@
  * Mọi phiếu nhập là chứng từ GRN qua bộ ghi sổ: Nợ Giá trị hàng tồn / Có Phải trả VinFast (hoặc nhà cung cấp).
  */
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { isCancelledDo } from '@vin/dms';
 import { branches, dmsDeliveryOrderLines, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
+import { getSupplier, supplierPartner } from '../../purchasing/index.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { itemKindsOf, kindFromDms } from '../../catalog/index.js';
+import { companyOf, itemInfoOf, itemKindsOf, kindFromDms } from '../../catalog/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
@@ -92,12 +93,16 @@ export async function scanVehicle(q: Q, branchId: string, vinRaw: string) {
   const [card] = await q.select().from(serialUnits).where(and(eq(serialUnits.companyId, b!.companyId), eq(serialUnits.serial, vin)));
   const inStock = await whereIsSerial(q, vin);
   if (d && d.branchId && d.branchId !== branchId) throw new DomainError('VEH_OTHER_BRANCH', `Xe ${vin} thuộc đơn giao hàng ${d.dmsDoNo} của chi nhánh khác.`);
+  const code = d?.productCode ?? card?.productCode ?? null;
+  const info = code ? (await itemInfoOf(q, b!.companyId, [code])).get(code) : undefined;
   return {
+    uom: info?.uom ?? null,
+    spec: info?.spec ?? '',
     vin,
     status: inStock ? ('in_stock' as const) : d ? ('on_do' as const) : ('stub' as const),
     dmsDoNo: d?.dmsDoNo ?? null,
     productCode: d?.productCode ?? card?.productCode ?? null,
-    productName: d?.productName ?? null,
+    productName: info?.name ?? d?.productName ?? null,
     unitCost: d?.wholesalePrice ?? null,
     engineNo: card?.engineNo ?? null,
     batterySerials: card?.batterySerials ?? [],
@@ -134,6 +139,11 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
       if (bat && s.batterySerials.length && !s.batterySerials.map((x) => x.toUpperCase()).includes(bat)) throw new DomainError('VEH_SERIAL_MISMATCH', `Xe ${s.vin}: số pin ${bat} khác DMS. Không nhận, báo VinFast.`);
       const productCode = s.productCode ?? v.productCode?.trim();
       if (!productCode) throw new DomainError('VEH_STUB_NEEDS_CODE', `Xe ${s.vin} chưa có trên file DMS: nhập mã sản phẩm theo tem xe để nhận tạm.`);
+      // W37: xe nhập tay (chưa có trên DMS) phải chọn đúng một mã xe có trong Hàng hóa.
+      if (s.status === 'stub' && !s.productCode) {
+        const k = (await itemKindsOf(tx, await companyOf(tx, p.branchId), [productCode])).get(productCode);
+        if (k !== 'vehicle') throw new DomainError('VEH_CODE_UNKNOWN', `Mã ${productCode} không phải mã xe trong Hàng hóa. Chọn dòng xe có sẵn hoặc thêm mã xe mới.`);
+      }
       const cost = s.status === 'on_do' && s.unitCost ? money(s.unitCost) : new Decimal(0);
       const [d] = s.dmsDoNo ? await tx.select({ lineKey: dmsDeliveryOrderLines.lineKey }).from(dmsDeliveryOrderLines).where(and(eq(dmsDeliveryOrderLines.dmsDoNo, s.dmsDoNo), eq(dmsDeliveryOrderLines.vin, s.vin))) : [];
       stock.push({ warehouseId: p.warehouseId, itemKind: 'vehicle', productCode, serial: s.vin, qty: new Decimal(1), value: cost });
@@ -207,12 +217,15 @@ export async function pendingDos(q: Q, branchId: string) {
     ? await q.select({ no: receiptLines.dmsDoNo, key: receiptLines.doLineKey }).from(receiptLines).where(inArray(receiptLines.dmsDoNo, [...new Set(lines.map((l) => l.dmsDoNo))]))
     : [];
   const done = new Set(got.map((g) => `${g.no}|${g.key}`));
-  const by = new Map<string, { dmsDoNo: string; pgiAt: Date | null; received: boolean; dmsConfirmed: boolean; lines: { productCode: string; productName: string | null; qty: number }[] }>();
+  const by = new Map<string, { dmsDoNo: string; pgiAt: Date | null; received: boolean; dmsConfirmed: boolean; lines: { productCode: string; productName: string | null; dmsName: string | null; uom: string | null; spec: string; location: string | null; onHand?: string; qty: number }[] }>();
+  // W32: dòng DO hiện đủ thông tin hàng như Hàng hóa (tên, ĐVT, thông số, vị trí) để dễ nhận biết.
+  const info = await itemInfoOf(q, await companyOf(q, branchId), lines.map((l) => l.productCode));
   for (const l of lines) {
     const g = by.get(l.dmsDoNo) ?? { dmsDoNo: l.dmsDoNo, pgiAt: l.pgiAt, received: true, dmsConfirmed: true, lines: [] };
     g.received &&= done.has(`${l.dmsDoNo}|${l.lineKey}`);
     g.dmsConfirmed &&= !!l.receivedAt;
-    g.lines.push({ productCode: l.productCode, productName: l.productName, qty: l.qtyDelivered });
+    const i = info.get(l.productCode);
+    g.lines.push({ productCode: l.productCode, productName: i?.name ?? l.productName ?? null, dmsName: l.productName, uom: i?.uom ?? null, spec: i?.spec ?? '', location: i?.location ?? null, qty: l.qtyDelivered });
     by.set(l.dmsDoNo, g);
   }
   return [...by.values()];
@@ -284,12 +297,17 @@ export async function receiveDo(
 export async function receiveManual(
   db: Db,
   engine: PostingEngine,
-  p: { id: string; branchId: string; warehouseId: string; supplier: string; lines: { productCode: string; qty: string; unitCost: string }[]; note?: string; userId: string; actor: string; now: Date },
+  p: { id: string; branchId: string; warehouseId: string; supplier: string; supplierId?: string; lines: { productCode: string; qty: string; unitCost: string }[]; note?: string; userId: string; actor: string; now: Date },
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
+    // W39: chọn NCC trong danh mục thì tên theo danh mục, công nợ ghi theo NCC (supplier:<id>); không thì như cũ (tên gõ tay).
+    const sup = p.supplierId ? await getSupplier(tx, wh.companyId, p.supplierId) : null;
+    if (sup && !sup.active) throw new DomainError('SUPPLIER_INACTIVE', `NCC «${sup.name}» đang ngừng hoạt động.`);
+    const supplierName = sup?.name ?? p.supplier;
+    const partner = sup ? supplierPartner(sup.id) : p.supplier;
     const kinds = await itemKindsOf(tx, wh.companyId, [...new Set(p.lines.map((l) => l.productCode))]);
     const stock: StockLine[] = [];
     const lines: (typeof receiptLines.$inferInsert)[] = [];
@@ -306,13 +324,59 @@ export async function receiveManual(
       lines.push({ receiptId: p.id, productCode: l.productCode, itemKind: k, qtyReceived: qty.toString(), unitCost: unit.toFixed(0), value: value.toFixed(0) });
       total = total.plus(value);
     }
-    const [r] = await tx.insert(receipts).values({ id: p.id, branchId: p.branchId, warehouseId: wh.id, kind: 'manual', supplier: p.supplier, note: p.note ?? null, createdBy: p.userId, createdAt: p.now }).returning();
+    const [r] = await tx.insert(receipts).values({ id: p.id, branchId: p.branchId, warehouseId: wh.id, kind: 'manual', supplier: supplierName, supplierId: sup?.id ?? null, note: p.note ?? null, createdBy: p.userId, createdAt: p.now }).returning();
     await tx.insert(receiptLines).values(lines);
-    const doc = await engine.post({ id: p.id, docType: 'GRN', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines(total, 'ap_supplier', p.supplier, null, 'Nhập hàng ngoài'), payload: { receiptId: p.id } }, tx);
+    const doc = await engine.post({ id: p.id, docType: 'GRN', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines(total, 'ap_supplier', partner, null, `Nhập hàng ${supplierName}`), payload: { receiptId: p.id, supplierId: sup?.id ?? null } }, tx);
     await tx.update(receipts).set({ docId: doc.doc.id }).where(eq(receipts.id, p.id));
-    await audit(tx, { actor: p.actor, action: 'receive', entity: 'receipts', entityId: p.id, after: { docNo: doc.doc.docNo, supplier: p.supplier, lines: lines.length } });
+    await audit(tx, { actor: p.actor, action: 'receive', entity: 'receipts', entityId: p.id, after: { docNo: doc.doc.docNo, supplier: supplierName, lines: lines.length } });
     return { receipt: r!, duplicate: false, docNo: doc.doc.docNo };
   });
 }
 
 export { RECEIVING_THRESHOLDS };
+
+/**
+ * W31: danh sách phiếu nhập hàng của chi nhánh (mới trước) cho màn danh sách kiểu KiotViet:
+ * mã phiếu (GRN), lúc nhập, kho, loại (xe theo DO, phụ tùng theo DO, hàng ngoài), nhà cung cấp, số DO, người nhập, tổng SL, tổng giá trị, các dòng.
+ */
+export async function listReceipts(db: Db, branchId: string) {
+  const r = await db.execute<{
+    id: string;
+    doc_no: string | null;
+    kind: 'do_vehicle' | 'do_parts' | 'manual';
+    created_at: string;
+    warehouse: string;
+    supplier: string | null;
+    note: string | null;
+    who: string | null;
+    dos: string | null;
+    qty: string;
+    value: string;
+    lines: { productCode: string; name: string | null; uom: string | null; spec: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+  }>(sql`
+    select r.id, d.doc_no, r.kind, r.created_at, w.name warehouse, r.supplier, r.note, u.full_name who,
+      string_agg(distinct l.dms_do_no, ', ') dos, coalesce(sum(l.qty_received), 0)::text qty, coalesce(sum(l.value), 0)::text "value",
+      coalesce(json_agg(json_build_object('productCode', l.product_code, 'name', i.name, 'serial', l.serial, 'qtyExpected', l.qty_expected::text,
+        'uom', i.uom, 'spec', nullif(concat_ws(' · ', i.group_name, i.model, i.color, i.brand), ''),
+        'qty', l.qty_received::text, 'unitCost', l.unit_cost::text, 'value', l.value::text, 'stub', l.stub) order by l.product_code, l.serial) filter (where l.id is not null), '[]') lines
+    from receipts r join warehouses w on w.id = r.warehouse_id
+    left join documents d on d.id = r.doc_id left join users u on u.id = r.created_by
+    left join receipt_lines l on l.receipt_id = r.id left join branches b on b.id = r.branch_id left join items i on i.product_code = l.product_code and i.company_id = b.company_id
+    where r.branch_id = ${branchId}
+    group by r.id, d.doc_no, w.name, u.full_name
+    order by r.created_at desc limit 2000`);
+  return r.rows.map((x) => ({
+    id: x.id,
+    docNo: x.doc_no,
+    kind: x.kind,
+    createdAt: new Date(x.created_at).toISOString(),
+    warehouse: x.warehouse,
+    supplier: x.kind === 'manual' ? x.supplier : VF,
+    note: x.note,
+    createdByName: x.who,
+    dos: x.dos,
+    qty: x.qty,
+    value: x.value,
+    lines: x.lines,
+  }));
+}

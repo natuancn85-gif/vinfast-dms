@@ -12,9 +12,15 @@ export class AuthController {
   /** POST /api/v1/auth/login */
   @Public()
   @Post('login')
-  login(@Body() body: unknown) {
+  login(@Body() body: unknown, @Req() req: { ip?: string; headers: Record<string, string | string[] | undefined> }) {
     const b = parse(loginDto, body);
-    return this.auth.login(b.username, b.password);
+    // W34: qua Cloudflare Tunnel, địa chỉ thật nằm ở cf-connecting-ip.
+    // Qua máy chủ web (vite preview) thì lấy x-forwarded-for.
+    const h = (k: string) => {
+      const v = req.headers[k];
+      return (Array.isArray(v) ? v[0] : v)?.split(',')[0]?.trim() || undefined;
+    };
+    return this.auth.login(b.username, b.password, h('cf-connecting-ip') ?? h('x-forwarded-for') ?? req.ip ?? '?');
   }
 
   /** GET /api/v1/auth/me — người dùng và chi nhánh, quyền. */

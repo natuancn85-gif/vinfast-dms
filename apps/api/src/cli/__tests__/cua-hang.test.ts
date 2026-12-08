@@ -21,7 +21,7 @@ describe.skipIf(!TEST_DB_URL)('cua-hang: ghi CSDL', () => {
   afterAll(async () => {
     await pool?.end();
   });
-  it('tạo công ty, chi nhánh, 5 kho; chạy lại chỉ cập nhật tên; mã đại lý của công ty khác thì chặn', async () => {
+  it('tạo công ty, chi nhánh, 6 kho (3 kho chính: xe, phụ tùng, quà); chạy lại chỉ cập nhật tên; mã đại lý của công ty khác thì chặn', async () => {
     const env = await freshDb();
     pool = env.pool;
     const list = [parseBranchArg('N99901:Chi nhánh Một:co-xuong'), parseBranchArg('N99902:Chi nhánh Hai:khong-xuong')];
@@ -33,8 +33,8 @@ describe.skipIf(!TEST_DB_URL)('cua-hang: ghi CSDL', () => {
         where b.dms_dealer_code like 'N999%' group by 1, 2, 3, 5 order by 1`)
     ).rows;
     expect(rows).toEqual([
-      { c: 'N99901', name: 'Một mới', w: true, n: 5, co: 'Công ty Thử (đổi tên)' },
-      { c: 'N99902', name: 'Chi nhánh Hai', w: false, n: 5, co: 'Công ty Thử (đổi tên)' },
+      { c: 'N99901', name: 'Một mới', w: true, n: 6, co: 'Công ty Thử (đổi tên)' },
+      { c: 'N99902', name: 'Chi nhánh Hai', w: false, n: 6, co: 'Công ty Thử (đổi tên)' },
     ]);
     expect((await pool.query(`select count(*)::int n from roles where code = 'owner'`)).rows[0].n).toBe(1);
     // W14: quyền vai trò đại lý đã chỉnh không bị chạy lại lệnh ghi đè.

@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { cancelSale, createSale, returnSale, salesOfDay, setInvoice } from '../services/pos.service.js';
+import { cancelSale, createSale, returnSale, saleDetail, salesOfDay, setInvoice } from '../services/pos.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cancelDto = z.object({ reason: z.string().trim().min(1).max(300), refundBankRef: z.string().trim().max(60).optional() });
@@ -50,6 +50,13 @@ export class PosController {
   list(@Req() req: Req, @Query('day') day?: string) {
     if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
     return salesOfDay(this.db, req.branchId, day ?? vnDay(new Date()));
+  }
+
+  /** GET /api/v1/pos/sales/:id — W27: chi tiết hóa đơn bán đồ. */
+  @Get(':id')
+  @Can('sales.manage')
+  detail(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return saleDetail(this.db, req.branchId, id);
   }
 
   /** POST /api/v1/pos/sales/:id/cancel (Idempotency-Key) — hủy = chứng từ đảo, trả tiền ra ca người hủy. */

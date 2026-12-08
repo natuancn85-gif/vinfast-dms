@@ -31,9 +31,10 @@ describe('Khung ứng dụng', () => {
     fireEvent.change(await screen.findByLabelText('Tên đăng nhập'), { target: { value: 'thukho' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'matkhau123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
-    expect(await screen.findByText('Nhận hàng')).toBeTruthy();
+    // W26: menu dọc bên trái + ô trên trang đầu đều chỉ có mục người này được làm.
+    expect((await screen.findAllByText('Nhập hàng')).length).toBeGreaterThan(0);
     expect(screen.queryByText('Bán xe')).toBeNull();
-    expect(screen.queryByText('Bảng lệch')).toBeNull();
+    expect(screen.queryByText('Cảnh báo lệch')).toBeNull();
     expect(localStorage.getItem('vin.branch')).toBe('b1');
   });
 

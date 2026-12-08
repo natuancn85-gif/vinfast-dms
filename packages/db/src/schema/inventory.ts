@@ -62,7 +62,7 @@ export const dmsWarehouseScooters = pgTable(
   (t) => [index('dms_wh_scooters_branch_idx').on(t.branchId)],
 );
 
-export const transferStatus = pgEnum('transfer_status', ['in_transit', 'received', 'cancelled']);
+export const transferStatus = pgEnum('transfer_status', ['in_transit', 'received', 'cancelled', 'draft']);
 
 /**
  * Phiếu chuyển kho. Cùng chi nhánh: một chứng từ, xong ngay. Khác chi nhánh: chứng từ xuất (vào kho Đang chuyển của bên nhận),
@@ -98,10 +98,17 @@ export const transfers = pgTable(
     note: text('note'),
     createdBy: uuid('created_by').references(() => users.id),
     createdAt: created(),
+    /** W28: người nhận (tài khoản ở chi nhánh nhận) do bên giao chọn; chứng từ tải lên [{ ref, name }]. */
+    receiverId: uuid('receiver_id').references(() => users.id),
+    docs: jsonb('docs').notNull().default(sql`'[]'::jsonb`),
     receivedBy: uuid('received_by').references(() => users.id),
     receivedAt: ts('received_at'),
+    /** W30: mã chuyển hàng như KiotViet (TRF000001); phiếu tạm (chưa xuất kho) giữ dòng ở `draft_lines`; ngày chuyển = lúc xuất kho. */
+    code: text('code').default(sql`'TRF' || lpad(nextval('transfer_code_seq')::text, 6, '0')`),
+    draftLines: jsonb('draft_lines'),
+    shippedAt: ts('shipped_at'),
   },
-  (t) => [index('transfers_to_status_idx').on(t.toBranchId, t.status)],
+  (t) => [index('transfers_to_status_idx').on(t.toBranchId, t.status), uniqueIndex('transfers_code_uq').on(t.code).where(sql`${t.code} is not null`)],
 );
 
 export const countKind = pgEnum('stock_count_kind', ['vehicle_scan', 'cycle']);
@@ -150,4 +157,28 @@ export const stockCountLines = pgTable(
     countedQty: numeric('counted_qty', { precision: 18, scale: 3 }),
   },
   (t) => [index('stock_count_lines_count_idx').on(t.countId)],
+);
+
+/** W28: phiếu xuất dùng nội bộ / xuất hủy. Trừ kho theo giá vốn (chứng từ XN / XH), có lý do, chứng từ tải lên. */
+export const stockIssueKind = pgEnum('stock_issue_kind', ['internal', 'scrap']);
+export const stockIssues = pgTable(
+  'stock_issues',
+  {
+    id: uuid('id').primaryKey(),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id),
+    kind: stockIssueKind('kind').notNull(),
+    reason: text('reason').notNull(),
+    /** [{ itemKind, productCode, name, serial, qty, value }] */
+    lines: jsonb('lines').notNull(),
+    docs: jsonb('docs').notNull().default(sql`'[]'::jsonb`),
+    docId: uuid('doc_id').references(() => documents.id),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [index('stock_issues_branch_idx').on(t.branchId, t.kind, t.createdAt)],
 );

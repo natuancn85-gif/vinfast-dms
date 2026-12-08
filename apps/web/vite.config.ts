@@ -7,7 +7,8 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react()],
   server: { port: 5173, proxy: { '/api': 'http://localhost:3100' } },
-  preview: { port: 4173, proxy: { '/api': 'http://localhost:3100' } },
+  // W34: "serve:web" chạy bản đã build (không phải bản dev) cho máy khác cùng wifi và link công khai qua Cloudflare Tunnel.
+  preview: { port: 4173, host: true, allowedHosts: ['.trycloudflare.com'], proxy: { '/api': { target: 'http://localhost:3100', xfwd: true } } },
   // Hai trang: index.html (phần mềm nội bộ, đăng nhập) và shop.html (web bán hàng cho khách, không đăng nhập).
   build: {
     outDir: 'dist',

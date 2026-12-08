@@ -5,17 +5,21 @@
 import { parseVersionName, type DmsFieldKey } from '@vin/shared';
 import { useEffect, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
-import { CustomerQuick, customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
+import { DocInput, DocLinks, uploadDoc } from '../components/Docs';
+import { CustomerForm, customerBody, emptyForm, type CccdScan, type Customer, type CustomerDraft } from '../components/CustomerPicker';
+import { looksLikeCccdQr, readQrFromImage } from '../lib/qr';
+import { useWarehouses } from '../lib/warehouses';
 import { PhotoInput, uploadPhoto } from '../components/Photos';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, ApiError } from '../lib/api';
-import { fmtDate, fmtDateTime, fmtMoney, maskPhone } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtMoney, fmtQty, maskPhone } from '../lib/format';
 import { currentPath, Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
+import { Modal } from '../components/Modal';
 import type { CatalogItem } from './Pos';
 
 export interface VehicleSale {
@@ -195,194 +199,409 @@ const lineAmount = (r: ExtraRow) => {
   return gross > d ? gross - d : 0n;
 };
 
-/** W24: tìm hàng bán kèm theo tên hoặc mã (phụ tùng, phụ kiện, hàng ngoài). */
-function ExtraSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
+/**
+ * W26/W27: tìm hàng trong kho của chi nhánh (gõ là ra). `onHand`: main = Kho phụ tùng, gift = Kho quà tặng, sale = cả hai.
+ * `onlyInStock`: chỉ hiện mã còn hàng (quà chỉ lấy trong Kho quà tặng).
+ */
+export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInStock, disabled, bookId, onPick }: { label: string; placeholder: string; kinds?: string; gift?: boolean; onHand: 'main' | 'gift' | 'sale'; onlyInStock?: boolean; disabled?: boolean; bookId?: string; onPick: (it: CatalogItem) => void }) {
   const [q, setQ] = useState('');
-  const [found, setFound] = useState<CatalogItem[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const [found, setFound] = useState<CatalogItem[]>([]);
   const [err, setErr] = useState<Error | null>(null);
-  const search = async () => {
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const t = setTimeout(() => {
+      void api<CatalogItem[]>('/catalog/items', { query: { q: q.trim(), limit: '40', onHand, ...(kinds ? { kinds } : {}), ...(gift ? { gift: '1' } : {}), ...(bookId ? { priceBookId: bookId } : {}) } }).then(
+        (r) => live && (setFound(onlyInStock ? r.filter((x) => Number(x.onHand ?? '0') > 0) : r), setErr(null)),
+        (e: Error) => live && setErr(e),
+      );
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q, open, kinds, gift, onHand, onlyInStock, bookId]);
+  return (
+    <div className="search-box">
+      <Input aria-label={label} placeholder={placeholder} value={q} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />
+      {open && !disabled && (
+        <ul className="search-drop" role="listbox">
+          {found.length === 0 && <li className="muted small">{err ? err.message : q ? 'Không thấy mã nào' : onlyInStock ? 'Kho không còn hàng' : 'Chưa có hàng trong danh mục'}</li>}
+          {found.map((x) => {
+            const n = Number(x.onHand ?? '0');
+            return (
+              <li key={x.id}>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onPick(x), setQ(''), setOpen(false))}>
+                  <span className="sd-name">{x.name}</span>
+                  <span className="sd-code">
+                    {x.productCode}
+                    {x.isGift ? ' · hàng quà tặng' : ''}
+                  </span>
+                  <span className={n > 0 ? 'sd-qty' : 'sd-qty sd-out'}>Tồn {fmtQty(x.onHand ?? '0')}</span>
+                  {!gift && <span className="sd-price">{x.retailPrice ? fmtMoney(x.retailPrice) : 'chưa có giá'}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * W27: ô khách của màn bán hàng (theo màn bán hàng KiotViet / kiot-dvnn): tìm khách cũ (tên, SĐT, CCCD), nút "+ Thêm khách mới",
+ * quét / tải ảnh căn cước tự điền. Không chọn khách = Khách lẻ (chỉ bán đồ; bán xe phải có khách).
+ */
+export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding, needCustomer, pendingQr, clearQr }: { cust: Customer | null; setCust: (c: Customer | null) => void; draft: CustomerDraft; setDraft: (d: CustomerDraft) => void; adding: boolean; setAdding: (b: boolean) => void; needCustomer: boolean; pendingQr: string | null; clearQr: () => void }) {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<Customer[]>([]);
+  const [open, setOpen] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const [warn, setWarn] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const pick = useRef<HTMLInputElement>(null);
+  // W38: thêm khách mới mở khung riêng; bấm Xong thì giữ thông tin, lưu khách khi thanh toán.
+  const [formOpen, setFormOpen] = useState(adding);
+  useEffect(() => setFormOpen(adding), [adding]);
+  const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+  useEffect(() => {
+    if (!open || q.trim().length < 2) return setFound([]);
+    let live = true;
+    const t = setTimeout(() => void api<Customer[]>('/customers', { query: { q: q.trim() } }).then((r) => live && setFound(r), () => undefined), 200);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q, open]);
+  const fromQr = async (qr: string) => {
     setErr(null);
     try {
-      const r = await api<CatalogItem[]>('/catalog/items', { query: { q: q.trim(), limit: '20' } });
-      setFound(r.filter((x) => ['part', 'accessory', 'external'].includes(x.kind)));
+      const r = await api<CccdScan>('/customers/cccd', { body: { qr } });
+      if (r.existing) return (setCust(r.existing), setAdding(false), setInfo(`Căn cước của khách cũ ${r.existing.name}: đã chọn khách này.`));
+      // W29 (anh dặn): đã chọn khách mà khách chưa có CCCD → ảnh căn cước tải lên cập nhật luôn vào khách đó (chỉ điền ô còn trống).
+      if (cust && !cust.idNo) {
+        const patch: Record<string, string> = { idNo: r.info.idNo };
+        if (!cust.birthDate && r.info.birthDate) patch.birthDate = r.info.birthDate;
+        if (!cust.gender && r.info.gender) patch.gender = r.info.gender;
+        if (!cust.area && r.address.full) patch.area = r.address.full;
+        if (!cust.address && r.address.full) patch.address = r.address.full;
+        const c = await api<Customer>(`/customers/${cust.id}`, { method: 'PATCH', body: patch });
+        setCust(c);
+        setInfo(`Đã cập nhật căn cước vào khách ${c.name}: số CCCD${patch.birthDate ? ', ngày sinh' : ''}${patch.gender ? ', giới tính' : ''}${patch.area ? ', khu vực' : ''}.`);
+        return setWarn(norm(r.info.name) !== norm(cust.name) ? `Tên trên căn cước là "${r.info.name}", khác tên khách "${cust.name}": kiểm tra lại.` : null);
+      }
+      if (cust) setCust(null);
+      setInfo(cust ? 'Căn cước này là người khác khách đang chọn: đã điền thành khách mới.' : 'Đã điền thông tin khách từ căn cước.');
+      setWarn(r.address.needsCheck ? 'Địa chỉ cần soát lại (tên xã / tỉnh sau sáp nhập).' : null);
+      setDraft({ ...draft, name: r.info.name, idNo: r.info.idNo, address: r.address.full, area: r.address.full, birthDate: r.info.birthDate ?? '', gender: r.info.gender ?? '' });
+      setAdding(true);
     } catch (e) {
       setErr(e as Error);
     }
   };
-  return (
-    <div className="stack">
-      <div className="row">
-        <Input aria-label="Tìm hàng bán kèm" placeholder="Gõ tên hoặc mã (gương, ốp, PT…)" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void search()} />
-        <Button kind="secondary" onClick={() => void search()}>
-          Tìm
-        </Button>
-      </div>
-      <ErrorBox error={err} />
-      {found && !found.length && <p className="muted small">Không thấy mã nào.</p>}
-      {found?.map((x) => (
-        <Button key={x.id} kind="ghost" onClick={() => (onPick(x), setFound(null), setQ(''))}>
-          {x.productCode} · {x.name} · {x.retailPrice ? fmtMoney(x.retailPrice) : 'chưa có giá'}
-        </Button>
-      ))}
-    </div>
-  );
-}
-
-/** W24: tải tài liệu (ảnh / PDF chương trình VinFast) → `photo:<id>`. */
-export async function uploadDoc(file: File): Promise<string> {
-  if (file.type.startsWith('image/')) return uploadPhoto(file);
-  const fd = new FormData();
-  fd.append('file', file, file.name);
-  return (await api<{ ref: string }>('/photos', { method: 'POST', body: fd })).ref;
-}
-export function DocLinks({ docs }: { docs: { ref: string; name: string }[] }) {
-  const open = async (ref: string) => {
-    const b = await api<Blob>(`/photos/${ref.slice(6)}`, { blob: true });
-    window.open(URL.createObjectURL(b), '_blank');
+  const photo = async (f: File) => {
+    setErr(null);
+    const qr = await readQrFromImage(f);
+    if (!qr || !looksLikeCccdQr(qr)) return setErr(new Error('Không đọc được mã QR trên ảnh: chụp rõ mặt trước căn cước (thấy mã QR góc trên), hoặc gõ tay.'));
+    await fromQr(qr);
   };
-  return (
-    <ul className="small">
-      {docs.map((d) => (
-        <li key={d.ref}>
-          <Button kind="ghost" onClick={() => void open(d.ref)}>
-            {d.name}
+  // Ảnh căn cước tải ở "Tài liệu kèm theo" cũng tự điền khách.
+  useEffect(() => {
+    if (!pendingQr) return;
+    clearQr();
+    void fromQr(pendingQr);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingQr]);
+  if (cust)
+    return (
+      <div className="stack">
+        <div className="cust-chosen">
+          <div>
+            <strong>{cust.name}</strong>
+            <span className="small muted">
+              {' '}
+              · {cust.phone ?? 'chưa có SĐT'}
+              {cust.idNo ? ` · CCCD ${cust.idNo}` : ''}
+              {cust.birthDate ? ` · sinh ${cust.birthDate.split('-').reverse().join('/')}` : ''}
+              {cust.gender ? ` · ${cust.gender}` : ''}
+              {cust.area ? ` · ${cust.area}` : ''}
+            </span>
+          </div>
+          <Button kind="ghost" onClick={() => (setCust(null), setInfo(null), setWarn(null))}>
+            Đổi khách
           </Button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-function DocInput({ value, onChange }: { value: { ref: string; name: string }[]; onChange: (v: { ref: string; name: string }[]) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<Error | null>(null);
+        </div>
+        {info && <Notice tone="ok">{info}</Notice>}
+        {warn && <Notice tone="warn">{warn}</Notice>}
+        <ErrorBox error={err} />
+      </div>
+    );
   return (
     <div className="stack">
-      <input
-        type="file"
-        aria-label="Tải tài liệu chương trình"
-        accept="image/*,application/pdf"
-        multiple
-        disabled={busy}
-        onChange={async (e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          setBusy(true);
-          setErr(null);
-          try {
-            const add = [];
-            for (const f of files) add.push({ ref: await uploadDoc(f), name: f.name.slice(0, 120) });
-            onChange([...value, ...add].slice(0, 10));
-          } catch (x) {
-            setErr(x as Error);
-          } finally {
-            setBusy(false);
+      <input ref={pick} type="file" hidden accept="image/*" aria-label="Ảnh căn cước" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void photo(f); }} />
+      {!adding && (
+        <div className="row">
+          <div className="search-box" style={{ flex: 1, minWidth: 220 }}>
+            <Input aria-label="Tìm khách" placeholder="Tìm khách cũ: tên, số điện thoại, CCCD" value={q} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />
+            {open && q.trim().length >= 2 && (
+              <ul className="search-drop">
+                {found.length === 0 && <li className="muted small">Không thấy khách: bấm "+ Thêm khách mới"</li>}
+                {found.map((c) => (
+                  <li key={c.id}>
+                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (setCust(c), setQ(''), setOpen(false))}>
+                      <span className="sd-name">{c.name}</span>
+                      <span className="sd-code">
+                        {c.phone ?? ''}
+                        {c.idNo ? ` · CCCD ${c.idNo}` : ''}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <Button onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>+ Thêm khách mới</Button>
+        </div>
+      )}
+      {info && <Notice tone="ok">{info}</Notice>}
+      {adding && !formOpen && (
+        <div className="row cust-new-sum">
+          <span style={{ flex: 1 }}>
+            Khách mới: <strong>{draft.name || '(chưa có tên)'}</strong> {draft.phone && <span className="small muted">· {draft.phone}</span>}
+            <span className="small muted"> · lưu khi thanh toán</span>
+          </span>
+          <Button kind="secondary" onClick={() => setFormOpen(true)}>
+            Sửa
+          </Button>
+          <Button kind="ghost" onClick={() => (setAdding(false), setDraft(emptyForm()))}>
+            Bỏ
+          </Button>
+        </div>
+      )}
+      {adding && formOpen && (
+        <Modal
+          title="Thêm khách hàng"
+          note="Khách được lưu cùng lúc thanh toán hóa đơn. Bán xe cần SĐT (DMS gửi OTP) và số CCCD."
+          onClose={() => setFormOpen(false)}
+          footer={
+            <>
+              <Button kind="ghost" onClick={() => (setAdding(false), setDraft(emptyForm()))}>
+                Bỏ qua
+              </Button>
+              <Button disabled={!draft.name.trim() || (needCustomer && !draft.phone.trim())} onClick={() => setFormOpen(false)}>
+                Xong
+              </Button>
+            </>
           }
-        }}
-      />
+        >
+          <CustomerForm form={draft} setForm={setDraft} requirePhone={needCustomer} />
+          {warn && <Notice tone="warn">{warn}</Notice>}
+        </Modal>
+      )}
+      <div className="row">
+        <Button kind="secondary" onClick={() => pick.current?.click()}>
+          Tải ảnh căn cước (tự điền)
+        </Button>
+        <details style={{ flex: 1 }}>
+          <summary>Quét mã QR căn cước bằng máy</summary>
+          <ScanInput mode="raw" continuous={false} label="Quét QR trên CCCD gắn chip" onScan={(s) => void fromQr(s)} />
+        </details>
+      </div>
+      {!adding && <p className="small muted">{needCustomer ? 'Phải có khách (bán xe, sửa xe): tìm khách cũ hoặc thêm khách mới.' : 'Không chọn khách = Khách lẻ (bán đồ).'}</p>}
       <ErrorBox error={err} />
-      {value.length > 0 && <DocLinks docs={value} />}
     </div>
   );
 }
 
+/**
+ * W27 — Bán hàng (một màn cho cả bán xe và bán đồ, anh dặn): có chọn xe = đơn bán xe (khách bắt buộc, có quà tặng);
+ * không chọn xe mà có hàng bán kèm = hóa đơn bán đồ (khách lẻ được), quà tặng mờ đi.
+ */
 export function NewVehicleSale() {
   const [q] = useState(() => queryOf(currentPath()));
+  const { user } = useSession();
+  const w = useWarehouses();
+  // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
+  const sellers = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
+  const [seller, setSeller] = useState('');
   const [cust, setCust] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());
-  const draftOk = !!draft.name.trim() && draft.phone.replace(/\D/g, '').length >= 9;
+  const [adding, setAdding] = useState(false);
+  const [pendingQr, setPendingQr] = useState<string | null>(null);
   useEffect(() => {
     const id = q.get('customer');
     if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, () => undefined);
   }, [q]);
   const cars = useApi<CatalogItem[]>('/catalog/items', { kind: 'vehicle', limit: '200' });
-  const gifts = useApi<CatalogItem[]>('/catalog/items', { gift: '1', limit: '200' });
   const stock = useApi<StockCar[]>('/vehicle-sales/stock');
   const [model, setModel] = useState('');
-  const [car, setCar] = useState<CatalogItem | null>(null);
+  const [modelQ, setModelQ] = useState('');
+  const [color, setColor] = useState('');
+  const [carId, setCarId] = useState('');
   const [vin, setVin] = useState('');
   const [vfCode, setVfCode] = useState('');
-  const programs = useApi<VfProgram[]>(car ? '/vehicle-sales/vf-programs' : null, car ? { productCode: car.productCode } : undefined);
   const [battery, setBattery] = useState<CatalogItem | null>(null);
-  const [color, setColor] = useState('');
   const [service, setService] = useState(BATTERY_SERVICES[0]!);
   const [discount, setDiscount] = useState('');
   const [extras, setExtras] = useState<ExtraRow[]>([]);
+  // W30: bảng giá áp cho hàng bán (giá chung khi để trống).
+  const books = useApi<{ id: string; name: string; usable: boolean }[]>('/catalog/price-books');
+  const [bookId, setBookId] = useState('');
+  const pickBook = async (id: string) => {
+    setBookId(id);
+    // Đổi bảng giá: lấy lại giá cho các dòng đã chọn.
+    const fresh = await Promise.all(
+      extras.map(async (r) => {
+        const found = await api<CatalogItem[]>('/catalog/items', { query: { q: r.item.productCode, limit: '5', onHand: 'sale', ...(id ? { priceBookId: id } : {}) } }).catch(() => []);
+        const it = found.find((x) => x.id === r.item.id);
+        return it ? { ...r, item: { ...r.item, retailPrice: it.retailPrice } } : r;
+      }),
+    );
+    setExtras(fresh);
+  };
   const [giftRows, setGiftRows] = useState<ExtraRow[]>([]);
   const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
   const [dueDate, setDueDate] = useState('');
   const [pays, setPays] = useState<PayRow[]>([]);
-  const [key] = useState(() => crypto.randomUUID());
+  const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
+  const [done, setDone] = useState<string | null>(null);
 
-  // Mở từ "Khách web": chọn sẵn mã xe khách đã hỏi.
+  const all = cars.data ?? [];
+  const stockOf = (code: string) => (stock.data ?? []).filter((x) => x.productCode === code);
+  // W26 (anh dặn): điền Loại xe hoặc Màu xe là đã lọc; điền cả hai thì khoanh vùng hẹp hơn.
+  const fits = (it: CatalogItem) => (!model || modelOf(it) === model) && (!color || carInfo(it).color === color);
+  const candidates = all.filter(fits);
+  const models = [...new Set(all.filter((x) => !color || carInfo(x).color === color).map(modelOf))].sort((a, b) => {
+    const n = (m: string) => all.filter((x) => modelOf(x) === m).reduce((s, x) => s + stockOf(x.productCode).length, 0);
+    return Number(n(b) > 0) - Number(n(a) > 0) || a.localeCompare(b);
+  });
+  const colors = [...new Set(all.filter((x) => !model || modelOf(x) === model).map((x) => carInfo(x).color).filter(Boolean))].sort();
+  const colorStock = (c: string) => all.filter((x) => (!model || modelOf(x) === model) && carInfo(x).color === c).reduce((s, x) => s + stockOf(x.productCode).length, 0);
+  const car = all.find((x) => x.id === carId) ?? (model && color && candidates.length === 1 ? candidates[0]! : null);
+  const vinList = (model || color ? candidates : all).flatMap((x) => stockOf(x.productCode)).filter((x) => !car || x.productCode === car.productCode);
+  const stockCar = vin ? (stock.data ?? []).find((x) => x.vin === vin) : undefined;
+  const programs = useApi<VfProgram[]>(car ? '/vehicle-sales/vf-programs' : null, car ? { productCode: car.productCode } : undefined);
+  const selling = car ? 'vehicle' : 'goods';
+
   const preset = useRef(false);
   useEffect(() => {
     const code = q.get('product');
     if (preset.current || !code || !cars.data) return;
     preset.current = true;
     const it = cars.data.find((x) => x.productCode === code);
-    if (it) (setModel(modelOf(it)), setCar(it), setColor(carInfo(it).color));
+    if (it) (setModel(modelOf(it)), setModelQ(modelOf(it)), setColor(carInfo(it).color), setCarId(it.id));
   }, [q, cars.data]);
 
-  const inStock = (code: string) => (stock.data ?? []).filter((x) => x.productCode === code);
-  // Dòng xe còn xe trong kho lên trước; dòng hết xe vẫn chọn được (đặt trước, chờ xe về).
-  const models = [...new Set((cars.data ?? []).map(modelOf))].sort((a, b) => {
-    const n = (m: string) => (cars.data ?? []).filter((x) => modelOf(x) === m).reduce((s, x) => s + inStock(x.productCode).length, 0);
-    return Number(n(b) > 0) - Number(n(a) > 0) || a.localeCompare(b);
-  });
-  const ofModel = (cars.data ?? []).filter((x) => modelOf(x) === model).sort((a, b) => carInfo(a).color.localeCompare(carInfo(b).color));
-  const vfProgram = (programs.data ?? []).find((x) => x.code === vfCode) ?? null;
+  const pickModel = (text: string) => {
+    setModelQ(text);
+    const m = models.find((x) => x.toLowerCase() === text.trim().toLowerCase()) ?? '';
+    if (m !== model) (setModel(m), setCarId(''), setVin(''), setVfCode(''));
+  };
+  const pickColor = (c: string) => (setColor(c), setCarId(''), setVin(''), setVfCode(''));
+  const pickVin = (v: string) => {
+    setVin(v);
+    const s = (stock.data ?? []).find((x) => x.vin === v);
+    const it = s && all.find((x) => x.productCode === s.productCode);
+    if (it) {
+      setModel(modelOf(it));
+      setModelQ(modelOf(it));
+      setColor(carInfo(it).color);
+      if (it.id !== car?.id) (setCarId(it.id), setVfCode(''));
+    }
+  };
+  const clearCar = () => (setModel(''), setModelQ(''), setColor(''), setCarId(''), setVin(''), setVfCode(''));
+
+  const vfProgram = car ? ((programs.data ?? []).find((x) => x.code === vfCode) ?? null) : null;
   const vfDisc = vfProgram ? BigInt(vfProgram.amount) : 0n;
-  const pickCar = (it: CatalogItem | null) => (setCar(it), setColor(it ? carInfo(it).color : ''), setVin(''), setVfCode(''));
-  const buy = service === 'Mua pin';
+  const buy = !!car && service === 'Mua pin';
   const carPrice = BigInt(car?.retailPrice ?? '0');
   const batPrice = buy ? BigInt(battery?.retailPrice ?? '0') : 0n;
   const extrasGross = extras.reduce((a, r) => a + BigInt(r.item.retailPrice ?? '0') * BigInt(Math.round(Number(r.qty) || 0)), 0n);
   const extrasDisc = extras.reduce((a, r) => a + BigInt(r.discount || '0'), 0n);
   const gross = carPrice + batPrice + extrasGross;
-  const disc = vfDisc + BigInt(discount || '0') + extrasDisc;
+  const shopDisc = BigInt(discount || '0') + extrasDisc;
+  const disc = vfDisc + shopDisc;
   const total = gross > disc ? gross - disc : 0n;
-  const left = total > 0n ? total : 0n;
   const paidNow = BigInt(sumMoney(pays.map((p) => p.amount)) || '0');
-  const missingPrice = [...extras].some((r) => !r.item.retailPrice) || (!!car && !car.retailPrice);
+  const left = total > paidNow ? total - paidNow : 0n;
+  const missingPrice = extras.some((r) => !r.item.retailPrice) || (!!car && !car.retailPrice);
+  const draftOk = !!draft.name.trim() && (selling === 'goods' || draft.phone.replace(/\D/g, '').length >= 9);
+  const hasCustomer = !!cust || (adding && draftOk);
 
-  const addTo = (set: typeof setExtras) => (it: CatalogItem) => set((rs) => (rs.some((r) => r.item.id === it.id) ? rs : [...rs, { item: it, qty: '1', discount: '' }]));
+  const addTo = (set: typeof setExtras) => (it: CatalogItem) => set((rs) => (rs.some((r) => r.item.id === it.id) ? rs.map((r) => (r.item.id === it.id ? { ...r, qty: String((Number(r.qty) || 0) + 1) } : r)) : [...rs, { item: it, qty: '1', discount: '' }]));
+
+  const reset = () => {
+    clearCar();
+    setSeller('');
+    setCust(null);
+    setDraft(emptyForm());
+    setAdding(false);
+    setExtras([]);
+    setGiftRows([]);
+    setDocs([]);
+    setPays([]);
+    setDiscount('');
+    setDueDate('');
+    setKey(crypto.randomUUID());
+  };
 
   const submit = async (approvalId?: string) => {
-    if ((!cust && !draftOk) || !car) return;
     setBusy(true);
     setErr(null);
+    setDone(null);
     try {
-      // Khách mới: lưu lúc chốt đơn; giữ lại để bấm lại (sau lỗi) không tạo trùng.
       let c = cust;
-      if (!c) {
+      if (!c && adding && draftOk) {
         c = await api<Customer>('/customers', { body: customerBody(draft) });
         setCust(c);
+        setAdding(false);
       }
-      const r = await api<{ sale: { id: string } }>('/vehicle-sales', {
-        body: {
-          customerId: c.id,
-          productCode: car.productCode,
-          model: modelOf(car),
-          color: color || undefined,
-          vin: vin || undefined,
-          vfProgramCode: vfCode || undefined,
-          batteryService: service,
-          batteryProductCode: buy ? battery?.productCode : undefined,
-          discount: discount || undefined,
-          dueDate: dueDate || undefined,
-          payments: pays,
-          extras: [
-            ...extras.map((r) => ({ kind: 'accessory', productCode: r.item.productCode, qty: r.qty, discount: r.discount || undefined })),
-            ...giftRows.map((r) => ({ kind: 'gift', productCode: r.item.productCode, qty: r.qty })),
-          ],
-          attachments: docs,
-          approvalId,
-        },
-        idempotencyKey: key,
+      if (car) {
+        if (!c) throw new Error('Bán xe phải có khách: tìm khách cũ hoặc thêm khách mới.');
+        const r = await api<{ sale: { id: string } }>('/vehicle-sales', {
+          body: {
+            customerId: c.id,
+            productCode: car.productCode,
+            model: modelOf(car),
+            color: carInfo(car).color || color || undefined,
+            vin: vin || undefined,
+            vfProgramCode: vfCode || undefined,
+            batteryService: service,
+            batteryProductCode: buy ? battery?.productCode : undefined,
+            discount: discount || undefined,
+            dueDate: dueDate || undefined,
+            payments: pays,
+            extras: [
+              ...extras.map((r) => ({ kind: 'accessory', productCode: r.item.productCode, qty: r.qty, discount: r.discount || undefined })),
+              ...giftRows.map((r) => ({ kind: 'gift', productCode: r.item.productCode, qty: r.qty })),
+            ],
+            attachments: docs,
+            priceBookId: bookId || undefined,
+            sellerId: seller || undefined,
+            approvalId,
+          },
+          idempotencyKey: key,
+        });
+        navigate(`/sales/vehicles/${r.sale.id}`);
+        return;
+      }
+      // Bán đồ: giảm giá cửa hàng chia lần lượt vào các dòng (hóa đơn bán đồ giảm theo dòng).
+      let rest = BigInt(discount || '0');
+      const lines = extras.map((r) => {
+        const g = BigInt(r.item.retailPrice ?? '0') * BigInt(Math.round(Number(r.qty) || 0));
+        const own = BigInt(r.discount || '0');
+        const extra = rest > g - own ? (g - own > 0n ? g - own : 0n) : rest;
+        rest -= extra;
+        const d = own + extra;
+        return { productCode: r.item.productCode, qty: r.qty, ...(d > 0n ? { discount: d.toString() } : {}) };
       });
-      navigate(`/sales/vehicles/${r.sale.id}`);
+      await api('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, sellerId: seller || undefined, approvalId }, idempotencyKey: key });
+      reset();
+      setDone(`Đã bán đồ ${fmtMoney(total.toString())} cho ${c?.name ?? 'khách lẻ'}. Xem ở mục Hóa đơn.`);
     } catch (e) {
       setErr(e as Error);
     } finally {
@@ -392,192 +611,378 @@ export function NewVehicleSale() {
 
   const rowsEditor = (rows: ExtraRow[], set: typeof setExtras, gift: boolean) =>
     rows.length > 0 && (
-      <DataTable
-        rows={rows}
-        rowKey={(r) => r.item.id}
-        columns={[
-          { key: 'c', label: gift ? 'Quà' : 'Hàng', render: (r) => `${r.item.productCode} · ${r.item.name}` },
-          {
-            key: 'q',
-            label: 'SL',
-            render: (r) => <Input aria-label={`Số lượng ${r.item.productCode}`} inputMode="numeric" value={r.qty} style={{ width: 60 }} onChange={(e) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, qty: e.target.value.replace(/\D/g, '') } : x)))} />,
-          },
-          ...(gift
-            ? []
-            : [
-                { key: 'p', label: 'Đơn giá', align: 'right' as const, render: (r: ExtraRow) => (r.item.retailPrice ? fmtMoney(r.item.retailPrice) : <span className="error">chưa có giá</span>) },
-                {
-                  key: 'd',
-                  label: 'Giảm',
-                  render: (r: ExtraRow) => <MoneyInput label={`Giảm ${r.item.productCode}`} value={r.discount} onChange={(v) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, discount: v } : x)))} />,
-                },
-                { key: 'a', label: 'Thành tiền', align: 'right' as const, render: (r: ExtraRow) => fmtMoney(lineAmount(r).toString()) },
-              ]),
-          {
-            key: 'x',
-            label: '',
-            render: (r) => (
-              <Button kind="ghost" onClick={() => set((rs) => rs.filter((x) => x.item.id !== r.item.id))}>
-                Bỏ
-              </Button>
-            ),
-          },
-        ]}
-      />
+      <table className="mini cart">
+        <thead>
+          <tr>
+            <th>{gift ? 'Quà tặng' : 'Hàng bán'}</th>
+            <th className="num">SL</th>
+            {!gift && <th className="num">Đơn giá</th>}
+            {!gift && <th className="num">Giảm</th>}
+            {!gift && <th className="num">Thành tiền</th>}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.item.id}>
+              <td>
+                {r.item.name}
+                <div className="small muted">
+                  {r.item.productCode} · tồn {fmtQty(r.item.onHand ?? '0')}
+                </div>
+              </td>
+              <td className="num">
+                <div className="qty-step">
+                  <button type="button" aria-label={`Bớt ${r.item.productCode}`} onClick={() => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, qty: String(Math.max(1, (Number(x.qty) || 1) - 1)) } : x)))}>
+                    −
+                  </button>
+                  <Input aria-label={`Số lượng ${r.item.productCode}`} inputMode="numeric" value={r.qty} style={{ width: 52, textAlign: 'center' }} onChange={(e) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, qty: e.target.value.replace(/\D/g, '') } : x)))} />
+                  <button type="button" aria-label={`Thêm ${r.item.productCode}`} onClick={() => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, qty: String((Number(x.qty) || 0) + 1) } : x)))}>
+                    +
+                  </button>
+                </div>
+              </td>
+              {!gift && <td className="num">{r.item.retailPrice ? fmtMoney(r.item.retailPrice) : <span className="error">chưa có giá</span>}</td>}
+              {!gift && (
+                <td className="num" style={{ width: 120 }}>
+                  <MoneyInput label={`Giảm ${r.item.productCode}`} value={r.discount} onChange={(v) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, discount: v } : x)))} />
+                </td>
+              )}
+              {!gift && <td className="num">{fmtMoney(lineAmount(r).toString())}</td>}
+              <td>
+                <button type="button" className="x-btn" aria-label={`Bỏ ${r.item.productCode}`} onClick={() => set((rs) => rs.filter((x) => x.item.id !== r.item.id))}>
+                  ×
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     );
 
+  const custName = cust?.name ?? (adding ? draft.name : '');
+  const goodsOk = selling === 'goods' && extras.length > 0 && !missingRef(pays) && !missingPrice && (hasCustomer || paidNow === total) && paidNow <= total && !!w.main;
+  const vehicleOk = selling === 'vehicle' && hasCustomer && !(buy && !battery) && !missingRef(pays) && !missingPrice;
+
   return (
-    <Page title="Chốt đơn bán xe">
+    <Page title="Bán hàng">
       <ErrorBox error={err} />
+      {done && <Notice tone="ok">{done}</Notice>}
       <AskApproval error={err} onApproved={(id) => void submit(id)} />
-      <div className="card stack">
-        <h2>1. Khách</h2>
-        {/* W25: chỉ cần họ tên + SĐT; ô khác tùy chọn. Quét CCCD để tự điền (DMS cần CCCD trước khi khai). */}
-        <CustomerQuick value={cust} onChange={setCust} draft={draft} setDraft={setDraft} />
-        {cust && !cust.idNo && <Notice tone="warn">Khách chưa có số CCCD: chốt đơn được, nhưng phải bổ sung CCCD trước khi khai DMS.</Notice>}
-      </div>
-      <div className="card stack">
-        <h2>2. Xe và pin</h2>
-        {/* W25 (anh góp ý lần 2): 3 ô liền nhau Loại xe → Màu xe → Số khung; số khung chỉ là xe còn trong kho đúng loại + màu. */}
-        <div className="row" style={{ alignItems: 'flex-start' }}>
-          <Field label="Loại xe">
-            <Select aria-label="Loại xe" value={model} onChange={(e) => (setModel(e.target.value), pickCar(null))}>
-              <option value="">{cars.data && !models.length ? 'Danh mục chưa có xe' : 'Chọn loại xe'}</option>
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Màu xe">
-            <Select aria-label="Màu xe" disabled={!model} value={car?.id ?? ''} onChange={(e) => pickCar(ofModel.find((x) => x.id === e.target.value) ?? null)}>
-              <option value="">{model ? 'Chọn màu' : 'Chọn loại xe trước'}</option>
-              {ofModel.map((x) => {
-                const i = carInfo(x);
-                const n = inStock(x.productCode).length;
-                return (
+      <div className="sale-grid">
+        <div className="sale-main">
+          <section className="card stack">
+            <h2>Khách hàng</h2>
+            <CustomerBox cust={cust} setCust={setCust} draft={draft} setDraft={setDraft} adding={adding} setAdding={setAdding} needCustomer={selling === 'vehicle'} pendingQr={pendingQr} clearQr={() => setPendingQr(null)} />
+            {cust && selling === 'vehicle' && !cust.idNo && <Notice tone="warn">Khách chưa có số CCCD: chốt đơn được, nhưng phải bổ sung CCCD trước khi khai VinFast.</Notice>}
+          </section>
+
+          <section className="card stack">
+            <div className="row">
+              <h2 style={{ flex: 1 }}>Xe</h2>
+              {(model || color || vin) && (
+                <Button kind="ghost" onClick={clearCar}>
+                  Bỏ chọn xe (chỉ bán đồ)
+                </Button>
+              )}
+            </div>
+            <div className="car-grid">
+              <Field label="Loại xe">
+                <Input aria-label="Loại xe" list="dong-xe" placeholder="Gõ Evo, Feliz, Vero…" value={modelQ} onChange={(e) => pickModel(e.target.value)} />
+                <datalist id="dong-xe">
+                  {models.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field label="Màu xe">
+                <Select aria-label="Màu xe" value={color} onChange={(e) => pickColor(e.target.value)}>
+                  <option value="">{colors.length ? 'Tất cả màu' : 'Chưa có màu'}</option>
+                  {colors.map((c) => (
+                    <option key={c} value={c}>
+                      {c} · {colorStock(c) ? `còn ${colorStock(c)} xe` : 'hết xe'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label={`Số khung (Kho xe · ${vinList.length} xe)`}>
+                <Select aria-label="Số khung" value={vin} onChange={(e) => pickVin(e.target.value)}>
+                  <option value="">{vinList.length ? 'Chọn số khung' : car ? 'Hết xe: đặt trước, ghép khi xe về' : 'Không có xe hợp'}</option>
+                  {vinList.map((x) => {
+                    const it = all.find((y) => y.productCode === x.productCode);
+                    return (
+                      <option key={x.vin} value={x.vin}>
+                        {x.vin} · {it ? `${modelOf(it)} ${carInfo(it).color}` : x.productCode}
+                      </option>
+                    );
+                  })}
+                </Select>
+              </Field>
+            </div>
+            {model && color && candidates.length > 1 && (
+              <Field label="Phiên bản">
+                <Select aria-label="Phiên bản" value={car?.id ?? ''} onChange={(e) => (setCarId(e.target.value), setVin(''), setVfCode(''))}>
+                  <option value="">Chọn phiên bản</option>
+                  {candidates.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {carInfo(x).trim ? `Bản ${carInfo(x).trim}` : x.productCode} · {stockOf(x.productCode).length ? `còn ${stockOf(x.productCode).length} xe` : 'hết xe'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <ErrorBox error={stock.error ?? cars.error} />
+            {car ? (
+              <div className="vf-name">
+                <div>
+                  <span className="small muted">Tên trên VinFast</span>
+                  <strong className="mono">{car.dmsName || car.productCode}</strong>
+                </div>
+                <div>
+                  <span className="small muted">Giá gốc VinFast</span>
+                  <strong>{car.retailPrice ? fmtMoney(car.retailPrice) : 'chưa có giá'}</strong>
+                </div>
+                {stockCar && (
+                  <div>
+                    <span className="small muted">Số máy · Số pin</span>
+                    <strong className="mono">
+                      {stockCar.engineNo ?? '—'} · {stockCar.batterySerial ?? '—'}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="small muted">Bán xe: chọn loại xe và màu (hoặc chọn thẳng số khung). Không chọn xe thì hóa đơn này là bán đồ.</p>
+            )}
+            {car && (
+              <div className="row">
+                <span className="field-label">Pin</span>
+                {BATTERY_SERVICES.map((s) => (
+                  <button key={s} type="button" className={`chip${service === s ? ' on' : ''}`} onClick={() => setService(s)}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+            {buy && <ItemPick kind="battery" label="Pin mua kèm" value={battery} onChange={setBattery} />}
+          </section>
+
+          <section className="card stack">
+            <h2>{car ? 'Hàng bán kèm' : 'Hàng bán'}</h2>
+            {!!books.data?.some((b) => b.usable) && (
+              <label className="row small">
+                Bảng giá
+                <select aria-label="Bảng giá" value={bookId} onChange={(e) => void pickBook(e.target.value)}>
+                  <option value="">Bảng giá chung</option>
+                  {books.data.filter((b) => b.usable).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <StockSearch label="Tìm hàng bán" placeholder="Tìm trong Kho phụ tùng và Kho quà tặng: phụ tùng, phụ kiện, mũ, áo mưa…" kinds="part,accessory,external" onHand="sale" bookId={bookId || undefined} onPick={addTo(setExtras)} />
+            {rowsEditor(extras, setExtras, false)}
+          </section>
+
+          <section className={`card stack${car ? '' : ' is-off'}`} aria-disabled={!car}>
+            <h2>Quà tặng {car ? '' : <span className="small muted">(chọn xe để tặng quà)</span>}</h2>
+            <StockSearch label="Tìm quà tặng" placeholder="Tìm trong Kho quà tặng…" gift onHand="gift" onlyInStock disabled={!car} onPick={addTo(setGiftRows)} />
+            {car && rowsEditor(giftRows, setGiftRows, true)}
+          </section>
+
+          {car && (
+            <section className="card stack">
+              <h2>Chương trình giảm giá VinFast</h2>
+              {(programs.data ?? []).length === 0 ? (
+                <p className="small muted">Xe này không có chương trình VinFast đang chạy (quản lý nhập ở Claim VinFast → Chính sách).</p>
+              ) : (
+                <div className="prog-list">
+                  <label className={`prog${vfCode === '' ? ' on' : ''}`}>
+                    <input type="radio" name="vf" checked={vfCode === ''} onChange={() => setVfCode('')} />
+                    <span>Không áp chương trình</span>
+                  </label>
+                  {(programs.data ?? []).map((x) => (
+                    <label key={x.code} className={`prog${vfCode === x.code ? ' on' : ''}`}>
+                      <input type="radio" name="vf" checked={vfCode === x.code} onChange={() => setVfCode(x.code)} />
+                      <span>
+                        <strong>{x.name}</strong>
+                        <span className="small muted">
+                          {' '}
+                          · giảm {fmtMoney(x.amount)}
+                          {x.validTo ? ` · đến ${fmtDate(x.validTo)}` : ''}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {car && (
+            <section className="card stack">
+              <h2>Tài liệu kèm theo</h2>
+              <DocInput value={docs} onChange={setDocs} onCccd={setPendingQr} />
+            </section>
+          )}
+        </div>
+
+        <aside className="sale-pay card">
+          <div className="row small muted">
+            <span title="Người tạo đơn (tài khoản đang đăng nhập)">Người tạo: {user?.username}</span>
+            <span className="spacer" />
+            <span>{fmtDateTime(new Date())}</span>
+          </div>
+          <label className="row small" style={{ gap: 8 }}>
+            <span className="muted">Người bán</span>
+            <Select aria-label="Người bán" value={seller} onChange={(e) => setSeller(e.target.value)} style={{ flex: 1 }}>
+              <option value="">{(sellers.data ?? []).find((x) => x.id === user?.id)?.name ?? user?.username} (tôi)</option>
+              {(sellers.data ?? [])
+                .filter((x) => x.id !== user?.id)
+                .map((x) => (
                   <option key={x.id} value={x.id}>
-                    {i.color || x.productCode}
-                    {i.trim ? ` · bản ${i.trim}` : ''} · {n ? `còn ${n} xe` : 'hết xe'}
-                  </option>
-                );
-              })}
-            </Select>
-          </Field>
-          <Field label="Số khung (xe trong kho)">
-            <Select aria-label="Số khung" disabled={!car || !inStock(car.productCode).length} value={vin} onChange={(e) => setVin(e.target.value)}>
-              <option value="">{!car ? 'Chọn màu trước' : inStock(car.productCode).length ? `Chọn số khung (${inStock(car.productCode).length} xe)` : 'Hết xe: đặt trước, ghép khi xe về'}</option>
-              {car &&
-                inStock(car.productCode).map((x) => (
-                  <option key={x.vin} value={x.vin}>
-                    {x.vin}
-                    {x.engineNo ? ` · máy ${x.engineNo}` : ''} · {x.warehouse}
+                    {x.name}
                   </option>
                 ))}
             </Select>
-          </Field>
-        </div>
-        <ErrorBox error={stock.error ?? cars.error} />
-        {car && (
-          <p className="small muted">
-            Mã DMS: {car.productCode}
-            {car.dmsName ? ` · ${car.dmsName}` : ''} · Giá gốc VinFast: {car.retailPrice ? fmtMoney(car.retailPrice) : 'chưa có giá'}
-            {vin && (() => {
-              const x = inStock(car.productCode).find((y) => y.vin === vin);
-              return x ? ` · Số máy ${x.engineNo ?? '—'} · Số pin ${x.batterySerial ?? '—'}` : '';
-            })()}
-          </p>
-        )}
-        {car && !carInfo(car).color && (
-          <Field label="Màu" hint="Mã xe này chưa đọc được màu: gõ đúng như trên DMS.">
-            <Input value={color} onChange={(e) => setColor(e.target.value)} />
-          </Field>
-        )}
-        <Field label="Pin">
-          <div className="row">
-            {BATTERY_SERVICES.map((s) => (
-              <Button key={s} kind={service === s ? 'primary' : 'secondary'} onClick={() => setService(s)}>
-                {s}
-              </Button>
-            ))}
+          </label>
+          <div className="pay-cust">
+            <span className="small muted">{car ? 'Đơn bán xe · Khách' : 'Hóa đơn bán đồ · Khách'}</span>
+            <strong>{custName || (car ? 'Chưa chọn khách' : 'Khách lẻ')}</strong>
           </div>
-        </Field>
-        {buy && <ItemPick kind="battery" label="Pin mua kèm" value={battery} onChange={setBattery} />}
+          <table className="pay-table">
+            <tbody>
+              {car && (
+                <tr>
+                  <td>Giá xe (giá gốc VinFast)</td>
+                  <td className="num">{fmtMoney(carPrice.toString())}</td>
+                </tr>
+              )}
+              {buy && (
+                <tr>
+                  <td>Pin mua kèm</td>
+                  <td className="num">{fmtMoney(batPrice.toString())}</td>
+                </tr>
+              )}
+              <tr>
+                <td>
+                  {car ? 'Hàng bán kèm' : 'Tiền hàng'}
+                  {extras.length ? ` (${extras.length})` : ''}
+                </td>
+                <td className="num">{fmtMoney(extrasGross.toString())}</td>
+              </tr>
+              {giftRows.length > 0 && (
+                <tr>
+                  <td>Quà tặng ({giftRows.reduce((a, r) => a + (Number(r.qty) || 0), 0)} món)</td>
+                  <td className="num">0</td>
+                </tr>
+              )}
+              <tr className="pay-strong">
+                <td>{car ? 'Giá bán (xe + đồ kèm)' : 'Tổng tiền hàng'}</td>
+                <td className="num">{fmtMoney(gross.toString())}</td>
+              </tr>
+              {car && (
+                <tr>
+                  <td>Giảm giá VinFast</td>
+                  <td className="num">{vfDisc ? `−${fmtMoney(vfDisc.toString())}` : '0'}</td>
+                </tr>
+              )}
+              <tr>
+                <td>
+                  Giảm giá cửa hàng
+                  <div style={{ marginTop: 4 }}>
+                    <MoneyInput label="Giảm giá cửa hàng" value={discount} onChange={setDiscount} />
+                  </div>
+                  {extrasDisc > 0n && <span className="small muted">+ giảm trên từng dòng {fmtMoney(extrasDisc.toString())}</span>}
+                </td>
+                <td className="num">{shopDisc ? `−${fmtMoney(shopDisc.toString())}` : '0'}</td>
+              </tr>
+              <tr className="pay-total">
+                <td>{car ? 'Thành tiền' : 'Khách cần trả'}</td>
+                <td className="num">{fmtMoney(total.toString())}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="stack">
+            <span className="field-label">Phương thức thanh toán</span>
+            <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={total.toString()} />
+          </div>
+          <table className="pay-table">
+            <tbody>
+              <tr>
+                <td>Khách đưa</td>
+                <td className="num">{fmtMoney(paidNow.toString())}</td>
+              </tr>
+              <tr className="pay-strong">
+                <td>{paidNow > total ? 'Thừa (trả lại khách)' : car ? 'Còn lại (thu khi giao xe)' : 'Còn nợ'}</td>
+                <td className="num">{fmtMoney((paidNow > total ? paidNow - total : left).toString())}</td>
+              </tr>
+            </tbody>
+          </table>
+          {car && left > 0n && (
+            <Field label="Hẹn trả đủ, nhận xe">
+              <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            </Field>
+          )}
+          {!car && paidNow > total && <Notice tone="warn">Bán đồ: ghi đúng số khách trả cho hóa đơn, tiền thừa trả lại khách ngoài phần mềm.</Notice>}
+          {!car && left > 0n && !hasCustomer && extras.length > 0 && <Notice tone="warn">Khách lẻ phải trả đủ. Khách nợ thì chọn hoặc thêm khách.</Notice>}
+
+          {car && (
+            <div className="vf-box">
+              <strong>Khai lên VinFast</strong>
+              <dl>
+                <dt>Khách</dt>
+                <dd>{custName || '—'}</dd>
+                <dt>CCCD</dt>
+                <dd>{(cust?.idNo ?? draft.idNo) || <span className="error">chưa có</span>}</dd>
+                <dt>Phiên bản</dt>
+                <dd className="mono">{car.dmsName || car.productCode}</dd>
+                <dt>Số khung</dt>
+                <dd className="mono">{vin || 'ghép khi xe về'}</dd>
+                <dt>Giá bán xe</dt>
+                <dd>
+                  <strong>{fmtMoney((carPrice + batPrice).toString())}</strong>
+                  <span className="small muted"> (giá cố định, chưa trừ giảm giá)</span>
+                </dd>
+                {vfProgram && (
+                  <>
+                    <dt>Chương trình</dt>
+                    <dd>{vfProgram.name}</dd>
+                  </>
+                )}
+              </dl>
+            </div>
+          )}
+
+          {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Hàng hóa.</Notice>}
+          {car ? (
+            <div className="pay-actions">
+              <Button kind="secondary" busy={busy} disabled={!vehicleOk || paidNow >= total} onClick={() => submit()}>
+                Lưu đơn cọc
+              </Button>
+              <Button busy={busy} disabled={!vehicleOk || paidNow < total} onClick={() => submit()}>
+                Thanh toán
+              </Button>
+            </div>
+          ) : (
+            <div className="pay-actions">
+              <Button kind="secondary" onClick={reset}>
+                Làm lại
+              </Button>
+              <Button busy={busy} disabled={!goodsOk} onClick={() => submit()}>
+                Thanh toán
+              </Button>
+            </div>
+          )}
+          <p className="small muted">{car ? 'Khách trả đủ thì bấm Thanh toán; trả một phần là tiền cọc, bấm Lưu đơn cọc.' : 'Hóa đơn bán đồ ghi vào mục Hóa đơn, hàng xuất từ Kho phụ tùng (hết thì Kho quà tặng).'}</p>
+        </aside>
       </div>
-      <div className="card stack">
-        <h2>3. Hàng bán kèm</h2>
-        <ExtraSearch onPick={addTo(setExtras)} />
-        {rowsEditor(extras, setExtras, false)}
-      </div>
-      <div className="card stack">
-        <h2>4. Quà tặng</h2>
-        {gifts.data && !gifts.data.length && <p className="muted small">Chưa có mã quà: vào Kho → Danh mục, sửa mã hàng, tích "Quà tặng".</p>}
-        {!!gifts.data?.length && (
-          <Select aria-label="Thêm quà" value="" onChange={(e) => { const it = gifts.data!.find((x) => x.id === e.target.value); if (it) addTo(setGiftRows)(it); }}>
-            <option value="">+ Thêm quà</option>
-            {gifts.data.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.productCode} · {x.name}
-              </option>
-            ))}
-          </Select>
-        )}
-        {rowsEditor(giftRows, setGiftRows, true)}
-      </div>
-      <div className="card stack">
-        <h2>5. Tài liệu chương trình VinFast</h2>
-        <DocInput value={docs} onChange={setDocs} />
-      </div>
-      <div className="card stack">
-        <h2>6. Tiền</h2>
-        {car && (
-          <Field label="Chương trình giảm giá VinFast" hint="Chương trình đang chạy cho mã xe này (quản lý nhập ở Claim → Chính sách). VinFast trả lại khoản này qua claim.">
-            <Select aria-label="Chương trình VinFast" value={vfCode} onChange={(e) => setVfCode(e.target.value)}>
-              <option value="">Không áp chương trình</option>
-              {(programs.data ?? []).map((x) => (
-                <option key={x.code} value={x.code}>
-                  {x.name} · giảm {fmtMoney(x.amount)}
-                  {x.validTo ? ` · đến ${fmtDate(x.validTo)}` : ''}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        <Field label="Cửa hàng giảm thêm" hint="Vượt ngưỡng thì đơn chờ quản lý duyệt, chưa giao xe được.">
-          <MoneyInput label="Ưu đãi" value={discount} onChange={setDiscount} />
-        </Field>
-        <table className="totals">
-          <tbody>
-            <tr><td>Giá xe (giá gốc VinFast)</td><td className="num">{fmtMoney(carPrice.toString())}</td></tr>
-            {buy && <tr><td>Pin mua kèm</td><td className="num">{fmtMoney(batPrice.toString())}</td></tr>}
-            {extras.length > 0 && <tr><td>Hàng bán kèm</td><td className="num">{fmtMoney(extrasGross.toString())}</td></tr>}
-            {giftRows.length > 0 && <tr><td>Quà tặng ({giftRows.length} món)</td><td className="num">0</td></tr>}
-            <tr><td><strong>Tổng tiền</strong></td><td className="num"><strong>{fmtMoney(gross.toString())}</strong></td></tr>
-            {vfDisc > 0n && <tr><td>Giảm chương trình VinFast</td><td className="num">−{fmtMoney(vfDisc.toString())}</td></tr>}
-            <tr><td>Cửa hàng giảm{extrasDisc > 0n ? ' (gồm giảm hàng bán kèm)' : ''}</td><td className="num">{disc - vfDisc > 0n ? '−' + fmtMoney((disc - vfDisc).toString()) : '0'}</td></tr>
-            <tr><td><strong>Thành tiền</strong></td><td className="num"><strong>{fmtMoney(total.toString())}</strong></td></tr>
-            <tr><td>Cọc / thu luôn</td><td className="num">{fmtMoney(paidNow.toString())}</td></tr>
-            <tr><td><strong>Còn phải thu</strong></td><td className="num"><strong>{fmtMoney((total > paidNow ? total - paidNow : 0n).toString())}</strong></td></tr>
-          </tbody>
-        </table>
-        <p className="muted small">Tạm tính theo giá hôm nay; máy chủ tính lại khi chốt.</p>
-        <Field label="Khách trả (tiền mặt, chuyển khoản, hoặc cả hai)" hint="Trả một phần là tiền cọc; phần còn lại thu sau ở trang đơn.">
-          <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={left.toString()} />
-        </Field>
-        <Field label="Hẹn trả đủ, nhận xe">
-          <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-        </Field>
-      </div>
-      {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Danh mục.</Notice>}
-      <Button busy={busy} disabled={(!cust && !draftOk) || !car || (buy && !battery) || missingRef(pays) || missingPrice} onClick={() => submit()}>
-        Chốt đơn
-      </Button>
     </Page>
   );
 }
 
-/** Ô ký tên bằng ngón tay / chuột. Trả về ảnh PNG (data URL) hoặc rỗng. */
 export function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);

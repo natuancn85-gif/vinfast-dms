@@ -8,7 +8,7 @@ import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrde
 import { Decimal, dmsLabel, vnToUtc, type CreatePurchase } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { companyOf, itemKindsOf } from '../../catalog/index.js';
+import { companyOf, itemInfoOf, itemKindsOf } from '../../catalog/index.js';
 import { partsOnHand } from '../../inventory/index.js';
 import { audit } from '../../platform/index.js';
 import { matchPurchaseOrders, PURCHASING_ALERTS, purchasingAlerts, suggest, type PoTrack } from './purchasing-rules.js';
@@ -18,7 +18,13 @@ type Q = Db | Tx;
 /** Gợi ý đặt phụ tùng: số Min/Max của DMS + tồn thật PM (+ phụ tùng chờ cho LSC: T10). */
 export async function suggestions(q: Q, branchId: string) {
   const rows = await q.select().from(dmsMinmax).where(eq(dmsMinmax.branchId, branchId)).orderBy(asc(dmsMinmax.productCode));
-  return suggest(rows, await partsOnHand(q, branchId), await partsWaitingForRo(q, branchId));
+  const out = suggest(rows, await partsOnHand(q, branchId), await partsWaitingForRo(q, branchId));
+  // W32: gợi ý đủ thông tin hàng (tên danh mục, ĐVT, thông số) để điền phiếu đặt.
+  const info = await itemInfoOf(q, await companyOf(q, branchId), out.map((g) => g.productCode));
+  return out.map((g) => {
+    const i = info.get(g.productCode);
+    return { ...g, productName: i?.name ?? g.productName, uom: i?.uom ?? null, spec: i?.spec ?? '', location: i?.location ?? null };
+  });
 }
 
 /** W22: phụ tùng các lệnh sửa chữa đang mở còn chờ xuất kho (đã có trên lệnh, chưa xuất): tính là đã giữ chỗ khi gợi ý đặt. */
@@ -212,9 +218,19 @@ export async function listOrders(q: Db, branchId: string, now: Date) {
   const orders = await q.select().from(purchaseOrders).where(and(eq(purchaseOrders.branchId, branchId), ne(purchaseOrders.status, 'cancelled'))).orderBy(desc(purchaseOrders.createdAt)).limit(100);
   const tracks = new Map((await poTracks(q, branchId, new Date(now.getTime() - 120 * 86_400_000))).map((t) => [t.dmsPoNo, t]));
   const lines = orders.length ? await q.select().from(purchaseOrderLines).where(inArray(purchaseOrderLines.orderId, orders.map((o) => o.id))) : [];
+  // W32: dòng phiếu đặt kèm thông tin Hàng hóa (tên, ĐVT, thông số) để dễ tìm, dễ nhận biết.
+  const codes = [...new Set(lines.map((l) => l.productCode))];
+  const info = codes.length
+    ? await q.execute<{ c: string; name: string; uom: string | null; spec: string | null }>(sql`
+        select i.product_code c, i.name, i.uom, nullif(concat_ws(' · ', i.group_name, i.model, i.color, i.brand), '') spec
+        from items i join branches b on b.company_id = i.company_id where b.id = ${branchId} and i.product_code in (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})`)
+    : { rows: [] };
+  const im = new Map(info.rows.map((r) => [r.c, r]));
   return orders.map((o) => ({
     ...o,
-    lines: lines.filter((l) => l.orderId === o.id).map((l) => ({ productCode: l.productCode, qty: l.qty, suggestedQty: l.suggestedQty })),
+    lines: lines
+      .filter((l) => l.orderId === o.id)
+      .map((l) => ({ productCode: l.productCode, name: im.get(l.productCode)?.name ?? null, uom: im.get(l.productCode)?.uom ?? null, spec: im.get(l.productCode)?.spec ?? null, qty: l.qty, suggestedQty: l.suggestedQty })),
     tracking: o.dmsPoNo ? (tracks.get(o.dmsPoNo)?.lines.map((l) => ({ ...l, received: l.received.toString() })) ?? null) : null,
   }));
 }
@@ -231,7 +247,7 @@ export async function vehicleSuggestions(q: Db, branchId: string, now: Date) {
     })
     .from(stockLedger)
     .innerJoin(documents, eq(documents.id, stockLedger.docId))
-    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${stockLedger.qty} < 0`, gte(stockLedger.txnTime, w8), sql`${documents.docType} not in ('TRF', 'ADJ', 'GRV')`))
+    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${stockLedger.qty} < 0`, gte(stockLedger.txnTime, w8), sql`${documents.docType} not in ('TRF', 'ADJ', 'GRV', 'XN', 'XH')`))
     .groupBy(stockLedger.productCode);
   const stock = await q
     .select({ code: stockLedger.productCode, qty: sql<string>`sum(${stockLedger.qty})` })

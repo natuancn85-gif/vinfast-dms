@@ -9,6 +9,32 @@ export interface PayRow {
   amount: string;
   /** Mã giao dịch ngân hàng (bắt buộc với chuyển khoản, để đối chiếu sao kê). */
   ref?: string;
+  /** W26: tài khoản ngân hàng nhận tiền (Kế toán → Tài khoản ngân hàng). */
+  bankAccountId?: string;
+}
+
+export interface BankAccount {
+  id: string;
+  bankName: string;
+  accountNo: string;
+  accountName: string;
+  isDefault: boolean;
+}
+
+/** W26: tài khoản ngân hàng dùng được ở chi nhánh đang chọn (mặc định lên đầu). */
+function useBankAccounts() {
+  const [v, setV] = useState<BankAccount[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void api<BankAccount[]>('/bank-accounts').then(
+      (r) => live && setV(Array.isArray(r) ? r : []),
+      () => live && setV([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return v;
 }
 export const onlyDigits = (s: string) => s.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
 export const dots = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -36,11 +62,14 @@ function useFreeDeposit(customerId: string | null | undefined) {
 }
 
 /**
- * W25: một hóa đơn trả được bằng tiền mặt, chuyển khoản, hoặc cả hai. `due` (số còn phải thu) → nút điền nhanh
- * "Trả hết tiền mặt" / "Phần còn lại chuyển khoản" và dòng tổng khách trả.
+ * W25/W27: một hóa đơn trả được bằng tiền mặt, chuyển khoản, hoặc cả hai; chuyển khoản được nhiều lần vào nhiều tài khoản khác nhau
+ * (mỗi dòng: số tiền, tài khoản nhận, mã giao dịch). `due` (số phải thu) → nút điền nhanh và dòng tổng khách trả.
  */
 export function PaymentsInput({ value, onChange, customerId, due }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null; due?: string }) {
   const free = useFreeDeposit(customerId);
+  const accounts = useBankAccounts();
+  // Dòng chuyển khoản mới chưa gõ tiền (chưa vào `value`).
+  const [blank, setBlank] = useState(0);
   // W23: đổi / bỏ khách thì bỏ dòng "trừ tiền cọc" của khách trước (máy chủ vẫn chặn cọc không đủ, đây để màn hình khỏi nhầm).
   const prevCustomer = useRef(customerId);
   useEffect(() => {
@@ -48,39 +77,94 @@ export function PaymentsInput({ value, onChange, customerId, due }: { value: Pay
     prevCustomer.current = customerId;
     if (value.some((p) => p.method === 'deposit')) onChange(value.filter((p) => p.method !== 'deposit'));
   }, [customerId, value, onChange]);
-  const get = (m: PayRow['method']) => value.find((p) => p.method === m)?.amount ?? '';
-  const ref = value.find((p) => p.method === 'bank')?.ref ?? '';
-  const set = (m: PayRow['method'], a: string, r?: string) =>
-    onChange([...value.filter((p) => p.method !== m), ...(a && a !== '0' ? [{ method: m, amount: a, ...(m === 'bank' ? { ref: r ?? ref } : {}) }] : [])]);
-  const hasBank = !!get('bank') && get('bank') !== '0';
+  const defAcc = accounts?.find((a) => a.isDefault)?.id ?? accounts?.[0]?.id ?? '';
+  const get = (m: 'cash' | 'deposit') => value.find((p) => p.method === m)?.amount ?? '';
+  const banks = value.filter((p) => p.method === 'bank');
+  const emit = (cash: string, deposit: string, bank: PayRow[]) =>
+    onChange([...(cash && cash !== '0' ? [{ method: 'cash' as const, amount: cash }] : []), ...(deposit && deposit !== '0' ? [{ method: 'deposit' as const, amount: deposit }] : []), ...bank]);
+  const setOne = (m: 'cash' | 'deposit', a: string) => emit(m === 'cash' ? a : get('cash'), m === 'deposit' ? a : get('deposit'), banks);
+  const bankRow = (amount: string, ref = '', id = defAcc): PayRow => ({ method: 'bank', amount, ref, ...(id ? { bankAccountId: id } : {}) });
+  const rows: (PayRow | null)[] = [...banks, ...Array.from({ length: blank }, () => null)];
+  if (!rows.length) rows.push(null);
+  const setBank = (i: number, patch: Partial<PayRow>) => {
+    const cur = rows[i] ?? bankRow('');
+    const next = { ...cur, ...patch, method: 'bank' as const };
+    if (!next.bankAccountId && defAcc) next.bankAccountId = defAcc;
+    const list = rows.map((r, j) => (j === i ? next : r));
+    const kept = list.filter((r): r is PayRow => !!r && !!r.amount && r.amount !== '0');
+    setBlank(Math.max(0, list.length - kept.length - (kept.length === 0 ? 1 : 0)));
+    emit(get('cash'), get('deposit'), kept);
+  };
+  const removeBank = (i: number) => {
+    if (rows[i]) emit(get('cash'), get('deposit'), banks.filter((_, j) => j !== i));
+    else setBlank((b) => Math.max(0, b - 1));
+  };
+  const paidOther = BigInt(get('cash') || '0') + BigInt(get('deposit') || '0');
+  const label = (s: string, i: number) => (i === 0 ? s : `${s} ${i + 1}`);
   return (
     <div className="stack">
-    <div className="row">
-      <label className="field" style={{ flex: 1 }}>
+      <label className="field">
         <span className="field-label">Tiền mặt</span>
-        <MoneyInput label="Tiền mặt" value={get('cash')} onChange={(a) => set('cash', a)} />
+        <MoneyInput label="Tiền mặt" value={get('cash')} onChange={(a) => setOne('cash', a)} />
       </label>
-      <label className="field" style={{ flex: 1 }}>
-        <span className="field-label">Chuyển khoản</span>
-        <MoneyInput label="Chuyển khoản" value={get('bank')} onChange={(a) => set('bank', a)} />
-      </label>
-    </div>
+      {rows.map((r, i) => (
+        <div key={i} className="bank-row">
+          <div className="row">
+            <label className="field" style={{ flex: 1 }}>
+              <span className="field-label">{label('Chuyển khoản', i)}</span>
+              <MoneyInput label={label('Chuyển khoản', i)} value={r?.amount ?? ''} onChange={(a) => setBank(i, { amount: a })} />
+            </label>
+            {(rows.length > 1 || !!r) && (
+              <button type="button" className="x-btn" aria-label={`Bỏ ${label('chuyển khoản', i)}`} onClick={() => removeBank(i)}>
+                ×
+              </button>
+            )}
+          </div>
+          {r && accounts && (
+            <label className="field">
+              <span className="field-label">{label('Tài khoản nhận', i)}</span>
+              {accounts.length ? (
+                <select className="input" aria-label={label('Tài khoản nhận', i)} value={r.bankAccountId ?? defAcc} onChange={(e) => setBank(i, { bankAccountId: e.target.value })}>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.bankName} · {a.accountNo} · {a.accountName}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="small muted">Chưa có tài khoản: thêm ở Kế toán → Tài khoản ngân hàng.</span>
+              )}
+            </label>
+          )}
+          {r && (
+            <label className="field">
+              <span className="field-label">{label('Mã giao dịch', i)} (trên điện thoại khách / sao kê)</span>
+              <Input aria-label={label('Mã giao dịch', i)} placeholder="VD: FT26340123456" value={r.ref ?? ''} onChange={(e) => setBank(i, { ref: e.target.value })} />
+            </label>
+          )}
+        </div>
+      ))}
+      {banks.length > 0 && (
+        <Button kind="ghost" onClick={() => setBlank((b) => b + 1)}>
+          + Thêm chuyển khoản (tài khoản khác)
+        </Button>
+      )}
       {(BigInt(free || '0') > 0n || !!get('deposit')) && (
         <label className="field">
           <span className="field-label">Trừ tiền cọc khách còn lại (còn {dots(free)}đ)</span>
-          <MoneyInput label="Trừ tiền cọc" value={get('deposit')} onChange={(a) => set('deposit', BigInt(a || '0') > BigInt(free || '0') ? free : a)} />
+          <MoneyInput label="Trừ tiền cọc" value={get('deposit')} onChange={(a) => setOne('deposit', BigInt(a || '0') > BigInt(free || '0') ? free : a)} />
         </label>
       )}
       {due !== undefined && BigInt(due || '0') > 0n && (
         <div className="row small">
-          <Button kind="ghost" onClick={() => onChange([{ method: 'cash', amount: due }])}>
+          <Button kind="ghost" onClick={() => (setBlank(0), onChange([{ method: 'cash', amount: due }]))}>
             Trả hết tiền mặt
           </Button>
-          <Button kind="ghost" onClick={() => onChange([{ method: 'bank', amount: due, ref }])}>
+          <Button kind="ghost" onClick={() => (setBlank(0), onChange([bankRow(due, banks[0]?.ref ?? '')]))}>
             Trả hết chuyển khoản
           </Button>
-          {!!get('cash') && BigInt(get('cash')) < BigInt(due) && (
-            <Button kind="ghost" onClick={() => set('bank', (BigInt(due) - BigInt(get('cash')) - BigInt(get('deposit') || '0')).toString())}>
+          {paidOther > 0n && paidOther < BigInt(due) && banks.length === 0 && (
+            <Button kind="ghost" onClick={() => (setBlank(0), emit(get('cash'), get('deposit'), [bankRow((BigInt(due) - paidOther).toString())]))}>
               Phần còn lại chuyển khoản
             </Button>
           )}
@@ -90,12 +174,6 @@ export function PaymentsInput({ value, onChange, customerId, due }: { value: Pay
         <p className="small">
           Khách trả: <strong>{dots(sumMoney(value.map((p) => p.amount)))}đ</strong> ({value.map((p) => `${p.method === 'cash' ? 'tiền mặt' : p.method === 'bank' ? 'chuyển khoản' : 'trừ cọc'} ${dots(p.amount)}đ`).join(' + ')})
         </p>
-      )}
-      {hasBank && (
-        <label className="field">
-          <span className="field-label">Mã giao dịch chuyển khoản (trên điện thoại khách / sao kê)</span>
-          <Input aria-label="Mã giao dịch" placeholder="VD: FT26340123456" value={ref} onChange={(e) => set('bank', get('bank'), e.target.value)} />
-        </label>
       )}
     </div>
   );
