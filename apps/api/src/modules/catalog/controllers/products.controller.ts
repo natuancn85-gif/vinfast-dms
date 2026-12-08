@@ -83,7 +83,7 @@ export class ProductsController {
   @Patch('price-books/:id')
   @Can('price.manage')
   editPriceBook(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return updatePriceBook(this.db, req.branchId, id, parseBody(priceBookDto.partial().omit({ copyPct: true }), body), req.user.username);
+    return updatePriceBook(this.db, req.branchId, id, parseBody(priceBookDto.partial().omit({ copyPct: true }), body), req.user.username, req.user.id);
   }
 
   /** POST /api/v1/catalog/price-books/:id/prices { lines: [{ productCode, price | '' }] } — giá trống = bỏ mã khỏi bảng. */

@@ -113,14 +113,14 @@ export async function commissionReport(q: Q, branchId: string, from: string, to:
       where r.branch_id = ${branchId} and r.status = 'posted' and l.qty > l.returned_qty
         and (r.created_at at time zone 'Asia/Ho_Chi_Minh')::date between ${from}::date and ${to}::date
       union all
-      select v.salesperson_id, 'XE' || upper(substr(v.id::text, 1, 6)), 'vehicle', v.created_at, v.product_code, concat_ws(' ', v.model, v.color), 1, v.total - v.extras_total
-      from vehicle_sales v where v.branch_id = ${branchId} and v.status <> 'cancelled'
-        and (v.created_at at time zone 'Asia/Ho_Chi_Minh')::date between ${from}::date and ${to}::date
+      select v.salesperson_id, 'XE' || upper(substr(v.id::text, 1, 6)), 'vehicle', v.delivered_at, v.product_code, concat_ws(' ', v.model, v.color), 1, v.total - v.extras_total
+      from vehicle_sales v where v.branch_id = ${branchId} and v.status = 'delivered'
+        and (v.delivered_at at time zone 'Asia/Ho_Chi_Minh')::date between ${from}::date and ${to}::date
       union all
-      select v.salesperson_id, 'XE' || upper(substr(v.id::text, 1, 6)), 'vehicle', v.created_at, e->>'productCode', e->>'name', (e->>'qty')::numeric, (e->>'amount')::numeric
+      select v.salesperson_id, 'XE' || upper(substr(v.id::text, 1, 6)), 'vehicle', v.delivered_at, e->>'productCode', e->>'name', (e->>'qty')::numeric, (e->>'amount')::numeric
       from vehicle_sales v, jsonb_array_elements(coalesce(v.extras, '[]'::jsonb)) e
-      where v.branch_id = ${branchId} and v.status <> 'cancelled' and e->>'kind' = 'accessory'
-        and (v.created_at at time zone 'Asia/Ho_Chi_Minh')::date between ${from}::date and ${to}::date
+      where v.branch_id = ${branchId} and v.status = 'delivered' and e->>'kind' = 'accessory'
+        and (v.delivered_at at time zone 'Asia/Ho_Chi_Minh')::date between ${from}::date and ${to}::date
     )
     select s.seller, s.doc, s.kind, s.at, s.product_code, s.name, s.qty::text qty, s.revenue::text revenue, i.group_name
     from s left join items i on i.product_code = s.product_code and i.company_id = ${company}

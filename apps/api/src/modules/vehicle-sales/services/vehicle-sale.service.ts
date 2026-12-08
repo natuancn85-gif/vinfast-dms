@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
-import { warehouses, branches, claimBatches, claimPolicies, claimBatchLines, customers, dmsSalesOrders, documents, items, payments, receiptLines, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { moneyLedger, warehouses, branches, claimBatches, claimPolicies, claimBatchLines, customers, dmsSalesOrders, documents, items, payments, receiptLines, serialUnits, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, money, needsOwner, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -227,7 +227,8 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
         dueDate: p.dto.dueDate ?? null,
         needsApproval: priced.needsApproval,
         // Quản lý tự duyệt ưu đãi chỉ trong ngưỡng của quản lý; vượt thì chờ chủ đại lý (W10).
-        approvedBy: priced.needsApproval && p.canApprove && (!needsOwner('vehicle_discount', money(p.dto.discount ?? '0')) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) ? p.userId : null,
+        // W40 (Gemini vòng 3): cấp duyệt tính cả giảm giá dòng bán kèm.
+        approvedBy: priced.needsApproval && p.canApprove && (!needsOwner('vehicle_discount', money(p.dto.discount ?? '0').plus(extrasDiscount)) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) ? p.userId : null,
         createdBy: p.userId,
         createdAt: p.now,
         updatedAt: p.now,
@@ -296,6 +297,8 @@ const sameColor = (a: string, b: string) => {
 
 async function assignVin(tx: Tx, s: Sale, vinIn: string, now: Date): Promise<Sale> {
   const vin = vinIn.trim().toUpperCase();
+  // W40 (Gemini vòng 4): hai người ghép cùng một số khung cùng lúc → người sau chờ rồi thấy VIN_TAKEN (cùng khóa với nhận xe).
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vin:' + vin}))`);
   const at = await whereIsSerial(tx, vin);
   if (!at || at.itemKind !== 'vehicle') throw new DomainError('VIN_NOT_IN_STOCK', `Số khung ${vin} không có trong kho.`);
   if (at.branchId !== s.branchId) throw new DomainError('VIN_OTHER_BRANCH', `Xe ${vin} đang ở chi nhánh khác: chuyển kho trước.`);
@@ -334,7 +337,8 @@ export async function approveVehicleSale(db: Db, p: { saleId: string; branchId: 
     const s = await lockSale(tx, p.branchId, p.saleId);
     if (!pendingApproval(s)) throw new DomainError('NOTHING_TO_APPROVE', 'Đơn không chờ duyệt.');
     if (s.createdBy === p.userId) throw new DomainError('SELF_APPROVE', 'Không tự duyệt ưu đãi của đơn mình lập.', 403);
-    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'vehicle_discount', amount: new Decimal(s.discount) });
+    const exDisc = ((s.extras ?? []) as SaleExtra[]).reduce((a, e) => a.plus(e.discount ?? '0'), new Decimal(0));
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'vehicle_discount', amount: new Decimal(s.discount).plus(exDisc) });
     const [r] = await tx.update(vehicleSales).set({ approvedBy: p.userId, updatedAt: new Date() }).where(eq(vehicleSales.id, s.id)).returning();
     await audit(tx, { actor: p.actor, action: 'approve_discount', entity: 'vehicle_sales', entityId: s.id, after: { discount: s.discount } });
     return r!;
@@ -401,6 +405,17 @@ export async function deliverVehicleSale(
           extraMoney.push({ account: 'revenue_retail', amount: n.neg(), memo });
           if (new Decimal(e.amount).minus(n).gt(0)) extraMoney.push({ account: 'vat_output', amount: new Decimal(e.amount).minus(n).neg(), memo });
         }
+      }
+    }
+    // W40 (Gemini vòng 4): đơn mua đứt pin → xuất luôn pin gắn với số khung này (nếu pin có trong kho chi nhánh), ghi giá vốn pin.
+    if (s.batteryProductCode) {
+      const [su] = await tx.select({ bs: serialUnits.batterySerials }).from(serialUnits).where(eq(serialUnits.serial, s.vin));
+      for (const bsn of su?.bs ?? []) {
+        const b = await whereIsSerial(tx, bsn);
+        if (!b || b.branchId !== s.branchId || b.itemKind !== 'battery' || b.productCode !== s.batteryProductCode) continue;
+        extraStock.push({ warehouseId: b.warehouseId, itemKind: 'battery', productCode: b.productCode, serial: bsn, qty: new Decimal(-1), value: b.value.neg() });
+        if (b.value.gt(0)) extraMoney.push({ account: 'cogs', amount: b.value, memo: `Giá vốn pin ${bsn}` }, { account: 'inventory', amount: b.value.neg(), memo: `Giá vốn pin ${bsn}` });
+        break;
       }
     }
     const vehTotal = total.minus(s.extrasTotal);
@@ -511,9 +526,20 @@ export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: st
       .where(and(eq(claimBatchLines.vehicleSaleId, s.id), eq(claimBatchLines.included, true), inArray(claimBatches.status, ['built', 'sent', 'approved'])));
     if (inBatch) throw new DomainError('VEHICLE_SALE_IN_CLAIM', `Xe đã nằm trong đợt claim DC ${inBatch.no}: mở lại đợt claim, bỏ tick xe này trước.`);
     const rev = await engine.cancel({ id: p.key, docId: s.deliveryDocId, reason: `Nhận lại xe ${s.vin}: ${p.reason}`, by: p.userId }, tx);
+    // W40 (Gemini vòng 3): khách đã trả bớt nợ của lần giao này thì sau khi đảo, nợ khách thành âm (cửa hàng giữ tiền khách).
+    // Chuyển phần đó thành tiền khách đã trả của đơn (GC) để hủy đơn thì hoàn đủ, giao lại thì không tính nợ lần nữa.
+    const [ar] = await tx.select({ s: sql<string>`coalesce(sum(${moneyLedger.amount}), 0)` }).from(moneyLedger).where(and(eq(moneyLedger.account, 'ar_customer'), eq(moneyLedger.partner, s.customerId)));
+    const credit = Decimal.min(new Decimal(ar!.s).neg(), new Decimal(s.total).minus(s.paid));
+    let paid = new Decimal(s.paid);
+    if (credit.gt(0)) {
+      await engine.post({ id: randomUUID(), docType: 'GC', branchId: p.branchId, createdBy: p.userId, stock: [],
+        money: [{ account: 'ar_customer', partner: s.customerId, amount: credit, memo: `Nhận lại xe ${s.vin}: tiền khách đã trả nợ` }, { account: 'customer_deposit', partner: s.customerId, amount: credit.neg(), memo: `Nhận lại xe ${s.vin}: giữ làm tiền khách đã trả của đơn` }],
+        payload: { saleId: s.id } }, tx);
+      paid = paid.plus(credit);
+    }
     const [r] = await tx
       .update(vehicleSales)
-      .set({ status: 'vin_matched', deliveredAt: null, deliveryDocId: null, handover: null, updatedAt: p.now })
+      .set({ status: 'vin_matched', deliveredAt: null, deliveryDocId: null, handover: null, paid: paid.toFixed(0), updatedAt: p.now })
       .where(eq(vehicleSales.id, s.id))
       .returning();
     await audit(tx, { actor: p.actor, action: 'return_delivery', entity: 'vehicle_sales', entityId: s.id, after: { reason: p.reason, vin: s.vin, reversal: rev.doc.docNo } });
@@ -530,6 +556,7 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
   const [sp] = s.salespersonId ? await q.select({ name: users.fullName }).from(users).where(eq(users.id, s.salespersonId)) : [];
   const [vp] = s.vfPolicyId ? await q.select({ name: claimPolicies.name }).from(claimPolicies).where(eq(claimPolicies.id, s.vfPolicyId)) : [];
   const vfName = vp?.name;
+  // W40 (Gemini vòng 3): khách đã lưu riêng Tỉnh / Phường thì chép đúng ô đó; chưa có thì mới tách từ địa chỉ.
   const addr = toTwoLevelAddress(c!.address ?? '');
   const d = (iso: string | null) => (iso ? iso.split('-').reverse().join('/') : '');
   const f = (key: DmsFieldKey, value: string | null | undefined) => ({ key, label: dmsLabel(key), value: value ?? '' });
@@ -542,9 +569,9 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
         f('customerIdNo', c!.idNo),
         f('customerBirthDate', d(c!.birthDate)),
         f('customerGender', c!.gender),
-        f('customerProvince', addr.province),
-        f('customerWard', addr.ward),
-        f('customerAddress', addr.street),
+        f('customerProvince', c!.province || addr.province),
+        f('customerWard', c!.ward || addr.ward),
+        f('customerAddress', c!.province || c!.ward ? c!.address : addr.street),
       ],
     },
     {

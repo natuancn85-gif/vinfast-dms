@@ -42,8 +42,14 @@ export class ShopController {
   @Public()
   @Post('shop/leads')
   @HttpCode(201)
-  lead(@Req() req: { ip?: string }, @Body() body: unknown) {
-    return submitLead(this.db, { dto: parseBody(shopLeadDto, body), source: req.ip ?? 'unknown', now: new Date() });
+  lead(@Req() req: { ip?: string; headers: Record<string, string | string[] | undefined> }, @Body() body: unknown) {
+    // W40 (Gemini vòng 9): sau Cloudflare Tunnel / máy chủ web, req.ip là địa chỉ máy trung gian (mọi khách chung một địa chỉ →
+    // khách thứ 11 trong giờ bị chặn nhầm). Lấy địa chỉ thật như màn đăng nhập (W34).
+    const h = (k: string) => {
+      const v = req.headers[k];
+      return (Array.isArray(v) ? v[0] : v)?.split(',')[0]?.trim() || undefined;
+    };
+    return submitLead(this.db, { dto: parseBody(shopLeadDto, body), source: h('cf-connecting-ip') ?? h('x-forwarded-for') ?? req.ip ?? 'unknown', now: new Date() });
   }
 
   // ---- nội bộ

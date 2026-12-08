@@ -177,8 +177,10 @@ export class InventoryController {
   /** POST /api/v1/inventory/transfers/:id/complete (Idempotency-Key) — W30: phiếu tạm → Hoàn thành (xuất kho). */
   @Post('transfers/:id/complete')
   @Can('stock.transfer')
-  complete(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return completeDraft(this.db, this.engine, { id, key: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createTransferDto, body), userId: req.user.id, actor: req.user.username, now: new Date() });
+  async complete(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    // W40 (Gemini vòng 8): hoàn thành phiếu tạm cũng chặn chuyển trong cùng chi nhánh (như lập / sửa phiếu).
+    const dto = await this.crossBranch(req, parseBody(createTransferDto, body));
+    return completeDraft(this.db, this.engine, { id, key: idempotencyKey(req.headers), branchId: req.branchId, dto, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** POST /api/v1/inventory/transfers/:id/cancel — W30: hủy phiếu tạm. */

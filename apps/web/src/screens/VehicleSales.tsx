@@ -193,8 +193,15 @@ interface ExtraRow {
   qty: string;
   discount: string;
 }
+/** W40 (Gemini vòng 13): giá × số lượng (cho phép 3 chữ số lẻ), làm tròn nửa lên như máy chủ — không làm tròn số lượng trước. */
+const grossOf = (price: string | null, qty: string): bigint => {
+  const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec((qty || '').trim());
+  if (!m) return 0n;
+  const milli = BigInt(m[1]!) * 1000n + BigInt(((m[2] ?? '') + '000').slice(0, 3));
+  return (BigInt(price ?? '0') * milli + 500n) / 1000n;
+};
 const lineAmount = (r: ExtraRow) => {
-  const gross = BigInt(r.item.retailPrice ?? '0') * BigInt(Math.max(0, Math.round(Number(r.qty) || 0)));
+  const gross = grossOf(r.item.retailPrice, r.qty);
   const d = BigInt(r.discount || '0');
   return gross > d ? gross - d : 0n;
 };
@@ -520,7 +527,7 @@ export function NewVehicleSale() {
   const buy = !!car && service === 'Mua pin';
   const carPrice = BigInt(car?.retailPrice ?? '0');
   const batPrice = buy ? BigInt(battery?.retailPrice ?? '0') : 0n;
-  const extrasGross = extras.reduce((a, r) => a + BigInt(r.item.retailPrice ?? '0') * BigInt(Math.round(Number(r.qty) || 0)), 0n);
+  const extrasGross = extras.reduce((a, r) => a + grossOf(r.item.retailPrice, r.qty), 0n);
   const extrasDisc = extras.reduce((a, r) => a + BigInt(r.discount || '0'), 0n);
   const gross = carPrice + batPrice + extrasGross;
   const shopDisc = BigInt(discount || '0') + extrasDisc;
@@ -592,7 +599,7 @@ export function NewVehicleSale() {
       // Bán đồ: giảm giá cửa hàng chia lần lượt vào các dòng (hóa đơn bán đồ giảm theo dòng).
       let rest = BigInt(discount || '0');
       const lines = extras.map((r) => {
-        const g = BigInt(r.item.retailPrice ?? '0') * BigInt(Math.round(Number(r.qty) || 0));
+        const g = grossOf(r.item.retailPrice, r.qty);
         const own = BigInt(r.discount || '0');
         const extra = rest > g - own ? (g - own > 0n ? g - own : 0n) : rest;
         rest -= extra;

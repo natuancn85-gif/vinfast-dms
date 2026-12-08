@@ -8,8 +8,8 @@ import { seed } from '@vin/db/seed';
 
 export const TEST_DB_URL = process.env.TEST_DATABASE_URL;
 
-export async function freshDb() {
-  const pool = new pg.Pool({ connectionString: TEST_DB_URL });
+export async function freshDb(url = TEST_DB_URL) {
+  const pool = new pg.Pool({ connectionString: url });
   await pool.query('drop schema public cascade; create schema public;');
   const dir = join(import.meta.dirname, '../../../../packages/db/migrations');
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) {

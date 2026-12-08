@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { isCancelledDo } from '@vin/dms';
-import { branches, dmsDeliveryOrderLines, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
+import { branches, dmsDeliveryOrderLines, documents, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { getSupplier, supplierPartner } from '../../purchasing/index.js';
@@ -128,11 +128,22 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
     let total = new Decimal(0);
     const seen = new Set<string>();
     const dos = new Set<string>();
+    // W40 (kiểm toán Gemini vòng 2): hai máy cùng nhận một số khung (khác khóa gửi) → khóa theo số khung, người sau thấy xe đã vào kho.
+    for (const vin of [...new Set(p.vehicles.map((v) => v.vin.trim().toUpperCase()))].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vin:' + vin}))`);
     for (const v of p.vehicles) {
       const s = await scanVehicle(tx, p.branchId, v.vin);
       if (seen.has(s.vin)) throw new DomainError('VEH_DUP_SCAN', `Xe ${s.vin} quét 2 lần.`);
       seen.add(s.vin);
       if (s.status === 'in_stock') throw new DomainError('SERIAL_IN_STOCK', `Xe ${s.vin} đã có trong kho.`);
+      // W40 (Gemini vòng 9): xe đã nhận ở phiếu còn hiệu lực (rồi bán / xuất đi) không nhận lại — tránh tồn ảo và ghi nợ VinFast hai lần.
+      const [got] = await tx
+        .select({ docNo: documents.docNo })
+        .from(receiptLines)
+        .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
+        .innerJoin(documents, eq(documents.id, receipts.docId))
+        .where(and(eq(receiptLines.serial, s.vin), eq(documents.status, 'posted')))
+        .limit(1);
+      if (got) throw new DomainError('VEH_ALREADY_RECEIVED', `Xe ${s.vin} đã nhận ở phiếu ${got.docNo} (đã bán / xuất). Không nhận lại; xe khách trả thì làm "nhận lại xe" ở đơn bán.`);
       const eng = v.engineNo?.trim().toUpperCase();
       if (eng && s.engineNo && eng !== s.engineNo.toUpperCase()) throw new DomainError('VEH_SERIAL_MISMATCH', `Xe ${s.vin}: số máy ${eng} khác DMS (${s.engineNo}). Không nhận, báo VinFast.`);
       const bat = v.batterySerial?.trim().toUpperCase();
@@ -158,7 +169,8 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
         qtyReceived: '1',
         unitCost: cost.toFixed(0),
         value: cost.toFixed(0),
-        stub: s.status === 'stub',
+        // W40 (Gemini vòng 8): xe có trên DO mà DO chưa có giá sỉ → nhận tạm như xe chưa có DO (chặn giao, tự bổ sung giá vốn khi file DO có giá).
+        stub: s.status === 'stub' || cost.isZero(),
         engineNoScanned: eng ?? null,
         batteryScanned: bat ?? null,
       });
@@ -188,7 +200,9 @@ export async function resolveStubs(tx: Tx, engine: PostingEngine, branchId: stri
     if (!d) continue;
     const at = await whereIsSerial(tx, l.serial!);
     if (!at) continue; // đã bán trước khi có file: để kế toán xử lý (vẫn báo VEH_STUB_PENDING)
-    const cost = d.wholesalePrice ? money(d.wholesalePrice) : new Decimal(0);
+    // W40 (Gemini vòng 4): dòng DO chưa có giá sỉ thì CHƯA chốt (vẫn "nhận tạm", chặn giao xe) — chờ file DO có giá, không chốt giá vốn 0đ.
+    if (!d.wholesalePrice || money(d.wholesalePrice).lte(0)) continue;
+    const cost = money(d.wholesalePrice);
     const docId = randomUUID();
     const stock: StockLine[] = [
       { warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: at.productCode, serial: l.serial, qty: new Decimal(-1), value: at.value.neg() },
@@ -212,7 +226,9 @@ export async function pendingDos(q: Q, branchId: string) {
     .select()
     .from(dmsDeliveryOrderLines)
     .where(and(eq(dmsDeliveryOrderLines.branchId, branchId), isNull(dmsDeliveryOrderLines.vin)))
-    .orderBy(asc(dmsDeliveryOrderLines.dmsDoNo), asc(dmsDeliveryOrderLines.lineKey));
+    .orderBy(asc(dmsDeliveryOrderLines.dmsDoNo), asc(dmsDeliveryOrderLines.lineKey))
+    // W40 (Gemini vòng 3): DO đã hủy trên DMS không hiện để nhận.
+    .then((ls) => ls.filter((l) => !isCancelledDo(l.dmsStatus)));
   const got = lines.length
     ? await q.select({ no: receiptLines.dmsDoNo, key: receiptLines.doLineKey }).from(receiptLines).where(inArray(receiptLines.dmsDoNo, [...new Set(lines.map((l) => l.dmsDoNo))]))
     : [];
@@ -241,10 +257,14 @@ export async function receiveDo(
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
+    // W40 (kiểm toán Gemini vòng 2): hai người cùng bấm Nhận một DO → khóa theo số DO, người sau gặp "đã nhận rồi".
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'do:' + p.dmsDoNo}))`);
     const doLines = await tx
       .select()
       .from(dmsDeliveryOrderLines)
       .where(and(eq(dmsDeliveryOrderLines.dmsDoNo, p.dmsDoNo), eq(dmsDeliveryOrderLines.branchId, p.branchId), isNull(dmsDeliveryOrderLines.vin)));
+    if (doLines.length && doLines.every((d) => isCancelledDo(d.dmsStatus))) throw new DomainError('DO_CANCELLED', `Đơn giao hàng ${p.dmsDoNo} đã hủy trên DMS, không nhận vào kho.`, 409);
+    if (doLines.some((d) => isCancelledDo(d.dmsStatus))) doLines.splice(0, doLines.length, ...doLines.filter((d) => !isCancelledDo(d.dmsStatus)));
     if (!doLines.length) throw new DomainError('DO_NOT_FOUND', `Chưa có đơn giao hàng ${p.dmsDoNo} của chi nhánh này trong file DMS sáng nay.`, 404);
     // Chỉ tính dòng phụ tùng: DO có cả xe thì nhận xe (quét số khung) không chặn nhận phần phụ tùng.
     const already = await tx.select({ id: receiptLines.id }).from(receiptLines).where(and(eq(receiptLines.dmsDoNo, p.dmsDoNo), isNull(receiptLines.serial))).limit(1);

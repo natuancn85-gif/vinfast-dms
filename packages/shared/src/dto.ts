@@ -239,10 +239,14 @@ export const voucherDto = z.object({
   note: z.string().trim().max(300).optional(),
   /** Mã giao dịch: bắt buộc khi chuyển khoản và khi nộp tiền vào ngân hàng. */
   bankRef: bankRef.optional(),
+  /** W40 (Gemini vòng 14): tài khoản ngân hàng (chuyển khoản / nộp ngân hàng); trống = tài khoản mặc định. */
+  bankAccountId: z.string().uuid().optional(),
   approvalId,
 });
 /** Đối chiếu sao kê ngân hàng: dán các dòng sao kê (ngày, số tiền có dấu, mã/nội dung). */
 export const bankReconcileDto = z.object({
+  /** W40: sao kê của tài khoản nào (có thì chỉ khớp với dòng của tài khoản đó; dòng cũ chưa gắn tài khoản vẫn khớp). */
+  bankAccountId: z.string().uuid().optional(),
   lines: z.array(z.object({ date: z.string().trim().max(30).optional(), amount: z.string().regex(/^-?\d{1,15}$/), text: z.string().trim().max(500) })).min(1).max(2000),
 });
 /** Sửa hình thức một dòng thu/chi (nhầm tiền mặt ↔ chuyển khoản). */

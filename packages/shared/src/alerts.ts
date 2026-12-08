@@ -67,7 +67,9 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   PAYMENT_FIXED_TO_BANK: A('cash', 'red', ['owner', 'accountant'], 'Tiền mặt sửa thành chuyển khoản', 'Tiền mặt rời két theo phiếu sửa hình thức: dán sao kê, thấy đúng khoản chuyển với mã này thì bấm Đã xử lý (ghi lý do).', true),
   BANK_REF_SPLIT: A('cash', 'yellow', ['manager', 'accountant'], 'Một mã chuyển khoản cho nhiều phiếu', 'Dán sao kê / xem tài khoản: tổng các phiếu cùng mã phải đúng số tiền khách chuyển. Khớp thì bấm Đã xử lý.', true),
   SHIFT_REOPENED: A('cash', 'red', ['manager'], 'Ca kết lệch được cho đếm lại', 'Xem lần đếm lại có khớp không; ca sau có thu bù không.', true),
-  SHIFT_OPENING_GAP: A('cash', 'red', ['manager'], 'Tiền đầu ca khác tiền cuối ca trước', 'Hỏi người mở ca: tiền chênh đã đưa cho ai, có phiếu không. Xong bấm Đã xử lý.', true),
+  SHIFT_OPENING_GAP: A('cash', 'red', ['manager'], 'Mở ca có tiền (khác 0đ)', 'Hỏi người mở ca: tiền ở đâu ra, có phiếu không. Xong bấm Đã xử lý.', true),
+  // W40 (anh chốt 08/12/2026): tiền mặt cuối ca nộp kế toán trong ngày.
+  SHIFT_CASH_NOT_HANDED: A('cash', 'red', ['accountant', 'manager'], 'Tiền ca chưa nộp kế toán', 'Thu ngân nộp tiền mặt; kế toán nhận rồi bấm Duyệt nộp ở màn Thu ngân, ca (quỹ tiền mặt hoặc ngân hàng theo chi nhánh).'),
   // Xưởng
   RO_LATE: A('workshop', 'yellow', ['service_advisor'], 'Lệnh sửa chữa quá hẹn', 'Báo khách, đẩy KTV.'),
   WS_DEBT_OPEN: A('workshop', 'yellow', ['service_advisor', 'cashier'], 'Khách nợ tiền xưởng', 'Thu nợ.'),
@@ -124,6 +126,8 @@ export const APPROVAL_LEVELS: Record<string, { managerUpTo: string | null }> = {
   pos_sale: { managerUpTo: '2000000' },
   /** Khách trả lại hàng bán quầy (số tiền trả lại). */
   pos_return: { managerUpTo: '2000000' },
+  /** W40: phiếu chi trả nợ nhà cung cấp (số tiền phiếu). */
+  supplier_pay: { managerUpTo: '20000000' },
   /** Lệnh xưởng: giảm giá, giá gõ tay, dòng nội bộ (phần chênh so với giá niêm yết). */
   ro_price: { managerUpTo: '2000000' },
   /** Đóng lệnh xưởng cho khách nợ. */

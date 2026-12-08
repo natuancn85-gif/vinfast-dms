@@ -144,7 +144,10 @@ async function ship(tx: Tx, engine: PostingEngine, p: { id: string; docKey: stri
   const [t] = p.existing
     ? await tx.update(transfers).set(values).where(eq(transfers.id, p.existing.id)).returning()
     : await tx.insert(transfers).values({ id: p.id, ...values, createdBy: p.userId, createdAt: p.now }).returning();
-  const doc = await engine.post({ id: p.docKey, docType: 'TRF', branchId: from.branchId, createdBy: p.userId, stock: [...out, ...inn], money: [], payload: { transferId: t!.id, step: 'ship' } }, tx);
+  // W40 (thử tải): chuyển sang chi nhánh khác thì giá trị hàng tồn trong sổ tiền cũng sang chi nhánh nhận (khớp sổ kho).
+  const moved = inn.reduce((a, l) => a.plus(l.value), new Decimal(0));
+  const money = cross && !moved.isZero() ? [{ account: 'inventory', amount: moved, branchId: to.branchId, memo: 'Hàng chuyển đến' }, { account: 'inventory', amount: moved.neg(), branchId: from.branchId, memo: 'Hàng chuyển đi' }] : [];
+  const doc = await engine.post({ id: p.docKey, docType: 'TRF', branchId: from.branchId, createdBy: p.userId, stock: [...out, ...inn], money, payload: { transferId: t!.id, step: 'ship' } }, tx);
   const [done] = await tx
     .update(transfers)
     .set({ shipDocId: doc.doc.id, ...(cross ? {} : { receiveDocId: doc.doc.id }) })

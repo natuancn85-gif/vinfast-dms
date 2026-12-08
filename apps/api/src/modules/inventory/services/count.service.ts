@@ -3,12 +3,12 @@
  * Lệch → `COUNT_DIFF_PENDING` chờ quản lý duyệt → chứng từ Điều chỉnh kho (ADJ) qua bộ ghi sổ. Không duyệt → đóng, không ghi sổ.
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { dmsDeliveryOrderLines, locations, serialUnits, stockCountLines, stockCounts, stockLedger, type Db, type Tx } from '@vin/db';
+import { branches, dmsDeliveryOrderLines, items, locations, serialUnits, stockCountLines, stockCounts, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type CountEntry, type CreateCount } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
-import { assertApproveLevel } from '../../approvals/index.js';
+import { assertApproveLevel, hasBranchPermission } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { costOf, countDiffs, fastMoversDue, shelvesDue, type CountLine } from './inventory-rules.js';
 import { outflow4w, stockByLocation, warehouseOf, whereIsSerial } from './stock.service.js';
@@ -16,8 +16,9 @@ import { outflow4w, stockByLocation, warehouseOf, whereIsSerial } from './stock.
 const COUNT_ALERTS = ['COUNT_DIFF_PENDING'] as const;
 const n = (s: string | null) => (s === null ? null : new Decimal(s));
 
-async function getCount(q: Db | Tx, id: string, branchId: string) {
-  const [c] = await q.select().from(stockCounts).where(eq(stockCounts.id, id));
+async function getCount(q: Db | Tx, id: string, branchId: string, lock = false) {
+  // W40 (kiểm toán Gemini vòng 2): lúc gửi / duyệt khóa phiên — hai quản lý bấm Duyệt và Không duyệt cùng lúc chờ nhau.
+  const [c] = lock ? await q.select().from(stockCounts).where(eq(stockCounts.id, id)).for('update') : await q.select().from(stockCounts).where(eq(stockCounts.id, id));
   if (!c || c.branchId !== branchId) throw new DomainError('COUNT_NOT_FOUND', 'Không tìm thấy phiên kiểm kê.', 404);
   return c;
 }
@@ -57,7 +58,8 @@ export async function openCount(db: Db, p: { id: string; branchId: string; dto: 
       .where(
         and(
           eq(stockLedger.warehouseId, wh.id),
-          serialMode ? eq(stockLedger.itemKind, 'vehicle') : isNull(stockLedger.serial),
+          // W40 (Gemini vòng 9): phiên quét số khung gồm mọi hàng theo số khung (xe, pin), không chỉ xe.
+          serialMode ? isNotNull(stockLedger.serial) : isNull(stockLedger.serial),
           locIds.length ? inArray(stockLedger.locationId, locIds) : sql`true`,
         ),
       )
@@ -85,7 +87,8 @@ async function bookQty(tx: Tx, warehouseId: string, productCode: string, locatio
  * Ghi số đếm. Xe: gửi cả danh sách số khung đã quét (thay danh sách cũ). Phụ tùng: số từng mã (mã ngoài sổ được thêm dòng). */
 export async function recordCount(db: Db, p: { id: string; branchId: string; entry: CountEntry }) {
   return db.transaction(async (tx) => {
-    const c = await getCount(tx, p.id, p.branchId);
+    // W40 (Gemini vòng 9): khóa phiên — người gửi phiên cùng lúc phải chờ, không lọt số đếm sau khi đã chốt.
+    const c = await getCount(tx, p.id, p.branchId, true);
     if (c.status !== 'open') throw new DomainError('COUNT_CLOSED', 'Phiên kiểm kê đã gửi, không sửa được.');
     if (c.kind === 'vehicle_scan') {
       const seen = new Set((p.entry.serials ?? []).map((s) => s.trim().toUpperCase()));
@@ -99,7 +102,7 @@ export async function recordCount(db: Db, p: { id: string; branchId: string; ent
         if (known.has(s)) continue;
         const at = await whereIsSerial(tx, s);
         const [card] = await tx.select({ productCode: serialUnits.productCode }).from(serialUnits).where(eq(serialUnits.serial, s));
-        await tx.insert(stockCountLines).values({ countId: c.id, itemKind: 'vehicle', productCode: at?.productCode ?? card?.productCode ?? '?', serial: s, expectedQty: '0', countedQty: '1' });
+        await tx.insert(stockCountLines).values({ countId: c.id, itemKind: (at?.itemKind as 'vehicle' | 'battery' | undefined) ?? 'vehicle', productCode: at?.productCode ?? card?.productCode ?? '?', serial: s, expectedQty: '0', countedQty: '1' });
       }
       // Bỏ dòng "thấy thêm" của lần quét trước mà lần này không còn.
       const extras = (await linesOf(tx, c.id)).filter((l) => l.expectedQty.isZero() && l.serial && !seen.has(l.serial));
@@ -113,7 +116,14 @@ export async function recordCount(db: Db, p: { id: string; branchId: string; ent
         // Số sổ lấy lại đúng lúc nhập số đếm: hàng bán / nhập giữa lúc mở phiên và lúc đếm không bị tính hai lần khi duyệt.
         const book = await bookQty(tx, c.warehouseId, e.productCode, loc);
         if (l) await tx.update(stockCountLines).set({ countedQty: e.qty, expectedQty: book.toString() }).where(eq(stockCountLines.id, l.id));
-        else await tx.insert(stockCountLines).values({ countId: c.id, itemKind: 'part', productCode: e.productCode, locationId: loc, expectedQty: book.toString(), countedQty: e.qty });
+        else {
+          // W40 (Gemini vòng 8): mã theo số khung (xe, pin) không đếm theo số lượng — dùng phiên đếm xe (quét số khung).
+          const [it] = await tx.select({ tracking: items.tracking, kind: items.kind }).from(items).innerJoin(warehouses, eq(warehouses.id, c.warehouseId)).innerJoin(branches, eq(branches.id, warehouses.branchId)).where(and(eq(items.companyId, branches.companyId), eq(items.productCode, e.productCode)));
+          if (it && (it.tracking === 'serial' || it.kind === 'vehicle')) throw new DomainError('COUNT_SERIAL_ITEM', `Mã ${e.productCode} quản lý theo số khung: đếm bằng phiên quét số khung, không gõ số lượng.`);
+          // W40 (Gemini vòng 3): gửi 2 dòng cùng mã + kệ chưa có trên phiếu → dòng sau cập nhật dòng trước, không chèn trùng.
+          const [ins] = await tx.insert(stockCountLines).values({ countId: c.id, itemKind: 'part', productCode: e.productCode, locationId: loc, expectedQty: book.toString(), countedQty: e.qty }).returning();
+          lines.push({ id: ins!.id, itemKind: 'part', productCode: e.productCode, locationId: loc, serial: null, expectedQty: book, countedQty: new Decimal(e.qty) });
+        }
       }
     }
     return linesOf(tx, c.id);
@@ -126,7 +136,7 @@ export async function recordCount(db: Db, p: { id: string; branchId: string; ent
  */
 export async function submitCount(db: Db, p: { id: string; branchId: string; now: Date; actor: string; blank?: 'zero' | 'skip' }) {
   return db.transaction(async (tx) => {
-    const c = await getCount(tx, p.id, p.branchId);
+    const c = await getCount(tx, p.id, p.branchId, true);
     if (c.status !== 'open') throw new DomainError('COUNT_CLOSED', 'Phiên đã gửi rồi.');
     let lines = await linesOf(tx, c.id);
     if (c.kind !== 'vehicle_scan') {
@@ -202,8 +212,11 @@ export async function countDiffValue(q: Db | Tx, c: typeof stockCounts.$inferSel
 
 export async function decideCount(db: Db, engine: PostingEngine, p: { id: string; branchId: string; approve: boolean; note?: string; userId: string; actor: string; now: Date }) {
   return db.transaction(async (tx) => {
-    const c = await getCount(tx, p.id, p.branchId);
+    const c = await getCount(tx, p.id, p.branchId, true);
     if (c.status !== 'submitted') throw new DomainError('COUNT_NOT_SUBMITTED', 'Phiên chưa gửi hoặc đã duyệt.');
+    // W40 (Gemini vòng 3): người mở phiên không tự duyệt chênh lệch của mình (như ca, ưu đãi xe); chủ đại lý là cấp cuối nên được.
+    if (p.approve && c.createdBy === p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
+      throw new DomainError('COUNT_SELF_APPROVE', 'Không tự duyệt phiên kiểm kê mình mở. Nhờ quản lý khác hoặc chủ đại lý duyệt.', 403);
     let adjDocId: string | null = null;
     let docNo: string | null = null;
     let skipped: string[] = [];
@@ -216,7 +229,12 @@ export async function decideCount(db: Db, engine: PostingEngine, p: { id: string
       const stock = plan.stock;
       if (stock.length) {
         stock.sort((a, b) => Number(!a.qty.isNeg()) - Number(!b.qty.isNeg()));
-        const r = await engine.post({ id: c.id, docType: 'ADJ', branchId: c.branchId, createdBy: p.userId, stock, money: [], payload: { countId: c.id, note: p.note ?? null, value: plan.value.toFixed(0) } }, tx);
+        const net = stock.reduce((a, l) => a.plus(l.value), new Decimal(0));
+        const r = await engine.post({ id: c.id, docType: 'ADJ', branchId: c.branchId, createdBy: p.userId, stock,
+          // W40 (Gemini vòng 2, sửa dấu ở vòng 3): sổ tiền theo giá trị RÒNG của sổ kho (thiếu → giảm tồn, tăng chi phí; thừa → ngược lại).
+          // plan.value là tổng trị tuyệt đối, chỉ dùng để chọn cấp duyệt.
+          money: net.isZero() ? [] : [{ account: 'inventory', amount: net, memo: 'Điều chỉnh kiểm kê' }, { account: 'dealer_expense', amount: net.neg(), memo: 'Điều chỉnh kiểm kê' }],
+          payload: { countId: c.id, note: p.note ?? null, value: plan.value.toFixed(0) } }, tx);
         adjDocId = r.doc.id;
         docNo = r.doc.docNo;
       }

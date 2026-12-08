@@ -1,10 +1,10 @@
 /** Thu ngân (T09): mở ca, phiếu thu nợ / chi phí / nộp ngân hàng, kết ca (nhập tiền đếm). Quản lý xem ca cả ngày. */
 import { useState } from 'react';
-import { parseVnMoney } from '@vin/shared';
+import { Decimal, parseVnMoney } from '@vin/shared';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { AskApproval } from '../components/AskApproval';
 import { PasteTable, type PasteResult } from '../components/PasteTable';
-import { MoneyInput } from '../components/Payments';
+import { MoneyInput, useBankAccounts, type BankAccount } from '../components/Payments';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney } from '../lib/format';
@@ -130,6 +130,9 @@ export function Voucher({
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [bankRef, setBankRef] = useState('');
+  // W40 (Gemini vòng 14): chi nhánh nhiều tài khoản thì chọn tài khoản nhận / chi (trống = mặc định).
+  const accounts = useBankAccounts();
+  const [bankAccountId, setBankAccountId] = useState('');
   const [cust, setCust] = useState<Customer | null>(null);
   const [party, setParty] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
@@ -150,7 +153,7 @@ export function Voucher({
     setOk(null);
     try {
       const r = await api<{ docNo?: string }>('/cash/vouchers', {
-        body: { kind, categoryId: categoryId || undefined, supplierId: isSup ? supplierId : undefined, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: kind === 'deposit_bank' || isSup ? undefined : cust?.id, partyName: party.trim() || undefined, note: note || undefined, bankRef: needRef ? bankRef : undefined, approvalId },
+        body: { kind, categoryId: categoryId || undefined, supplierId: isSup ? supplierId : undefined, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: kind === 'deposit_bank' || isSup ? undefined : cust?.id, partyName: party.trim() || undefined, note: note || undefined, bankRef: needRef ? bankRef : undefined, bankAccountId: needRef && bankAccountId ? bankAccountId : undefined, approvalId },
         idempotencyKey: key,
       });
       setOk(`Đã ghi phiếu${r?.docNo ? ` ${r.docNo}` : ''}.`);
@@ -201,6 +204,19 @@ export function Voucher({
               <Select value={method} onChange={(e) => setMethod(e.target.value as typeof method)} aria-label="Hình thức">
                 <option value="cash">Tiền mặt</option>
                 <option value="bank">Chuyển khoản</option>
+              </Select>
+            </KvRow>
+          )}
+          {needRef && accounts && accounts.length > 1 && (
+            <KvRow label="Tài khoản" hint="Tài khoản ngân hàng nhận / chi khoản này.">
+              <Select value={bankAccountId || (accounts.find((a) => a.isDefault)?.id ?? '')} onChange={(e) => setBankAccountId(e.target.value)} aria-label="Tài khoản ngân hàng">
+                {!accounts.some((a) => a.isDefault) && <option value="">— Chọn tài khoản —</option>}
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.bankName} · {a.accountNo}
+                    {a.isDefault ? ' (mặc định)' : ''}
+                  </option>
+                ))}
               </Select>
             </KvRow>
           )}
@@ -360,8 +376,132 @@ export function stmtMoney(v?: string): string | null {
   return p === null ? null : p.replace(/^-0$/, '0');
 }
 
+interface Handovers {
+  method: 'cash' | 'bank';
+  shifts: { id: string; cashier: string; closedAt: string; amount: string; waitingDiff: boolean }[];
+}
+
+/** W40 (anh chốt 08/12/2026): tiền mặt cuối ca nộp kế toán — kế toán duyệt nộp vào quỹ tiền mặt hoặc ngân hàng theo cách của chi nhánh. */
+function CashHandover() {
+  const { can } = useSession();
+  const r = useApi<Handovers>('/cash/handovers');
+  const [refs, setRefs] = useState<Record<string, string>>({});
+  const [keys] = useState(() => new Map<string, string>());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<Error | null>(null);
+  const keyOf = (id: string) => keys.get(id) ?? (keys.set(id, crypto.randomUUID()), keys.get(id)!);
+  const bank = r.data?.method === 'bank';
+  // W40 (Gemini vòng 6): tick nhiều ca, nộp gộp một lần (một giấy nộp, một mã).
+  const [pick, setPick] = useState<string[]>([]);
+  const [groupRef, setGroupRef] = useState('');
+  const ready = (r.data?.shifts ?? []).filter((x) => !x.waitingDiff);
+  const picked = ready.filter((x) => pick.includes(x.id));
+  const pickedSum = picked.reduce((a, x) => a.plus(x.amount), new Decimal(0)).toFixed(0);
+  const handMany = async () => {
+    const ids = picked.map((x) => x.id).sort();
+    setBusy('many');
+    setErr(null);
+    try {
+      await api('/cash/handovers', { body: { shiftIds: ids, ...(bank ? { bankRef: groupRef.trim() } : {}) }, idempotencyKey: keyOf(ids.join(',')) });
+      setPick([]);
+      setGroupRef('');
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const hand = async (id: string) => {
+    setBusy(id);
+    setErr(null);
+    try {
+      await api(`/cash/shifts/${id}/handover`, { body: bank ? { bankRef: refs[id]?.trim() } : {}, idempotencyKey: keyOf(id) });
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const setMethod = async (method: string) => {
+    setErr(null);
+    try {
+      await api('/cash/handover-method', { method: 'PUT', body: { method } });
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  if (!r.data) return <ErrorBox error={r.error} />;
+  return (
+    <div className="card stack">
+      <h2>Tiền ca chờ nộp kế toán</h2>
+      <Field label="Chi nhánh nộp tiền ca vào">
+        <Select value={r.data.method} disabled={!can('approve.manager')} onChange={(e) => void setMethod(e.target.value)}>
+          <option value="cash">Quỹ tiền mặt (kế toán giữ)</option>
+          <option value="bank">Ngân hàng (ghi mã phiếu nộp)</option>
+        </Select>
+      </Field>
+      <ErrorBox error={err} />
+      {r.data.shifts.length === 0 ? (
+        <Notice tone="ok">Các ca đã nộp đủ.</Notice>
+      ) : (
+        <>
+        {picked.length >= 2 && (
+          <div className="row">
+            <span>
+              Nộp gộp {picked.length} ca: <b>{fmtMoney(pickedSum)}</b>
+            </span>
+            {bank && <Input placeholder="Mã phiếu nộp ngân hàng" value={groupRef} maxLength={60} onChange={(e) => setGroupRef(e.target.value)} />}
+            <Button busy={busy === 'many'} disabled={bank && !groupRef.trim()} onClick={() => void handMany()}>
+              Đã nhận, duyệt nộp gộp
+            </Button>
+          </div>
+        )}
+        <DataTable
+          rows={r.data.shifts}
+          rowKey={(x) => x.id}
+          columns={[
+            {
+              key: 'c',
+              label: '',
+              render: (x) =>
+                x.waitingDiff ? null : (
+                  <input type="checkbox" aria-label="Chọn ca" checked={pick.includes(x.id)} onChange={(e) => setPick(e.target.checked ? [...pick, x.id] : pick.filter((i) => i !== x.id))} />
+                ),
+            },
+            { key: 'n', label: 'Người', render: (x) => x.cashier },
+            { key: 'k', label: 'Kết ca', render: (x) => fmtDateTime(x.closedAt) },
+            { key: 'a', label: 'Tiền mặt', align: 'right', render: (x) => fmtMoney(x.amount) },
+            {
+              key: 'x',
+              label: '',
+              render: (x) =>
+                x.waitingDiff ? (
+                  'Lệch tiền, chờ quản lý duyệt kết ca'
+                ) : (
+                  <span className="row">
+                    {bank && <Input placeholder="Mã phiếu nộp ngân hàng" value={refs[x.id] ?? ''} maxLength={60} onChange={(e) => setRefs({ ...refs, [x.id]: e.target.value })} />}
+                    <Button busy={busy === x.id} disabled={bank && !(refs[x.id] ?? '').trim()} onClick={() => void hand(x.id)}>
+                      Đã nhận, duyệt nộp
+                    </Button>
+                  </span>
+                ),
+            },
+          ]}
+        />
+        </>
+      )}
+    </div>
+  );
+}
+
 function BankReconcile() {
   const pending = useApi<Unreconciled[]>('/cash/bank/unreconciled');
+  // W40: chọn sao kê của tài khoản nào, để không khớp nhầm sang dòng đã ghi cho tài khoản khác.
+  const accounts = useApi<BankAccount[]>('/bank-accounts');
+  const [accountId, setAccountId] = useState('');
   const [rows, setRows] = useState<PasteResult<StmtKey> | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -378,7 +518,7 @@ function BankReconcile() {
     setBusy(true);
     setErr(null);
     try {
-      setRes(await api('/cash/bank/reconcile', { body: { lines } }));
+      setRes(await api('/cash/bank/reconcile', { body: { lines, ...(accountId ? { bankAccountId: accountId } : {}) } }));
       pending.reload();
     } catch (e) {
       setErr(e as Error);
@@ -389,6 +529,18 @@ function BankReconcile() {
   return (
     <div className="card stack">
       <h2>Đối chiếu sao kê ngân hàng</h2>
+      {accounts.data && accounts.data.length > 1 && (
+        <Field label="Sao kê của tài khoản">
+          <Select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="Sao kê của tài khoản">
+            <option value="">Mọi tài khoản</option>
+            {accounts.data.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.bankName} {a.accountNo}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
       <PasteTable<StmtKey>
         want={{ date: ['Ngày', 'Ngày giao dịch'], credit: ['Ghi có', 'Có', 'Số tiền ghi có'], debit: ['Ghi nợ', 'Nợ', 'Số tiền ghi nợ'], amount: ['Số tiền'], text: ['Nội dung', 'Mô tả', 'Diễn giải'] }}
         required={['text']}
@@ -478,16 +630,17 @@ export function Cash() {
         <Notice tone={closed.diff && closed.diff !== '0' ? 'warn' : 'ok'}>
           Đã kết ca. Tiền theo sổ {fmtMoney(closed.expectedCash)}, đếm {fmtMoney(closed.countedCash)}
           {closed.diff && closed.diff !== '0' ? `, lệch ${fmtMoney(closed.diff)}: chờ quản lý duyệt.` : ', khớp.'}
+          {closed.countedCash && closed.countedCash !== '0' ? ` Nộp ${fmtMoney(closed.countedCash)} tiền mặt cho kế toán.` : ''}
         </Notice>
       )}
       {!mine.loading && !s && (
         <div className="card stack">
           <h2>Mở ca</h2>
-          <Field label="Tiền mặt đầu ca">
+          <Field label="Tiền mặt đầu ca" hint="Thường là 0đ: tiền ca trước đã nộp kế toán. Bỏ tiền lẻ vào két thì ghi số đó, quản lý duyệt.">
             <MoneyInput label="Tiền mặt đầu ca" value={opening} onChange={setOpening} />
           </Field>
           {(gap || openNote) && (
-            <Field label="Lý do tiền đầu ca khác cuối ca trước" hint="Ví dụ: đã nộp 500.000đ cho chị quản lý. Quản lý sẽ thấy cảnh báo này.">
+            <Field label="Lý do mở ca có tiền" hint="Ví dụ: bỏ 500.000đ tiền lẻ vào két để thối. Quản lý sẽ thấy cảnh báo này.">
               <Input value={openNote} maxLength={300} onChange={(e) => setOpenNote(e.target.value)} />
             </Field>
           )}
@@ -546,6 +699,7 @@ export function Cash() {
           {openShift && <ShiftPayments key={openShift} shiftId={openShift} />}
         </>
       )}
+      {can('money.view') && <CashHandover />}
       {can('money.view') && <BankReconcile />}
     </Page>
   );

@@ -27,7 +27,8 @@ const MARKED_NAME_RE = /«[^»]*»/g;
 
 // W15: tên người gõ tự do sau từ xưng hô ("khách Nguyễn Văn An", "chị Lan"): 1–4 chữ viết hoa đầu liền nhau.
 // W17: kể cả tên viết IN HOA như trên CCCD ("khách NGUYỄN VĂN AN", "KHÁCH NGUYỄN VĂN AN").
-const NAME_CTX_RE = /(?<![\p{L}])(khách hàng|khách|anh|chị|ông|bà|cô|chú|em|Khách hàng|Khách|Anh|Chị|Ông|Bà|Cô|Chú|Em|KHÁCH HÀNG|KHÁCH|ANH|CHỊ|ÔNG|BÀ|CÔ|CHÚ|EM)(\s+)\p{Lu}\p{L}*(?:\s+\p{Lu}\p{L}*){0,3}(?![\p{L}])/gu;
+// W40 (Gemini vòng 9): tên Việt có thể 5–6 chữ (Nguyễn Thị Thanh Hương …) → che tới 6 chữ viết hoa.
+const NAME_CTX_RE = /(?<![\p{L}])(khách hàng|khách|anh|chị|ông|bà|cô|chú|em|Khách hàng|Khách|Anh|Chị|Ông|Bà|Cô|Chú|Em|KHÁCH HÀNG|KHÁCH|ANH|CHỊ|ÔNG|BÀ|CÔ|CHÚ|EM)(\s+)\p{Lu}\p{L}*(?:\s+\p{Lu}\p{L}*){0,5}(?![\p{L}])/gu;
 // W17: cụm 2–5 chữ IN HOA toàn bộ liền nhau có dấu tiếng Việt / dạng họ tên ("TRẦN THỊ BÌNH"): coi là họ tên, che. Không che mã (có số), từ 1 chữ.
 const UPPER_NAME_RE = /(?<![\p{L}\d])\p{Lu}{1,7}(?:\s+\p{Lu}{1,7}){1,4}(?![\p{L}\d])/gu;
 const VI_UPPER = /[ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ]/u;
@@ -37,8 +38,10 @@ export function maskNames(s: string, names: readonly string[]): string {
   let out = s;
   for (const n of [...names].sort((a, b) => b.length - a.length)) {
     const t = n.trim();
-    if (t.length < 4) continue;
-    out = out.replace(new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), '[tên khách đã che]');
+    // W40 (Gemini vòng 11): tên ngắn (2–3 chữ, VD "An", "Bình") cũng che, nhưng chỉ khi đứng thành chữ riêng.
+    if (t.length < 2) continue;
+    const esc = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'giu'), '[tên khách đã che]');
   }
   return out;
 }

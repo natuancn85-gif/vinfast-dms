@@ -22,7 +22,7 @@ export interface BankAccount {
 }
 
 /** W26: tài khoản ngân hàng dùng được ở chi nhánh đang chọn (mặc định lên đầu). */
-function useBankAccounts() {
+export function useBankAccounts() {
   const [v, setV] = useState<BankAccount[] | null>(null);
   useEffect(() => {
     let live = true;

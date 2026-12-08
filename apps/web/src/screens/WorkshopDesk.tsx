@@ -163,7 +163,7 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
         setAdding(false);
       }
       if (!c) throw new Error('Phải có khách: tìm khách cũ hoặc thêm khách mới.');
-      const r = await api<{ id: string; roNo: string; status: RoStatus }>('/workshop/quick', {
+      const r = await api<{ id: string; roNo: string; status: RoStatus; next?: string }>('/workshop/quick', {
         body: {
           kind,
           finish,
@@ -178,6 +178,8 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
         },
         idempotencyKey: key,
       });
+      // W40: lệnh bảo hành có phụ tùng dừng ở "xong" chờ quét xác cũ → mở lệnh để quét rồi thu tiền.
+      if (r.next) return navigate(`/workshop/${r.id}`);
       setDone(finish ? `Xong lệnh ${r.roNo}: đã xuất phụ tùng, thu tiền, đóng lệnh.` : `Đã lưu lệnh ${r.roNo}: xe đang sửa (xem ở danh sách bên dưới).`);
       reset();
       open.reload();

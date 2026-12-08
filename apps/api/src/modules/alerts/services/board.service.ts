@@ -210,7 +210,11 @@ export async function approvalsInbox(q: Q, branchId: string, now: Date) {
     .groupBy(stockCounts.id);
   const items = [
     ...shifts.map(({ s, who }) => ({ kind: 'shift_cash_diff' as const, id: s.id, title: `Ca của ${who} lệch tiền mặt ${new Decimal(s.diff ?? 0).toFixed(0)}đ`, amount: s.diff, level: levelFor('shift_cash_diff', new Decimal(s.diff ?? 0)), since: s.closedAt ?? s.openedAt, action: `POST /cash/shifts/${s.id}/approve` })),
-    ...sales.map((s) => ({ kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${new Decimal(s.discount).toFixed(0)}đ đơn xe ${s.model}`, amount: s.discount, level: levelFor('vehicle_discount', new Decimal(s.discount)), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` })),
+    // W40 (Gemini vòng 5): ưu đãi gồm cả giảm giá dòng bán kèm (cùng cách tính với nút Duyệt) để hộp duyệt chỉ đúng cấp.
+    ...sales.map((s) => {
+      const d = new Decimal(s.discount).plus(((s.extras ?? []) as { discount?: string }[]).reduce((a, e) => a.plus(e.discount ?? '0'), new Decimal(0)));
+      return { kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${d.toFixed(0)}đ đơn xe ${s.model}`, amount: d.toFixed(0), level: levelFor('vehicle_discount', d), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` };
+    }),
     ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, approvalKind: a.kind, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: levelFor(a.kind, a.amount ? new Decimal(a.amount) : null), since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
     ...(await Promise.all(
       counts.map(async ({ c, diffLines }) => {

@@ -38,13 +38,24 @@ export class LoginLimiter {
     return wait;
   }
 
-  fail(username: string, ip: string) {
-    for (const k of [`u:${username}`, `ip:${ip}`]) {
+  /** `known` = tên đăng nhập có thật. Tên không có thật chỉ đếm theo địa chỉ (gõ hàng nghìn tên bịa không làm đầy bộ nhớ). */
+  fail(username: string, ip: string, known = true) {
+    for (const k of known ? [`u:${username}`, `ip:${ip}`] : [`ip:${ip}`]) {
       const h = this.get(k);
       if (h) h.n++;
       else this.hits.set(k, { n: 1, first: this.now() });
     }
-    if (this.hits.size > 10_000) this.hits.clear();
+    // W40 (Gemini vòng 6, 11): đầy bộ nhớ thì bỏ dòng hết hạn, rồi bỏ dòng ÍT lần sai nhất trước (1 lần, rồi 2 lần...);
+    // tên thật đã sai nhiều lần không bị đẩy ra bởi hàng loạt lần thử rác.
+    if (this.hits.size > 10_000) {
+      for (const k of [...this.hits.keys()]) this.get(k);
+      for (let level = 1; level < LOGIN_LIMIT.perUser && this.hits.size > 5_000; level++) {
+        for (const [k, h] of this.hits) {
+          if (this.hits.size <= 5_000) break;
+          if (h.n <= level) this.hits.delete(k);
+        }
+      }
+    }
   }
 
   ok(username: string) {

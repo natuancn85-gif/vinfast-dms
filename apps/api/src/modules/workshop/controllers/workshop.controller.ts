@@ -147,6 +147,10 @@ export class WorkshopController {
       if (!(await can('cash.collect'))) throw new DomainError('FORBIDDEN', `Đã lập lệnh ${ro.roNo}. Tài khoản này không thu tiền được: nhờ thu ngân đóng lệnh.`, 403, { roId: ro.id });
       const now = await roView(this.db, req.branchId, ro.id);
       if (now.status === 'in_progress') await step('chưa chuyển sang xong được', () => finishRo(this.db, { roId: ro.id, branchId: req.branchId, actor: req.user.username, now: new Date() }));
+      // W40 (Gemini vòng 3): có phụ tùng bảo hành thì phải quét xác cũ vào kho xác trước khi đóng lệnh — dừng ở "xong", báo bước còn lại,
+      // không trả lỗi (lệnh, xuất phụ tùng đã lưu).
+      if (now.lines.some((l) => l.lineType === 'part' && l.payType === 'warranty'))
+        return { ...(await roView(this.db, req.branchId, ro.id)), next: `Lệnh ${ro.roNo} đã xong. Quét phụ tùng bảo hành cũ vào kho xác rồi thu tiền đóng lệnh ở màn lệnh.` };
       if (now.status !== 'closed') await step('chưa thu tiền đóng lệnh được', () => closeRo(this.db, this.engine, { key: sub('close'), roId: ro.id, ...base, canApprove, approvalId: dto.approvalId, payments: dto.payments, now: new Date() }));
     }
     return roView(this.db, req.branchId, ro.id);

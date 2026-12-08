@@ -96,7 +96,7 @@ export class PostingEngine {
     const money = await tx.select().from(moneyLedger).where(eq(moneyLedger.docId, orig.id)).orderBy(moneyLedger.lineNo);
     const plan = reversePlan({
       stock: stock.map((l) => ({ warehouseId: l.warehouseId, locationId: l.locationId, itemKind: l.itemKind, productCode: l.productCode, serial: l.serial, qty: new Decimal(l.qty), value: new Decimal(l.value) })),
-      money: money.map((l) => ({ account: l.account, partner: l.partner, amount: new Decimal(l.amount), dmsRef: l.dmsRef, memo: l.memo })),
+      money: money.map((l) => ({ account: l.account, partner: l.partner, amount: new Decimal(l.amount), dmsRef: l.dmsRef, memo: l.memo, branchId: l.branchId })),
     });
 
     // Xuất trước, nhập sau: đảo một phiếu chuyển xe không làm cùng số khung có 2 lần trong kho giữa chừng.
@@ -123,7 +123,7 @@ export class PostingEngine {
       i++;
       const branchId = whBranch.get(l.warehouseId);
       if (!branchId) throw new DomainError('WAREHOUSE_UNKNOWN', `Dòng kho ${i}: không tìm thấy kho`);
-      if (l.serial) await this.checkSerial(tx, l.serial, l.qty);
+      if (l.serial) await this.checkSerial(tx, l.serial, l.qty, l.warehouseId, l.productCode);
       await tx.insert(stockLedger).values({
         docId: doc.id,
         lineNo: i,
@@ -155,7 +155,7 @@ export class PostingEngine {
       await tx.insert(moneyLedger).values({
         docId: doc.id,
         lineNo: i,
-        branchId: doc.branchId,
+        branchId: l.branchId ?? doc.branchId,
         account: l.account,
         partner: l.partner ?? null,
         amount: l.amount.toFixed(0),
@@ -167,12 +167,20 @@ export class PostingEngine {
   }
 
   /** Số khung/serial: tồn trên toàn hệ thống sau khi ghi phải là 0 hoặc 1. */
-  private async checkSerial(tx: Tx, serial: string, qty: Decimal) {
+  private async checkSerial(tx: Tx, serial: string, qty: Decimal, warehouseId: string, productCode: string) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'serial:' + serial}))`);
     const [r] = await tx.select({ s: sql<string>`coalesce(sum(${stockLedger.qty}), 0)` }).from(stockLedger).where(eq(stockLedger.serial, serial));
     const after = new Decimal(r!.s).plus(qty);
     if (after.gt(1)) throw new DomainError('SERIAL_IN_STOCK', `${serial} đã có trong kho, không nhập lần nữa`);
     if (after.lt(0)) throw new DomainError('SERIAL_NOT_IN_STOCK', `${serial} không có trong kho để xuất`);
+    // W40 (Gemini vòng 6): xuất số khung phải đúng kho đang giữ và đúng mã hàng (không xuất xe đang ở chi nhánh / kho khác).
+    if (qty.isNeg()) {
+      const [w] = await tx
+        .select({ s: sql<string>`coalesce(sum(${stockLedger.qty}), 0)` })
+        .from(stockLedger)
+        .where(and(eq(stockLedger.serial, serial), eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode)));
+      if (new Decimal(w!.s).plus(qty).lt(0)) throw new DomainError('SERIAL_NOT_IN_WAREHOUSE', `${serial} không nằm ở kho này với mã ${productCode}: kiểm lại kho / chi nhánh đang giữ xe`);
+    }
   }
 
   private async nextDocNo(tx: Tx, branchId: string, docType: string, now: Date): Promise<string> {
@@ -184,7 +192,9 @@ export class PostingEngine {
       .values({ branchId, docType, period, lastNo: 1 })
       .onConflictDoUpdate({ target: [docCounters.branchId, docCounters.docType, docCounters.period], set: { lastNo: sql`${docCounters.lastNo} + 1` } })
       .returning({ n: docCounters.lastNo });
-    return `${docType}-${b.dmsDealerCode}-${period}-${String(c!.n).padStart(4, '0')}`;
+    // W40 (Gemini vòng 5): chi nhánh chưa có mã đại lý DMS → "PM" + 4 ký tự mã chi nhánh (không in "null", hai chi nhánh không trùng số).
+    const code = b.dmsDealerCode ?? `PM${b.id.replace(/-/g, '').slice(0, 4).toUpperCase()}`;
+    return `${docType}-${code}-${period}-${String(c!.n).padStart(4, '0')}`;
   }
 }
 

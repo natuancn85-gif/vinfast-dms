@@ -9,12 +9,16 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { handoverShift, handoverShifts, listHandovers, setHandoverMethod, shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
 const reasonDto = z.object({ reason: z.string().trim().min(3).max(300) });
 // W19: cho đếm lại ca lệch: lý do tối thiểu 5 ký tự (ghi lệch ở khoản nào).
+// W40: nộp tiền ca cho kế toán.
+const handoverDto = z.object({ bankRef: z.string().trim().max(60).optional(), note: z.string().trim().max(300).optional() });
+const handoverManyDto = handoverDto.extend({ shiftIds: z.array(z.string().uuid()).min(1).max(50) });
+const handoverMethodDto = z.object({ method: z.enum(['cash', 'bank']) });
 const recountDto = z.object({ reason: z.string().trim().min(5).max(300) });
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (s: string | undefined) => {
@@ -154,6 +158,36 @@ export class CashController {
     return approveShift(this.db, this.engine, { branchId: req.branchId, shiftId: id, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
+  /** GET /api/v1/cash/handovers — W40: ca đã kết còn tiền mặt chờ nộp kế toán + cách nộp của chi nhánh. */
+  @Get('cash/handovers')
+  @Can('money.view')
+  handovers(@Req() req: Req) {
+    return listHandovers(this.db, req.branchId);
+  }
+
+  /** POST /api/v1/cash/shifts/:id/handover (Idempotency-Key) — W40: kế toán duyệt nộp tiền ca (quỹ tiền mặt / ngân hàng theo chi nhánh). */
+  @Post('cash/shifts/:id/handover')
+  @Can('money.view')
+  handover(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const b = parseBody(handoverDto, body);
+    return handoverShift(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, shiftId: id, userId: req.user.id, actor: req.user.username, bankRef: b.bankRef, note: b.note, now: new Date() });
+  }
+
+  /** POST /api/v1/cash/handovers { shiftIds, bankRef?, note? } (Idempotency-Key) — W40 (Gemini vòng 6): nộp gộp nhiều ca một lần. */
+  @Post('cash/handovers')
+  @Can('money.view')
+  handoverMany(@Req() req: Req, @Body() body: unknown) {
+    const b = parseBody(handoverManyDto, body);
+    return handoverShifts(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, shiftIds: b.shiftIds, userId: req.user.id, actor: req.user.username, bankRef: b.bankRef, note: b.note, now: new Date() });
+  }
+
+  /** PUT /api/v1/cash/handover-method — W40: chi nhánh nộp tiền ca vào quỹ tiền mặt hay ngân hàng. */
+  @Put('cash/handover-method')
+  @Can('approve.manager')
+  handoverMethod(@Req() req: Req, @Body() body: unknown) {
+    return setHandoverMethod(this.db, { branchId: req.branchId, method: parseBody(handoverMethodDto, body).method, actor: req.user.username });
+  }
+
   /** POST /api/v1/cash/shifts/:id/recount — ca kết lệch chờ duyệt: cho thu ngân đếm lại (mở lại ca, W14). */
   @Post('cash/shifts/:id/recount')
   @Can('approve.manager')
@@ -226,7 +260,8 @@ export class CashController {
   @Post('cash/bank/reconcile')
   @Can('money.view')
   reconcile(@Req() req: Req, @Body() body: unknown) {
-    return reconcileBank(this.db, { branchId: req.branchId, userId: req.user.id, actor: req.user.username, lines: parseBody(bankReconcileDto, body).lines, now: new Date() });
+    const dto = parseBody(bankReconcileDto, body);
+    return reconcileBank(this.db, { branchId: req.branchId, userId: req.user.id, actor: req.user.username, bankAccountId: dto.bankAccountId, lines: dto.lines, now: new Date() });
   }
 
   /** GET /api/v1/cash/customer-debts — khách còn nợ chi nhánh. */

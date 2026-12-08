@@ -246,6 +246,13 @@
       "when": 1796708115318,
       "tag": "0034_w39_ncc_loai_thu_chi",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796729286538,
+      "tag": "0035_w40_nop_tien_ca",
+      "breakpoints": true
     }
   ]
 }

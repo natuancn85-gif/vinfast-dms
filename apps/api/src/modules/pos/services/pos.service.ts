@@ -3,8 +3,8 @@
  * Chứng từ BL: kho (giá vốn bình quân) + Nợ tiền/ngân hàng/khách nợ, Có doanh thu bán quầy + thuế GTGT đầu ra; Nợ giá vốn / Có hàng tồn.
  */
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
-import { customers, documents, items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
+import { and, asc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import { alerts, customers, documents, items, moneyLedger, payments, retailSaleLines, retailSales, stockLedger, type Db } from '@vin/db';
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
@@ -62,7 +62,18 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       if (e instanceof RangeError) throw new DomainError('DISCOUNT_INVALID', e.message);
       throw e;
     }
-    const over = priced.lines.filter((l) => l.needsApproval);
+    // W40 (Gemini vòng 8): bán theo bảng giá riêng thì mức giảm tính so với giá bán lẻ thường (giá bảng thấp hơn + giảm dòng cộng dồn),
+    // không chỉ phần giảm trên giá bảng — chọn bảng giá thấp rồi giảm thêm dưới ngưỡng không lách được duyệt.
+    const base = p.dto.priceBookId ? await pricesAt(tx, found.map((i) => i.id), { branchId: p.branchId, at: p.now }) : null;
+    const offOf = (l: (typeof priced.lines)[number]) => {
+      const b = base?.get(byCode.get(l.productCode)!.id);
+      const full = b ? Decimal.max(b.mul(l.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP), l.gross) : l.gross;
+      return { full, off: full.minus(l.amount) };
+    };
+    const over = priced.lines
+      .map((l) => ({ ...l, ...offOf(l) }))
+      .filter((l) => l.needsApproval || (!l.full.isZero() && l.off.mul(100).div(l.full).gt(CASH_THRESHOLDS.discountPct)))
+      .map((l) => ({ ...l, discount: l.off }));
 
     const stock: StockLine[] = [];
     const costs: Decimal[] = [];
@@ -173,8 +184,39 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
     if (s.invoiceNo) throw new DomainError('SALE_INVOICED', `Đơn đã xuất hóa đơn ${s.invoiceNo}: hủy hóa đơn trước.`);
     const lines = await tx.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id));
     if (lines.some((l) => new Decimal(l.returnedQty).gt(0))) throw new DomainError('SALE_HAS_RETURNS', 'Đơn đã có hàng trả lại: làm "Trả lại hàng" cho phần còn lại thay vì hủy cả đơn.');
+    const orig = await tx.select().from(payments).where(and(eq(payments.docId, s.docId!), eq(payments.direction, 'in')));
+    // W40 (kiểm toán Gemini vòng 1): khoản thu đã "sửa hình thức" (phiếu SK, VD tiền mặt → chuyển khoản) thì tiền thật đi theo
+    // hình thức MỚI. Trước đây hủy đơn hoàn theo hình thức cũ (chi tiền mặt khỏi két dù tiền nằm ở ngân hàng). Nay: hoàn theo
+    // dòng thay thế và đảo luôn phiếu SK (sổ quỹ / ngân hàng về đúng), như hủy đơn xe (W22).
+    const fixes = orig.length
+      ? await tx.select().from(payments).where(and(eq(payments.source, 'method_fix'), inArray(payments.refId, orig.map((x) => x.id))))
+      : [];
+    const paid = orig.map((x) => fixes.find((f) => f.refId === x.id && f.direction === x.direction) ?? x);
     const rev = await engine.cancel({ id: p.key, docId: s.docId!, reason: p.reason, by: p.userId }, tx);
-    const paid = await tx.select().from(payments).where(and(eq(payments.docId, s.docId!), eq(payments.direction, 'in')));
+    for (const docId of new Set(fixes.map((f) => f.docId!).filter(Boolean))) await engine.cancel({ id: randomUUID(), docId, reason: `Hủy đơn ${rev.doc.docNo}: ${p.reason}`, by: p.userId }, tx);
+    // W40 (Gemini vòng 7): đơn ghi nợ mà khách đã trả nợ sau đó → đảo xong nợ khách âm. Chuyển phần đó thành tiền cọc của khách
+    // (trừ đơn sau / trả lại khách bằng phiếu hoàn cọc), như mở lại lệnh xưởng.
+    if (s.customerId) {
+      const [owed] = await tx.select({ s: sql<string>`coalesce(sum(${moneyLedger.amount}), 0)` }).from(moneyLedger).where(and(eq(moneyLedger.docId, s.docId!), eq(moneyLedger.account, 'ar_customer')));
+      const [bal] = await tx.select({ s: sql<string>`coalesce(sum(${moneyLedger.amount}), 0)` }).from(moneyLedger).where(and(eq(moneyLedger.account, 'ar_customer'), eq(moneyLedger.partner, s.customerId)));
+      const credit = Decimal.max(0, Decimal.min(new Decimal(owed!.s), new Decimal(bal!.s).neg()));
+      if (credit.gt(0))
+        await engine.post(
+          {
+            id: randomUUID(),
+            docType: 'GC',
+            branchId: p.branchId,
+            createdBy: p.userId,
+            stock: [],
+            money: [
+              { account: 'ar_customer', partner: s.customerId, amount: credit, memo: `Hủy đơn ${rev.doc.docNo}: tiền khách đã trả nợ` },
+              { account: 'customer_deposit', partner: s.customerId, amount: credit.neg(), memo: `Hủy đơn ${rev.doc.docNo}: giữ làm tiền cọc` },
+            ],
+            payload: { saleId: s.id, reversalId: rev.doc.id },
+          },
+          tx,
+        );
+    }
     // W22: khoản chuyển khoản đã khớp sao kê (tiền đã về thật) → hoàn là một lần chuyển khoản mới, cần mã giao dịch chuyển trả.
     const settled = paid.filter((x) => x.method === 'bank' && x.reconciledAt);
     if (settled.length && (p.refundBankRef ?? '').trim().length < 6)
@@ -215,6 +257,10 @@ export async function returnSale(
     const companyId = await companyOfBranch(tx, p.branchId);
     const kinds = new Map((await tx.select({ c: items.productCode, k: items.kind }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, [...new Set(lines.map((l) => l.productCode))])))).map((x) => [x.c, x.k]));
     const stock: StockLine[] = [];
+    // W40 (kiểm toán Gemini vòng 2): hàng lúc bán lấy từ kho quà tặng (kho chính hết) thì trả về kho quà tặng, không dồn về kho chính.
+    const issuedFrom = new Map(
+      (await tx.select({ c: stockLedger.productCode, w: stockLedger.warehouseId }).from(stockLedger).where(and(eq(stockLedger.docId, s.docId!), lt(stockLedger.qty, '0')))).map((x) => [x.c, x.w]),
+    );
     const updates: { id: string; returned: Decimal }[] = [];
     let refund = new Decimal(0);
     let net = new Decimal(0);
@@ -230,7 +276,10 @@ export async function returnSale(
         const can = new Decimal(l.qty).minus(done);
         if (can.lte(0) || left.lte(0)) continue;
         const q = Decimal.min(can, left);
-        const part = (v: string) => new Decimal(v).mul(q).div(l.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        // W40 (Gemini vòng 17): làm tròn theo số đã trả cộng dồn (không làm tròn riêng từng lần) — trả hết dòng qua nhiều lần
+        // thì tổng tiền hoàn / giá vốn đúng bằng dòng gốc (3 cái 100đ trả từng cái: 33 + 34 + 33, không phải 33 × 3 = 99).
+        const upTo = (v: string, n: Decimal) => new Decimal(v).mul(n).div(l.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        const part = (v: string) => upTo(v, done.plus(q)).minus(upTo(v, done));
         const amt = part(l.amount);
         const c = part(l.cost);
         const sv = splitVat(amt, l.vatRate);
@@ -238,7 +287,7 @@ export async function returnSale(
         net = net.plus(sv.net);
         vat = vat.plus(sv.vat);
         cost = cost.plus(c);
-        stock.push({ warehouseId: s.warehouseId, itemKind: (kinds.get(l.productCode) ?? 'part') as StockLine['itemKind'], productCode: l.productCode, qty: q, value: c });
+        stock.push({ warehouseId: issuedFrom.get(l.productCode) ?? s.warehouseId, itemKind: (kinds.get(l.productCode) ?? 'part') as StockLine['itemKind'], productCode: l.productCode, qty: q, value: c });
         const u = updates.find((x) => x.id === l.id);
         if (u) u.returned = done.plus(q);
         else updates.push({ id: l.id, returned: done.plus(q) });
@@ -254,7 +303,8 @@ export async function returnSale(
       approvalId: p.dto.approvalId,
       kind: 'pos_return',
       amount: refund,
-      summary: `Khách trả lại hàng đơn quầy, hoàn ${refund.toFixed(0)}đ: ${p.dto.reason}`,
+      // W40: đơn đã xuất hóa đơn điện tử thì người duyệt thấy ngay (trả hàng cần hóa đơn điều chỉnh / trả lại).
+      summary: `Khách trả lại hàng đơn quầy${s.invoiceNo ? ` (đã xuất hóa đơn ${s.invoiceNo})` : ''}, hoàn ${refund.toFixed(0)}đ: ${p.dto.reason}`,
       code: 'RETURN_NEEDS_APPROVAL',
       message: 'Trả lại hàng cần quản lý duyệt.',
       now: p.now,
@@ -265,6 +315,26 @@ export async function returnSale(
     const offDebt = Decimal.min(owed, new Decimal(s.debt), refund);
     const cashBack = refund.minus(offDebt);
     if (cashBack.gt(0) && p.dto.method === 'bank' && !bankRef) throw new DomainError('BANK_REF_REQUIRED', 'Trả bằng chuyển khoản phải ghi mã giao dịch.');
+    // W40 (kiểm toán Gemini vòng 2): hoàn tiền mặt không quá số tiền mặt đơn này thực thu (trừ phần đã hoàn tiền mặt trước, tính cả
+    // dòng sửa hình thức). Đơn trả bằng chuyển khoản / tiền cọc mà hoàn tiền mặt = rút tiền két.
+    if (cashBack.gt(0) && p.dto.method === 'cash') {
+      const [c] = await tx
+        .select({ s: sql<string>`coalesce(sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end), 0)` })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.method, 'cash'),
+            or(
+              eq(payments.docId, s.docId!),
+              and(eq(payments.refId, s.id), eq(payments.source, 'refund')),
+              and(eq(payments.source, 'method_fix'), sql`${payments.refId} in (select x.id from payments x where x.doc_id = ${s.docId})`),
+            ),
+          ),
+        );
+      const cashPaid = Decimal.max(0, new Decimal(c!.s));
+      if (cashBack.gt(cashPaid))
+        throw new DomainError('RETURN_CASH_TOO_MUCH', `Đơn chỉ còn ${cashPaid.toFixed(0)}đ thu bằng tiền mặt: hoàn ${cashBack.toFixed(0)}đ thì phần vượt trả bằng chuyển khoản hoặc giữ làm tiền cọc.`);
+    }
     const money_: MoneyLine[] = [];
     if (net.gt(0)) money_.push({ account: 'revenue_retail', amount: net, memo: 'Khách trả lại hàng' });
     if (vat.gt(0)) money_.push({ account: 'vat_output', amount: vat, memo: 'Khách trả lại hàng' });
@@ -280,6 +350,13 @@ export async function returnSale(
     const doc = await engine.post({ id: p.key, docType: 'TH', branchId: p.branchId, createdBy: p.userId, stock, money: money_, payload: { saleId: s.id, reason: p.dto.reason } }, tx);
     if (p.dto.method !== 'deposit') await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef }] });
     for (const u of updates) await tx.update(retailSaleLines).set({ returnedQty: u.returned.toString() }).where(eq(retailSaleLines.id, u.id));
+    // W40 (kiểm toán Gemini vòng 1): hủy đơn đã xuất hóa đơn bị chặn, nhưng trả hàng thì không → kế toán phải lập hóa đơn điều chỉnh;
+    // trước đây sổ giảm doanh thu, thuế mà không ai được báo.
+    if (s.invoiceNo)
+      await tx
+        .insert(alerts)
+        .values({ branchId: p.branchId, code: 'RETURN_ON_INVOICED_SALE', refId: doc.doc.id, message: `${p.actor} trả hàng ${doc.doc.docNo} (hoàn ${refund.toFixed(0)}đ) của đơn đã xuất hóa đơn ${s.invoiceNo}: kế toán lập hóa đơn điều chỉnh / trả lại.` })
+        .onConflictDoNothing();
     await audit(tx, { actor: p.actor, action: 'return', entity: 'retail_sales', entityId: s.id, after: { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), lines: p.dto.lines, reason: p.dto.reason } });
     return { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), cashBack: cashBack.toFixed(0), duplicate: false };
   });
@@ -288,10 +365,22 @@ export async function returnSale(
 /** Ghi số hóa đơn điện tử (xuất ở nơi khác tới khi chốt Q3). `null` = gỡ số (hóa đơn đã hủy bên nơi xuất), chỉ quản lý. */
 export async function setInvoice(db: Db, p: { saleId: string; branchId: string; invoiceNo: string | null; canManage: boolean; actor: string }) {
   return db.transaction(async (tx) => {
-    const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId));
+    const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update'); // W40 vòng 9: khóa đơn, 2 người ghi cùng lúc
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
     if (s.invoiceNo && s.invoiceNo !== p.invoiceNo && !p.canManage) throw new DomainError('INVOICE_LOCKED', `Đơn đã ghi hóa đơn ${s.invoiceNo}: chỉ quản lý sửa hoặc gỡ được.`, 403);
+    // W40 (Gemini vòng 8): một số hóa đơn không gắn cho đơn của khách khác (gắn một số cho nhiều đơn để tắt nhắc "chưa xuất hóa đơn").
+    // Cùng một khách gộp nhiều đơn vào một hóa đơn thì vẫn được.
+    if (p.invoiceNo?.trim()) {
+      const no = p.invoiceNo.trim();
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'invoice:' + p.branchId + ':' + no.toUpperCase()}))`);
+      const [other] = await tx
+        .select({ id: retailSales.id, customerId: retailSales.customerId })
+        .from(retailSales)
+        .where(and(eq(retailSales.branchId, p.branchId), sql`upper(${retailSales.invoiceNo}) = ${no.toUpperCase()}`, sql`${retailSales.status} <> 'cancelled'`, sql`${retailSales.id} <> ${s.id}`))
+        .limit(1);
+      if (other && (!s.customerId || other.customerId !== s.customerId)) throw new DomainError('INVOICE_NO_USED', `Số hóa đơn ${no} đã ghi cho đơn khác. Mỗi khách một hóa đơn: kiểm lại số.`, 409);
+    }
     const [r] = await tx.update(retailSales).set({ invoiceNo: p.invoiceNo, invoiceRequested: true }).where(eq(retailSales.id, s.id)).returning();
     await audit(tx, { actor: p.actor, action: 'invoice', entity: 'retail_sales', entityId: s.id, before: { invoiceNo: s.invoiceNo }, after: { invoiceNo: p.invoiceNo } });
     return r!;

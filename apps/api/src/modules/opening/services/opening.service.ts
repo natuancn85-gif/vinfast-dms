@@ -124,6 +124,8 @@ export async function previewCash(db: Db, p: { branchId: string; cash: string; b
 /** Ghi bản xem trước thành chứng từ OB. Còn dòng lỗi → sửa file rồi xem lại. Phụ tùng, khách, tiền chỉ ghi một lần mỗi chi nhánh. */
 export async function postOpening(db: Db, engine: PostingEngine, p: { id: string; key: string; branchId: string; userId: string; actor: string; now: Date }) {
   return db.transaction(async (tx) => {
+    // W40 (Gemini vòng 4): hai người Ghi hai bản xem trước cùng lúc → khóa theo chi nhánh, người sau chờ rồi thấy OPENING_ALREADY_POSTED.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'opening:' + p.branchId}))`);
     const [imp] = await tx.select().from(openingImports).where(eq(openingImports.id, p.id)).for('update');
     if (!imp || imp.branchId !== p.branchId) throw new DomainError('OPENING_NOT_FOUND', 'Không tìm thấy bản xem trước.', 404);
     if (imp.status === 'posted') {
@@ -151,6 +153,7 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
     const stock: StockLine[] = [];
     const m: MoneyLine[] = [];
     let created = 0;
+    let debtSkipped = 0;
     if (imp.kind === 'parts') {
       const rows = imp.rows as PartRow[];
       const have = new Map(
@@ -195,6 +198,8 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
         if (r.phone) id = (await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, r.phone))))[0]?.id;
         // W19: không có SĐT mà có mã số thuế → ghép khách đã có cùng mã số thuế (không tách nợ sang hồ sơ mới).
         if (!id && r.taxCode) id = (await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.taxCode, r.taxCode))))[0]?.id;
+        // W40 (Gemini vòng 9): không SĐT, không MST mà cùng mã khách KiotViet → cùng một khách.
+        if (!id && r.code) id = (await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.code, r.code))))[0]?.id;
         if (!id) {
           // W29: giữ mã khách KiotViet (KH…) nếu chưa trùng mã khách khác.
           const keep = r.code && !(await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.code, r.code))))[0];
@@ -203,6 +208,16 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
           created++;
         }
         const d = new Decimal(r.debt);
+        // W40 (Gemini vòng 9): nợ khách KiotViet là nợ chung công ty → file khách của chi nhánh thứ hai không ghi lại nợ đầu kỳ đã ghi.
+        if (!d.isZero()) {
+          const [had] = await tx.execute<{ n: number }>(
+            sql`select count(*)::int n from money_ledger l join documents x on x.id = l.doc_id where l.partner = ${id} and l.account in ('ar_customer', 'customer_deposit') and l.memo like '%đầu kỳ (KiotViet)%' and x.status = 'posted'`,
+          ).then((x) => x.rows);
+          if (had && had.n > 0) {
+            debtSkipped++;
+            continue;
+          }
+        }
         if (d.gt(0)) m.push({ account: 'ar_customer', partner: id, amount: d, memo: 'Nợ đầu kỳ (KiotViet)' });
         if (d.lt(0)) m.push({ account: 'customer_deposit', partner: id, amount: d, memo: 'Khách trả trước đầu kỳ (KiotViet)' });
       }
@@ -218,7 +233,7 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
     const doc = await engine.post({ id: p.key, docType: 'OB', branchId: p.branchId, createdBy: p.userId, stock, money: m, payload: { openingImportId: imp.id, kind: imp.kind } }, tx);
     const [r] = await tx.update(openingImports).set({ status: 'posted', docId: doc.doc.id, postedAt: p.now }).where(eq(openingImports.id, imp.id)).returning();
     await audit(tx, { actor: p.actor, action: 'post_opening', entity: 'opening_imports', entityId: imp.id, after: { kind: imp.kind, docNo: doc.doc.docNo, created } });
-    return { import: r!, duplicate: false, docNo: doc.doc.docNo, created };
+    return { import: r!, duplicate: false, docNo: doc.doc.docNo, created, debtSkipped };
   });
 }
 

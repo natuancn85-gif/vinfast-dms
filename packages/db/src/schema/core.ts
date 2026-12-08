@@ -39,6 +39,8 @@ export const branches = pgTable('branches', {
   hasWorkshop: boolean('has_workshop').notNull().default(false),
   /** Ngày bắt đầu bật cảnh báo "chỉ có trên DMS" (sau khi dọn lệnh treo cũ). Trống = chưa bật. */
   dmsAlertsFrom: ts('dms_alerts_from'),
+  /** W40: tiền mặt cuối ca nộp kế toán vào 'cash' (quỹ tiền mặt) hay 'bank' (nộp ngân hàng). */
+  cashHandoverMethod: text('cash_handover_method').notNull().default('cash'),
   createdAt: created(),
 });
 

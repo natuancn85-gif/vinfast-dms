@@ -26,7 +26,7 @@ export class AuthService {
     const u = await this.db.query.users.findFirst({ where: eq(users.username, name) });
     // Cùng một câu cho sai tên và sai mật khẩu.
     if (!u || !u.active || !(await verifyPassword(password, u.passwordHash))) {
-      this.limiter.fail(name, ip);
+      this.limiter.fail(name, ip, !!u);
       throw new DomainError('AUTH_FAILED', 'Sai tên đăng nhập hoặc mật khẩu', 401);
     }
     this.limiter.ok(name);

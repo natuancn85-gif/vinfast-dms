@@ -96,13 +96,14 @@ describe.skipIf(!TEST_DB_URL)('W13: sửa theo kiểm toán Gemini lần 5', () 
   const payBank = (ref: string, customerId?: string, branch = env.hb.branchId, user = 'thungan') =>
     call(user, 'POST', '/pos/sales', { warehouseId: wh, customerId, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'bank', amount: '100000', ref }] }, randomUUID(), branch);
 
-  it('1. Tiền đầu ca khác tiền cuối ca trước: phải ghi lý do, mở cảnh báo đỏ cho quản lý', async () => {
+  // W40 (anh chốt 08/12/2026): tiền cuối ca nộp kế toán, ca sau mở từ 0đ — mốc so tiền đầu ca là 0đ, không còn là số đếm ca trước.
+  it('1. Tiền đầu ca khác 0đ: phải ghi lý do, quản lý duyệt, mở cảnh báo đỏ', async () => {
     expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '1000000' }, randomUUID())).status).toBe(201);
     expect((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '1000000' })).status).toBe(201);
     const bad = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '400000' }, randomUUID());
-    expect([bad.body.code, bad.body.lastCounted]).toEqual(['SHIFT_OPENING_GAP', '1000000']);
-    // W14: tiền đầu ca ÍT hơn → quản lý duyệt (xác nhận đã nhận 600k).
-    const body = { openingCash: '400000', note: 'nộp 600k cho quản lý' };
+    expect([bad.body.code, bad.body.lastCounted]).toEqual(['SHIFT_OPENING_GAP', '0']);
+    // Mở ca có tiền (bỏ tiền lẻ vào két) → quản lý duyệt.
+    const body = { openingCash: '400000', note: 'bỏ 400k tiền lẻ vào két' };
     const need = await call('thungan2', 'POST', '/cash/shifts', body, randomUUID());
     expect(need.body.code).toBe('SHIFT_OPEN_GAP_NEEDS_APPROVAL');
     const ask = await call('thungan2', 'POST', '/approvals/requests', need.body.approval, randomUUID());
@@ -111,10 +112,10 @@ describe.skipIf(!TEST_DB_URL)('W13: sửa theo kiểm toán Gemini lần 5', () 
     expect(ok.status).toBe(201);
     const al = (await pool.query(`select message from alerts where code = 'SHIFT_OPENING_GAP'`)).rows;
     expect(al).toHaveLength(1);
-    expect(al[0].message).toContain('nộp 600k cho quản lý');
-    // Đóng lại, mở đúng số: không cần lý do, không thêm cảnh báo.
+    expect(al[0].message).toContain('bỏ 400k tiền lẻ vào két');
+    // Đóng lại (tiền nộp kế toán), mở từ 0đ: không cần lý do, không thêm cảnh báo.
     expect((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '400000' })).status).toBe(201);
-    expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '400000' }, randomUUID())).status).toBe(201);
+    expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
     expect((await pool.query(`select count(*)::int n from alerts where code = 'SHIFT_OPENING_GAP'`)).rows[0].n).toBe(1);
   });
 

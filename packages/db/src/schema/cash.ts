@@ -78,6 +78,13 @@ export const cashShifts = pgTable(
     diffDocId: uuid('diff_doc_id').references(() => documents.id),
     approvedBy: uuid('approved_by').references(() => users.id),
     note: text('note'),
+    /** W40 (anh chốt 08/12/2026): tiền mặt cuối ca nộp kế toán. Trống = chưa nộp (cảnh báo `SHIFT_CASH_NOT_HANDED`). */
+    handedAt: ts('handed_at'),
+    handedBy: uuid('handed_by').references(() => users.id),
+    /** Nộp vào đâu: 'cash' (quỹ tiền mặt kế toán) hoặc 'bank' (nộp ngân hàng), theo cách nộp của chi nhánh. */
+    handoverMethod: text('handover_method'),
+    handoverDocId: uuid('handover_doc_id').references(() => documents.id),
+    handoverBankRef: text('handover_bank_ref'),
   },
   (t) => [uniqueIndex('cash_shifts_one_open_uq').on(t.branchId, t.userId).where(sql`${t.status} = 'open'`), index('cash_shifts_branch_idx').on(t.branchId, t.openedAt)],
 );
