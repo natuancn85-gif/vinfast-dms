@@ -11,7 +11,7 @@
  *  8. Mọi thay đổi ghi nhật ký (trước, sau).
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { branches, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
+import { branches, roles, staffProfiles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
 import { ALL, beyondActor, DEFAULT_ROLES, hasPermission, isPermission, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from './audit.service.js';
@@ -115,6 +115,8 @@ export async function listRoles(q: Q, a: Actor) {
 export async function listStaff(q: Q, a: Actor) {
   const ctx = await actorCtx(q, a);
   if (!ctx.scope.length) return [];
+  // W38: tài khoản tạo ngoài màn Nhân viên (lệnh tạo chủ, nhập tay) chưa có hồ sơ: cấp mã NV ngay để mọi người đều có mã.
+  await q.execute(sql`insert into staff_profiles (user_id) select u.id from users u where not exists (select 1 from staff_profiles p where p.user_id = u.id) order by u.created_at on conflict do nothing`);
   const rows = await q.execute<{
     id: string;
     username: string;
@@ -123,8 +125,11 @@ export async function listStaff(q: Q, a: Actor) {
     must_change_password: boolean;
     created_at: string;
     roles: { branchId: string; branchName: string; roleId: string; roleName: string }[];
+    profile: Record<string, string | null> | null;
   }>(sql`
     select u.id, u.username, u.full_name, u.active, u.must_change_password, u.created_at,
+      (select json_build_object('code', p.code, 'phone', p.phone, 'email', p.email, 'birthDate', p.birth_date, 'gender', p.gender, 'address', p.address, 'title', p.title, 'startDate', p.start_date, 'note', p.note)
+        from staff_profiles p where p.user_id = u.id) profile,
       coalesce(json_agg(json_build_object('branchId', b.id, 'branchName', b.name, 'roleId', r.id, 'roleName', r.name) order by b.name, r.name) filter (where r.id is not null), '[]') roles
     from users u
     join user_branch_roles ubr on ubr.user_id = u.id
@@ -147,6 +152,7 @@ export async function listStaff(q: Q, a: Actor) {
       mustChangePassword: u.must_change_password,
       createdAt: new Date(u.created_at).toISOString(),
       roles: u.roles,
+      profile: u.profile ?? {},
       perms,
       isMe: u.id === a.id,
       editBlock: editBlock(ctx, a, { id: u.id, by }),
@@ -172,7 +178,46 @@ async function checkAssignments(tx: Tx, ctx: Ctx, want: { branchId: string; role
   return rs;
 }
 
-export async function createStaff(db: Db, a: Actor, dto: { username: string; fullName: string; tempPassword: string; roles: { branchId: string; roleId: string }[] }) {
+export interface StaffProfileIn {
+  fullName?: string;
+  phone?: string;
+  email?: string;
+  birthDate?: string;
+  gender?: string;
+  address?: string;
+  title?: string;
+  startDate?: string;
+  note?: string;
+}
+
+/** W38: ghi hồ sơ nhân viên (trường không gửi giữ nguyên; chuỗi rỗng = xóa). Số điện thoại không trùng. */
+async function saveProfile(tx: Tx, userId: string, p: StaffProfileIn) {
+  const v = (x: string | undefined) => (x === undefined ? undefined : x.trim() || null);
+  const phone = v(p.phone)?.replace(/^\+?84/, '0') ?? v(p.phone);
+  if (phone) {
+    const dup = await tx.execute<{ full_name: string }>(sql`select u.full_name from staff_profiles s join users u on u.id = s.user_id where s.phone = ${phone} and s.user_id <> ${userId}`);
+    if (dup.rows[0]) throw new DomainError('STAFF_PHONE_TAKEN', `Số điện thoại ${phone} đã là của ${dup.rows[0].full_name}.`, 409);
+  }
+  const set = { phone, email: v(p.email), birthDate: v(p.birthDate), gender: v(p.gender), address: v(p.address), title: v(p.title), startDate: v(p.startDate), note: v(p.note) };
+  const clean = Object.fromEntries(Object.entries(set).filter(([, x]) => x !== undefined));
+  await tx.insert(staffProfiles).values({ userId, ...clean }).onConflictDoUpdate({ target: staffProfiles.userId, set: { ...clean, updatedAt: new Date() } });
+  if (p.fullName) await tx.update(users).set({ fullName: p.fullName.trim() }).where(eq(users.id, userId));
+}
+
+/** W38: sửa hồ sơ (người quản lý được sửa nhân viên mình; ai cũng sửa được hồ sơ của chính mình). Không đổi quyền. */
+export async function updateStaffProfile(db: Db, a: Actor, userId: string, p: StaffProfileIn) {
+  return db.transaction(async (tx) => {
+    if (userId !== a.id) {
+      const ctx = await actorCtx(tx, a);
+      await targetOf(tx, ctx, a, userId);
+    }
+    await saveProfile(tx, userId, p);
+    await audit(tx, { actor: a.username, action: 'staff_profile', entity: 'users', entityId: userId, after: { ...p, phone: p.phone ? '***' : p.phone } });
+    return { ok: true };
+  });
+}
+
+export async function createStaff(db: Db, a: Actor, dto: { username: string; fullName: string; tempPassword: string; roles: { branchId: string; roleId: string }[]; profile?: StaffProfileIn }) {
   if (dto.tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
   return db.transaction(async (tx) => {
     const ctx = await actorCtx(tx, a);
@@ -182,6 +227,7 @@ export async function createStaff(db: Db, a: Actor, dto: { username: string; ful
     if (old) throw new DomainError('USERNAME_TAKEN', `Tên đăng nhập ${dto.username} đã có. Chọn tên khác.`, 409);
     const [u] = await tx.insert(users).values({ username: dto.username, fullName: dto.fullName, passwordHash: await hashPassword(dto.tempPassword), mustChangePassword: true }).returning();
     for (const x of want) await tx.insert(userBranchRoles).values({ userId: u!.id, branchId: x.branchId, roleId: x.roleId });
+    await saveProfile(tx, u!.id, { ...(dto.profile ?? {}), fullName: undefined });
     await audit(tx, { actor: a.username, action: 'staff_create', entity: 'users', entityId: u!.id, after: { username: u!.username, fullName: u!.fullName, roles: want.map((x) => ({ branchId: x.branchId, role: rs.find((r) => r.id === x.roleId)!.code })) } });
     return { id: u!.id, username: u!.username };
   });

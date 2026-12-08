@@ -525,6 +525,21 @@ export const staffCreateDto = z.object({
   /** Mật khẩu tạm do người tạo tự gõ; nhân viên phải đổi khi đăng nhập lần đầu. */
   tempPassword: z.string().min(8).max(200),
   roles: roleAssign.min(1),
+  /** W38: hồ sơ như KiotViet. */
+  profile: z.lazy(() => staffProfileDto).optional(),
+});
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD');
+/** W38: hồ sơ nhân viên (trống = bỏ trống). */
+export const staffProfileDto = z.object({
+  fullName: z.string().trim().min(2).max(120).optional(),
+  phone: z.string().trim().regex(/^(\+?84|0)\d{9,10}$/, 'Số điện thoại 10–11 số').or(z.literal('')).optional(),
+  email: z.string().trim().email('Email chưa đúng').max(120).or(z.literal('')).optional(),
+  birthDate: dateStr.or(z.literal('')).optional(),
+  gender: z.enum(['male', 'female', '']).optional(),
+  address: z.string().trim().max(300).optional(),
+  title: z.string().trim().max(80).optional(),
+  startDate: dateStr.or(z.literal('')).optional(),
+  note: z.string().trim().max(500).optional(),
 });
 export const staffRolesDto = z.object({ roles: roleAssign });
 export const staffActiveDto = z.object({ active: z.boolean() });

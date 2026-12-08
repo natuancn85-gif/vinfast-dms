@@ -14,6 +14,7 @@ import { useApi } from '../lib/use-api';
 import { useWarehouses } from '../lib/warehouses';
 import { NewItem, type CatalogRow } from './Catalog';
 import { ItemDetail } from './ItemDetail';
+import { KvRow, Modal } from '../components/Modal';
 
 export interface ProductRow extends CatalogRow {
   dmsName: string | null;
@@ -69,14 +70,20 @@ function Radio<T extends string>({ name, value, set, options }: { name: string; 
   );
 }
 
-function NewGroup({ onDone }: { onDone: (name: string) => void }) {
+function NewGroup({ onDone, onClose }: { onDone: (name: string) => void; onClose: () => void }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   return (
-    <div className="stack">
-      <Input aria-label="Tên nhóm hàng mới" placeholder="Tên nhóm hàng mới" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
-      <ErrorBox error={err} />
+    <Modal
+      title="Thêm nhóm hàng"
+      size="sm"
+      onClose={onClose}
+      footer={
+        <>
+          <Button kind="secondary" onClick={onClose}>
+            Bỏ qua
+          </Button>
       <Button
         busy={busy}
         disabled={!name.trim()}
@@ -95,7 +102,14 @@ function NewGroup({ onDone }: { onDone: (name: string) => void }) {
       >
         Lưu nhóm
       </Button>
-    </div>
+        </>
+      }
+    >
+      <KvRow label="Tên nhóm" req hint="Nhóm hàng dùng chung mọi chi nhánh, để lọc và báo cáo.">
+        <Input aria-label="Tên nhóm hàng mới" autoFocus placeholder="Ví dụ: Phụ tùng điện" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+      </KvRow>
+      <ErrorBox error={err} />
+    </Modal>
   );
 }
 
@@ -188,7 +202,7 @@ export function Products() {
                 Tạo mới
               </button>
             </h3>
-            {newGroup && <NewGroup onDone={(n) => (setNewGroup(false), setGroup(n), filters.reload(), setMsg(`Đã tạo nhóm hàng ${n}.`))} />}
+            {newGroup && <NewGroup onClose={() => setNewGroup(false)} onDone={(n) => (setNewGroup(false), setGroup(n), filters.reload(), setMsg(`Đã tạo nhóm hàng ${n}.`))} />}
             <Select aria-label="Lọc nhóm hàng" value={group} onChange={(e) => setGroup(e.target.value)}>
               <option value="">Tất cả nhóm</option>
               <option value="-">Chưa có nhóm</option>

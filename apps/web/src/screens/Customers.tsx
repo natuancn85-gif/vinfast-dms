@@ -10,6 +10,7 @@ import { fmtDate, fmtMoney } from '../lib/format';
 import { Link } from '../lib/router';
 import { SearchBar, usePager } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
+import { Modal } from '../components/Modal';
 
 interface Row {
   id: string;
@@ -39,7 +40,7 @@ const KIND = { vehicle: 'Mua xe', pos: 'Mua phụ tùng, phụ kiện', workshop
 const LINK = { vehicle: '/sales/vehicles/', pos: '', workshop: '/workshop/' } as const;
 
 function Detail({ id, onSaved, onClose }: { id: string; onSaved: () => void; onClose: () => void }) {
-  const c = useApi<Customer & { freeDeposit?: string }>(`/customers/${id}`);
+  const c = useApi<Customer & { freeDeposit?: string; code?: string | null }>(`/customers/${id}`);
   const h = useApi<Hist[]>(`/customers/${id}/history`);
   const [form, setForm] = useState<ReturnType<typeof emptyForm> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,16 +78,55 @@ function Detail({ id, onSaved, onClose }: { id: string; onSaved: () => void; onC
       </div>
       <ErrorBox error={c.error ?? err} />
       {ok && <Notice tone="ok">Đã lưu.</Notice>}
-      {edit && (
-        <>
-          <CustomerForm form={edit} setForm={(f) => (setForm(f), setOk(false))} openExtra />
-          <div className="row">
-            <Button busy={busy} disabled={!form || !edit.name.trim()} onClick={() => void save()}>
-              Lưu thông tin
-            </Button>
-            {cur?.freeDeposit && cur.freeDeposit !== '0' && <span className="small">Tiền cọc còn: {fmtMoney(cur.freeDeposit)}</span>}
-          </div>
-        </>
+      {cur && (
+        <div className="idt-grid">
+          {(
+            [
+              ['Mã khách', cur.code],
+              ['Điện thoại', cur.phone],
+              ['Ngày sinh', cur.birthDate],
+              ['Giới tính', cur.gender],
+              ['Số CCCD', cur.idNo ? `…${cur.idNo.slice(-4)}` : ''],
+              ['Email', cur.email],
+              ['Khu vực', cur.area],
+              ['Nhóm khách', cur.groupName],
+              ['Loại khách', cur.customerType || 'Cá nhân'],
+              ['Mã số thuế', cur.taxCode],
+              ['Nguồn', cur.source],
+              ['Ghi chú', cur.note],
+            ] as const
+          ).map(([l, v]) => (
+            <div key={l} className="idt-f">
+              <span className="idt-l">{l}</span>
+              <span className="idt-v">{v || <span className="muted">Chưa có</span>}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="row">
+        <Button kind="secondary" disabled={!edit} onClick={() => setForm(edit)}>
+          ✎ Sửa thông tin
+        </Button>
+        {cur?.freeDeposit && cur.freeDeposit !== '0' && <span className="small">Tiền cọc còn: {fmtMoney(cur.freeDeposit)}</span>}
+      </div>
+      {form && (
+        <Modal
+          title={`Sửa khách hàng ${cur?.code ?? ''}`}
+          onClose={() => setForm(null)}
+          footer={
+            <>
+              <Button kind="ghost" onClick={() => setForm(null)}>
+                Bỏ qua
+              </Button>
+              <Button busy={busy} disabled={!form.name.trim()} onClick={() => void save()}>
+                Lưu
+              </Button>
+            </>
+          }
+        >
+          <CustomerForm form={form} setForm={(f) => (setForm(f), setOk(false))} />
+          <ErrorBox error={err} />
+        </Modal>
       )}
       <h2>Lịch sử mua</h2>
       <ErrorBox error={h.error} />
@@ -106,7 +146,7 @@ function Detail({ id, onSaved, onClose }: { id: string; onSaved: () => void; onC
   );
 }
 
-function NewCustomer({ onDone }: { onDone: (id: string) => void }) {
+function NewCustomer({ onDone, onClose }: { onDone: (id: string) => void; onClose: () => void }) {
   const [form, setForm] = useState(() => emptyForm());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -124,14 +164,24 @@ function NewCustomer({ onDone }: { onDone: (id: string) => void }) {
     }
   };
   return (
-    <div className="card stack">
-      <h2>Thêm khách hàng</h2>
-      <CustomerForm form={form} setForm={setForm} openExtra />
+    <Modal
+      title="Thêm khách hàng"
+      note="Mã khách tự cấp (KH…). Số điện thoại, số CCCD không trùng với khách khác."
+      onClose={onClose}
+      footer={
+        <>
+          <Button kind="ghost" onClick={onClose}>
+            Bỏ qua
+          </Button>
+          <Button busy={busy} disabled={!form.name.trim()} onClick={() => void go()}>
+            Lưu
+          </Button>
+        </>
+      }
+    >
+      <CustomerForm form={form} setForm={setForm} />
       <ErrorBox error={err} />
-      <Button busy={busy} disabled={!form.name.trim()} onClick={() => void go()}>
-        Lưu khách
-      </Button>
-    </div>
+    </Modal>
   );
 }
 
@@ -164,12 +214,12 @@ export function Customers({ openId }: { openId?: string } = {}) {
     <Page
       title="Khách hàng"
       actions={
-        <Button onClick={() => (setAdding((a) => !a), setOpen(null))}>
-          {adding ? 'Đóng' : '+ Thêm khách'}
+        <Button onClick={() => (setAdding(true), setOpen(null))}>
+          + Thêm khách
         </Button>
       }
     >
-      {adding && <NewCustomer onDone={(id) => (setAdding(false), setOpen(id), list.reload(), groups.reload())} />}
+      {adding && <NewCustomer onClose={() => setAdding(false)} onDone={(id) => (setAdding(false), setOpen(id), list.reload(), groups.reload())} />}
       {open && <Detail id={open} onSaved={() => (list.reload(), groups.reload())} onClose={() => setOpen(null)} />}
       <div className="inv-layout">
         <aside className="card inv-filter">

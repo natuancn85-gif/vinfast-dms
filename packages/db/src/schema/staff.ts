@@ -4,7 +4,7 @@
  * Mỗi nhân viên áp một bảng (tính theo người bán trên hóa đơn).
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, date, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { companies, created, ts } from './core.js';
 import { users } from './ledger.js';
 
@@ -52,3 +52,27 @@ export const staffCommission = pgTable('staff_commission', {
     .references(() => commissionTables.id),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
+
+/**
+ * W38 (anh dặn, như KiotViet "Thêm mới nhân viên"): hồ sơ nhân viên ngoài tài khoản đăng nhập:
+ * mã nhân viên (NV000001 tự tăng), số điện thoại, email, ngày sinh, giới tính, địa chỉ, chức danh, ngày vào làm, ghi chú.
+ */
+export const staffProfiles = pgTable(
+  'staff_profiles',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id),
+    code: text('code').notNull().default(sql`'NV' || lpad(nextval('staff_code_seq')::text, 6, '0')`),
+    phone: text('phone'),
+    email: text('email'),
+    birthDate: date('birth_date', { mode: 'string' }),
+    gender: text('gender'),
+    address: text('address'),
+    title: text('title'),
+    startDate: date('start_date', { mode: 'string' }),
+    note: text('note'),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('staff_profiles_code_uq').on(t.code), uniqueIndex('staff_profiles_phone_uq').on(t.phone).where(sql`${t.phone} is not null`)],
+);

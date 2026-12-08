@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { Link } from '../lib/router';
 import { useApi } from '../lib/use-api';
+import { KvCol, KvGrid, KvRow, KvSection, Modal } from '../components/Modal';
 
 interface Meta {
   myPerms: string[];
@@ -35,6 +36,8 @@ interface Staff {
   mustChangePassword: boolean;
   createdAt: string;
   roles: { branchId: string; branchName: string; roleId: string; roleName: string }[];
+  /** W38 */
+  profile?: Partial<Record<keyof Profile, string | null>>;
   perms: string[];
   isMe: boolean;
   editBlock: string | null;
@@ -98,7 +101,7 @@ function RoleGrid({ meta, roles, value, onChange, disabled }: { meta: Meta; role
   );
 }
 
-function StaffDetail({ s, meta, roles, onDone }: { s: Staff; meta: Meta; roles: Role[]; onDone: () => void }) {
+function StaffDetail({ s, meta, roles, onDone, onEdit }: { s: Staff; meta: Meta; roles: Role[]; onDone: () => void; onEdit: () => void }) {
   const mine = s.roles.filter((r) => meta.branches.some((b) => b.id === r.branchId)).map((r) => ({ branchId: r.branchId, roleId: r.roleId }));
   const [val, setVal] = useState<Assign[]>(mine);
   const [pw, setPw] = useState('');
@@ -124,6 +127,32 @@ function StaffDetail({ s, meta, roles, onDone }: { s: Staff; meta: Meta; roles: 
   return (
     <div className="stack" style={{ padding: 8 }}>
       {locked && <Notice tone="warn">{s.editBlock}</Notice>}
+      <div className="idt-grid">
+        {(
+          [
+            ['Mã nhân viên', s.profile?.code],
+            ['Điện thoại', s.profile?.phone],
+            ['Email', s.profile?.email],
+            ['Chức danh', s.profile?.title],
+            ['Ngày sinh', s.profile?.birthDate],
+            ['Giới tính', s.profile?.gender === 'male' ? 'Nam' : s.profile?.gender === 'female' ? 'Nữ' : ''],
+            ['Ngày vào làm', s.profile?.startDate],
+            ['Địa chỉ', s.profile?.address],
+          ] as const
+        ).map(([l, v]) => (
+          <div key={l} className="idt-f">
+            <span className="idt-l">{l}</span>
+            <span className="idt-v">{v || <span className="muted">Chưa có</span>}</span>
+          </div>
+        ))}
+      </div>
+      {(!locked || s.isMe) && (
+        <div className="row">
+          <Button kind="secondary" onClick={onEdit}>
+            ✎ Sửa thông tin
+          </Button>
+        </div>
+      )}
       <strong>Vai trò ở từng chi nhánh</strong>
       <RoleGrid meta={meta} roles={roles} value={val} onChange={setVal} disabled={locked || !s.active} />
       <div className="small muted">
@@ -149,10 +178,91 @@ function StaffDetail({ s, meta, roles, onDone }: { s: Staff; meta: Meta; roles: 
   );
 }
 
-function NewStaff({ meta, roles, onDone }: { meta: Meta; roles: Role[]; onDone: () => void }) {
+interface Profile {
+  code?: string | null;
+  phone: string;
+  email: string;
+  birthDate: string;
+  gender: string;
+  address: string;
+  title: string;
+  startDate: string;
+  note: string;
+}
+const emptyProfile = (p?: Partial<Record<keyof Profile, string | null>>): Profile => ({
+  code: p?.code ?? null,
+  phone: p?.phone ?? '',
+  email: p?.email ?? '',
+  birthDate: p?.birthDate ?? '',
+  gender: p?.gender ?? '',
+  address: p?.address ?? '',
+  title: p?.title ?? '',
+  startDate: p?.startDate ?? '',
+  note: p?.note ?? '',
+});
+const profileBody = (p: Profile) => ({ phone: p.phone.trim(), email: p.email.trim(), birthDate: p.birthDate, gender: p.gender as 'male' | 'female' | '', address: p.address.trim(), title: p.title.trim(), startDate: p.startDate, note: p.note.trim() });
+const phoneOk = (x: string) => !x.trim() || /^(\+?84|0)\d{9,10}$/.test(x.replace(/\s/g, ''));
+const emailOk = (x: string) => !x.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.trim());
+
+/** Ô hồ sơ nhân viên (dùng cho Thêm mới và Sửa). */
+function ProfileFields({ p, set }: { p: Profile; set: (p: Profile) => void }) {
+  return (
+    <KvGrid>
+      <KvCol>
+        <KvRow label="Số điện thoại" hint={phoneOk(p.phone) ? undefined : <span className="warn-text">Số điện thoại 10–11 số</span>}>
+          <Input aria-label="Số điện thoại" inputMode="tel" value={p.phone} maxLength={14} onChange={(e) => set({ ...p, phone: e.target.value.replace(/[^\d+]/g, '') })} />
+        </KvRow>
+        <KvRow label="Email" hint={emailOk(p.email) ? undefined : <span className="warn-text">Email chưa đúng</span>}>
+          <Input aria-label="Email" type="email" value={p.email} maxLength={120} onChange={(e) => set({ ...p, email: e.target.value })} />
+        </KvRow>
+        <KvRow label="Ngày sinh">
+          <Input aria-label="Ngày sinh" type="date" value={p.birthDate} onChange={(e) => set({ ...p, birthDate: e.target.value })} />
+        </KvRow>
+        <KvRow label="Giới tính">
+          <span className="kv-inline">
+            {(
+              [
+                ['male', 'Nam'],
+                ['female', 'Nữ'],
+              ] as const
+            ).map(([v, l]) => (
+              <label key={v} className="row">
+                <input type="radio" name="gioi-tinh" checked={p.gender === v} onChange={() => set({ ...p, gender: v })} /> {l}
+              </label>
+            ))}
+          </span>
+        </KvRow>
+      </KvCol>
+      <KvCol>
+        <KvRow label="Chức danh">
+          <Input aria-label="Chức danh" list="chuc-danh" placeholder="VD: Kế toán, Thủ kho" value={p.title} maxLength={80} onChange={(e) => set({ ...p, title: e.target.value })} />
+          <datalist id="chuc-danh">
+            {['Quản lý cửa hàng', 'Kế toán', 'Thu ngân', 'Tư vấn bán hàng', 'Cố vấn dịch vụ', 'Kỹ thuật viên', 'Thủ kho'].map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+        </KvRow>
+        <KvRow label="Ngày vào làm">
+          <Input aria-label="Ngày vào làm" type="date" value={p.startDate} onChange={(e) => set({ ...p, startDate: e.target.value })} />
+        </KvRow>
+        <KvRow label="Địa chỉ">
+          <Input aria-label="Địa chỉ" value={p.address} maxLength={300} onChange={(e) => set({ ...p, address: e.target.value })} />
+        </KvRow>
+        <KvRow label="Ghi chú">
+          <Input aria-label="Ghi chú nhân viên" value={p.note} maxLength={500} onChange={(e) => set({ ...p, note: e.target.value })} />
+        </KvRow>
+      </KvCol>
+    </KvGrid>
+  );
+}
+
+/** W38 (anh dặn, như KiotViet "Thêm mới nhân viên"): khung riêng: thông tin, tài khoản đăng nhập, vai trò từng chi nhánh. */
+function NewStaff({ meta, roles, onDone, onClose }: { meta: Meta; roles: Role[]; onDone: () => void; onClose: () => void }) {
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [p, setP] = useState<Profile>(emptyProfile());
   const [val, setVal] = useState<Assign[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -160,7 +270,84 @@ function NewStaff({ meta, roles, onDone }: { meta: Meta; roles: Role[]; onDone: 
     setBusy(true);
     setErr(null);
     try {
-      await api('/staff/users', { body: { fullName, username, tempPassword: pw, roles: val } });
+      await api('/staff/users', { body: { fullName, username, tempPassword: pw, roles: val, profile: profileBody(p) } });
+      onDone();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ok = fullName.trim().length >= 2 && username.length >= 3 && pw.length >= 8 && pw === pw2 && val.length > 0 && phoneOk(p.phone) && emailOk(p.email);
+  return (
+    <Modal
+      title="Thêm mới nhân viên"
+      size="lg"
+      note="Mã nhân viên tự cấp (NV…). Mật khẩu tạm do anh / chị tự gõ rồi đưa nhân viên; nhân viên phải đổi khi đăng nhập lần đầu. Chỉ giao được vai trò không cao hơn quyền của mình."
+      onClose={onClose}
+      footer={
+        <>
+          <Button kind="ghost" onClick={onClose}>
+            Bỏ qua
+          </Button>
+          <Button busy={busy} disabled={!ok} onClick={save}>
+            Lưu
+          </Button>
+        </>
+      }
+    >
+      <KvSection title="Thông tin nhân viên">
+        <KvGrid>
+          <KvCol>
+            <KvRow label="Mã nhân viên">
+              <Input aria-label="Mã nhân viên" disabled placeholder="Mã tự động" />
+            </KvRow>
+            <KvRow req label="Tên nhân viên">
+              <Input aria-label="Tên nhân viên" autoFocus value={fullName} maxLength={120} onChange={(e) => setFullName(e.target.value)} />
+            </KvRow>
+          </KvCol>
+          <KvCol>
+            <span />
+          </KvCol>
+        </KvGrid>
+        <ProfileFields p={p} set={setP} />
+      </KvSection>
+      <KvSection title="Tài khoản đăng nhập">
+        <KvGrid>
+          <KvCol>
+            <KvRow req label="Tên đăng nhập" hint="Chữ không dấu, số, dấu chấm. VD: lan.kho">
+              <Input aria-label="Tên đăng nhập" value={username} maxLength={40} autoComplete="off" onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/\s/g, ''))} />
+            </KvRow>
+          </KvCol>
+          <KvCol>
+            <KvRow req label="Mật khẩu tạm" hint="Ít nhất 8 ký tự">
+              <Input aria-label="Mật khẩu tạm" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+            </KvRow>
+            <KvRow req label="Gõ lại mật khẩu" hint={pw2 && pw !== pw2 ? <span className="warn-text">Hai lần gõ chưa giống nhau</span> : undefined}>
+              <Input aria-label="Gõ lại mật khẩu" type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+            </KvRow>
+          </KvCol>
+        </KvGrid>
+      </KvSection>
+      <KvSection title="Chi nhánh làm việc, vai trò (tick ít nhất một)">
+        <RoleGrid meta={meta} roles={roles} value={val} onChange={setVal} />
+      </KvSection>
+      <ErrorBox error={err} />
+    </Modal>
+  );
+}
+
+/** W38: sửa hồ sơ nhân viên (khung riêng). */
+function EditProfile({ s, onDone, onClose }: { s: Staff; onDone: () => void; onClose: () => void }) {
+  const [fullName, setFullName] = useState(s.fullName);
+  const [p, setP] = useState<Profile>(emptyProfile(s.profile));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/staff/users/${s.id}/profile`, { method: 'PUT', body: { fullName: fullName.trim(), ...profileBody(p) } });
       onDone();
     } catch (e) {
       setErr(e as Error);
@@ -169,26 +356,35 @@ function NewStaff({ meta, roles, onDone }: { meta: Meta; roles: Role[]; onDone: 
     }
   };
   return (
-    <div className="card stack">
-      <h2>Thêm nhân viên</h2>
-      <div className="form-grid">
-        <Field label="Họ tên">
-          <Input value={fullName} maxLength={120} onChange={(e) => setFullName(e.target.value)} />
-        </Field>
-        <Field label="Tên đăng nhập" hint="Chữ không dấu, số, dấu chấm. VD: lan.kho">
-          <Input value={username} maxLength={40} autoComplete="off" onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/\s/g, ''))} />
-        </Field>
-        <Field label="Mật khẩu tạm" hint="Anh / chị tự gõ, đưa nhân viên; nhân viên phải đổi khi đăng nhập lần đầu.">
-          <Input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
-        </Field>
-      </div>
-      <strong>Vai trò ở từng chi nhánh (tick ít nhất một)</strong>
-      <RoleGrid meta={meta} roles={roles} value={val} onChange={setVal} />
+    <Modal
+      title={`Sửa thông tin nhân viên ${s.profile?.code ?? ''}`}
+      size="lg"
+      note={`Tên đăng nhập: ${s.username}. Đổi vai trò, khóa tài khoản, đặt mật khẩu tạm ở dòng nhân viên.`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button kind="ghost" onClick={onClose}>
+            Bỏ qua
+          </Button>
+          <Button busy={busy} disabled={fullName.trim().length < 2 || !phoneOk(p.phone) || !emailOk(p.email)} onClick={save}>
+            Lưu
+          </Button>
+        </>
+      }
+    >
+      <KvGrid>
+        <KvCol>
+          <KvRow req label="Tên nhân viên">
+            <Input aria-label="Tên nhân viên" value={fullName} maxLength={120} onChange={(e) => setFullName(e.target.value)} />
+          </KvRow>
+        </KvCol>
+        <KvCol>
+          <span />
+        </KvCol>
+      </KvGrid>
+      <ProfileFields p={p} set={setP} />
       <ErrorBox error={err} />
-      <Button busy={busy} disabled={fullName.trim().length < 2 || username.length < 3 || pw.length < 8 || !val.length} onClick={save}>
-        Lưu nhân viên
-      </Button>
-    </div>
+    </Modal>
   );
 }
 
@@ -202,12 +398,13 @@ export function Staff() {
   const [bf, setBf] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Staff | null>(null);
   const rows = (list.data ?? []).filter(
     (s) =>
       (!st || (st === 'on') === s.active) &&
       (!rf.length || s.roles.some((r) => rf.includes(r.roleId))) &&
       (!bf.length || s.roles.some((r) => bf.includes(r.branchId))) &&
-      matchText(text, [s.fullName, s.username, ...s.roles.map((r) => r.roleName)]),
+      matchText(text, [s.fullName, s.username, s.profile?.code, s.profile?.phone, s.profile?.email, s.profile?.title, ...s.roles.map((r) => r.roleName)]),
   );
   const { view, pager } = usePager(rows, 'nhân viên', JSON.stringify([text, st, rf, bf]));
   const reload = () => (list.reload(), roles.reload());
@@ -215,7 +412,8 @@ export function Staff() {
     <Page title="Nhân viên, phân quyền">
       <Tabs at="users" />
       <ErrorBox error={meta.error ?? list.error} onRetry={reload} />
-      {adding && meta.data && roles.data && <NewStaff meta={meta.data} roles={roles.data.filter((r) => !r.permissions.includes(ALL) || meta.data!.owner)} onDone={() => (setAdding(false), reload())} />}
+      {adding && meta.data && roles.data && <NewStaff meta={meta.data} roles={roles.data.filter((r) => !r.permissions.includes(ALL) || meta.data!.owner)} onClose={() => setAdding(false)} onDone={() => (setAdding(false), reload())} />}
+      {editing && <EditProfile s={editing} onClose={() => setEditing(null)} onDone={() => (setEditing(null), reload())} />}
       <ListLayout
         filters={
           <>
@@ -242,8 +440,8 @@ export function Staff() {
             )}
           </>
         }
-        search={<SearchBar label="Tìm nhân viên" placeholder="Theo tên, tên đăng nhập, vai trò…" value={text} onChange={setText} />}
-        actions={<Button onClick={() => setAdding((a) => !a)}>{adding ? 'Đóng' : '+ Nhân viên'}</Button>}
+        search={<SearchBar label="Tìm nhân viên" placeholder="Theo mã, tên, tên đăng nhập, số điện thoại, email, chức danh, vai trò…" value={text} onChange={setText} />}
+        actions={<Button onClick={() => setAdding(true)}>+ Nhân viên</Button>}
       >
         {list.loading && !list.data && <Loading />}
         {list.data && meta.data && roles.data && (
@@ -251,8 +449,11 @@ export function Staff() {
             <table className="table">
               <thead>
                 <tr>
+                  <th>Mã</th>
                   <th>Họ tên</th>
                   <th>Tên đăng nhập</th>
+                  <th>Điện thoại</th>
+                  <th>Chức danh</th>
                   <th>Vai trò</th>
                   <th>Trạng thái</th>
                   <th>Sửa được</th>
@@ -260,17 +461,20 @@ export function Staff() {
               </thead>
               <tbody>
                 <tr className="inv-total">
-                  <td>{rows.length} nhân viên</td>
-                  <td colSpan={4} />
+                  <td colSpan={2}>{rows.length} nhân viên</td>
+                  <td colSpan={6} />
                 </tr>
                 {view.map((s) => (
                   <Fragment key={s.id}>
                     <tr className="clickable" onClick={() => setOpen(open === s.id ? null : s.id)}>
+                      <td className="mono small">{s.profile?.code ?? ''}</td>
                       <td>
                         <strong>{s.fullName}</strong>
                         {s.isMe && <span className="tag tag-muted"> bạn</span>}
                       </td>
                       <td className="mono">{s.username}</td>
+                      <td>{s.profile?.phone ?? ''}</td>
+                      <td className="small">{s.profile?.title ?? ''}</td>
                       <td className="small">{s.roles.map((r) => (meta.data!.branches.length > 1 ? `${r.roleName} (${r.branchName})` : r.roleName)).join(', ')}</td>
                       <td>
                         {s.active ? <span className="tag tag-ok">Đang làm</span> : <span className="tag tag-muted">Đã khóa</span>}
@@ -280,8 +484,8 @@ export function Staff() {
                     </tr>
                     {open === s.id && (
                       <tr>
-                        <td colSpan={5}>
-                          <StaffDetail s={s} meta={meta.data!} roles={roles.data!} onDone={reload} />
+                        <td colSpan={8}>
+                          <StaffDetail s={s} meta={meta.data!} roles={roles.data!} onDone={reload} onEdit={() => setEditing(s)} />
                         </td>
                       </tr>
                     )}
@@ -367,38 +571,47 @@ function RoleEditor({ role, meta, onDone, onClose }: { role: Role | null; meta: 
       setBusy(false);
     }
   };
+  const isAll = !!role?.permissions.includes(ALL);
   return (
-    <div className="card stack">
-      <div className="row">
-        <h2 style={{ flex: 1 }}>{role ? `Vai trò: ${role.name}` : 'Thêm vai trò'}</h2>
-        <Button kind="ghost" onClick={onClose}>
-          Đóng
-        </Button>
-      </div>
+    <Modal
+      title={role ? `Vai trò: ${role.name}` : 'Thêm vai trò'}
+      size="lg"
+      note="Tick quyền theo từng nhóm việc. Bật quyền nào thì tự bật kèm quyền cần có. Sửa vai trò là đổi quyền của mọi người đang giữ vai trò đó."
+      onClose={onClose}
+      footer={
+        <>
+          <Button kind="secondary" onClick={onClose}>
+            {ok ? 'Đóng' : 'Bỏ qua'}
+          </Button>
+          {!isAll && !locked && (
+            <Button busy={busy} disabled={name.trim().length < 2} onClick={save}>
+              {role ? 'Lưu quyền' : 'Lưu vai trò'}
+            </Button>
+          )}
+        </>
+      }
+    >
       {locked && <Notice tone="warn">{role!.editBlock}</Notice>}
       {role && role.missing.length > 0 && (
         <Notice tone="warn">
           Vai trò đang thiếu quyền đi kèm: {role.missing.map((m) => `«${permLabel(m.perm)}» cần ${m.needs.map(permLabel).join(', ')}`).join('; ')}. Tick bổ sung rồi lưu.
         </Notice>
       )}
-      {role?.permissions.includes(ALL) ? (
+      {isAll ? (
         <p>Chủ đại lý luôn có toàn quyền.</p>
       ) : (
         <>
-          <Field label="Tên vai trò">
-            <Input value={name} maxLength={80} disabled={locked} onChange={(e) => setName(e.target.value)} />
-          </Field>
-          <PermTicks meta={meta} value={perms} onChange={setPerms} disabled={locked} />
+          <KvRow label="Tên vai trò" req hint={role ? `${role.users} người đang giữ vai trò này.` : 'Ví dụ: Thu ngân, Kỹ thuật viên, Bán xe.'}>
+            <Input aria-label="Tên vai trò" autoFocus={!role} value={name} maxLength={80} disabled={locked} onChange={(e) => setName(e.target.value)} />
+          </KvRow>
+          <KvSection title="Quyền">
+            <PermTicks meta={meta} value={perms} onChange={setPerms} disabled={locked} />
+          </KvSection>
           <ErrorBox error={err} />
           {ok && <Notice tone="ok">{ok}</Notice>}
-          {!locked && (
-            <Button busy={busy} disabled={name.trim().length < 2} onClick={save}>
-              {role ? 'Lưu quyền' : 'Lưu vai trò'}
-            </Button>
-          )}
         </>
       )}
-    </div>
+    </Modal>
   );
 }
 

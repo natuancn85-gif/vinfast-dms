@@ -780,6 +780,10 @@ export async function cashBook(q: Q, branchId: string, account: 'cash' | 'bank',
         where p.doc_id = ${documents.id} and (p.party_name is not null or p.customer_id is not null) order by p.created_at limit 1)`,
       customerId: sql<string | null>`(select p.customer_id from payments p where p.doc_id = ${documents.id} and p.customer_id is not null order by p.created_at limit 1)`,
       customerCode: sql<string | null>`(select c.code from payments p join customers c on c.id = p.customer_id where p.doc_id = ${documents.id} order by p.created_at limit 1)`,
+      // W38: để tìm phiếu chặt hơn: SĐT khách, mã giao dịch chuyển khoản, hình thức, người lập phiếu.
+      customerPhone: sql<string | null>`(select c.phone from payments p join customers c on c.id = p.customer_id where p.doc_id = ${documents.id} order by p.created_at limit 1)`,
+      bankRef: sql<string | null>`(select p.bank_ref from payments p where p.doc_id = ${documents.id} and p.bank_ref is not null order by p.created_at limit 1)`,
+      createdByName: sql<string | null>`(select coalesce(u.full_name, u.username) from users u where u.id = ${documents.createdBy})`,
     })
     .from(moneyLedger)
     .innerJoin(documents, eq(documents.id, moneyLedger.docId))

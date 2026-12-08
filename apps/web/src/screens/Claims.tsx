@@ -11,6 +11,7 @@ import { fmtDate, fmtMoney } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
+import { KvRow, Modal } from '../components/Modal';
 
 type BatchStatus = 'draft' | 'built' | 'sent' | 'rejected' | 'approved' | 'cancelled';
 export const BATCH_STATUS: Record<BatchStatus, string> = { draft: 'Đang soạn', built: 'Đã tạo hồ sơ', sent: 'Đã gửi VF', rejected: 'VF từ chối', approved: 'VF duyệt', cancelled: 'Đã hủy' };
@@ -213,20 +214,36 @@ export function Claims() {
           </>
         }
         search={<SearchBar label="Tìm đợt claim" placeholder="Theo số đợt, mã đề nghị DMS, trạng thái…" value={text} onChange={setText} />}
-        actions={<Button onClick={() => setAdding((v) => !v)}>{adding ? 'Đóng' : '+ Mở đợt claim'}</Button>}
+        actions={<Button onClick={() => setAdding(true)}>+ Mở đợt claim</Button>}
       >
         {adding && (
-          <div className="card stack">
-            <h2>Mở đợt claim hỗ trợ bán xe (DC)</h2>
-            <Field label="Xe đã xuất hóa đơn tới hết ngày">
-              <Input type="date" value={upTo} onChange={(e) => setUpTo(e.target.value)} style={{ width: 'auto' }} />
-            </Field>
-            <p>{elig.data ? `${elig.data.length} xe đủ điều kiện, sẽ được tick sẵn.` : ''}</p>
+          <Modal
+            title="Mở đợt claim hỗ trợ bán xe (DC)"
+            size="sm"
+            note="Đợt gom các xe đã xuất hóa đơn tới ngày chọn, chưa claim. Số đợt tự sinh; mở xong anh/chị tick xe và nhập mã đề nghị DMS ở trang đợt."
+            onClose={() => setAdding(false)}
+            footer={
+              <>
+                <Button kind="secondary" onClick={() => setAdding(false)}>
+                  Bỏ qua
+                </Button>
+                <Button busy={busy} disabled={!elig.data?.length} onClick={create}>
+                  Mở đợt
+                </Button>
+              </>
+            }
+          >
+            <KvRow label="Số đợt">
+              <Input aria-label="Số đợt" value="Tự động" disabled />
+            </KvRow>
+            <KvRow label="Xe HĐ tới ngày" req>
+              <Input type="date" aria-label="Xe đã xuất hóa đơn tới hết ngày" value={upTo} max={vnDay(new Date())} onChange={(e) => setUpTo(e.target.value)} />
+            </KvRow>
+            <KvRow label="Số xe">
+              <b>{elig.data ? `${elig.data.length} xe đủ điều kiện, sẽ được tick sẵn.` : 'Đang đếm…'}</b>
+            </KvRow>
             <ErrorBox error={err ?? elig.error} />
-            <Button busy={busy} disabled={!elig.data?.length} onClick={create}>
-              Mở đợt
-            </Button>
-          </div>
+          </Modal>
         )}
         <ErrorBox error={r.error} onRetry={r.reload} />
         {r.loading && !r.data && <Loading />}

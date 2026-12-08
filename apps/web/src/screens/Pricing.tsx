@@ -16,6 +16,7 @@ import { api } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
+import { KvCol, KvGrid, KvRow, KvSection, Modal } from '../components/Modal';
 import { useWarehouses } from '../lib/warehouses';
 import { BulkPrices } from './Catalog';
 import type { CatalogItem } from './Pos';
@@ -85,61 +86,78 @@ function BookForm({ book, onDone, onCancel }: { book: PriceBook | null; onDone: 
     }
   };
   return (
-    <div className="card stack">
-      <h2>{book ? `Sửa bảng giá: ${book.name}` : 'Thêm bảng giá'}</h2>
-      <div className="form-grid">
-        <Field label="Tên bảng giá">
-          <Input aria-label="Tên bảng giá" placeholder="VD: Bán buôn, Khách quen, Đại lý con" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        </Field>
-        <Field label="Hiệu lực từ ngày">
-          <Input type="date" aria-label="Hiệu lực từ" value={f.validFrom} onChange={(e) => setF({ ...f, validFrom: e.target.value })} />
-        </Field>
-        <Field label="Đến ngày (trống = không hạn)">
-          <Input type="date" aria-label="Hiệu lực đến" value={f.validTo} onChange={(e) => setF({ ...f, validTo: e.target.value })} />
-        </Field>
-      </div>
-      <div>
-        <span className="field-label">Áp dụng chi nhánh (không chọn = mọi chi nhánh)</span>
-        <div className="chips">
-          {branches.map(([id, name]) => (
-            <button key={id} type="button" className={`chip${f.branchIds.includes(id) ? ' on' : ''}`} onClick={() => setF({ ...f, branchIds: f.branchIds.includes(id) ? f.branchIds.filter((x) => x !== id) : [...f.branchIds, id] })}>
-              {name}
-            </button>
-          ))}
-        </div>
-      </div>
+    <Modal
+      title={book ? `Sửa bảng giá: ${book.name}` : 'Thêm bảng giá'}
+      size="lg"
+      note="Bảng giá dùng chung, chọn chi nhánh áp dụng. Giá từng mã gõ ở bảng sau khi lưu."
+      onClose={onCancel}
+      footer={
+        <>
+          <Button kind="secondary" onClick={onCancel}>
+            Bỏ qua
+          </Button>
+          <Button busy={busy} disabled={!f.name.trim() || (!!f.validFrom && !!f.validTo && f.validTo < f.validFrom)} onClick={save}>
+            Lưu
+          </Button>
+        </>
+      }
+    >
+      <KvSection title="Thông tin">
+        <KvGrid>
+          <KvCol>
+            <KvRow label="Tên bảng giá" req>
+              <Input aria-label="Tên bảng giá" autoFocus maxLength={80} placeholder="VD: Bán buôn, Khách quen, Đại lý con" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            </KvRow>
+            <KvRow label="Hiệu lực từ">
+              <Input type="date" aria-label="Hiệu lực từ" value={f.validFrom} onChange={(e) => setF({ ...f, validFrom: e.target.value })} />
+            </KvRow>
+            <KvRow label="Đến ngày" hint={f.validFrom && f.validTo && f.validTo < f.validFrom ? <span className="error">Ngày kết thúc trước ngày bắt đầu.</span> : 'Để trống = không hạn.'}>
+              <Input type="date" aria-label="Hiệu lực đến" value={f.validTo} onChange={(e) => setF({ ...f, validTo: e.target.value })} />
+            </KvRow>
+            {book && (
+              <KvRow label="Trạng thái">
+                <span className="row">
+                  <input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Đang áp dụng
+                </span>
+              </KvRow>
+            )}
+          </KvCol>
+          <KvCol>
+            <KvRow label="Chi nhánh" hint="Không chọn = mọi chi nhánh.">
+              <span className="chips">
+                {branches.map(([id, name]) => (
+                  <button key={id} type="button" className={`chip${f.branchIds.includes(id) ? ' on' : ''}`} onClick={() => setF({ ...f, branchIds: f.branchIds.includes(id) ? f.branchIds.filter((x) => x !== id) : [...f.branchIds, id] })}>
+                    {name}
+                  </button>
+                ))}
+              </span>
+            </KvRow>
+            <KvRow label="Ghi chú">
+              <Textarea aria-label="Ghi chú bảng giá" placeholder="Ghi chú" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+            </KvRow>
+          </KvCol>
+        </KvGrid>
+      </KvSection>
       {!book && (
-        <div className="row">
-          <label className="row">
-            <input type="radio" name="copy" checked={f.copy === 'general'} onChange={() => setF({ ...f, copy: 'general' })} /> Lấy sẵn giá từ Bảng giá chung
-          </label>
-          {f.copy === 'general' && (
-            <label className="row small">
-              cộng / trừ
-              <Input aria-label="Phần trăm" inputMode="numeric" value={f.pct} onChange={(e) => setF({ ...f, pct: e.target.value.replace(/[^\d-]/g, '').slice(0, 4) })} style={{ width: 70 }} />% (VD −5 = giảm 5%, làm tròn nghìn đồng)
+        <KvSection title="Giá ban đầu">
+          <div className="stack">
+            <label className="row">
+              <input type="radio" name="copy" checked={f.copy === 'general'} onChange={() => setF({ ...f, copy: 'general' })} /> Lấy sẵn giá từ Bảng giá chung
             </label>
-          )}
-          <label className="row">
-            <input type="radio" name="copy" checked={f.copy === 'none'} onChange={() => setF({ ...f, copy: 'none' })} /> Bảng trống, tự gõ giá
-          </label>
-        </div>
+            {f.copy === 'general' && (
+              <label className="row small">
+                cộng / trừ
+                <Input aria-label="Phần trăm" inputMode="numeric" value={f.pct} onChange={(e) => setF({ ...f, pct: e.target.value.replace(/[^\d-]/g, '').slice(0, 4) })} style={{ width: 70 }} />% (VD −5 = giảm 5%, làm tròn nghìn đồng)
+              </label>
+            )}
+            <label className="row">
+              <input type="radio" name="copy" checked={f.copy === 'none'} onChange={() => setF({ ...f, copy: 'none' })} /> Bảng trống, tự gõ giá
+            </label>
+          </div>
+        </KvSection>
       )}
-      {book && (
-        <label className="row">
-          <input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Đang áp dụng
-        </label>
-      )}
-      <Textarea aria-label="Ghi chú bảng giá" placeholder="Ghi chú" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
       <ErrorBox error={err} />
-      <div className="row">
-        <Button busy={busy} disabled={!f.name.trim()} onClick={save}>
-          Lưu
-        </Button>
-        <Button kind="ghost" onClick={onCancel}>
-          Bỏ qua
-        </Button>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -563,13 +581,27 @@ function Programs() {
           Chương trình hiện ra khi bán xe (ô Chương trình giảm giá VinFast), tự lọc theo mẫu xe và ngày hiệu lực; số tiền vào Công nợ VinFast để làm claim.
         </p>
         {f && (
-          <div className="card stack">
-            <h2>{(r.data ?? []).some((p) => p.code === f.code) ? `Sửa chương trình ${f.code}` : 'Thêm chương trình giảm giá VinFast'}</h2>
+          <Modal
+            title={(r.data ?? []).some((p) => p.code === f.code) ? `Sửa chương trình ${f.code}` : 'Thêm chương trình giảm giá VinFast'}
+            size="lg"
+            note="Chương trình hiện ra khi bán xe đúng mẫu xe và ngày hiệu lực; số tiền vào Công nợ VinFast để làm claim."
+            onClose={() => setF(null)}
+            footer={
+              <>
+                <Button kind="secondary" onClick={() => setF(null)}>
+                  Bỏ qua
+                </Button>
+                <Button busy={busy} disabled={!f.code.trim() || !f.name.trim() || !f.amount || (!!f.validTo && f.validTo < f.validFrom)} onClick={save}>
+                  Lưu chương trình
+                </Button>
+              </>
+            }
+          >
             <div className="form-grid">
-              <Field label="Mã chương trình (theo thông báo VinFast)">
+              <Field label="Mã chương trình *" hint="Theo thông báo VinFast.">
                 <Input aria-label="Mã chương trình" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />
               </Field>
-              <Field label="Tên chương trình">
+              <Field label="Tên chương trình *">
                 <Input aria-label="Tên chương trình" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
               </Field>
               <Field label="Áp cho mẫu xe">
@@ -588,30 +620,24 @@ function Programs() {
                   <Input aria-label="Đầu mã xe" value={f.modelPrefix.trim()} onChange={(e) => setF({ ...f, modelPrefix: e.target.value.toUpperCase() })} />
                 </Field>
               )}
-              <Field label="Số tiền giảm mỗi xe">
+              <Field label="Giảm mỗi xe *">
                 <MoneyInput label="Số tiền giảm mỗi xe" value={f.amount} onChange={(v) => setF({ ...f, amount: v })} />
               </Field>
-              <Field label="Từ ngày">
+              <Field label="Từ ngày *">
                 <Input type="date" aria-label="Từ ngày" value={f.validFrom} onChange={(e) => setF({ ...f, validFrom: e.target.value })} />
               </Field>
-              <Field label="Đến ngày (trống = chưa có hạn)">
+              <Field label="Đến ngày" hint={f.validTo && f.validTo < f.validFrom ? 'Ngày kết thúc trước ngày bắt đầu.' : 'Trống = chưa có hạn.'}>
                 <Input type="date" aria-label="Đến ngày" value={f.validTo} onChange={(e) => setF({ ...f, validTo: e.target.value })} />
               </Field>
             </div>
             <label className="row">
               <input type="checkbox" checked={f.needsThanks} onChange={(e) => setF({ ...f, needsThanks: e.target.checked })} /> Cần chứng từ tri ân khách trong hồ sơ claim
             </label>
-            <Textarea aria-label="Ghi chú chương trình" placeholder="Ghi chú (số thông báo VinFast…)" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+            <Field label="Ghi chú">
+              <Textarea aria-label="Ghi chú chương trình" placeholder="Số thông báo VinFast, điều kiện…" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+            </Field>
             <ErrorBox error={err} />
-            <div className="row">
-              <Button busy={busy} disabled={!f.code.trim() || !f.name.trim() || !f.amount} onClick={save}>
-                Lưu chương trình
-              </Button>
-              <Button kind="ghost" onClick={() => setF(null)}>
-                Bỏ qua
-              </Button>
-            </div>
-          </div>
+          </Modal>
         )}
         <ErrorBox error={r.error} onRetry={r.reload} />
         {r.data && (

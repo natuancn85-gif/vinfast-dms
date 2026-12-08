@@ -19,6 +19,7 @@ import { fmtDate, fmtDateTime, fmtMoney, fmtQty, maskPhone } from '../lib/format
 import { currentPath, Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
+import { Modal } from '../components/Modal';
 import type { CatalogItem } from './Pos';
 
 export interface VehicleSale {
@@ -261,6 +262,9 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
   const [warn, setWarn] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const pick = useRef<HTMLInputElement>(null);
+  // W38: thêm khách mới mở khung riêng; bấm Xong thì giữ thông tin, lưu khách khi thanh toán.
+  const [formOpen, setFormOpen] = useState(adding);
+  useEffect(() => setFormOpen(adding), [adding]);
   const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
   useEffect(() => {
     if (!open || q.trim().length < 2) return setFound([]);
@@ -362,14 +366,39 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
         </div>
       )}
       {info && <Notice tone="ok">{info}</Notice>}
-      {adding && (
-        <>
+      {adding && !formOpen && (
+        <div className="row cust-new-sum">
+          <span style={{ flex: 1 }}>
+            Khách mới: <strong>{draft.name || '(chưa có tên)'}</strong> {draft.phone && <span className="small muted">· {draft.phone}</span>}
+            <span className="small muted"> · lưu khi thanh toán</span>
+          </span>
+          <Button kind="secondary" onClick={() => setFormOpen(true)}>
+            Sửa
+          </Button>
+          <Button kind="ghost" onClick={() => (setAdding(false), setDraft(emptyForm()))}>
+            Bỏ
+          </Button>
+        </div>
+      )}
+      {adding && formOpen && (
+        <Modal
+          title="Thêm khách hàng"
+          note="Khách được lưu cùng lúc thanh toán hóa đơn. Bán xe cần SĐT (DMS gửi OTP) và số CCCD."
+          onClose={() => setFormOpen(false)}
+          footer={
+            <>
+              <Button kind="ghost" onClick={() => (setAdding(false), setDraft(emptyForm()))}>
+                Bỏ qua
+              </Button>
+              <Button disabled={!draft.name.trim() || (needCustomer && !draft.phone.trim())} onClick={() => setFormOpen(false)}>
+                Xong
+              </Button>
+            </>
+          }
+        >
           <CustomerForm form={draft} setForm={setDraft} requirePhone={needCustomer} />
           {warn && <Notice tone="warn">{warn}</Notice>}
-          <Button kind="ghost" onClick={() => (setAdding(false), setDraft(emptyForm()))}>
-            Hủy thêm khách
-          </Button>
-        </>
+        </Modal>
       )}
       <div className="row">
         <Button kind="secondary" onClick={() => pick.current?.click()}>

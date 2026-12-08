@@ -507,3 +507,22 @@ textarea { font-family: inherit; }
 .rcv-sm { width: 120px; }
 .warn-text { color: #b45309; }
 .nowrap { white-space: nowrap; }
+
+/* W38: khung phiếu chung */
+.modal-sm { max-width: 560px; }
+.modal-md { max-width: 920px; }
+.modal-lg { max-width: 1180px; }
+.modal-body { display: flex; flex-direction: column; gap: 10px; }
+.kv-section { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--c-line); }
+.kv-section h3 { margin: 0; font-size: 0.95rem; color: var(--c-primary); }
+.req { color: #b42318; }
+body.modal-open { overflow: hidden; }
+/* W38: ô Field (nhãn trên) đặt trong khung nổi thì xếp như KiotViet: nhãn trái, ô phải, hai cột. */
+.modal-body .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 28px; align-items: center; }
+.modal-body .field { display: grid; grid-template-columns: 118px minmax(0, 1fr); align-items: center; gap: 4px 10px; min-height: 40px; }
+.modal-body .field > .field-label { font-weight: 600; color: var(--c-ink); }
+.modal-body .field > .field-hint { grid-column: 2; }
+@media (max-width: 760px) {
+  .modal-body .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .modal-body .field { grid-template-columns: 100px minmax(0, 1fr); }
+}

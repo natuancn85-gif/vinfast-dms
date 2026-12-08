@@ -8,6 +8,7 @@ import { api } from '../lib/api';
 import { fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
+import { KvRow, Modal } from '../components/Modal';
 
 interface Acc {
   id: string;
@@ -42,52 +43,58 @@ function Editor({ acc, onDone }: { acc: Acc | null; onDone: () => void }) {
     }
   };
   return (
-    <div className="card stack">
-      <h2>{acc ? 'Sửa tài khoản' : 'Thêm tài khoản ngân hàng'}</h2>
-      <div className="grid-3">
-        <Field label="Ngân hàng">
-          <Input list="ds-ngan-hang" value={f.bankName} onChange={(e) => setF({ ...f, bankName: e.target.value })} />
-          <datalist id="ds-ngan-hang">
-            {BANKS.map((b) => (
-              <option key={b} value={b} />
-            ))}
-          </datalist>
-        </Field>
-        <Field label="Số tài khoản">
-          <Input inputMode="numeric" value={f.accountNo} onChange={(e) => setF({ ...f, accountNo: e.target.value })} />
-        </Field>
-        <Field label="Chủ tài khoản">
-          <Input value={f.accountName} onChange={(e) => setF({ ...f, accountName: e.target.value })} />
-        </Field>
-      </div>
-      <div className="row">
-        <Field label="Dùng ở chi nhánh">
-          <Select value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>
-            <option value="">Mọi chi nhánh</option>
-            {branches.map((b) => (
-              <option key={b.branchId} value={b.branchId}>
-                {b.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <label className="row">
-          <input type="checkbox" checked={f.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Tài khoản mặc định
-        </label>
-        <label className="row">
-          <input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Đang dùng
-        </label>
-      </div>
+    <Modal
+      title={acc ? 'Sửa tài khoản ngân hàng' : 'Thêm tài khoản ngân hàng'}
+      size="sm"
+      note="Tài khoản nhận tiền chuyển khoản. Tài khoản mặc định được chọn sẵn khi thu chuyển khoản."
+      onClose={onDone}
+      footer={
+        <>
+          <Button kind="ghost" onClick={onDone}>
+            Bỏ qua
+          </Button>
+          <Button busy={busy} disabled={f.bankName.trim().length < 2 || f.accountNo.trim().length < 4 || f.accountName.trim().length < 2} onClick={() => void save()}>
+            Lưu
+          </Button>
+        </>
+      }
+    >
+      <KvRow req label="Ngân hàng">
+        <Input aria-label="Ngân hàng" list="ds-ngan-hang" value={f.bankName} onChange={(e) => setF({ ...f, bankName: e.target.value })} />
+        <datalist id="ds-ngan-hang">
+          {BANKS.map((b) => (
+            <option key={b} value={b} />
+          ))}
+        </datalist>
+      </KvRow>
+      <KvRow req label="Số tài khoản">
+        <Input aria-label="Số tài khoản" inputMode="numeric" value={f.accountNo} onChange={(e) => setF({ ...f, accountNo: e.target.value.replace(/\s/g, '') })} />
+      </KvRow>
+      <KvRow req label="Chủ tài khoản">
+        <Input aria-label="Chủ tài khoản" value={f.accountName} onChange={(e) => setF({ ...f, accountName: e.target.value.toUpperCase() })} />
+      </KvRow>
+      <KvRow label="Dùng ở chi nhánh">
+        <Select aria-label="Dùng ở chi nhánh" value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>
+          <option value="">Mọi chi nhánh</option>
+          {branches.map((b) => (
+            <option key={b.branchId} value={b.branchId}>
+              {b.name}
+            </option>
+          ))}
+        </Select>
+      </KvRow>
+      <KvRow label="Cài đặt">
+        <span className="kv-inline">
+          <label className="row">
+            <input type="checkbox" checked={f.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Mặc định
+          </label>
+          <label className="row">
+            <input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Đang dùng
+          </label>
+        </span>
+      </KvRow>
       <ErrorBox error={err} />
-      <div className="row">
-        <Button busy={busy} disabled={f.bankName.trim().length < 2 || f.accountNo.trim().length < 4 || f.accountName.trim().length < 2} onClick={() => void save()}>
-          Lưu
-        </Button>
-        <Button kind="ghost" onClick={onDone}>
-          Hủy
-        </Button>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

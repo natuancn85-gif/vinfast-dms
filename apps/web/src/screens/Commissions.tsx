@@ -12,6 +12,7 @@ import { Link } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
 import type { ProductRow } from './Products';
+import { KvRow, Modal } from '../components/Modal';
 
 interface Table {
   id: string;
@@ -163,12 +164,27 @@ export function Commissions() {
                     ⊕ Thêm bảng
                   </Button>
                 ) : (
-                  <div className="row">
-                    <Input aria-label="Tên bảng hoa hồng" placeholder="Tên bảng: Bán lẻ, Bán xe…" value={newName} onChange={(e) => setNewName(e.target.value)} />
-                    <Button disabled={newName.trim().length < 2} onClick={() => void addTable()}>
-                      Lưu
-                    </Button>
-                  </div>
+                  <Modal
+                    title="Thêm bảng hoa hồng"
+                    size="sm"
+                    note="Tạo bảng xong, gõ mức hoa hồng theo nhóm hàng hoặc từng mã ở bảng bên phải, rồi gán nhân viên ở chế độ Nhân viên áp dụng."
+                    onClose={() => setNewName(null)}
+                    footer={
+                      <>
+                        <Button kind="secondary" onClick={() => setNewName(null)}>
+                          Bỏ qua
+                        </Button>
+                        <Button disabled={newName.trim().length < 2} onClick={() => void addTable()}>
+                          Lưu
+                        </Button>
+                      </>
+                    }
+                  >
+                    <KvRow label="Tên bảng" req hint="Ít nhất 2 ký tự, không trùng bảng đã có.">
+                      <Input aria-label="Tên bảng hoa hồng" autoFocus maxLength={80} placeholder="Bán lẻ, Bán xe, Xưởng…" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                    </KvRow>
+                    {msg instanceof Error && <ErrorBox error={msg} />}
+                  </Modal>
                 ))}
             </FilterGroup>
             {mode === 'items' && (

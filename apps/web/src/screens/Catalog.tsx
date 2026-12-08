@@ -11,6 +11,7 @@ import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney } from '../lib/format';
 import { useApi } from '../lib/use-api';
 import { useSession } from '../lib/session';
+import { KvRow, Modal } from '../components/Modal';
 
 export interface CatalogRow {
   id: string;
@@ -250,19 +251,6 @@ export function LocationPick({ value, onChange }: { value: string; onChange: (v:
   );
 }
 
-/** Một dòng nhãn bên trái, ô nhập bên phải (gọn như form Thêm hàng của KiotViet). */
-function KvRow({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <label className="kv-row">
-      <span className="kv-label">{label}</span>
-      <span className="kv-ctl">
-        {children}
-        {hint && <span className="small muted">{hint}</span>}
-      </span>
-    </label>
-  );
-}
-
 /** W37: `kinds` giới hạn loại hàng được thêm (VD: nhập xe thì chỉ Xe máy điện); mặc định hàng thêm tay. */
 export function NewItem({ onSaved, onCancel, kinds = MANUAL_KINDS }: { onSaved: (it: CatalogRow) => void; onCancel: () => void; kinds?: readonly ItemKind[] }) {
   const [d, setD] = useState({ kind: kinds[0] ?? ('external' as ItemKind), productCode: '', name: '', uom: 'Cái', vat: '10', price: '', model: '', color: '' });
@@ -270,11 +258,6 @@ export function NewItem({ onSaved, onCancel, kinds = MANUAL_KINDS }: { onSaved: 
   const groups = useApi<{ id: string; name: string }[]>('/catalog/groups');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
-    document.addEventListener('keydown', esc);
-    return () => document.removeEventListener('keydown', esc);
-  }, [onCancel]);
   const save = async () => {
     setBusy(true);
     setErr(null);
@@ -290,15 +273,21 @@ export function NewItem({ onSaved, onCancel, kinds = MANUAL_KINDS }: { onSaved: 
     }
   };
   return (
-    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="modal card" role="dialog" aria-modal="true" aria-label="Thêm hàng hóa">
-        <div className="modal-head">
-          <h2>Thêm hàng hóa</h2>
-          <button type="button" className="link-btn modal-x" aria-label="Đóng" onClick={onCancel}>
-            ✕
-          </button>
-        </div>
-        <p className="small muted modal-note">Hàng tạo một lần, dùng chung mọi chi nhánh, mọi thông tin giống nhau. Chỉ tồn kho là riêng từng chi nhánh, đổi khi nhập, xuất, chuyển hàng.</p>
+    <Modal
+      title="Thêm hàng hóa"
+      note="Hàng tạo một lần, dùng chung mọi chi nhánh, mọi thông tin giống nhau. Chỉ tồn kho là riêng từng chi nhánh, đổi khi nhập, xuất, chuyển hàng."
+      onClose={onCancel}
+      footer={
+        <>
+          <Button kind="ghost" onClick={onCancel}>
+            Bỏ qua
+          </Button>
+          <Button busy={busy} disabled={!d.productCode.trim() || !d.name.trim()} onClick={save}>
+            Lưu
+          </Button>
+        </>
+      }
+    >
         <div className="kv-grid">
           <div className="kv-col">
             <KvRow label="Loại">
@@ -310,10 +299,10 @@ export function NewItem({ onSaved, onCancel, kinds = MANUAL_KINDS }: { onSaved: 
                 ))}
               </Select>
             </KvRow>
-            <KvRow label="Mã hàng" hint="Chữ không dấu, số, . _ - /">
+            <KvRow req label="Mã hàng" hint="Chữ không dấu, số, . _ - /">
               <Input aria-label="Mã hàng" value={d.productCode} maxLength={60} onChange={(e) => setD({ ...d, productCode: e.target.value.toUpperCase() })} />
             </KvRow>
-            <KvRow label="Tên hàng">
+            <KvRow req label="Tên hàng">
               <Input aria-label="Tên hàng" value={d.name} maxLength={200} onChange={(e) => setD({ ...d, name: e.target.value })} />
             </KvRow>
             {d.kind === 'vehicle' && (
@@ -371,16 +360,7 @@ export function NewItem({ onSaved, onCancel, kinds = MANUAL_KINDS }: { onSaved: 
           <Input aria-label="Ghi chú hàng" value={ex.note} maxLength={500} onChange={(e) => setEx({ ...ex, note: e.target.value })} />
         </KvRow>
         <ErrorBox error={err} />
-        <div className="modal-foot">
-          <Button kind="ghost" onClick={onCancel}>
-            Bỏ qua
-          </Button>
-          <Button busy={busy} disabled={!d.productCode.trim() || !d.name.trim()} onClick={save}>
-            Lưu
-          </Button>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
