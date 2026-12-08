@@ -216,4 +216,18 @@ describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
     // Gương (nhóm Gương): 10.000đ một cái, tính cả đơn W31 đã bán trước? Chỉ đơn bán quầy của chu trong tháng.
     expect(chu.lines.find((l: any) => l.productCode === 'PT-W30-A')).toMatchObject({ commission: '10000' });
   });
+
+  it('W35: thêm hàng ở một chi nhánh thì chi nhánh khác thấy y hệt, chỉ tồn riêng', async () => {
+    const c = await call('chu', 'POST', '/catalog/items', { kind: 'external', productCode: 'NGOAI-W35', name: 'Bọc yên W35 (giả)', uom: 'Cái', vatRate: 10, groupName: 'Phụ kiện W35', brand: 'Hiệu giả', location: 'Kệ A1', supplier: 'NCC giả', minStock: '2', maxStock: '9', barcodes: ['893000000035'] });
+    expect(c.status).toBe(201);
+    expect((await call('chu', 'POST', `/catalog/items/${c.body.id}/prices`, { kind: 'retail', price: '150000', branchOnly: false })).status).toBe(201);
+    const get = async (branch: string) => (await call('chu', 'GET', '/catalog/products?q=NGOAI-W35', undefined, undefined, branch)).body.rows[0];
+    const a = await get(env.hb.branchId);
+    const b = await get(env.kb.branchId);
+    const pick = (r: any) => ({ name: r.name, uom: r.uom, vatRate: r.vatRate, groupName: r.groupName, brand: r.brand, location: r.location, supplier: r.supplier, minStock: r.minStock, maxStock: r.maxStock, barcodes: r.barcodes, retailPrice: r.retailPrice });
+    expect(pick(b)).toEqual(pick(a));
+    expect(b.location).toBe('Kệ A1');
+    expect(Number(b.onHand ?? 0)).toBe(0);
+    expect((await call('chu', 'GET', '/catalog/product-filters')).body.locations).toContain('Kệ A1');
+  });
 });

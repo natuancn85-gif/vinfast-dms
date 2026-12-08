@@ -451,3 +451,32 @@ textarea { font-family: inherit; }
   .w-app--top .w-body { padding: 10px 8px 0; }
 }
 @media (max-width: 600px) { .w-brand span:last-child { display: none; } }
+
+/* W35 (anh dặn): trang dùng hết bề ngang, không chừa khoảng trống hai bên. */
+.w-app--top .w-body { max-width: none; padding: 14px 18px 0; }
+.shell.w-app.w-app--top main { max-width: none; }
+
+/* W35: khung Thêm hàng gọn kiểu KiotViet (nhãn bên trái, ô bên phải, hai cột). */
+.modal-back { position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px 16px; background: rgba(20, 28, 61, 0.38); overflow-y: auto; }
+.modal { width: 100%; max-width: 920px; padding: 18px 22px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 24px 60px rgba(20, 28, 61, 0.3); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; }
+.modal-head h2 { margin: 0; font-size: 1.2rem; }
+.modal-x { font-size: 1.1rem; padding: 4px 8px; }
+.modal-note { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--c-info-bg); }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid var(--c-line); }
+.kv-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 28px; }
+.kv-col { display: flex; flex-direction: column; gap: 4px; }
+.kv-row { display: grid; grid-template-columns: 118px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 40px; }
+.kv-label { font-size: 0.9rem; font-weight: 600; color: var(--c-ink); }
+.kv-ctl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kv-ctl .input, .kv-ctl select { width: 100%; min-height: 36px; padding: 6px 10px; }
+.kv-inline { display: flex; align-items: center; gap: 8px; }
+.kv-inline .input { flex: 1; min-width: 0; }
+.kv-check { padding-left: 128px; }
+@media (max-width: 760px) {
+  .kv-grid { grid-template-columns: minmax(0, 1fr); }
+  .kv-row { grid-template-columns: 100px minmax(0, 1fr); }
+  .kv-check { padding-left: 0; }
+  .modal-back { padding: 0; }
+  .modal { border-radius: 0; min-height: 100vh; }
+}
