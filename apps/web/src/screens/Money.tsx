@@ -14,7 +14,7 @@ import { Voucher } from './Cash';
 interface Book {
   opening: string;
   closing: string;
-  lines: { at: string; docNo: string; docType: string; amount: string; memo: string | null; balance: string }[];
+  lines: { at: string; docNo: string; docType: string; amount: string; memo: string | null; partyName?: string | null; customerId?: string | null; customerCode?: string | null; balance: string }[];
 }
 interface Debt {
   customerId: string;
@@ -62,7 +62,7 @@ function CashBook() {
   const lines = r.data?.lines ?? [];
   const typeOpts = [...new Set(lines.map((l) => l.docType))].map((t) => [t, `${t} · ${(DOC_TYPES as Record<string, string>)[t] ?? t}`] as const);
   const rows = lines.filter(
-    (l) => (!dir || (dir === 'out') === l.amount.startsWith('-')) && (!types.length || types.includes(l.docType)) && matchText(text, [l.docNo, l.memo, l.docType, (DOC_TYPES as Record<string, string>)[l.docType]]),
+    (l) => (!dir || (dir === 'out') === l.amount.startsWith('-')) && (!types.length || types.includes(l.docType)) && matchText(text, [l.docNo, l.memo, l.partyName, l.customerCode, l.docType, (DOC_TYPES as Record<string, string>)[l.docType]]),
   );
   const sumIn = rows.reduce((a, l) => (l.amount.startsWith('-') ? a : a + BigInt(l.amount)), 0n);
   const sumOut = rows.reduce((a, l) => (l.amount.startsWith('-') ? a + BigInt(l.amount.slice(1)) : a), 0n);
@@ -97,7 +97,7 @@ function CashBook() {
           </Button>
         </>
       }
-      search={<SearchBar label="Tìm phiếu" placeholder="Theo mã phiếu, diễn giải, loại chứng từ…" value={text} onChange={setText} />}
+      search={<SearchBar label="Tìm phiếu" placeholder="Theo mã phiếu, người nộp / nhận, diễn giải…" value={text} onChange={setText} />}
       actions={
         can('cash.collect') && (
           <>
@@ -136,6 +136,7 @@ function CashBook() {
                   <th>Mã phiếu</th>
                   <th>Thời gian</th>
                   <th>Loại chứng từ</th>
+                  <th>Người nộp / nhận</th>
                   <th>Diễn giải</th>
                   <th className="num">Thu</th>
                   <th className="num">Chi</th>
@@ -145,14 +146,14 @@ function CashBook() {
               <tbody>
                 <tr className="inv-total">
                   <td>{rows.length} phiếu</td>
-                  <td colSpan={3} />
+                  <td colSpan={4} />
                   <td className="num">{fmtMoney(sumIn.toString())}</td>
                   <td className="num">{fmtMoney(sumOut.toString())}</td>
                   <td />
                 </tr>
                 {view.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="muted">
+                    <td colSpan={8} className="muted">
                       Không có phiếu nào khớp điều kiện tìm.
                     </td>
                   </tr>
@@ -164,6 +165,16 @@ function CashBook() {
                     </td>
                     <td>{fmtDateTime(l.at)}</td>
                     <td>{(DOC_TYPES as Record<string, string>)[l.docType] ?? l.docType}</td>
+                    <td>
+                      {l.customerId ? (
+                        <Link to={`/customers/${l.customerId}`} title="Xem khách hàng">
+                          {l.partyName ?? ''}
+                          {l.customerCode ? <span className="small muted"> {l.customerCode}</span> : null}
+                        </Link>
+                      ) : (
+                        (l.partyName ?? '')
+                      )}
+                    </td>
                     <td>{l.memo ?? ''}</td>
                     <td className="num">{l.amount.startsWith('-') ? '' : fmtMoney(l.amount)}</td>
                     <td className="num">{l.amount.startsWith('-') ? fmtMoney(l.amount.slice(1)) : ''}</td>

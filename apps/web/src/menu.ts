@@ -83,10 +83,8 @@ export const MENU: MenuGroup[] = [
     label: 'Bảo hành, sửa chữa',
     icon: '🔧',
     items: [
-      // W29 (anh dặn): một khung như Bán hàng, chọn Sửa chữa hoặc Bảo hành; bỏ các mục cũ riêng lẻ.
-      { path: '/workshop/new', label: 'Sửa chữa, bảo hành', perm: 'workshop.ro.manage', ready: true },
-      // W31: danh sách lệnh (tìm, lọc, dòng tổng) như mục Hóa đơn của Bán hàng.
-      { path: '/workshop', label: 'Danh sách lệnh sửa chữa', perm: 'workshop.ro.manage', ready: true },
+      // W32 (anh dặn): một danh sách gộp Sửa chữa + Bảo hành, có tìm, lọc; nút "+ Sửa chữa", "+ Bảo hành" mở khung lập lệnh.
+      { path: '/workshop', label: 'Sửa chữa, bảo hành', perm: 'workshop.ro.manage', ready: true },
     ],
   },
   {

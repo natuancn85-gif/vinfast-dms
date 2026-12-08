@@ -14,12 +14,12 @@ import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
 import { useWarehouses } from '../lib/warehouses';
-import type { ProductRow } from './Products';
+import { ItemSearch, specOf } from '../components/ItemSearch';
 
 type Kind = 'internal' | 'scrap';
 const TITLE: Record<Kind, string> = { internal: 'Xuất dùng nội bộ', scrap: 'Xuất hủy' };
 const REASON_HINT: Record<Kind, string> = { internal: 'VD: dùng cho xe trưng bày, xe lái thử, sửa xe cửa hàng', scrap: 'VD: hàng hỏng, vỡ, hết hạn, mất' };
-type Line = { productCode: string; name: string; qty: string; max: string } | { serial: string };
+type Line = { productCode: string; name: string; uom: string | null; spec: string; location: string | null; qty: string; max: string } | { serial: string };
 interface Issue {
   id: string;
   docNo: string | null;
@@ -28,42 +28,8 @@ interface Issue {
   createdByName: string | null;
   reason: string;
   value: string;
-  lines: { productCode: string; name: string; serial: string | null; qty: string; value: string }[];
+  lines: { productCode: string; name: string; uom?: string | null; spec?: string | null; serial: string | null; qty: string; value: string }[];
   docs: { ref: string; name: string }[];
-}
-
-function ItemFind({ warehouseId, onPick }: { warehouseId: string; onPick: (it: ProductRow) => void }) {
-  const [text, setText] = useState('');
-  const [q, setQ] = useState('');
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setQ(text.trim()), 250);
-    return () => clearTimeout(t);
-  }, [text]);
-  const r = useApi<{ rows: ProductRow[] }>(warehouseId && open ? '/catalog/products' : null, { warehouseId, stock: 'in', q, limit: '20' });
-  return (
-    <div className="search-box">
-      <Input aria-label="Tìm hàng xuất" placeholder="Tìm hàng còn trong kho: mã, tên, mã vạch…" value={text} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setText(e.target.value), setOpen(true))} />
-      {open && r.data && (
-        <ul className="search-drop">
-          {r.data.rows.filter((x) => x.tracking !== 'serial').length === 0 && <li className="muted small">Không thấy hàng còn trong kho này.</li>}
-          {r.data.rows
-            .filter((x) => x.tracking !== 'serial')
-            .map((x) => (
-              <li key={x.id}>
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onPick(x), setText(''), setOpen(false))}>
-                  <span>
-                    <strong>{x.name}</strong>
-                    <span className="small muted"> {x.productCode}</span>
-                  </span>
-                  <span className="small">Tồn {fmtQty(x.onHand)}</span>
-                </button>
-              </li>
-            ))}
-        </ul>
-      )}
-    </div>
-  );
 }
 
 const PATH: Record<Kind, string> = { internal: '/stock-out/internal', scrap: '/stock-out/scrap' };
@@ -169,6 +135,8 @@ export function StockIssues({ kind }: { kind: Kind }) {
                             <tr>
                               <th>Mã hàng</th>
                               <th>Tên hàng</th>
+                              <th>ĐVT</th>
+                              <th>Thông số</th>
                               <th>Số khung / serial</th>
                               <th className="num">Số lượng</th>
                               <th className="num">Giá vốn</th>
@@ -179,6 +147,8 @@ export function StockIssues({ kind }: { kind: Kind }) {
                               <tr key={i}>
                                 <td className="mono">{l.productCode}</td>
                                 <td>{l.name}</td>
+                                <td>{l.uom ?? ''}</td>
+                                <td className="small">{l.spec ?? ''}</td>
                                 <td className="mono">{l.serial ?? ''}</td>
                                 <td className="num">{fmtQty(l.qty)}</td>
                                 <td className="num">{fmtMoney(l.value)}</td>
@@ -242,9 +212,18 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
               ←
             </Link>
             <strong>{TITLE[kind]}</strong>
-            <div style={{ flex: 1 }}>
-              <ItemFind warehouseId={wh} onPick={(it) => setLines((ls) => (ls.some((l) => 'productCode' in l && l.productCode === it.productCode) ? ls : [...ls, { productCode: it.productCode, name: it.name, qty: '1', max: it.onHand }]))} />
-            </div>
+            <ItemSearch
+              label="Tìm hàng xuất"
+              placeholder="Tìm hàng còn trong kho: mã, tên, mã vạch, nhóm, loại xe, vị trí…"
+              warehouseId={wh}
+              inStock
+              disabled={!wh}
+              onPick={(it) => {
+                setErr(null);
+                if (it.tracking === 'serial') return setErr(new Error(`${it.productCode} theo số khung / serial: quét số ở ô bên dưới.`));
+                setLines((ls) => (ls.some((l) => 'productCode' in l && l.productCode === it.productCode) ? ls : [...ls, { productCode: it.productCode, name: it.name, uom: it.uom, spec: specOf(it), location: it.location ?? null, qty: '1', max: it.onHand }]));
+              }}
+            />
           </div>
           <ScanInput mode="code" continuous={false} label="Hoặc quét / gõ số khung, serial pin" onScan={(s) => setLines((ls) => (ls.some((l) => 'serial' in l && l.serial === s) ? ls : [...ls, { serial: s }]))} />
           <table className="table issue-lines">
@@ -253,6 +232,9 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
                 <th>STT</th>
                 <th>Mã hàng</th>
                 <th>Tên hàng</th>
+                <th>ĐVT</th>
+                <th>Thông số</th>
+                <th>Vị trí</th>
                 <th className="num">Tồn kho</th>
                 <th style={{ width: 140 }}>SL xuất</th>
                 <th />
@@ -261,7 +243,7 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
             <tbody>
               {lines.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="muted">
+                  <td colSpan={9} className="muted">
                     Tìm hàng ở ô trên để thêm vào phiếu.
                   </td>
                 </tr>
@@ -271,6 +253,9 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
                   <td>{i + 1}</td>
                   <td className="mono">{'serial' in l ? l.serial : l.productCode}</td>
                   <td>{'serial' in l ? 'Theo số khung / serial' : l.name}</td>
+                  <td>{'serial' in l ? 'Chiếc' : (l.uom ?? '')}</td>
+                  <td className="small">{'serial' in l ? '' : l.spec}</td>
+                  <td>{'serial' in l ? '' : (l.location ?? '')}</td>
                   <td className="num">{'serial' in l ? '' : fmtQty(l.max)}</td>
                   <td>
                     {'serial' in l ? (

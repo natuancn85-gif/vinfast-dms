@@ -139,7 +139,7 @@ function NewCustomer({ onDone }: { onDone: (id: string) => void }) {
  * W29: danh sách khách như KiotViet: cột lọc trái (nhóm, giới tính, khu vực, ngày tạo), ô tìm gõ tới đâu lọc tới đó, tìm mọi thông tin
  * của khách (tên, SĐT, CCCD, email, công ty, khu vực, nguồn, nhóm, ghi chú, người tạo, số khung xe đã mua).
  */
-export function Customers() {
+export function Customers({ openId }: { openId?: string } = {}) {
   const [q, setQ] = useState('');
   const [text, setText] = useState('');
   const [group, setGroup] = useState('');
@@ -147,7 +147,10 @@ export function Customers() {
   const [area, setArea] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(openId ?? null);
+  useEffect(() => {
+    if (openId) setOpen(openId);
+  }, [openId]);
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setText(q.trim()), 350);

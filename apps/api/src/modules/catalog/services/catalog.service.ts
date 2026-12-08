@@ -428,6 +428,23 @@ export async function itemKindsOf(q: Q, companyId: string, codes: string[]): Pro
   return new Map(rows.map((r) => [r.code, r.kind]));
 }
 
+/** W32: thông tin hàng để hiện trên mọi phiếu (tên, ĐVT, thông số, vị trí) theo mã: hàng DMS tự lấy từ danh mục. */
+export interface ItemInfo {
+  name: string;
+  uom: string | null;
+  spec: string;
+  location: string | null;
+}
+export async function itemInfoOf(q: Q, companyId: string, codes: string[]): Promise<Map<string, ItemInfo>> {
+  const uniq = [...new Set(codes)];
+  if (!uniq.length) return new Map();
+  const rows = await q
+    .select({ code: items.productCode, name: items.name, uom: items.uom, groupName: items.groupName, model: items.model, color: items.color, brand: items.brand, location: items.location })
+    .from(items)
+    .where(and(eq(items.companyId, companyId), inArray(items.productCode, uniq)));
+  return new Map(rows.map((r) => [r.code, { name: r.name, uom: r.uom, spec: [r.groupName, r.model, r.color, r.brand].filter(Boolean).join(' · '), location: r.location }]));
+}
+
 /** W28: nhóm hàng có sẵn trong danh sách (gõ nhóm mới khi sửa hàng thì tự thêm). */
 export async function ensureGroup(q: Q, companyId: string, name: string) {
   await q.insert(itemGroups).values({ companyId, name: name.trim() }).onConflictDoNothing();

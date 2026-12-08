@@ -60,13 +60,20 @@ export async function listStockIssues(db: Db, branchId: string, kind: 'internal'
     left join documents d on d.id = s.doc_id left join users u on u.id = s.created_by where s.branch_id = ${branchId} and s.kind = ${kind}`);
   const m = new Map(meta.rows.map((r) => [r.id, r]));
   const codes = [...new Set(rows.flatMap((r) => (r.lines as { productCode: string }[]).map((l) => l.productCode)))];
-  const names = codes.length ? await db.execute<{ c: string; n: string }>(sql`select product_code c, name n from items where product_code in (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})`) : { rows: [] };
+  // W32: dòng phiếu đủ thông tin hàng (tên, ĐVT, thông số) theo danh mục của công ty.
+  const names = codes.length
+    ? await db.execute<{ c: string; n: string; u: string | null; s: string | null }>(
+        sql`select i.product_code c, i.name n, i.uom u, nullif(concat_ws(' · ', i.group_name, i.model, i.color, i.brand), '') s from items i join branches b on b.company_id = i.company_id
+          where b.id = ${branchId} and i.product_code in (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})`,
+      )
+    : { rows: [] };
   const nm = new Map(names.rows.map((r) => [r.c, r.n]));
+  const info = new Map(names.rows.map((r) => [r.c, r]));
   const out = rows.map((r) => {
-    const lines = (r.lines as { productCode: string; serial: string | null; qty: string; value: string }[]).map((l) => ({ ...l, name: nm.get(l.productCode) ?? l.productCode }));
+    const lines = (r.lines as { productCode: string; serial: string | null; qty: string; value: string }[]).map((l) => ({ ...l, name: nm.get(l.productCode) ?? l.productCode, uom: info.get(l.productCode)?.u ?? null, spec: info.get(l.productCode)?.s ?? null }));
     const x = m.get(r.id);
     return { ...r, lines, docNo: x?.doc_no ?? null, warehouseName: x?.wh ?? '', createdByName: x?.who ?? null, value: lines.reduce((s, l) => s.plus(l.value), new Decimal(0)).toFixed(0) };
   });
   const t = q?.trim().toLowerCase();
-  return t ? out.filter((r) => [r.docNo, r.reason, r.warehouseName, r.createdByName, ...r.lines.flatMap((l) => [l.productCode, l.name, l.serial])].some((v) => v?.toLowerCase().includes(t))) : out;
+  return t ? out.filter((r) => [r.docNo, r.reason, r.warehouseName, r.createdByName, ...r.lines.flatMap((l) => [l.productCode, l.name, l.serial, l.spec])].some((v) => v?.toLowerCase().includes(t))) : out;
 }

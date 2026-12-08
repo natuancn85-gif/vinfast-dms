@@ -9,7 +9,7 @@ import { branches, dmsDeliveryOrderLines, receiptLines, receipts, serialUnits, t
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { itemKindsOf, kindFromDms } from '../../catalog/index.js';
+import { companyOf, itemInfoOf, itemKindsOf, kindFromDms } from '../../catalog/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
@@ -92,12 +92,16 @@ export async function scanVehicle(q: Q, branchId: string, vinRaw: string) {
   const [card] = await q.select().from(serialUnits).where(and(eq(serialUnits.companyId, b!.companyId), eq(serialUnits.serial, vin)));
   const inStock = await whereIsSerial(q, vin);
   if (d && d.branchId && d.branchId !== branchId) throw new DomainError('VEH_OTHER_BRANCH', `Xe ${vin} thuộc đơn giao hàng ${d.dmsDoNo} của chi nhánh khác.`);
+  const code = d?.productCode ?? card?.productCode ?? null;
+  const info = code ? (await itemInfoOf(q, b!.companyId, [code])).get(code) : undefined;
   return {
+    uom: info?.uom ?? null,
+    spec: info?.spec ?? '',
     vin,
     status: inStock ? ('in_stock' as const) : d ? ('on_do' as const) : ('stub' as const),
     dmsDoNo: d?.dmsDoNo ?? null,
     productCode: d?.productCode ?? card?.productCode ?? null,
-    productName: d?.productName ?? null,
+    productName: info?.name ?? d?.productName ?? null,
     unitCost: d?.wholesalePrice ?? null,
     engineNo: card?.engineNo ?? null,
     batterySerials: card?.batterySerials ?? [],
@@ -207,12 +211,15 @@ export async function pendingDos(q: Q, branchId: string) {
     ? await q.select({ no: receiptLines.dmsDoNo, key: receiptLines.doLineKey }).from(receiptLines).where(inArray(receiptLines.dmsDoNo, [...new Set(lines.map((l) => l.dmsDoNo))]))
     : [];
   const done = new Set(got.map((g) => `${g.no}|${g.key}`));
-  const by = new Map<string, { dmsDoNo: string; pgiAt: Date | null; received: boolean; dmsConfirmed: boolean; lines: { productCode: string; productName: string | null; qty: number }[] }>();
+  const by = new Map<string, { dmsDoNo: string; pgiAt: Date | null; received: boolean; dmsConfirmed: boolean; lines: { productCode: string; productName: string | null; dmsName: string | null; uom: string | null; spec: string; location: string | null; onHand?: string; qty: number }[] }>();
+  // W32: dòng DO hiện đủ thông tin hàng như Hàng hóa (tên, ĐVT, thông số, vị trí) để dễ nhận biết.
+  const info = await itemInfoOf(q, await companyOf(q, branchId), lines.map((l) => l.productCode));
   for (const l of lines) {
     const g = by.get(l.dmsDoNo) ?? { dmsDoNo: l.dmsDoNo, pgiAt: l.pgiAt, received: true, dmsConfirmed: true, lines: [] };
     g.received &&= done.has(`${l.dmsDoNo}|${l.lineKey}`);
     g.dmsConfirmed &&= !!l.receivedAt;
-    g.lines.push({ productCode: l.productCode, productName: l.productName, qty: l.qtyDelivered });
+    const i = info.get(l.productCode);
+    g.lines.push({ productCode: l.productCode, productName: i?.name ?? l.productName ?? null, dmsName: l.productName, uom: i?.uom ?? null, spec: i?.spec ?? '', location: i?.location ?? null, qty: l.qtyDelivered });
     by.set(l.dmsDoNo, g);
   }
   return [...by.values()];
@@ -334,15 +341,16 @@ export async function listReceipts(db: Db, branchId: string) {
     dos: string | null;
     qty: string;
     value: string;
-    lines: { productCode: string; name: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+    lines: { productCode: string; name: string | null; uom: string | null; spec: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
   }>(sql`
     select r.id, d.doc_no, r.kind, r.created_at, w.name warehouse, r.supplier, r.note, u.full_name who,
       string_agg(distinct l.dms_do_no, ', ') dos, coalesce(sum(l.qty_received), 0)::text qty, coalesce(sum(l.value), 0)::text "value",
       coalesce(json_agg(json_build_object('productCode', l.product_code, 'name', i.name, 'serial', l.serial, 'qtyExpected', l.qty_expected::text,
+        'uom', i.uom, 'spec', nullif(concat_ws(' · ', i.group_name, i.model, i.color, i.brand), ''),
         'qty', l.qty_received::text, 'unitCost', l.unit_cost::text, 'value', l.value::text, 'stub', l.stub) order by l.product_code, l.serial) filter (where l.id is not null), '[]') lines
     from receipts r join warehouses w on w.id = r.warehouse_id
     left join documents d on d.id = r.doc_id left join users u on u.id = r.created_by
-    left join receipt_lines l on l.receipt_id = r.id left join items i on i.product_code = l.product_code
+    left join receipt_lines l on l.receipt_id = r.id left join branches b on b.id = r.branch_id left join items i on i.product_code = l.product_code and i.company_id = b.company_id
     where r.branch_id = ${branchId}
     group by r.id, d.doc_no, w.name, u.full_name
     order by r.created_at desc limit 2000`);

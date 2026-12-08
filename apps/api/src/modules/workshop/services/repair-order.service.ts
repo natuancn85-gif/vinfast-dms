@@ -631,7 +631,17 @@ export async function listRos(q: Q, branchId: string, o: { status?: string; vin?
   if (o.vin) conds.push(eq(repairOrders.vin, o.vin.toUpperCase()));
   // W31: kèm tên khách cho màn danh sách lệnh (tìm theo khách).
   return q
-    .select({ ...getTableColumns(repairOrders), customerName: sql<string | null>`(select c.name from customers c where c.id = ${repairOrders.customerId})` })
+    .select({
+      ...getTableColumns(repairOrders),
+      customerName: sql<string | null>`(select c.name from customers c where c.id = ${repairOrders.customerId})`,
+      customerPhone: sql<string | null>`(select c.phone from customers c where c.id = ${repairOrders.customerId})`,
+      // W32: một danh sách gộp Sửa chữa + Bảo hành: lệnh có dòng VinFast trả (bảo hành) là lệnh Bảo hành.
+      kind: sql<'repair' | 'warranty'>`case when exists (select 1 from repair_order_lines l where l.ro_id = ${repairOrders.id} and l.pay_type = 'warranty') or ${repairOrders.serviceType} = 'Bảo hành' then 'warranty' else 'repair' end`,
+      warrantyAmount: sql<string>`(select coalesce(sum(l.amount), 0)::text from repair_order_lines l where l.ro_id = ${repairOrders.id} and l.pay_type = 'warranty')`,
+      // ĐXBH trên DMS (theo số LSC): số, trạng thái nguyên chữ.
+      dmsWcNo: sql<string | null>`(select w.dms_wc_no from dms_warranty_claims w where ${repairOrders.dmsRoNo} is not null and w.dms_ro_no = ${repairOrders.dmsRoNo} order by w.dms_created_at desc nulls last limit 1)`,
+      dmsWcStatus: sql<string | null>`(select w.dms_status from dms_warranty_claims w where ${repairOrders.dmsRoNo} is not null and w.dms_ro_no = ${repairOrders.dmsRoNo} order by w.dms_created_at desc nulls last limit 1)`,
+    })
     .from(repairOrders)
     .where(and(...conds))
     .orderBy(desc(repairOrders.openedAt))

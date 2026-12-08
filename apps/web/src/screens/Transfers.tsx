@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DocInput, DocLinks } from '../components/Docs';
 import { Queued } from '../components/QueueResult';
+import { ItemSearch, specOf } from '../components/ItemSearch';
 import { ScanInput } from '../components/ScanInput';
 import { Button, ErrorBox, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
@@ -190,7 +191,7 @@ interface Detail extends Omit<Transfer, 'lines' | 'status'> {
   status: St;
   shippedAt: string | null;
   receivedAt: string | null;
-  lines: { productCode: string; serial: string | null; name: string; uom: string | null; location: string | null; qty: string; value: string | null }[];
+  lines: { productCode: string; serial: string | null; name: string; uom: string | null; location: string | null; spec?: string | null; qty: string; value: string | null }[];
   rawLines: Transfer['lines'];
   draftLines: ({ serial: string } | { productCode: string; qty: string })[] | null;
 }
@@ -470,6 +471,7 @@ function TransferDetail({ id, onChange }: { id: string; onChange: () => void }) 
             <th>Mã hàng</th>
             <th>Tên hàng</th>
             <th>ĐVT</th>
+            <th>Thông số</th>
             <th>Vị trí</th>
             <th>Số khung / serial</th>
             <th className="num">SL chuyển</th>
@@ -483,6 +485,7 @@ function TransferDetail({ id, onChange }: { id: string; onChange: () => void }) 
               <td className="mono">{l.productCode}</td>
               <td>{l.name}</td>
               <td>{l.uom ?? ''}</td>
+              <td className="small">{l.spec ?? ''}</td>
               <td>{l.location ?? ''}</td>
               <td className="mono">{l.serial ?? ''}</td>
               <td className="num">{fmtQty(l.qty)}</td>
@@ -505,6 +508,9 @@ interface EdLine {
   productCode: string;
   name: string;
   uom: string | null;
+  /** W32: thông số (nhóm · loại xe · màu) và vị trí lấy từ Hàng hóa. */
+  spec?: string;
+  location?: string | null;
   serialTracked: boolean;
   qty: string;
   serials: string[];
@@ -522,9 +528,6 @@ export function TransferEditor({ id }: { id?: string }) {
   const [note, setNote] = useState('');
   const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
   const [lines, setLines] = useState<EdLine[]>([]);
-  const [q, setQ] = useState('');
-  const [openDrop, setOpenDrop] = useState(false);
-  const [found, setFound] = useState<ProductRow[]>([]);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -555,33 +558,15 @@ export function TransferEditor({ id }: { id?: string }) {
     setDocs(t.docs ?? []);
     const m = new Map<string, EdLine>();
     for (const l of t.lines) {
-      const cur = m.get(l.productCode) ?? { productCode: l.productCode, name: l.name, uom: l.uom, serialTracked: !!l.serial, qty: '0', serials: [] };
+      const cur = m.get(l.productCode) ?? { productCode: l.productCode, name: l.name, uom: l.uom, location: l.location, spec: l.spec ?? '', serialTracked: !!l.serial, qty: '0', serials: [] };
       if (l.serial) cur.serials.push(l.serial);
       else cur.qty = String(Number(cur.qty) + Number(l.qty));
       m.set(l.productCode, cur);
     }
     setLines([...m.values()]);
   }, [draft.data]);
-  useEffect(() => {
-    if (!openDrop || !fromWh) return;
-    let live = true;
-    const tm = setTimeout(
-      () =>
-        void api<{ rows: ProductRow[] }>('/catalog/products', { query: { q: q.trim(), warehouseId: fromWh, stock: 'in', limit: '30' } }).then(
-          (r) => live && setFound(r.rows),
-          () => undefined,
-        ),
-      200,
-    );
-    return () => {
-      live = false;
-      clearTimeout(tm);
-    };
-  }, [q, openDrop, fromWh]);
   const add = (p: ProductRow) => {
-    setQ('');
-    setOpenDrop(false);
-    setLines((ls) => (ls.some((l) => l.productCode === p.productCode) ? ls : [...ls, { productCode: p.productCode, name: p.name, uom: p.uom, serialTracked: p.tracking === 'serial', qty: p.tracking === 'serial' ? '0' : '1', serials: [] }]));
+    setLines((ls) => (ls.some((l) => l.productCode === p.productCode) ? ls : [...ls, { productCode: p.productCode, name: p.name, uom: p.uom, spec: specOf(p), location: p.location ?? null, serialTracked: p.tracking === 'serial', qty: p.tracking === 'serial' ? '0' : '1', serials: [] }]));
   };
   const addSerial = (s: string) => {
     setErr(null);
@@ -659,30 +644,7 @@ export function TransferEditor({ id }: { id?: string }) {
           <div className="row">
             <Link to="/transfers">←</Link>
             <strong>Chuyển chi nhánh</strong>
-            <div className="search-box" style={{ flex: 1 }}>
-              <Input
-                aria-label="Tìm hàng chuyển"
-                placeholder={`Tìm hàng trong ${fromW?.name ?? 'kho'} (mã, tên, mã vạch)`}
-                value={q}
-                onFocus={() => setOpenDrop(true)}
-                onBlur={() => setTimeout(() => setOpenDrop(false), 150)}
-                onChange={(e) => (setQ(e.target.value), setOpenDrop(true))}
-              />
-              {openDrop && (
-                <ul className="search-drop">
-                  {found.length === 0 && <li className="muted small">Không thấy hàng còn tồn</li>}
-                  {found.map((p) => (
-                    <li key={p.id}>
-                      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => add(p)}>
-                        <span className="sd-name">{p.name}</span>
-                        <span className="sd-code">{p.productCode}</span>
-                        <span className="sd-qty">Tồn {fmtQty(p.onHand)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <ItemSearch label="Tìm hàng chuyển" placeholder={`Tìm hàng trong ${fromW?.name ?? 'kho'}: mã, tên, mã vạch, nhóm, loại xe, màu, vị trí…`} warehouseId={fromWh || undefined} inStock disabled={!fromWh} onPick={add} />
           </div>
           {kind === 'showroom' && <ScanInput mode="code" continuous label="Quét / gõ số khung xe chuyển" onScan={addSerial} />}
           <table className="table">
@@ -692,6 +654,8 @@ export function TransferEditor({ id }: { id?: string }) {
                 <th>Mã hàng</th>
                 <th>Tên hàng</th>
                 <th>ĐVT</th>
+                <th>Thông số</th>
+                <th>Vị trí</th>
                 <th className="num">Tồn kho</th>
                 <th className="num">Tồn kho nhận</th>
                 <th>SL chuyển</th>
@@ -703,7 +667,7 @@ export function TransferEditor({ id }: { id?: string }) {
             <tbody>
               {lines.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="muted">
+                  <td colSpan={12} className="muted">
                     Tìm hàng ở ô trên để thêm vào phiếu.
                   </td>
                 </tr>
@@ -717,6 +681,8 @@ export function TransferEditor({ id }: { id?: string }) {
                     <td className="mono">{l.productCode}</td>
                     <td>{l.name}</td>
                     <td>{l.uom ?? ''}</td>
+                    <td className="small">{l.spec ?? ''}</td>
+                    <td className="small">{l.location ?? ''}</td>
                     <td className="num">{fmtQty(s?.qty ?? '0')}</td>
                     <td className="num">{toBranch ? fmtQty(recv.data?.[l.productCode] ?? '0') : ''}</td>
                     <td>

@@ -211,6 +211,13 @@
       "when": 1796660479835,
       "tag": "0029_w30_gia_chuyen",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796688940057,
+      "tag": "0030_w32_nguoi_nop",
+      "breakpoints": true
     }
   ]
 }

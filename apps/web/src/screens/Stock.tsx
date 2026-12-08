@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
+import { ItemSearch, specOf } from '../components/ItemSearch';
 import { ScanInput } from '../components/ScanInput';
 import { Link, navigate } from '../lib/router';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
@@ -12,6 +13,7 @@ import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
 import { DOC_TYPES } from '@vin/shared';
+import type { ProductRow } from './Products';
 import { MAIN_KINDS, useWarehouses, WAREHOUSE_KIND, whLabel } from '../lib/warehouses';
 
 interface StockRow {
@@ -29,6 +31,8 @@ interface SerialCard {
 interface Suggestion {
   productCode: string;
   productName: string;
+  uom?: string | null;
+  spec?: string;
   dmsStock: number;
   pmStock: string;
   onOrder: number;
@@ -47,7 +51,7 @@ interface Order {
   desiredDate: string | null;
   createdAt: string;
   exportedAt: string | null;
-  lines: { productCode: string; qty: number; suggestedQty: number | null }[];
+  lines: { productCode: string; name: string | null; uom: string | null; spec: string | null; qty: number; suggestedQty: number | null }[];
   tracking: { productCode: string; ordered: number; confirmed: number | null; delivered: number; received: string }[] | null;
 }
 interface VehicleSuggestion {
@@ -271,42 +275,58 @@ const codeOf = (o: Order) => {
   return `DPT${d.slice(2, 4)}${d.slice(5, 7)}${d.slice(8, 10)}-${d.slice(11, 13)}${d.slice(14, 16)}`;
 };
 
-/** W31: màn lập phiếu đặt riêng (nút "+ Đặt phụ tùng" ở danh sách). */
-export function PurchasingNew() {
-  return (
-    <Page title="Đặt phụ tùng">
-      <div className="row">
-        <Link to="/purchasing">← Danh sách phiếu đặt</Link>
-      </div>
-      <NewOrder onDone={() => navigate('/purchasing')} />
-    </Page>
-  );
+interface OrderLine {
+  productCode: string;
+  name: string;
+  uom: string | null;
+  spec: string;
+  onHand: string;
+  onOrder: number | null;
+  suggested: string;
+  qty: string;
+  suggestedQty?: number;
 }
 
-function NewOrder({ onDone }: { onDone: () => void }) {
+/**
+ * W32: màn lập phiếu đặt phụ tùng như KiotViet: tìm hàng theo trường Hàng hóa (mã, tên, nhóm, loại xe…) ở trên;
+ * bảng STT, Mã, Tên, ĐVT, Thông số, Tồn, Đang về, Gợi ý, SL đặt; cột phải: loại đơn, số LSC, ngày mong muốn, tổng, Lưu.
+ * Nút "Lấy gợi ý DMS" điền sẵn các mã DMS gợi ý (min-max).
+ */
+export function PurchasingNew() {
+  const { branch, user } = useSession();
   const s = useApi<Suggestion[]>('/purchasing/suggestions');
-  const [qty, setQty] = useState<Record<string, string>>({});
-  const [extra, setExtra] = useState<{ productCode: string; qty: string }[]>([]);
+  const [lines, setLines] = useState<OrderLine[]>([]);
   const [type, setType] = useState<'reserve' | 'urgent'>('reserve');
   const [ro, setRo] = useState('');
   const [desired, setDesired] = useState('');
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [key] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
-  const val = (x: Suggestion) => qty[x.productCode] ?? String(x.qty);
-  const lines = [
-    ...(s.data ?? []).map((x) => ({ productCode: x.productCode, qty: Number(val(x)) || 0, suggestedQty: x.dmsSuggested })),
-    ...extra.map((x) => ({ productCode: x.productCode.trim().toUpperCase(), qty: Number(x.qty) || 0 })),
-  ].filter((l) => l.productCode && l.qty > 0);
-  const go = async () => {
+  const sugOf = (c: string) => s.data?.find((x) => x.productCode === c);
+  const add = (p: ProductRow) =>
+    setLines((ls) => {
+      if (ls.some((l) => l.productCode === p.productCode)) return ls;
+      const g = sugOf(p.productCode);
+      return [...ls, { productCode: p.productCode, name: p.name, uom: p.uom, spec: specOf(p), onHand: p.onHand, onOrder: g?.onOrder ?? null, suggested: g ? `${g.dmsSuggested} / ${g.pmSuggested}` : '', qty: String(g?.qty || 1), suggestedQty: g?.dmsSuggested }];
+    });
+  const fromSuggest = () =>
+    setLines((ls) => [
+      ...ls,
+      ...(s.data ?? [])
+        .filter((g) => g.qty > 0 && !ls.some((l) => l.productCode === g.productCode))
+        .map((g) => ({ productCode: g.productCode, name: g.productName, uom: g.uom ?? null, spec: g.spec ?? '', onHand: g.pmStock, onOrder: g.onOrder, suggested: `${g.dmsSuggested} / ${g.pmSuggested}`, qty: String(g.qty), suggestedQty: g.dmsSuggested })),
+    ]);
+  const ok = lines.filter((l) => Number(l.qty) > 0);
+  const total = ok.reduce((a, l) => a + Number(l.qty), 0);
+  const save = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await api('/purchasing/orders', { body: { orderType: type, dmsRoNo: ro || undefined, desiredDate: desired || undefined, lines }, idempotencyKey: key });
-      setKey(crypto.randomUUID());
-      setExtra([]);
-      setQty({});
-      onDone();
+      await api('/purchasing/orders', {
+        body: { orderType: type, dmsRoNo: ro || undefined, desiredDate: desired || undefined, lines: ok.map((l) => ({ productCode: l.productCode, qty: Number(l.qty), ...(l.suggestedQty !== undefined ? { suggestedQty: l.suggestedQty } : {}) })) },
+        idempotencyKey: key,
+      });
+      navigate('/purchasing');
     } catch (e) {
       setErr(e as Error);
     } finally {
@@ -314,50 +334,96 @@ function NewOrder({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <div className="card stack">
-      <h2>Lập phiếu đặt phụ tùng</h2>
-      <div className="row">
-        <Select aria-label="Loại đơn" value={type} onChange={(e) => setType(e.target.value as 'reserve' | 'urgent')} style={{ width: 'auto' }}>
-          <option value="reserve">Đơn dự trữ</option>
-          <option value="urgent">Đơn khẩn (theo LSC)</option>
-        </Select>
-        {type === 'urgent' && <Input placeholder="Số LSC tham chiếu" value={ro} onChange={(e) => setRo(e.target.value)} style={{ flex: 1 }} />}
-        <Input type="date" aria-label="Ngày mong muốn nhận" value={desired} onChange={(e) => setDesired(e.target.value)} style={{ width: 'auto' }} />
-      </div>
-      <ErrorBox error={s.error} />
-      {s.data && s.data.length === 0 && <p className="muted">Không có gợi ý đặt (thả file Gợi ý đặt hàng min-max của DMS để có số).</p>}
-      {s.data && s.data.length > 0 && (
-        <DataTable
-          rows={s.data}
-          rowKey={(x) => x.productCode}
-          columns={[
-            { key: 'c', label: 'Mã', render: (x) => (x.differs ? <strong title="Số PM khác số DMS">{x.productCode} ⚠</strong> : x.productCode) },
-            { key: 'n', label: 'Tên', render: (x) => x.productName },
-            { key: 's', label: 'Tồn DMS / PM', align: 'right', render: (x) => `${x.dmsStock} / ${fmtQty(x.pmStock)}` },
-            { key: 'o', label: 'Đang về', align: 'right', render: (x) => String(x.onOrder) },
-            { key: 'g', label: 'Gợi ý DMS / PM', align: 'right', render: (x) => `${x.dmsSuggested} / ${x.pmSuggested}` },
-            {
-              key: 'q',
-              label: 'Đặt',
-              render: (x) => <Input aria-label={`Đặt ${x.productCode}`} inputMode="numeric" value={val(x)} onChange={(e) => setQty({ ...qty, [x.productCode]: e.target.value.replace(/\D/g, '') })} style={{ width: 70 }} />,
-            },
-          ]}
-        />
-      )}
-      {extra.map((x, i) => (
-        <div key={i} className="row">
-          <Input placeholder="Mã phụ tùng" value={x.productCode} onChange={(e) => setExtra(extra.map((y, j) => (j === i ? { ...y, productCode: e.target.value } : y)))} style={{ flex: 1 }} />
-          <Input aria-label="Số lượng" inputMode="numeric" value={x.qty} onChange={(e) => setExtra(extra.map((y, j) => (j === i ? { ...y, qty: e.target.value.replace(/\D/g, '') } : y)))} style={{ width: 70 }} />
+    <Page title="Đặt phụ tùng">
+      <div className="tf-grid">
+        <div className="card stack">
+          <div className="row">
+            <Link to="/purchasing" aria-label="Quay lại danh sách">
+              ←
+            </Link>
+            <strong>Đặt phụ tùng</strong>
+            <ItemSearch label="Tìm hàng đặt" placeholder="Tìm theo mã, tên, mã vạch, nhóm, loại xe, màu, vị trí…" kinds="part,accessory,battery" onPick={add} />
+            <Button kind="secondary" disabled={!s.data?.length} onClick={fromSuggest}>
+              Lấy gợi ý DMS{s.data?.length ? ` (${s.data.filter((g) => g.qty > 0).length})` : ''}
+            </Button>
+          </div>
+          <ErrorBox error={s.error} />
+          <div className="inv-table">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th>Mã hàng</th>
+                  <th>Tên hàng</th>
+                  <th>ĐVT</th>
+                  <th>Thông số</th>
+                  <th className="num">Tồn kho</th>
+                  <th className="num">Đang về</th>
+                  <th className="num">Gợi ý DMS / PM</th>
+                  <th style={{ width: 90 }}>SL đặt</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {lines.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="muted">
+                      Tìm hàng ở ô trên, hoặc bấm "Lấy gợi ý DMS" để điền sẵn.
+                    </td>
+                  </tr>
+                )}
+                {lines.map((l, i) => (
+                  <tr key={l.productCode}>
+                    <td>{i + 1}</td>
+                    <td className="mono">{l.productCode}</td>
+                    <td>{l.name}</td>
+                    <td>{l.uom ?? ''}</td>
+                    <td className="small">{l.spec}</td>
+                    <td className="num">{fmtQty(l.onHand)}</td>
+                    <td className="num">{l.onOrder ?? ''}</td>
+                    <td className="num">{l.suggested}</td>
+                    <td>
+                      <Input aria-label={`SL đặt ${l.productCode}`} inputMode="numeric" value={l.qty} style={{ width: 70, textAlign: 'center' }} onChange={(e) => setLines((ls) => ls.map((x) => (x.productCode === l.productCode ? { ...x, qty: e.target.value.replace(/\D/g, '') } : x)))} />
+                    </td>
+                    <td>
+                      <button type="button" className="x-btn" aria-label={`Bỏ ${l.productCode}`} onClick={() => setLines((ls) => ls.filter((x) => x.productCode !== l.productCode))}>
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      ))}
-      <Button kind="ghost" onClick={() => setExtra([...extra, { productCode: '', qty: '1' }])}>
-        + Thêm mã ngoài gợi ý
-      </Button>
-      <ErrorBox error={err} />
-      <Button busy={busy} disabled={!lines.length || (type === 'urgent' && !ro.trim())} onClick={go}>
-        Lập phiếu ({lines.length} mã)
-      </Button>
-    </div>
+        <aside className="card stack tf-side">
+          <div className="small muted">
+            {branch?.name} · {user?.username}
+          </div>
+          <dl className="tf-dl">
+            <dt>Mã phiếu đặt</dt>
+            <dd className="muted">Mã phiếu tự động</dd>
+            <dt>Số mã</dt>
+            <dd>{ok.length}</dd>
+            <dt>Tổng số lượng</dt>
+            <dd>{total}</dd>
+          </dl>
+          <span className="field-label">Loại đơn</span>
+          <Select aria-label="Loại đơn" value={type} onChange={(e) => setType(e.target.value as 'reserve' | 'urgent')}>
+            <option value="reserve">Đơn dự trữ</option>
+            <option value="urgent">Đơn khẩn (theo LSC)</option>
+          </Select>
+          {type === 'urgent' && <Input aria-label="Số LSC tham chiếu" placeholder="Số LSC tham chiếu (bắt buộc)" value={ro} onChange={(e) => setRo(e.target.value)} />}
+          <span className="field-label">Ngày mong muốn nhận</span>
+          <Input type="date" aria-label="Ngày mong muốn nhận" value={desired} onChange={(e) => setDesired(e.target.value)} />
+          <ErrorBox error={err} />
+          <Button busy={busy} disabled={!ok.length || (type === 'urgent' && !ro.trim())} onClick={save}>
+            Lưu phiếu đặt
+          </Button>
+          <p className="small muted">Lưu xong, ở danh sách bấm "Tải file đặt" rồi nhập file vào DMS (Đặt hàng phụ tùng → Nhập Excel). PM tự khớp khi file PO về.</p>
+        </aside>
+      </div>
+    </Page>
   );
 }
 
@@ -411,7 +477,7 @@ export function Purchasing() {
       (!sts.length || sts.includes(o.status)) &&
       (!types.length || types.includes(o.orderType)) &&
       inTime(o.createdAt, time) &&
-      matchText(text, [o.dmsPoNo, o.dmsRoNo, codeOf(o), ...o.lines.map((l) => l.productCode)]),
+      matchText(text, [o.dmsPoNo, o.dmsRoNo, codeOf(o), ...o.lines.flatMap((l) => [l.productCode, l.name, l.spec])]),
   );
   const pcs = rows.reduce((a, o) => a + o.lines.reduce((s, l) => s + l.qty, 0), 0);
   const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, sts, types, time]));
@@ -443,7 +509,7 @@ export function Purchasing() {
             </Button>
           </>
         }
-        search={<SearchBar label="Tìm phiếu đặt" placeholder="Theo mã phiếu, số PO, số LSC, mã phụ tùng…" value={text} onChange={setText} />}
+        search={<SearchBar label="Tìm phiếu đặt" placeholder="Theo mã phiếu, số PO, số LSC, mã / tên phụ tùng…" value={text} onChange={setText} />}
         actions={
           can('purchase.manage') && (
             <Link to="/purchasing/new" className="btn btn-primary">
@@ -520,7 +586,10 @@ export function Purchasing() {
                         <table className="table">
                           <thead>
                             <tr>
-                              <th>Mã phụ tùng</th>
+                              <th>Mã hàng</th>
+                              <th>Tên hàng</th>
+                              <th>ĐVT</th>
+                              <th>Thông số</th>
                               <th className="num">Gợi ý</th>
                               <th className="num">Đặt</th>
                               <th className="num">VinFast xác nhận</th>
@@ -534,6 +603,9 @@ export function Purchasing() {
                               return (
                                 <tr key={l.productCode}>
                                   <td className="mono">{l.productCode}</td>
+                                  <td>{l.name ?? ''}</td>
+                                  <td>{l.uom ?? ''}</td>
+                                  <td className="small">{l.spec ?? ''}</td>
                                   <td className="num">{l.suggestedQty ?? ''}</td>
                                   <td className="num">{l.qty}</td>
                                   <td className="num">{t?.confirmed ?? ''}</td>

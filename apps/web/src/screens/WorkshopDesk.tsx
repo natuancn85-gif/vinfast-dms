@@ -87,8 +87,8 @@ function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
   );
 }
 
-export function WorkshopDesk() {
-  const [kind, setKind] = useState<Kind>('repair');
+export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } = {}) {
+  const [kind, setKind] = useState<Kind>(initialKind);
   const [rec, setRec] = useState<Reception | null>(null);
   const [cust, setCust] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());
@@ -192,7 +192,10 @@ export function WorkshopDesk() {
   };
 
   return (
-    <Page title="Sửa chữa, bảo hành">
+    <Page title={kind === 'warranty' ? 'Bảo hành' : 'Sửa chữa'}>
+      <div className="row">
+        <Link to="/workshop">← Danh sách sửa chữa, bảo hành</Link>
+      </div>
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
       <AskApproval error={err} onApproved={(id) => void submit(false, id)} />

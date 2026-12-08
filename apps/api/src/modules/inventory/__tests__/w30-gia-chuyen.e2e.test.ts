@@ -163,4 +163,25 @@ describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
     expect((await call('chu', 'GET', '/catalog/products?name=lốp giả')).body.rows.map((r: any) => r.productCode)).toEqual(['PT-W30-B']);
     expect(Array.isArray((await call('chu', 'GET', '/workshop/repair-orders?all=1')).body)).toBe(true);
   });
+
+  it('W32: phiếu nhập, xuất đủ ĐVT / thông số; phiếu chi có người nhận liên kết khách; danh sách lệnh có loại Sửa chữa / Bảo hành', async () => {
+    await pool.query(`update items set group_name = 'Gương', brand = 'VinFast' where product_code = 'PT-W30-A'`);
+    const rc = (await call('thukho', 'GET', '/receiving/receipts')).body;
+    expect(rc[0].lines[0]).toMatchObject({ productCode: 'PT-W30-A', uom: 'Cái', spec: 'Gương · VinFast' });
+    const iss = await call('thukho', 'POST', '/inventory/issues', { warehouseId: wh, kind: 'internal', reason: 'dùng xe trưng bày', lines: [{ productCode: 'PT-W30-A', qty: '1' }] }, randomUUID());
+    expect(iss.status).toBe(201);
+    const list = (await call('thukho', 'GET', '/inventory/issues?kind=internal')).body;
+    expect(list[0].lines[0]).toMatchObject({ productCode: 'PT-W30-A', name: 'Gương giả W30', uom: 'Cái', spec: 'Gương · VinFast' });
+    const cust = await pool.query(`insert into customers (company_id, name, phone) select company_id, 'Khách giả W32', '0900000032' from branches where id = $1 returning id`, [env.hb.branchId]);
+    await call('chu', 'POST', '/cash/shifts', { openingCash: '1000000' }, randomUUID());
+    const pc = await call('chu', 'POST', '/cash/vouchers', { kind: 'expense', amount: '50000', method: 'cash', note: 'trả công lắp', customerId: cust.rows[0].id }, randomUUID());
+    expect(pc.status).toBe(201);
+    const pc2 = await call('chu', 'POST', '/cash/vouchers', { kind: 'expense', amount: '20000', method: 'cash', note: 'tiền điện', partyName: 'Điện lực giả' }, randomUUID());
+    expect(pc2.status).toBe(201);
+    const book = (await call('chu', 'GET', '/cash/book?account=cash')).body;
+    const names = book.lines.map((l: any) => [l.partyName, !!l.customerId]);
+    expect(names).toEqual(expect.arrayContaining([['Khách giả W32', true], ['Điện lực giả', false]]));
+    const ros = (await call('chu', 'GET', '/workshop/repair-orders?all=1')).body;
+    for (const r of ros) expect(['repair', 'warranty']).toContain(r.kind);
+  });
 });

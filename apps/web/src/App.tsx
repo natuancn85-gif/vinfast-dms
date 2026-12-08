@@ -49,6 +49,7 @@ export const ROUTES: {
   { pattern: '/dashboard', perm: 'money.view', render: () => <Dashboard /> },
   { pattern: '/invoices', perm: 'sales.manage', render: () => <Invoices /> },
   { pattern: '/customers', perm: 'sales.manage', render: () => <Customers /> },
+  { pattern: '/customers/:id', perm: 'sales.manage', render: (p) => <Customers openId={p.id} /> },
   { pattern: '/bank-accounts', perm: 'money.view', render: () => <BankAccounts /> },
   { pattern: '/password', render: () => <ChangePassword /> },
   { pattern: '/dms', perm: 'dms.import', render: () => <DmsToday /> },
@@ -118,6 +119,12 @@ export const ROUTES: {
     pattern: '/workshop/new',
     perm: 'workshop.ro.manage',
     render: () => <WorkshopDesk />,
+  },
+  {
+    // W32: nút "+ Sửa chữa", "+ Bảo hành" ở danh sách mở sẵn đúng loại.
+    pattern: '/workshop/new/:kind',
+    perm: 'workshop.ro.manage',
+    render: (p) => <WorkshopDesk key={p.kind} initialKind={p.kind === 'bao-hanh' ? 'warranty' : 'repair'} />,
   },
   {
     pattern: '/workshop/tech',
@@ -213,7 +220,7 @@ function activeItem(path: string) {
   // Chi tiết đơn xe, danh sách cũ, bán quầy cũ: thuộc mục Hóa đơn / Bán hàng.
   if (path.startsWith('/sales/vehicles') && !path.startsWith('/sales/vehicles/new')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
   // W29: lệnh sửa chữa, thợ, xuất phụ tùng, bảo hành cũ: thuộc mục "Sửa chữa, bảo hành".
-  if (/^\/(workshop|warranty)(\/|$)/.test(path)) return ALL_ITEMS.find((i) => i.path === (path === '/workshop/new' ? '/workshop/new' : '/workshop')) ?? best;
+  if (/^\/(workshop|warranty)(\/|$)/.test(path)) return ALL_ITEMS.find((i) => i.path === '/workshop') ?? best;
   if (path === '/pos') return ALL_ITEMS.find((i) => i.path === '/sales/vehicles/new') ?? best;
   return best;
 }

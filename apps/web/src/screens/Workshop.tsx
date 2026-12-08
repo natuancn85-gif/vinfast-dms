@@ -105,8 +105,9 @@ const net = (l: { qtyIssued: string; qtyReturned: string }) => Number(l.qtyIssue
 
 /** W31: danh sách lệnh như KiotViet: lọc trạng thái, loại việc, thời gian; tìm mọi trường; dòng tổng; nút "+ Tiếp nhận xe". */
 export function Workshop() {
-  const r = useApi<(RoRow & { customerName: string | null })[]>('/workshop/repair-orders', { all: '1' });
+  const r = useApi<(RoRow & { customerName: string | null; customerPhone?: string | null; kind?: 'repair' | 'warranty'; warrantyAmount?: string; dmsWcNo?: string | null; dmsWcStatus?: string | null })[]>('/workshop/repair-orders', { all: '1' });
   const [text, setText] = useState('');
+  const [kinds, setKinds] = useState<('repair' | 'warranty')[]>([]);
   const [sts, setSts] = useState<RoStatus[]>(['draft', 'quoted', 'in_progress', 'done', 'closed']);
   const [svc, setSvc] = useState<string[]>([]);
   const [debt, setDebt] = useState<'' | 'yes' | 'no'>('');
@@ -116,19 +117,33 @@ export function Workshop() {
   const rows = all.filter(
     (x) =>
       (!sts.length || sts.includes(x.status)) &&
+      (!kinds.length || kinds.includes(x.kind ?? 'repair')) &&
       (!svc.length || svc.includes(x.serviceType ?? '')) &&
       (!debt || (debt === 'yes') === Number(x.debt) > 0) &&
       inTime(x.openedAt, time) &&
-      matchText(text, [x.roNo, x.vin, x.plateNo, x.customerName, x.serviceType, x.dmsRoNo]),
+      matchText(text, [x.roNo, x.vin, x.plateNo, x.customerName, x.customerPhone, x.serviceType, x.dmsRoNo, x.dmsWcNo, x.kind === 'warranty' ? 'bảo hành' : 'sửa chữa']),
   );
   const total = rows.reduce((a, x) => a + BigInt(x.customerTotal || '0'), 0n);
   const debtSum = rows.reduce((a, x) => a + BigInt(x.debt || '0'), 0n);
-  const { view, pager } = usePager(rows, 'lệnh', JSON.stringify([text, sts, svc, debt, time]));
+  const wtySum = rows.reduce((a, x) => a + BigInt(x.warrantyAmount || '0'), 0n);
+  const { view, pager } = usePager(rows, 'lệnh', JSON.stringify([text, sts, kinds, svc, debt, time]));
   return (
-    <Page title="Lệnh sửa chữa, bảo hành">
+    <Page title="Sửa chữa, bảo hành">
       <ListLayout
         filters={
           <>
+            <FilterGroup title="Loại lệnh">
+              <CheckList
+                options={
+                  [
+                    ['repair', 'Sửa chữa'],
+                    ['warranty', 'Bảo hành'],
+                  ] as const
+                }
+                value={kinds}
+                onChange={setKinds}
+              />
+            </FilterGroup>
             <FilterGroup title="Trạng thái">
               <CheckList options={Object.entries(RO_STATUS) as [RoStatus, string][]} value={sts} onChange={setSts} />
             </FilterGroup>
@@ -149,16 +164,24 @@ export function Workshop() {
                 onChange={setDebt}
               />
             </FilterGroup>
-            <Button kind="ghost" onClick={() => (setSts([]), setSvc([]), setDebt(''), setText(''), setTime(timeDefault('month')))}>
+            <Button kind="ghost" onClick={() => (setSts([]), setKinds([]), setSvc([]), setDebt(''), setText(''), setTime(timeDefault('month')))}>
               Bỏ hết lọc
             </Button>
           </>
         }
-        search={<SearchBar label="Tìm lệnh" placeholder="Theo số lệnh, số khung, biển số, tên khách, số LSC DMS…" value={text} onChange={setText} />}
+        search={<SearchBar label="Tìm lệnh" placeholder="Theo số lệnh, số khung, biển số, tên, SĐT khách, số LSC, số ĐXBH…" value={text} onChange={setText} />}
         actions={
-          <Link to="/workshop/new" className="btn btn-primary">
-            + Tiếp nhận xe
-          </Link>
+          <>
+            <Link to="/workshop/new/sua-chua" className="btn btn-primary">
+              + Sửa chữa
+            </Link>
+            <Link to="/workshop/new/bao-hanh" className="btn btn-primary">
+              + Bảo hành
+            </Link>
+            <Link to="/warranty" className="btn btn-secondary">
+              Tra hạn bảo hành, hồ sơ ĐXBH
+            </Link>
+          </>
         }
       >
         <ErrorBox error={r.error} onRetry={r.reload} />
@@ -169,6 +192,7 @@ export function Workshop() {
               <thead>
                 <tr>
                   <th>Số lệnh</th>
+                  <th>Loại</th>
                   <th>Ngày nhận xe</th>
                   <th>Khách hàng</th>
                   <th>Xe</th>
@@ -176,21 +200,24 @@ export function Workshop() {
                   <th>Hẹn trả</th>
                   <th className="num">Khách trả</th>
                   <th className="num">Còn nợ</th>
+                  <th className="num">VinFast trả (BH)</th>
                   <th>Trạng thái</th>
                   <th>LSC DMS</th>
+                  <th>ĐXBH DMS</th>
                 </tr>
               </thead>
               <tbody>
                 <tr className="inv-total">
                   <td>{rows.length} lệnh</td>
-                  <td colSpan={5} />
+                  <td colSpan={6} />
                   <td className="num">{fmtMoney(total.toString())}</td>
                   <td className="num">{fmtMoney(debtSum.toString())}</td>
-                  <td colSpan={2} />
+                  <td className="num">{fmtMoney(wtySum.toString())}</td>
+                  <td colSpan={3} />
                 </tr>
                 {view.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="muted">
+                    <td colSpan={13} className="muted">
                       Không có lệnh nào khớp điều kiện tìm.
                     </td>
                   </tr>
@@ -200,6 +227,7 @@ export function Workshop() {
                     <td className="mono">
                       <strong>{x.roNo}</strong>
                     </td>
+                    <td>{x.kind === 'warranty' ? <span className="tag tag-ok">Bảo hành</span> : 'Sửa chữa'}</td>
                     <td>{fmtDateTime(x.openedAt)}</td>
                     <td>{x.customerName ?? ''}</td>
                     <td className="mono">{x.plateNo ?? x.vin}</td>
@@ -207,8 +235,23 @@ export function Workshop() {
                     <td>{x.promisedAt ? fmtDateTime(x.promisedAt) : ''}</td>
                     <td className="num">{fmtMoney(x.customerTotal)}</td>
                     <td className="num">{Number(x.debt) > 0 ? fmtMoney(x.debt) : ''}</td>
+                    <td className="num">{Number(x.warrantyAmount ?? 0) > 0 ? fmtMoney(x.warrantyAmount!) : ''}</td>
                     <td>{RO_STATUS[x.status]}</td>
                     <td className="mono">{x.dmsRoNo ?? <span className="muted">chưa thấy</span>}</td>
+                    <td className="small">
+                      {x.dmsWcNo ? (
+                        <Link to={`/warranty/${x.id}`} onClick={(e) => e.stopPropagation()}>
+                          {x.dmsWcNo}
+                          {x.dmsWcStatus ? ` · ${x.dmsWcStatus}` : ''}
+                        </Link>
+                      ) : x.kind === 'warranty' ? (
+                        <Link to={`/warranty/${x.id}`} onClick={(e) => e.stopPropagation()}>
+                          Hồ sơ ĐXBH
+                        </Link>
+                      ) : (
+                        ''
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

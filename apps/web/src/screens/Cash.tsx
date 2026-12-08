@@ -36,6 +36,7 @@ export function Voucher({ onDone, initial = 'debt' }: { onDone: () => void; init
   const [note, setNote] = useState('');
   const [bankRef, setBankRef] = useState('');
   const [cust, setCust] = useState<Customer | null>(null);
+  const [party, setParty] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -48,7 +49,7 @@ export function Voucher({ onDone, initial = 'debt' }: { onDone: () => void; init
     setOk(null);
     try {
       const r = await api<{ docNo?: string }>('/cash/vouchers', {
-        body: { kind, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: cust?.id, note: note || undefined, bankRef: needRef ? bankRef : undefined, approvalId },
+        body: { kind, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: kind === 'deposit_bank' ? undefined : cust?.id, partyName: party.trim() || undefined, note: note || undefined, bankRef: needRef ? bankRef : undefined, approvalId },
         idempotencyKey: key,
       });
       setOk(`Đã ghi phiếu${r?.docNo ? ` ${r.docNo}` : ''}.`);
@@ -56,6 +57,7 @@ export function Voucher({ onDone, initial = 'debt' }: { onDone: () => void; init
       setNote('');
       setBankRef('');
       setCust(null);
+      setParty('');
       setKey(crypto.randomUUID());
       onDone();
     } catch (e) {
@@ -73,7 +75,16 @@ export function Voucher({ onDone, initial = 'debt' }: { onDone: () => void; init
         <option value="deposit_bank">Nộp tiền mặt vào ngân hàng</option>
         <option value="deposit_refund">Trả lại tiền cọc / trả trước cho khách</option>
       </Select>
-      {(kind === 'debt' || kind === 'deposit_refund') && <CustomerPicker value={cust} onChange={setCust} />}
+      {/* W32: người nộp / người nhận liên kết Khách hàng (chọn khách), hoặc gõ tên người nộp thay, người nhận ngoài danh sách. */}
+      <span className="field-label">{kind === 'debt' ? 'Người nộp' : kind === 'deposit_bank' ? 'Người đi nộp' : 'Người nhận'}</span>
+      {kind !== 'deposit_bank' && <CustomerPicker value={cust} onChange={setCust} />}
+      <Input
+        aria-label={kind === 'debt' ? 'Tên người nộp' : 'Tên người nhận'}
+        placeholder={kind === 'expense' ? 'Hoặc gõ tên người nhận (nhà cung cấp, thợ, điện nước…)' : kind === 'deposit_bank' ? 'Tên người đi nộp (không bắt buộc)' : 'Tên người nộp / nhận thay (không bắt buộc)'}
+        value={party}
+        maxLength={200}
+        onChange={(e) => setParty(e.target.value)}
+      />
       {kind !== 'deposit_bank' && (
         <Select value={method} onChange={(e) => setMethod(e.target.value as typeof method)} aria-label="Hình thức">
           <option value="cash">Tiền mặt</option>

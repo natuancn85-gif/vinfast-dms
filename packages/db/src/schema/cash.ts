@@ -118,6 +118,8 @@ export const payments = pgTable(
     source: text('source').notNull(),
     refId: uuid('ref_id'),
     customerId: uuid('customer_id').references(() => customers.id),
+    /** W32: tên người nộp / người nhận trên phiếu thu chi (khi không phải khách trong danh sách, hoặc ghi rõ người nộp thay). */
+    partyName: text('party_name'),
     docId: uuid('doc_id')
       .notNull()
       .references(() => documents.id),

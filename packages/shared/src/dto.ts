@@ -219,6 +219,8 @@ export const voucherDto = z.object({
   method: z.enum(['cash', 'bank']).default('cash'),
   amount: moneyStr9,
   customerId: z.string().uuid().optional(),
+  /** W32: người nộp / người nhận. */
+  partyName: z.string().trim().max(200).optional(),
   note: z.string().trim().max(300).optional(),
   /** Mã giao dịch: bắt buộc khi chuyển khoản và khi nộp tiền vào ngân hàng. */
   bankRef: bankRef.optional(),

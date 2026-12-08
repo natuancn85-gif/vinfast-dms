@@ -293,6 +293,8 @@ export interface PaymentIn {
   source: string;
   refId?: string | null;
   customerId?: string | null;
+  /** W32: tên người nộp / nhận ghi tay. */
+  partyName?: string | null;
   note?: string | null;
   /** Mã giao dịch ngân hàng. */
   bankRef?: string | null;
@@ -431,6 +433,7 @@ export async function recordPayments(tx: Tx, p: { branchId: string; userId: stri
       source: r.source,
       refId: r.refId ?? null,
       customerId: r.customerId ?? null,
+      partyName: r.partyName?.trim() || null,
       docId: p.docId,
       note: r.note ?? null,
       bankRef: r.bankRef?.trim() || null,
@@ -626,6 +629,8 @@ export async function postVoucher(
     method: 'cash' | 'bank';
     amount: string;
     customerId?: string;
+    /** W32: người nộp / người nhận (ghi tay, hoặc người nộp thay khách). */
+    partyName?: string;
     note?: string;
     bankRef?: string;
   },
@@ -687,7 +692,9 @@ export async function postVoucher(
         { account: 'dealer_expense', amount: amt, memo: p.note },
         { account: method, amount: amt.neg(), memo: p.note },
       ];
-      pay = [{ direction: 'out', method, amount: amt, source: 'expense', note: p.note, bankRef }];
+      // W32: phiếu chi ghi người nhận: chọn khách trong danh sách (liên kết Khách hàng) hoặc gõ tên.
+      if (p.customerId) await getCustomer(tx, p.branchId, p.customerId);
+      pay = [{ direction: 'out', method, amount: amt, source: 'expense', customerId: p.customerId ?? null, note: p.note, bankRef }];
     } else if (p.kind === 'deposit_bank') {
       const shift = await openShiftOf(tx, p.branchId, p.userId, true);
       if (!shift) throw new DomainError('SHIFT_NOT_OPEN', 'Chưa mở ca thu ngân.');
@@ -716,8 +723,9 @@ export async function postVoucher(
       ];
       pay = [{ direction: 'out', method, amount: amt, source: 'deposit_refund', customerId: p.customerId, note: p.note, bankRef }];
     }
-    const r = await engine.post({ id: p.id, docType, branchId: p.branchId, createdBy: p.userId, stock: [], money: lines, payload: { kind: p.kind, note: p.note ?? null, bankRef } }, tx);
-    await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: r.doc.id, rows: pay });
+    const partyName = p.partyName?.trim() || null;
+    const r = await engine.post({ id: p.id, docType, branchId: p.branchId, createdBy: p.userId, stock: [], money: lines, payload: { kind: p.kind, note: p.note ?? null, bankRef, partyName } }, tx);
+    await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: r.doc.id, rows: pay.map((x) => ({ ...x, partyName })) });
     if (p.kind !== 'debt') await audit(tx, { actor: p.actor, action: p.kind, entity: 'documents', entityId: r.doc.id, after: { amount: amt.toFixed(0), method, note: p.note ?? null, bankRef } });
     return { docNo: r.doc.docNo, duplicate: false };
   });
@@ -761,7 +769,18 @@ export async function cashBook(q: Q, branchId: string, account: 'cash' | 'bank',
     .from(moneyLedger)
     .where(and(eq(moneyLedger.branchId, branchId), eq(moneyLedger.account, account), lt(moneyLedger.txnTime, from)));
   const rows = await q
-    .select({ at: moneyLedger.txnTime, docNo: documents.docNo, docType: documents.docType, amount: moneyLedger.amount, memo: moneyLedger.memo })
+    .select({
+      at: moneyLedger.txnTime,
+      docNo: documents.docNo,
+      docType: documents.docType,
+      amount: moneyLedger.amount,
+      memo: moneyLedger.memo,
+      // W32: người nộp / người nhận của phiếu: tên ghi tay, không thì khách liên kết (bấm sang Khách hàng).
+      partyName: sql<string | null>`(select coalesce(p.party_name, c.name) from payments p left join customers c on c.id = p.customer_id
+        where p.doc_id = ${documents.id} and (p.party_name is not null or p.customer_id is not null) order by p.created_at limit 1)`,
+      customerId: sql<string | null>`(select p.customer_id from payments p where p.doc_id = ${documents.id} and p.customer_id is not null order by p.created_at limit 1)`,
+      customerCode: sql<string | null>`(select c.code from payments p join customers c on c.id = p.customer_id where p.doc_id = ${documents.id} order by p.created_at limit 1)`,
+    })
     .from(moneyLedger)
     .innerJoin(documents, eq(documents.id, moneyLedger.docId))
     .where(and(eq(moneyLedger.branchId, branchId), eq(moneyLedger.account, account), gte(moneyLedger.txnTime, from), lt(moneyLedger.txnTime, to)))

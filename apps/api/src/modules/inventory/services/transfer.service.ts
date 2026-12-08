@@ -476,14 +476,14 @@ export async function transferDetail(q: Db, id: string, branchIds: string[]) {
   const codeOf = new Map(su.rows.map((r) => [r.serial, r.product_code]));
   const codes = [...new Set(raw.map((l) => l.productCode ?? codeOf.get(l.serial!) ?? '').filter(Boolean))];
   const meta = codes.length
-    ? await q.execute<{ product_code: string; name: string; uom: string | null; location: string | null }>(sql`
-        select i.product_code, i.name, i.uom, i.location from items i join branches b on b.company_id = i.company_id
+    ? await q.execute<{ product_code: string; name: string; uom: string | null; location: string | null; spec: string | null }>(sql`
+        select i.product_code, i.name, i.uom, i.location, nullif(concat_ws(' · ', i.group_name, i.model, i.color, i.brand), '') spec from items i join branches b on b.company_id = i.company_id
         where b.id = ${t.fromBranchId} and i.product_code in (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})`)
     : { rows: [] };
   const m = new Map(meta.rows.map((r) => [r.product_code, r]));
   const lines = raw.map((l) => {
     const code = l.productCode ?? codeOf.get(l.serial!) ?? '';
-    return { productCode: code, serial: l.serial, name: m.get(code)?.name ?? code, uom: m.get(code)?.uom ?? null, location: m.get(code)?.location ?? null, qty: l.qty, value: l.value };
+    return { productCode: code, serial: l.serial, name: m.get(code)?.name ?? code, uom: m.get(code)?.uom ?? null, location: m.get(code)?.location ?? null, spec: m.get(code)?.spec ?? null, qty: l.qty, value: l.value };
   });
   const [extra] = await listTransfersByIds(q, [t]);
   const docNos = await q.execute<{ ship: string | null; recv: string | null }>(sql`select (select doc_no from documents where id = ${t.shipDocId}) ship, (select doc_no from documents where id = ${t.receiveDocId}) recv`);
