@@ -1,0 +1,495 @@
+/**
+ * Cổng DMS — nấc 1 (QT-00): nhận file DMS, nhận diện, lưu, cập nhật bản sao DMS, tự gắn mã DMS, báo lệch.
+ * Không gọi DMS, không ghi gì lên DMS.
+ */
+import { createHash } from 'node:crypto';
+import { and, desc, eq, isNull, ne, or } from 'drizzle-orm';
+import {
+  branches,
+  dmsDeliveryOrderLines,
+  dmsImportBatches,
+  dmsImportRows,
+  dmsSalesOrders,
+  dmsWorkOrderLines,
+  dmsWorkOrders,
+  dmsWarrantyClaims,
+  dmsWcs,
+  dmsDcClaims,
+  dmsClaimOrders,
+  dmsGsmClaims,
+  dmsMinmax,
+  dmsPartsStock,
+  dmsWarehouseScooters,
+  dmsPosoLines,
+  type Db,
+  type Tx,
+} from '@vin/db';
+import { DetectError, parseDmsFile, screenByCode, SCREENS, XlsxUnsafeError, type Alert, type ParseResult } from '@vin/dms';
+import { moneyToDb, parseVersionName } from '@vin/shared';
+import type { DmsEventBus } from '../../../common/dms-events.js';
+
+export interface ImportSummary {
+  batchId: string;
+  /** Đã thả file này trước đó → không nhập lại. */
+  duplicate: boolean;
+  screen: string | null;
+  dmsScreen: string | null;
+  dealerCode: string | null;
+  rowCount: number;
+  errorRows: { rowNo: number; errors: { field: string; message: string }[] }[];
+  missingRequired: string[];
+  unknownColumns: string[];
+  /** Số chứng từ PM vừa được tự gắn mã DMS. */
+  linked: number;
+  alerts: Alert[];
+}
+
+export class DmsImportError extends Error {
+  constructor(
+    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_BRANCH_CONFIRM' | 'DMS_FILE_MULTI_DEALER',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'DmsImportError';
+  }
+}
+
+const keyOf = (...parts: unknown[]) => parts.map((p) => (p == null ? '' : String(p))).join('|');
+
+export class DmsImportService {
+  constructor(
+    private readonly db: Db,
+    private readonly events: DmsEventBus,
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
+
+  /** File thả gần nhất của chi nhánh (kể cả file chưa gắn chi nhánh do không có Mã đại lý). */
+  async recent(branchId: string, limit = 50) {
+    const rows = await this.db
+      .select({
+        id: dmsImportBatches.id,
+        screen: dmsImportBatches.screen,
+        fileName: dmsImportBatches.fileName,
+        status: dmsImportBatches.status,
+        rowCount: dmsImportBatches.rowCount,
+        errorRowCount: dmsImportBatches.errorRowCount,
+        createdAt: dmsImportBatches.createdAt,
+      })
+      .from(dmsImportBatches)
+      .where(or(eq(dmsImportBatches.branchId, branchId), isNull(dmsImportBatches.branchId)))
+      .orderBy(desc(dmsImportBatches.createdAt))
+      .limit(limit);
+    return {
+      items: rows.map((r) => ({ ...r, dmsScreen: r.screen ? (screenByCode(r.screen)?.dmsScreen ?? r.screen) : null })),
+      screens: SCREENS.map((s) => ({ code: s.code, dmsScreen: s.dmsScreen, schedule: s.schedule })),
+    };
+  }
+
+  async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string; /** W21: đã xác nhận file không có Mã đại lý là của chi nhánh đang chọn. */ confirmBranch?: boolean } = {}): Promise<ImportSummary> {
+    const sha = createHash('sha256').update(buf).digest('hex');
+    // Trùng file theo từng chi nhánh (W10b): thả nhầm chi nhánh (file không có cột Mã đại lý) thì vẫn thả lại được ở chi nhánh đúng.
+    const same = await this.db.select().from(dmsImportBatches).where(eq(dmsImportBatches.fileSha256, sha));
+    const existing = same.find((b) => !opts.branchId || b.branchId === null || b.branchId === opts.branchId);
+    if (existing) {
+      return {
+        batchId: existing.id,
+        duplicate: true,
+        screen: existing.screen,
+        dmsScreen: null,
+        dealerCode: null,
+        rowCount: existing.rowCount,
+        errorRows: [],
+        missingRequired: existing.notes?.missingRequired ?? [],
+        unknownColumns: existing.notes?.unknownColumns ?? [],
+        linked: 0,
+        alerts: [],
+      };
+    }
+
+    let parsed: ParseResult;
+    try {
+      parsed = await parseDmsFile(fileName, buf, { screen: opts.screen });
+    } catch (e) {
+      if (e instanceof DetectError) throw new DmsImportError('DMS_FILE_UNKNOWN', e.message);
+      if (e instanceof XlsxUnsafeError) throw new DmsImportError('DMS_FILE_BAD', e.message);
+      throw e;
+    }
+    if (parsed.missingRequired.length) {
+      throw new DmsImportError(
+        'DMS_FILE_MISSING_COLUMNS',
+        `File ${parsed.screen.dmsScreen} thiếu cột: ${parsed.missingRequired.join(', ')}. Có thể VinFast đã đổi tên cột — báo người phụ trách phần mềm.`,
+      );
+    }
+
+    // File có nhiều Mã đại lý (W10b): không gán cả file cho đại lý ở dòng đầu. Riêng Kho Xe máy điện giữ mã đại lý từng xe.
+    if (parsed.screen.code !== 'warehouse_scooters') {
+      const dealers = [...new Set(parsed.rows.map((r) => r.data.dealerCode).filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim().toUpperCase()))];
+      if (dealers.length > 1) throw new DmsImportError('DMS_FILE_MULTI_DEALER', `File có nhiều Mã đại lý (${dealers.join(', ')}). Trên DMS lọc theo từng đại lý rồi xuất từng file.`);
+    }
+
+    return this.db.transaction(async (tx) => {
+      const branch = parsed.dealerCode
+        ? await tx.query.branches.findFirst({ where: eq(branches.dmsDealerCode, parsed.dealerCode) })
+        : opts.branchId
+          ? await tx.query.branches.findFirst({ where: eq(branches.id, opts.branchId) })
+          : undefined;
+      if (parsed.dealerCode && !branch) {
+        throw new DmsImportError('DMS_BRANCH_UNKNOWN', `Mã đại lý ${parsed.dealerCode} chưa gắn với chi nhánh nào trong phần mềm.`);
+      }
+      if (opts.branchId && branch && branch.id !== opts.branchId) {
+        throw new DmsImportError('DMS_BRANCH_MISMATCH', `File này của Mã đại lý ${branch.dmsDealerCode}, khác chi nhánh đang chọn. Đổi chi nhánh rồi thả lại.`);
+      }
+      const errorRows = parsed.rows.filter((r) => r.errors.length).map((r) => ({ rowNo: r.rowNo, errors: r.errors }));
+      const [batch] = await tx
+        .insert(dmsImportBatches)
+        .values({
+          screen: parsed.screen.code,
+          branchId: branch?.id ?? null,
+          fileName,
+          fileSha256: sha,
+          status: 'parsed',
+          rowCount: parsed.rows.length,
+          errorRowCount: errorRows.length,
+          notes: { missingRequired: parsed.missingRequired, unknownColumns: parsed.unknownColumns },
+          uploadedBy: opts.uploadedBy ?? null,
+        })
+        .returning({ id: dmsImportBatches.id });
+      const batchId = batch!.id;
+
+      for (let i = 0; i < parsed.rows.length; i += 500) {
+        await tx.insert(dmsImportRows).values(
+          parsed.rows.slice(i, i + 500).map((r) => ({ batchId, rowNo: r.rowNo, raw: r.raw as object, errors: r.errors })),
+        );
+      }
+
+      const good = parsed.rows.filter((r) => !r.errors.length).map((r) => r.data);
+      const ctx = { tx, batchId, branchId: branch?.id ?? null };
+      switch (parsed.screen.code) {
+        case 'delivery_orders':
+          await this.upsertDeliveryLines(ctx, good);
+          break;
+        case 'sales_orders_scooter':
+          await this.upsertSalesOrders(ctx, good);
+          break;
+        case 'work_orders':
+          await this.upsertWorkOrders(ctx, good);
+          break;
+        case 'work_order_lines':
+          await this.upsertWorkOrderLines(ctx, good);
+          break;
+        case 'warranty_claims':
+        case 'wcs':
+        case 'claim_dc':
+        case 'gsm':
+          await this.upsertMoneyClaims(parsed.screen.code, ctx, good);
+          break;
+        case 'poso':
+          await this.upsertPoso(ctx, good);
+          break;
+        case 'claim_orders':
+          await this.upsertClaimOrders(ctx, good);
+          break;
+        case 'as_parts_stock':
+        case 'report_minmax':
+        case 'warehouse_scooters':
+          if (!ctx.branchId) {
+            throw new DmsImportError('DMS_BRANCH_REQUIRED', `File ${parsed.screen.dmsScreen} không có Mã đại lý. Chọn chi nhánh rồi thả lại.`);
+          }
+          // W21: file thay cả bản DMS của chi nhánh; không có Mã đại lý thì hỏi lại đúng chi nhánh chưa (chọn nhầm sẽ xóa bản của chi nhánh kia).
+          if (!parsed.dealerCode && !opts.confirmBranch)
+            throw new DmsImportError('DMS_BRANCH_CONFIRM', `File ${parsed.screen.dmsScreen} không có Mã đại lý: sẽ thay toàn bộ bản DMS của chi nhánh ${branch?.name ?? ''}. Đúng là file của chi nhánh này?`);
+          await this.replacePartsSnapshot(parsed.screen.code, { ...ctx, branchId: ctx.branchId }, good);
+          break;
+      }
+
+      // Bộ ghép của các module (xưởng, bán xe, kho...) chạy trong cùng giao dịch: lỗi thì không nhận file.
+      const matched = await this.events.emit({ screen: parsed.screen.code, branchId: ctx.branchId, batchId, tx, now: this.clock() });
+
+      return {
+        batchId,
+        duplicate: false,
+        screen: parsed.screen.code,
+        dmsScreen: parsed.screen.dmsScreen,
+        dealerCode: parsed.dealerCode,
+        rowCount: parsed.rows.length,
+        errorRows,
+        missingRequired: parsed.missingRequired,
+        unknownColumns: parsed.unknownColumns,
+        linked: matched.linked,
+        alerts: matched.alerts,
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- bản sao DMS
+
+  private async upsertDeliveryLines(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        branchId: c.branchId,
+        dmsDoNo: r.dmsDoNo,
+        lineKey: keyOf(r.productCode, r.vin, r.lineNo),
+        dmsPosoNo: r.dmsPosoNo,
+        dmsPoNo: r.dmsPoNo,
+        dmsIssueNo: r.dmsIssueNo,
+        dmsSapDocNo: r.dmsSapDocNo,
+        dmsEinvoiceNo: r.dmsEinvoiceNo,
+        pgiAt: r.pgiAt,
+        category: r.category,
+        productCode: r.productCode,
+        productName: r.productName,
+        uom: r.uom,
+        qtyDelivered: r.qtyDelivered,
+        vin: r.vin,
+        wholesalePrice: moneyToDb(r.wholesalePrice),
+        dmsStatus: r.dmsStatus,
+        receivedAt: r.receivedAt,
+        lastBatchId: c.batchId,
+        updatedAt: this.clock(),
+      };
+      await c.tx.insert(dmsDeliveryOrderLines).values(v).onConflictDoUpdate({ target: [dmsDeliveryOrderLines.dmsDoNo, dmsDeliveryOrderLines.lineKey], set: v });
+    }
+  }
+
+  private async upsertSalesOrders(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        dmsSoCode: r.dmsSoCode,
+        branchId: c.branchId,
+        dmsStatus: r.dmsStatus,
+        dmsCreatedAt: r.createdAt,
+        customerName: r.customerName,
+        customerPhone: r.customerPhone,
+        salesperson: r.salesperson,
+        model: r.model,
+        productCode: r.productCode,
+        exteriorColor: r.exteriorColor,
+        vin: r.vin,
+        batteryService: r.batteryService,
+        deposit: moneyToDb(r.deposit),
+        dealerDiscount: moneyToDb(r.dealerDiscount),
+        totalAmount: moneyToDb(r.totalAmount),
+        invoicedAt: r.invoicedAt,
+        deliveredAt: r.deliveredAt,
+        lastBatchId: c.batchId,
+        updatedAt: this.clock(),
+      };
+      await c.tx.insert(dmsSalesOrders).values(v).onConflictDoUpdate({ target: dmsSalesOrders.dmsSoCode, set: v });
+    }
+  }
+
+  private async upsertWorkOrders(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        dmsRoNo: r.dmsRoNo,
+        branchId: c.branchId,
+        dmsStatus: r.dmsStatus,
+        vin: r.vin,
+        plateNo: r.plateNo,
+        serviceType: r.serviceType,
+        openedAt: r.roOpenedAt,
+        settledAt: r.settledAt,
+        completedAt: r.roCompletedAt,
+        totalAmount: moneyToDb(r.totalAmount),
+        lastBatchId: c.batchId,
+        updatedAt: this.clock(),
+      };
+      await c.tx.insert(dmsWorkOrders).values(v).onConflictDoUpdate({ target: dmsWorkOrders.dmsRoNo, set: v });
+    }
+  }
+
+  private async upsertWorkOrderLines(c: { tx: Tx; batchId: string }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        dmsRoNo: r.dmsRoNo,
+        lineKey: keyOf(r.lineType, r.itemCode, r.lineNo),
+        lineType: r.lineType,
+        itemCode: r.itemCode,
+        itemName: r.itemName,
+        payType: r.payType,
+        qty: r.qty,
+        qtyIssued: r.qtyIssued,
+        qtyReturned: r.qtyReturned,
+        unitPrice: moneyToDb(r.unitPrice),
+        discount: moneyToDb(r.discount),
+        lineAmount: moneyToDb(r.lineAmount),
+        lastBatchId: c.batchId,
+      };
+      await c.tx.insert(dmsWorkOrderLines).values(v).onConflictDoUpdate({ target: [dmsWorkOrderLines.dmsRoNo, dmsWorkOrderLines.lineKey], set: v });
+    }
+  }
+
+  // ---------------------------------------------------------------- file thứ Hai: tiền VinFast còn nợ
+  private async upsertMoneyClaims(screen: string, c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
+    for (const r of rows) {
+      if (screen === 'warranty_claims') {
+        const v = {
+          ...common,
+          dmsWcNo: r.dmsWcNo,
+          dmsStatus: r.dmsStatus,
+          dmsRoNo: r.dmsRoNo,
+          vin: r.vin,
+          dmsCreatedAt: r.createdAt,
+          warrantyType: r.warrantyType,
+          claimType: r.claimType,
+          laborAmountRequested: moneyToDb(r.laborAmountRequested),
+          partsAmountRequested: moneyToDb(r.partsAmountRequested),
+          totalRequested: moneyToDb(r.totalRequested)!,
+          approvedAmount: moneyToDb(r.approvedAmount),
+          approvedAt: r.approvedAt,
+          locked: r.locked,
+          reason: r.reason,
+          dmsWcsNo: r.dmsWcsNo,
+        };
+        await c.tx.insert(dmsWarrantyClaims).values(v).onConflictDoUpdate({ target: dmsWarrantyClaims.dmsWcNo, set: v });
+      } else if (screen === 'wcs') {
+        const v = {
+          ...common,
+          dmsWcsNo: r.dmsWcsNo,
+          settlementPeriod: r.settlementPeriod,
+          dmsCreatedAt: r.createdAt,
+          laborTotal: moneyToDb(r.wcsLaborTotal),
+          partsTotal: moneyToDb(r.wcsPartsTotal),
+          requestStatus: r.requestStatus,
+          lockStatus: r.lockStatus,
+        };
+        await c.tx.insert(dmsWcs).values(v).onConflictDoUpdate({ target: dmsWcs.dmsWcsNo, set: v });
+      } else if (screen === 'claim_dc') {
+        const v = {
+          ...common,
+          dmsDcNo: r.dmsDcNo,
+          dmsStatus: r.dmsStatus,
+          txnDate: r.txnDate,
+          dmsCreatedAt: r.createdAt,
+          claimTotal: moneyToDb(r.claimTotal)!,
+          ocrStatus: r.ocrStatus,
+          lastApprovedAt: r.lastApprovedAt,
+          reason: r.reason,
+        };
+        await c.tx.insert(dmsDcClaims).values(v).onConflictDoUpdate({ target: dmsDcClaims.dmsDcNo, set: v });
+      } else if (screen === 'gsm') {
+        const v = {
+          ...common,
+          dmsGsmNo: r.dmsGsmNo,
+          dmsStatus: r.dmsStatus,
+          paymentPeriod: r.paymentPeriod,
+          dmsRoNo: r.dmsRoNo,
+          dmsCreatedAt: r.createdAt,
+          amountPreVat: moneyToDb(r.gsmAmountPreVat),
+          amount: moneyToDb(r.gsmAmount)!,
+          invoiceNoToVf: r.invoiceNoToVf,
+          dmsSapFiDoc: r.dmsSapFiDoc,
+        };
+        await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: v });
+      }
+    }
+  }
+
+  /** T12B: Danh sách đơn hàng claim — cập nhật theo Mã đơn hàng. */
+  private async upsertClaimOrders(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        dmsSoCode: r.dmsSoCode as string,
+        branchId: c.branchId,
+        vin: r.vin ?? null,
+        programName: r.programName ?? null,
+        claimAmount: moneyToDb(r.claimAmount),
+        claimStatus: r.claimStatus as string,
+        dmsDcNo: r.dmsDcNo ?? null,
+        dmsEinvoiceNo: r.dmsEinvoiceNo ?? null,
+        invoicedAt: r.invoicedAt ?? null,
+        lastBatchId: c.batchId,
+        updatedAt: this.clock(),
+      };
+      await c.tx.insert(dmsClaimOrders).values(v).onConflictDoUpdate({ target: dmsClaimOrders.dmsSoCode, set: v });
+    }
+  }
+
+  /**
+   * File tuần phụ tùng là danh sách đầy đủ của chi nhánh: cập nhật theo mã, mã không còn trong file thì bỏ khỏi bản sao
+   * (bản sao DMS, không phải chứng từ). Mã lặp trong file: lấy dòng cuối.
+   */
+  private async replacePartsSnapshot(screen: string, c: { tx: Tx; batchId: string; branchId: string }, rows: Record<string, any>[]) {
+    const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
+    const byCode = new Map(screen === 'warehouse_scooters' ? [] : rows.map((r) => [r.productCode as string, r]));
+    for (const r of byCode.values()) {
+      if (screen === 'as_parts_stock') {
+        const v = {
+          ...common,
+          productCode: r.productCode,
+          productName: r.productName,
+          category: r.category,
+          uom: r.uom,
+          stockQty: r.stockQty,
+          retailPrice: moneyToDb(r.retailPrice),
+        };
+        await c.tx.insert(dmsPartsStock).values(v).onConflictDoUpdate({ target: [dmsPartsStock.branchId, dmsPartsStock.productCode], set: v });
+      } else {
+        const v = {
+          ...common,
+          productCode: r.productCode,
+          productName: r.productName,
+          minQty: r.minQty,
+          maxQty: r.maxQty,
+          stockQty: r.stockQty,
+          onRoQty: r.onRoQty,
+          onOrderQty: r.onOrderQty,
+          avgMonthlySales: r.avgMonthlySales,
+          reorderPoint: r.reorderPoint,
+          suggestedOrderQty: r.suggestedOrderQty,
+          retailPrice: moneyToDb(r.retailPrice),
+        };
+        await c.tx.insert(dmsMinmax).values(v).onConflictDoUpdate({ target: [dmsMinmax.branchId, dmsMinmax.productCode], set: v });
+      }
+    }
+    if (screen === 'warehouse_scooters') {
+      for (const r of new Map(rows.map((x) => [x.vin as string, x])).values()) {
+        const v = {
+          ...common,
+          vin: r.vin,
+          dmsDealerCode: r.dealerCode,
+          engineNo: r.engineNo,
+          batterySerial: r.batterySerial,
+          productCode: r.productCode,
+          productName: r.productName,
+          // W25: file chỉ có "Tên phiên bản" (FELIZ_2025_HT_Marble_Green_GNW) → tự tách dòng xe + màu.
+          model: r.model ?? parseVersionName(r.productName as string | null)?.line ?? null,
+          color: r.exteriorColor ?? (parseVersionName(r.productName as string | null)?.colorLabel || null),
+          dmsStatus: r.dmsStatus,
+          dmsWarehouse: r.dmsWarehouse,
+          stockInAt: r.stockInAt,
+        };
+        await c.tx.insert(dmsWarehouseScooters).values(v).onConflictDoUpdate({ target: dmsWarehouseScooters.vin, set: v });
+      }
+      await c.tx.delete(dmsWarehouseScooters).where(and(eq(dmsWarehouseScooters.branchId, c.branchId), ne(dmsWarehouseScooters.lastBatchId, c.batchId)));
+      return;
+    }
+    const t = screen === 'as_parts_stock' ? dmsPartsStock : dmsMinmax;
+    await c.tx.delete(t).where(and(eq(t.branchId, c.branchId), ne(t.lastBatchId, c.batchId)));
+  }
+
+  private async upsertPoso(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    for (const r of rows) {
+      const v = {
+        branchId: c.branchId,
+        dmsPoNo: r.dmsPoNo,
+        dmsPosoNo: r.dmsPosoNo,
+        lineKey: keyOf(r.productCode, r.lineNo),
+        dmsCreatedAt: r.createdAt,
+        orderType: r.orderType,
+        category: r.category,
+        productCode: r.productCode,
+        productName: r.productName,
+        qtyOrdered: r.qtyOrdered,
+        qtyConfirmed: r.qtyConfirmed,
+        wholesalePrice: moneyToDb(r.wholesalePrice),
+        desiredDate: r.desiredDate,
+        dmsStatus: r.dmsStatus,
+        lastBatchId: c.batchId,
+        updatedAt: this.clock(),
+      };
+      await c.tx.insert(dmsPosoLines).values(v).onConflictDoUpdate({ target: [dmsPosoLines.dmsPoNo, dmsPosoLines.lineKey], set: v });
+    }
+  }
+}

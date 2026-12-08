@@ -1,0 +1,168 @@
+/** T05 qua HTTP thật: quét nhận xe, xe nhận tạm, nhận DO phụ tùng một chạm / sửa dòng lệch, hàng ngoài, cảnh báo. */
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Test } from '@nestjs/testing';
+import type { INestApplication } from '@nestjs/common';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { freshDb, TEST_DB_URL } from '../../../test-kit/db.js';
+import { PostingEngine } from '../../ledger/index.js';
+import { hashPassword } from '../../platform/index.js';
+import { doMatcher } from '../index.js';
+
+const FIX = join(import.meta.dirname, '../../../../../../packages/dms/fixtures');
+const [V1, V2] = ['RPXV6AAA000000001', 'RPXV6AAA000000002'];
+const STUB = 'RPXV6AAA000000099';
+const DO_XE = '6000000001';
+const DO_PT = '6000000002';
+
+describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
+  let app: INestApplication;
+  let pool: pg.Pool;
+  let base: string;
+  let env: Awaited<ReturnType<typeof freshDb>>;
+  const tokens: Record<string, string> = {};
+  const wh: Record<string, string> = {};
+
+  beforeAll(async () => {
+    env = await freshDb();
+    pool = env.pool;
+    process.env.DATABASE_URL = TEST_DB_URL;
+    process.env.AUTH_SECRET = 's'.repeat(40);
+    const h = await hashPassword('matkhau-gia-1');
+    const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ('thukhogia', 'Thủ kho giả', $1, false) returning id`, [h]);
+    await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = 'warehouse'`, [u.rows[0].id, env.hb.branchId]);
+    const o = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ('chugia', 'Chủ giả', $1, false) returning id`, [h]);
+    await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = 'owner'`, [o.rows[0].id, env.hb.branchId]);
+    for (const r of (await pool.query(`select w.id, w.kind, b.dms_dealer_code dc from warehouses w join branches b on b.id = w.branch_id`)).rows) wh[`${r.dc}:${r.kind}`] = r.id;
+    await pool.query(`update branches set dms_alerts_from = '2026-01-01' where id = $1`, [env.hb.branchId]);
+
+    const { AppModule } = await import('../../../app.module.js');
+    const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = mod.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    await app.listen(0);
+    base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
+    for (const n of ['thukhogia', 'chugia']) {
+      const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
+      tokens[n] = ((await r.json()) as { token: string }).token;
+    }
+    // File sáng: DO xe (3 xe), Kho Xe máy điện (số máy, pin). DO phụ tùng giả thêm thẳng vào bản sao.
+    for (const s of ['delivery_orders', 'warehouse_scooters']) {
+      const f = `${s}_N64703_GIA.xlsx`;
+      const fd = new FormData();
+      fd.append('file', new Blob([readFileSync(join(FIX, f))]), f);
+      const r = await fetch(`${base}/dms-imports`, { method: 'POST', headers: { authorization: `Bearer ${tokens.chugia}`, 'x-branch-id': env.hb.branchId }, body: fd });
+      expect(r.status).toBe(201);
+    }
+    await pool.query(
+      `insert into dms_delivery_order_lines (branch_id, dms_do_no, line_key, category, product_code, product_name, uom, qty_delivered, wholesale_price, pgi_at)
+       values ($1, $2, 'PTGIA000001||1', 'Phụ tùng xe máy điện', 'PTGIA000001', 'Phụ tùng giả 1', 'PC', 10, 12000, now() - interval '3 days'),
+              ($1, $2, 'PTGIA000002||2', 'Phụ tùng xe máy điện', 'PTGIA000002', 'Phụ tùng giả 2', 'PC', 5, 30000, now() - interval '3 days')`,
+      [env.hb.branchId, DO_PT],
+    );
+    await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source) select company_id, 'external', 'NGOAI-MU-01', 'Mũ giả', 'qty', 'manual' from branches where id = $1`, [env.hb.branchId]);
+  });
+  afterAll(async () => {
+    await app?.close();
+    await pool?.end();
+  });
+
+  const call = async (user: string, method: string, path: string, body?: unknown, key?: string, branch = env.hb.branchId) => {
+    const r = await fetch(`${base}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${tokens[user]}`, 'x-branch-id': branch, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(key ? { 'idempotency-key': key } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  const alerts = async (code: string) => (await pool.query(`select dms_ref from alerts where code = $1 and resolved_at is null order by dms_ref`, [code])).rows.map((r) => r.dms_ref);
+  const resync = () => env.db.transaction((tx) => doMatcher(new PostingEngine(env.db))({ screen: 'delivery_orders', branchId: env.hb.branchId, batchId: randomUUID(), tx, now: new Date() }));
+  const money = async (account: string) => (await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = $1`, [account])).rows[0].s;
+
+  it('quét số khung: biết DO, số máy, pin; số máy khác DMS → không nhận', async () => {
+    const s = (await call('thukhogia', 'GET', `/receiving/vehicles/${V1.toLowerCase()}`)).body;
+    expect([s.status, s.dmsDoNo, s.engineNo, s.batterySerials, s.unitCost]).toEqual(['on_do', DO_XE, 'ENGGIA00001', ['PINGIA00001'], '28500000']);
+    const bad = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: V1, engineNo: 'KHAC' }] }, randomUUID());
+    expect(bad.body.code).toBe('VEH_SERIAL_MISMATCH');
+  });
+
+  it('Nhận 2 xe: vào kho theo giá DO, ghi phải trả VinFast, trả số DO để xác nhận trên app DMS', async () => {
+    const key = randomUUID();
+    const r = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: V1, engineNo: 'enggia00001' }, { vin: V2 }] }, key);
+    expect(r.status).toBe(201);
+    expect([r.body.docNo.slice(0, 11), r.body.dmsDoNos]).toEqual(['GRN-N64703-', [DO_XE]]);
+    expect(await money('ap_vf')).toBe('-57000000');
+    expect((await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: V1 }, { vin: V2 }] }, key)).body.duplicate).toBe(true);
+    expect((await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: V1 }] }, randomUUID())).body.code).toBe('SERIAL_IN_STOCK');
+  });
+
+  it('xe chưa có trên file DMS: nhận tạm giá 0 → file DO về thì tự bổ sung giá vốn', async () => {
+    expect((await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: STUB }] }, randomUUID())).body.code).toBe('VEH_STUB_NEEDS_CODE');
+    // W37: xe nhập tay phải chọn đúng mã xe có trong Hàng hóa.
+    const bad = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: STUB, productCode: 'KHONG-PHAI-XE' }] }, randomUUID());
+    expect(bad.body.code).toBe('VEH_CODE_UNKNOWN');
+    const r = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: STUB, productCode: 'EH9M_2026_BLK' }] }, randomUUID());
+    expect(r.status).toBe(201);
+    expect(await alerts('VEH_STUB_PENDING')).toEqual([STUB]);
+    await pool.query(
+      `insert into dms_delivery_order_lines (branch_id, dms_do_no, line_key, category, product_code, qty_delivered, vin, wholesale_price, pgi_at) values ($1, '6000000003', 'EH9M_2026_BLK|${STUB}|1', 'Xe máy điện', 'EH9M_2026_BLK', 1, $2, 29000000, now())`,
+      [env.hb.branchId, STUB],
+    );
+    await resync();
+    expect(await alerts('VEH_STUB_PENDING')).toEqual([]);
+    const v = (await pool.query(`select sum(value)::text v from stock_ledger where serial = $1`, [STUB])).rows[0].v;
+    expect(v).toBe('29000000');
+    expect(await money('ap_vf')).toBe('-86000000');
+  });
+
+  it('DO phụ tùng: báo chưa nhận; lệch phải có lý do; Nhận đủ phần còn lại một chạm', async () => {
+    expect(await alerts('DO_NOT_RECEIVED')).toContain(DO_PT);
+    const list = (await call('thukhogia', 'GET', '/receiving/dos')).body;
+    expect(list.map((d: any) => [d.dmsDoNo, d.received, d.lines.length])).toEqual([[DO_PT, false, 2]]);
+    const noReason = await call('thukhogia', 'POST', `/receiving/dos/${DO_PT}`, { warehouseId: wh['N64703:main'], edits: [{ productCode: 'PTGIA000002', qty: '4' }] }, randomUUID());
+    expect(noReason.body.code).toBe('RECEIPT_DIFF_NO_REASON');
+    const ok = await call('thukhogia', 'POST', `/receiving/dos/${DO_PT}`, { warehouseId: wh['N64703:main'], edits: [{ productCode: 'PTGIA000002', qty: '4', reason: 'thiếu 1 hộp' }] }, randomUUID());
+    expect([ok.status, ok.body.diffs]).toEqual([201, 1]);
+    const st = (await pool.query(`select product_code, sum(qty)::text q, sum(value)::text v from stock_ledger where product_code like 'PTGIA%' group by 1 order by 1`)).rows;
+    expect(st).toEqual([
+      { product_code: 'PTGIA000001', q: '10.000', v: '120000' },
+      { product_code: 'PTGIA000002', q: '4.000', v: '120000' },
+    ]);
+    expect(await alerts('DO_NOT_RECEIVED')).not.toContain(DO_PT);
+    expect(await alerts('RECEIPT_QTY_DIFF')).toEqual([`${DO_PT}/PTGIA000002`]);
+    expect((await call('thukhogia', 'POST', `/receiving/dos/${DO_PT}`, { warehouseId: wh['N64703:main'] }, randomUUID())).body.code).toBe('DO_ALREADY_RECEIVED');
+    expect((await call('thukhogia', 'GET', '/receiving/dos')).body[0].received).toBe(true);
+  });
+
+  it('DO có cả xe và phụ tùng: đã quét nhận xe vẫn nhận được phần phụ tùng', async () => {
+    await pool.query(
+      `insert into dms_delivery_order_lines (branch_id, dms_do_no, line_key, category, product_code, product_name, uom, qty_delivered, wholesale_price, pgi_at)
+       values ($1, $2, 'PTGIA000001||9', 'Phụ tùng xe máy điện', 'PTGIA000001', 'Phụ tùng giả 1', 'PC', 2, 12000, now())`,
+      [env.hb.branchId, DO_XE],
+    );
+    expect((await call('thukhogia', 'GET', '/receiving/dos')).body.find((d: any) => d.dmsDoNo === DO_XE)?.received).toBe(false);
+    const r = await call('thukhogia', 'POST', `/receiving/dos/${DO_XE}`, { warehouseId: wh['N64703:main'] }, randomUUID());
+    expect(r.status).toBe(201);
+    expect((await call('thukhogia', 'GET', '/receiving/dos')).body.find((d: any) => d.dmsDoNo === DO_XE)?.received).toBe(true);
+    expect((await call('thukhogia', 'POST', `/receiving/dos/${DO_XE}`, { warehouseId: wh['N64703:main'] }, randomUUID())).body.code).toBe('DO_ALREADY_RECEIVED');
+  });
+
+  it('nhận quá 1 ngày mà DMS chưa xác nhận → nhắc xác nhận trên app DMS', async () => {
+    await pool.query(`update receipts set created_at = now() - interval '2 days'`);
+    await resync();
+    expect(await alerts('DO_NOT_CONFIRMED_DMS')).toEqual(expect.arrayContaining([DO_PT, DO_XE]));
+  });
+
+  it('hàng ngoài: phải trả nhà cung cấp; hàng VinFast theo serial phải nhận theo DO; không có quyền ở chi nhánh khác', async () => {
+    const r = await call('thukhogia', 'POST', '/receiving/manual', { warehouseId: wh['N64703:main'], supplier: 'NCC Giả', lines: [{ productCode: 'NGOAI-MU-01', qty: '10', unitCost: '80000' }] }, randomUUID());
+    expect(r.status).toBe(201);
+    expect(await money('ap_supplier')).toBe('-800000');
+    const v = await call('thukhogia', 'POST', '/receiving/manual', { warehouseId: wh['N64703:main'], supplier: 'NCC Giả', lines: [{ productCode: 'EH9M_2026_BLK', qty: '1', unitCost: '1' }] }, randomUUID());
+    expect(v.body.code).toBe('RECEIPT_USE_DO');
+    const kb = await call('thukhogia', 'POST', '/receiving/manual', { warehouseId: wh['N64702:main'], supplier: 'x', lines: [{ productCode: 'NGOAI-MU-01', qty: '1', unitCost: '1' }] }, randomUUID(), env.kb.branchId);
+    expect(kb.status).toBe(403);
+  });
+});

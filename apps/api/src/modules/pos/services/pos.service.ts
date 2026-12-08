@@ -1,0 +1,320 @@
+/**
+ * T09 / QT-05 — bán quầy: quét mã, giá lẻ tự ra (bảng giá T03), thu tiền vào ca, in bill. DMS không làm gì (Q4 = không khai).
+ * Chứng từ BL: kho (giá vốn bình quân) + Nợ tiền/ngân hàng/khách nợ, Có doanh thu bán quầy + thuế GTGT đầu ra; Nợ giá vốn / Có hàng tồn.
+ */
+import { randomUUID } from 'node:crypto';
+import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { customers, documents, items, payments, retailSaleLines, retailSales, type Db } from '@vin/db';
+import { Decimal, money, vnToUtc } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
+import { pricesAt } from '../../catalog/index.js';
+import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf } from '../../inventory/index.js';
+import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
+import { requireApproval } from '../../approvals/index.js';
+import { audit, sellerOf } from '../../platform/index.js';
+
+const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
+
+export interface SaleIn {
+  warehouseId: string;
+  customerId?: string;
+  lines: { productCode: string; qty: string; discount?: string }[];
+  payments: { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string }[];
+  invoiceRequested?: boolean;
+  approvalId?: string;
+  priceBookId?: string;
+  /** W34: người bán; trống = người tạo. */
+  sellerId?: string;
+}
+
+export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
+  return db.transaction(async (tx) => {
+    const old = await tx.query.retailSales.findFirst({ where: eq(retailSales.id, p.id) });
+    if (old) return { sale: old, duplicate: true };
+    const wh = await warehouseOf(tx, p.dto.warehouseId);
+    if (wh.branchId !== p.branchId) throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Chỉ bán từ kho của chi nhánh đang chọn.', 403);
+    if (wh.kind === 'scrap' || wh.kind === 'in_transit') throw new DomainError('WAREHOUSE_NOT_FOR_SALE', `Không bán từ ${wh.name}.`);
+    const companyId = await companyOfBranch(tx, p.branchId);
+    if (p.dto.customerId) await customerCard(tx, p.branchId, p.dto.customerId);
+
+    const codes = [...new Set(p.dto.lines.map((l) => l.productCode))];
+    const found = await tx.select().from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
+    const byCode = new Map(found.map((i) => [i.productCode, i]));
+    for (const c of codes) {
+      const it = byCode.get(c);
+      if (!it) throw new DomainError('ITEM_NOT_FOUND', `Không có mã ${c} trong danh mục.`, 404);
+      if (!it.active) throw new DomainError('ITEM_INACTIVE', `Mã ${c} đã ngừng bán.`);
+      if (!RETAIL_KINDS.has(it.kind)) throw new DomainError('POS_ITEM_NOT_RETAIL', `Mã ${c} không bán tại quầy (xe bán theo đơn bán xe, công việc theo lệnh sửa chữa).`);
+    }
+    const prices = await pricesAt(tx, found.map((i) => i.id), { branchId: p.branchId, at: p.now, bookId: p.dto.priceBookId });
+    let priced;
+    try {
+      priced = priceSale(
+        p.dto.lines.map((l) => {
+          const it = byCode.get(l.productCode)!;
+          const price = prices.get(it.id);
+          if (!price) throw new DomainError('PRICE_MISSING', `Mã ${l.productCode} chưa có giá bán lẻ.`);
+          return { productCode: l.productCode, qty: new Decimal(l.qty), listPrice: price, discount: money(l.discount ?? '0'), vatRate: it.vatRate ?? CASH_THRESHOLDS.defaultVat };
+        }),
+      );
+    } catch (e) {
+      if (e instanceof RangeError) throw new DomainError('DISCOUNT_INVALID', e.message);
+      throw e;
+    }
+    const over = priced.lines.filter((l) => l.needsApproval);
+
+    const stock: StockLine[] = [];
+    const costs: Decimal[] = [];
+    await lockStocks(tx, wh.id, priced.lines.map((l) => l.productCode));
+    // W27 (anh dặn): bán đồ được cả hàng trong Kho quà tặng: kho chọn (Kho phụ tùng) không đủ mà Kho quà tặng đủ thì xuất từ Kho quà tặng.
+    const giftWh = wh.kind === 'main' ? await branchWarehouse(tx, p.branchId, 'gift') : null;
+    if (giftWh) await lockStocks(tx, giftWh, priced.lines.map((l) => l.productCode));
+    for (const l of priced.lines) {
+      const from = giftWh && (await qtyIn(tx, wh.id, l.productCode)).lt(l.qty) && (await qtyIn(tx, giftWh, l.productCode)).gte(l.qty) ? giftWh : wh.id;
+      const r = await issueLines(tx, from, l.productCode, l.qty);
+      stock.push(...r.lines);
+      costs.push(r.value);
+    }
+
+    const paid = p.dto.payments.reduce((s, x) => s.plus(money(x.amount)), new Decimal(0));
+    if (paid.gt(priced.total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn tiền hàng ${priced.total.toFixed(0)}đ. Tiền thối không ghi vào phiếu.`);
+    const debt = priced.total.minus(paid);
+    if (debt.gt(0) && !p.dto.customerId) throw new DomainError('DEBT_NEEDS_CUSTOMER', 'Khách nợ phải chọn khách hàng.');
+    // Giảm giá quá ngưỡng hoặc cho khách nợ: quản lý duyệt (chống thu tiền thật rồi ghi giảm giá / ghi nợ để lấy tiền).
+    if (over.length || debt.gt(0)) {
+      const overDiscount = over.reduce((s, l) => s.plus(l.discount), new Decimal(0));
+      const [cu] = p.dto.customerId ? await tx.select({ name: customers.name, phone: customers.phone }).from(customers).where(eq(customers.id, p.dto.customerId)) : [];
+      const who = cu ? `, khách «${cu.name}»${cu.phone ? ` (…${cu.phone.slice(-3)})` : ''}` : '';
+      const why = [over.length ? `giảm ${overDiscount.toFixed(0)}đ (${over.map((l) => l.productCode).join(', ')})` : '', debt.gt(0) ? `khách nợ ${debt.toFixed(0)}đ` : ''].filter(Boolean).join(', ');
+      await requireApproval(tx, {
+        branchId: p.branchId,
+        userId: p.userId,
+        canApprove: p.canApprove,
+        approvalId: p.dto.approvalId,
+        kind: 'pos_sale',
+        amount: overDiscount.plus(debt),
+        summary: `Bán quầy ${priced.total.toFixed(0)}đ${who}: ${why}`,
+        code: over.length ? 'DISCOUNT_NEEDS_APPROVAL' : 'DEBT_NEEDS_APPROVAL',
+        message: over.length ? `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${over.map((l) => l.productCode).join(', ')}): cần quản lý.` : `Khách nợ ${debt.toFixed(0)}đ: cần quản lý duyệt.`,
+        now: p.now,
+      });
+    }
+
+    const totalCost = costs.reduce((s, c) => s.plus(c), new Decimal(0));
+    const net = priced.lines.reduce((s, l) => s.plus(l.net), new Decimal(0));
+    const vat = priced.lines.reduce((s, l) => s.plus(l.vat), new Decimal(0));
+    const moneyLines: MoneyLine[] = [];
+    for (const x of tillRows(p.dto.payments)) if (money(x.amount).gt(0)) moneyLines.push({ account: x.method, amount: money(x.amount), memo: 'Bán quầy' });
+    moneyLines.push(...(await depositLines(tx, { customerId: p.dto.customerId, rows: p.dto.payments, memo: 'Bán quầy: trừ tiền cọc' })));
+    if (debt.gt(0)) moneyLines.push({ account: 'ar_customer', partner: p.dto.customerId!, amount: debt, memo: 'Bán quầy khách nợ' });
+    if (net.gt(0)) moneyLines.push({ account: 'revenue_retail', amount: net.neg(), memo: 'Bán quầy' });
+    if (vat.gt(0)) moneyLines.push({ account: 'vat_output', amount: vat.neg(), memo: 'Bán quầy' });
+    if (totalCost.gt(0)) {
+      moneyLines.push({ account: 'cogs', amount: totalCost, memo: 'Giá vốn bán quầy' });
+      moneyLines.push({ account: 'inventory', amount: totalCost.neg(), memo: 'Giá vốn bán quầy' });
+    }
+
+    const doc = await engine.post({ id: p.id, docType: 'BL', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines, payload: { saleId: p.id } }, tx);
+    const shiftId = await recordPayments(tx, {
+      branchId: p.branchId,
+      userId: p.userId,
+      docId: doc.doc.id,
+      rows: tillRows(p.dto.payments).map((x) => ({ direction: 'in', method: x.method, amount: money(x.amount), source: 'pos', refId: p.id, customerId: p.dto.customerId ?? null, bankRef: x.ref, bankAccountId: x.bankAccountId })),
+    });
+    const [sale] = await tx
+      .insert(retailSales)
+      .values({
+        id: p.id,
+        branchId: p.branchId,
+        warehouseId: wh.id,
+        shiftId,
+        customerId: p.dto.customerId ?? null,
+        total: priced.total.toFixed(0),
+        discount: priced.discount.toFixed(0),
+        paid: paid.toFixed(0),
+        debt: debt.toFixed(0),
+        invoiceRequested: !!p.dto.invoiceRequested,
+        docId: doc.doc.id,
+        createdBy: p.userId,
+        sellerId: await sellerOf(tx, p.branchId, p.userId, p.dto.sellerId),
+        createdAt: p.now,
+      })
+      .returning();
+    await tx.insert(retailSaleLines).values(
+      priced.lines.map((l, i) => ({
+        saleId: p.id,
+        productCode: l.productCode,
+        name: byCode.get(l.productCode)!.name,
+        qty: l.qty.toString(),
+        listPrice: l.listPrice.toFixed(0),
+        discount: l.discount.toFixed(0),
+        amount: l.amount.toFixed(0),
+        vatRate: l.vatRate,
+        cost: costs[i]!.toFixed(0),
+      })),
+    );
+    if (over.length) await audit(tx, { actor: p.actor, action: 'discount_over_limit', entity: 'retail_sales', entityId: p.id, after: { codes: over.map((l) => l.productCode) } });
+    return { sale: sale!, duplicate: false, docNo: doc.doc.docNo };
+  });
+}
+
+/** Hủy đơn bán quầy: chứng từ đảo (hàng về kho theo giá vốn cũ), tiền trả lại khách ghi ra ca của người hủy. */
+export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: string; key: string; branchId: string; reason: string; refundBankRef?: string; userId: string; actor: string }) {
+  return db.transaction(async (tx) => {
+    const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
+    if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
+    if (s.status === 'cancelled') {
+      // W22: bấm lại sau khi mạng rớt (cùng khóa) → trả kết quả cũ.
+      const [doc] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
+      if (doc || s.cancelReason === p.reason) return { docNo: doc?.docNo ?? null, duplicate: true };
+      throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
+    }
+    if (s.invoiceNo) throw new DomainError('SALE_INVOICED', `Đơn đã xuất hóa đơn ${s.invoiceNo}: hủy hóa đơn trước.`);
+    const lines = await tx.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id));
+    if (lines.some((l) => new Decimal(l.returnedQty).gt(0))) throw new DomainError('SALE_HAS_RETURNS', 'Đơn đã có hàng trả lại: làm "Trả lại hàng" cho phần còn lại thay vì hủy cả đơn.');
+    const rev = await engine.cancel({ id: p.key, docId: s.docId!, reason: p.reason, by: p.userId }, tx);
+    const paid = await tx.select().from(payments).where(and(eq(payments.docId, s.docId!), eq(payments.direction, 'in')));
+    // W22: khoản chuyển khoản đã khớp sao kê (tiền đã về thật) → hoàn là một lần chuyển khoản mới, cần mã giao dịch chuyển trả.
+    const settled = paid.filter((x) => x.method === 'bank' && x.reconciledAt);
+    if (settled.length && (p.refundBankRef ?? '').trim().length < 6)
+      throw new DomainError('REFUND_BANK_REF_REQUIRED', `Tiền chuyển khoản của đơn đã khớp sao kê: chuyển trả khách xong, ghi mã giao dịch chuyển trả rồi hủy.`);
+    const refunds: PaymentIn[] = paid.map((x) => ({
+      direction: 'out',
+      method: x.method,
+      amount: new Decimal(x.amount),
+      source: x.method === 'bank' && x.reconciledAt ? 'refund' : 'cancel',
+      refId: s.id,
+      customerId: s.customerId,
+      note: p.reason,
+      bankRef: x.method === 'bank' && x.reconciledAt ? p.refundBankRef!.trim() : x.bankRef,
+    }));
+    await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: rev.doc.id, rows: refunds });
+    await tx.update(retailSales).set({ status: 'cancelled', cancelReason: p.reason }).where(eq(retailSales.id, s.id));
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'retail_sales', entityId: s.id, after: { reason: p.reason, reversal: rev.doc.docNo } });
+    return { docNo: rev.doc.docNo, duplicate: false };
+  });
+}
+
+/**
+ * Khách trả lại một phần đơn quầy (phiếu TH): hàng về kho theo giá vốn lúc bán, giảm doanh thu và thuế theo tỷ lệ,
+ * trừ vào nợ của khách trước (nếu đơn có nợ), phần còn lại trả tiền ra ca người làm. Nhân viên cần quản lý duyệt.
+ */
+export async function returnSale(
+  db: Db,
+  engine: PostingEngine,
+  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank' | 'deposit'; bankRef?: string; reason: string; approvalId?: string }; now: Date },
+) {
+  return db.transaction(async (tx) => {
+    const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
+    if (old) return { docNo: old.docNo, duplicate: true };
+    const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
+    if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
+    if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
+    const lines = await tx.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id)).orderBy(asc(retailSaleLines.productCode));
+    const companyId = await companyOfBranch(tx, p.branchId);
+    const kinds = new Map((await tx.select({ c: items.productCode, k: items.kind }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, [...new Set(lines.map((l) => l.productCode))])))).map((x) => [x.c, x.k]));
+    const stock: StockLine[] = [];
+    const updates: { id: string; returned: Decimal }[] = [];
+    let refund = new Decimal(0);
+    let net = new Decimal(0);
+    let vat = new Decimal(0);
+    let cost = new Decimal(0);
+    for (const want of p.dto.lines) {
+      let left = new Decimal(want.qty);
+      if (left.lte(0)) throw new DomainError('VALIDATION_FAILED', 'Số lượng trả phải lớn hơn 0.');
+      // Cùng mã ở nhiều dòng giá khác nhau: trả theo dòng giá thấp nhất trước (W10b), không hoàn theo dòng giá cao.
+      const same = lines.filter((x) => x.productCode === want.productCode).sort((a, b) => new Decimal(a.amount).div(a.qty).cmp(new Decimal(b.amount).div(b.qty)));
+      for (const l of same) {
+        const done = updates.find((u) => u.id === l.id)?.returned ?? new Decimal(l.returnedQty);
+        const can = new Decimal(l.qty).minus(done);
+        if (can.lte(0) || left.lte(0)) continue;
+        const q = Decimal.min(can, left);
+        const part = (v: string) => new Decimal(v).mul(q).div(l.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        const amt = part(l.amount);
+        const c = part(l.cost);
+        const sv = splitVat(amt, l.vatRate);
+        refund = refund.plus(amt);
+        net = net.plus(sv.net);
+        vat = vat.plus(sv.vat);
+        cost = cost.plus(c);
+        stock.push({ warehouseId: s.warehouseId, itemKind: (kinds.get(l.productCode) ?? 'part') as StockLine['itemKind'], productCode: l.productCode, qty: q, value: c });
+        const u = updates.find((x) => x.id === l.id);
+        if (u) u.returned = done.plus(q);
+        else updates.push({ id: l.id, returned: done.plus(q) });
+        left = left.minus(q);
+      }
+      if (left.gt(0)) throw new DomainError('RETURN_TOO_MUCH', `Mã ${want.productCode}: trả nhiều hơn số đã bán (còn trả được ít hơn ${want.qty}).`);
+    }
+    const bankRef = p.dto.bankRef?.trim() || null;
+    await requireApproval(tx, {
+      branchId: p.branchId,
+      userId: p.userId,
+      canApprove: p.canApprove,
+      approvalId: p.dto.approvalId,
+      kind: 'pos_return',
+      amount: refund,
+      summary: `Khách trả lại hàng đơn quầy, hoàn ${refund.toFixed(0)}đ: ${p.dto.reason}`,
+      code: 'RETURN_NEEDS_APPROVAL',
+      message: 'Trả lại hàng cần quản lý duyệt.',
+      now: p.now,
+    });
+    // Đơn có nợ: trừ nợ khách trước, còn lại mới trả tiền. W22: khóa nợ của khách (thu nợ cùng lúc chờ nhau).
+    if (s.customerId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + s.customerId}))`);
+    const owed = s.customerId && new Decimal(s.debt).gt(0) ? Decimal.max(0, await customerDebt(tx, s.customerId)) : new Decimal(0);
+    const offDebt = Decimal.min(owed, new Decimal(s.debt), refund);
+    const cashBack = refund.minus(offDebt);
+    if (cashBack.gt(0) && p.dto.method === 'bank' && !bankRef) throw new DomainError('BANK_REF_REQUIRED', 'Trả bằng chuyển khoản phải ghi mã giao dịch.');
+    const money_: MoneyLine[] = [];
+    if (net.gt(0)) money_.push({ account: 'revenue_retail', amount: net, memo: 'Khách trả lại hàng' });
+    if (vat.gt(0)) money_.push({ account: 'vat_output', amount: vat, memo: 'Khách trả lại hàng' });
+    if (offDebt.gt(0)) money_.push({ account: 'ar_customer', partner: s.customerId!, amount: offDebt.neg(), memo: 'Trả hàng trừ nợ' });
+    // Trả về tiền cọc của khách (W10b): không chi tiền ra khỏi két; khách dùng cho lần mua sau.
+    if (p.dto.method === 'deposit' && cashBack.gt(0) && !s.customerId) throw new DomainError('DEPOSIT_NO_CUSTOMER', 'Đơn không có khách: không trả về tiền cọc được, chọn tiền mặt hoặc chuyển khoản.');
+    if (cashBack.gt(0) && p.dto.method === 'deposit') money_.push({ account: 'customer_deposit', partner: s.customerId!, amount: cashBack.neg(), memo: 'Trả hàng: giữ làm tiền cọc' });
+    else if (cashBack.gt(0)) money_.push({ account: p.dto.method, amount: cashBack.neg(), memo: 'Trả tiền khách trả hàng' });
+    if (cost.gt(0)) {
+      money_.push({ account: 'inventory', amount: cost, memo: 'Hàng trả lại về kho' });
+      money_.push({ account: 'cogs', amount: cost.neg(), memo: 'Hàng trả lại về kho' });
+    }
+    const doc = await engine.post({ id: p.key, docType: 'TH', branchId: p.branchId, createdBy: p.userId, stock, money: money_, payload: { saleId: s.id, reason: p.dto.reason } }, tx);
+    if (p.dto.method !== 'deposit') await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef }] });
+    for (const u of updates) await tx.update(retailSaleLines).set({ returnedQty: u.returned.toString() }).where(eq(retailSaleLines.id, u.id));
+    await audit(tx, { actor: p.actor, action: 'return', entity: 'retail_sales', entityId: s.id, after: { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), lines: p.dto.lines, reason: p.dto.reason } });
+    return { docNo: doc.doc.docNo, refund: refund.toFixed(0), offDebt: offDebt.toFixed(0), cashBack: cashBack.toFixed(0), duplicate: false };
+  });
+}
+
+/** Ghi số hóa đơn điện tử (xuất ở nơi khác tới khi chốt Q3). `null` = gỡ số (hóa đơn đã hủy bên nơi xuất), chỉ quản lý. */
+export async function setInvoice(db: Db, p: { saleId: string; branchId: string; invoiceNo: string | null; canManage: boolean; actor: string }) {
+  return db.transaction(async (tx) => {
+    const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId));
+    if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
+    if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
+    if (s.invoiceNo && s.invoiceNo !== p.invoiceNo && !p.canManage) throw new DomainError('INVOICE_LOCKED', `Đơn đã ghi hóa đơn ${s.invoiceNo}: chỉ quản lý sửa hoặc gỡ được.`, 403);
+    const [r] = await tx.update(retailSales).set({ invoiceNo: p.invoiceNo, invoiceRequested: true }).where(eq(retailSales.id, s.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'invoice', entity: 'retail_sales', entityId: s.id, before: { invoiceNo: s.invoiceNo }, after: { invoiceNo: p.invoiceNo } });
+    return r!;
+  });
+}
+
+/** Đơn bán quầy trong ngày (giờ VN), kèm dòng; `invoicePending` = khách lấy hóa đơn mà chưa có số. */
+export async function salesOfDay(db: Db, branchId: string, day: string) {
+  const [y, m, d] = day.split('-').map(Number);
+  const from = vnToUtc(y!, m!, d!);
+  const to = new Date(from.getTime() + 86_400_000);
+  const sales = await db.select().from(retailSales).where(and(eq(retailSales.branchId, branchId), gte(retailSales.createdAt, from), lt(retailSales.createdAt, to))).orderBy(asc(retailSales.createdAt));
+  const lines = sales.length ? await db.select().from(retailSaleLines).where(inArray(retailSaleLines.saleId, sales.map((s) => s.id))) : [];
+  return sales.map((s) => ({ ...s, invoicePending: s.status === 'posted' && s.invoiceRequested && !s.invoiceNo, lines: lines.filter((l) => l.saleId === s.id) }));
+}
+
+/** W27: một hóa đơn bán đồ (màn Hóa đơn bấm vào xem): dòng hàng, tiền thu. */
+export async function saleDetail(db: Db, branchId: string, id: string) {
+  const [s] = await db.select().from(retailSales).where(and(eq(retailSales.id, id), eq(retailSales.branchId, branchId)));
+  if (!s) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy hóa đơn.', 404);
+  const lines = await db.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, id));
+  const pays = await db.select({ method: payments.method, direction: payments.direction, amount: payments.amount, bankRef: payments.bankRef, createdAt: payments.createdAt }).from(payments).where(eq(payments.refId, id));
+  return { ...s, lines, payments: pays };
+}
+
+export const newKey = () => randomUUID();

@@ -1,0 +1,251 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796550300559,
+      "tag": "0000_nen_mong",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796550316743,
+      "tag": "0001_cong_dms",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796551135591,
+      "tag": "0002_nguoi_dung_chung_tu_so",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796553578854,
+      "tag": "0003_tien_vinfast",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796554002905,
+      "tag": "0004_danh_muc_bang_gia",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796554469493,
+      "tag": "0005_kho_the_xe_kiem_ke",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796554953388,
+      "tag": "0006_nhan_hang",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796555256456,
+      "tag": "0007_dat_hang",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796555534105,
+      "tag": "0008_quy_ban_quay",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796556049063,
+      "tag": "0009_ban_xe",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796556522441,
+      "tag": "0010_xuong",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796556896034,
+      "tag": "0011_dau_ky",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796557433053,
+      "tag": "0012_bao_hanh",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796557938717,
+      "tag": "0013_claim_dc_gsm",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796558468542,
+      "tag": "0014_cong_no_vf",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796558962360,
+      "tag": "0015_bang_lech",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796559235963,
+      "tag": "0016_tro_ly",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796559460178,
+      "tag": "0017_ban_hang_web",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796564236847,
+      "tag": "0018_anh",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796573741068,
+      "tag": "0019_xin_duyet_doi_chieu",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796577062523,
+      "tag": "0020_canh_bao_theo_chi_nhanh",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796625316397,
+      "tag": "0021_w21_ma_de_nghi_cu",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796635916133,
+      "tag": "0022_w24_ban_xe_kem_qua",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796638139997,
+      "tag": "0023_w25_ban_xe_khach",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796643726898,
+      "tag": "0024_w26_ba_kho_tai_khoan",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796643727764,
+      "tag": "0025_w26_tao_kho_qua",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796657730600,
+      "tag": "0026_w28_kho",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796658621372,
+      "tag": "0027_w29_khach",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796659511024,
+      "tag": "0028_w29_ma_khach",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796660479835,
+      "tag": "0029_w30_gia_chuyen",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796688940057,
+      "tag": "0030_w32_nguoi_nop",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796691417271,
+      "tag": "0031_w34_nguoi_ban_hoa_hong",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796693995667,
+      "tag": "0032_w35_kho_chung",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796696125010,
+      "tag": "0033_w38_ho_so_nhan_vien",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796708115318,
+      "tag": "0034_w39_ncc_loai_thu_chi",
+      "breakpoints": true
+    }
+  ]
+}

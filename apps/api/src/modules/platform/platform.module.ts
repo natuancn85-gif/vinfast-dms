@@ -1,0 +1,27 @@
+import { Global, Module } from '@nestjs/common';
+import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
+import type { Db } from '@vin/db';
+import { ErrorFilter } from '../../common/domain-error.js';
+import { IdempotencyLockInterceptor } from '../../common/idempotency-lock.interceptor.js';
+import { DB } from '../../db.provider.js';
+import { AuthController } from './controllers/auth.controller.js';
+import { HealthController } from './controllers/health.controller.js';
+import { StaffController } from './controllers/staff.controller.js';
+import { AUTH_SECRET, AuthGuard } from './services/auth.guard.js';
+import { AuthService } from './services/auth.service.js';
+import { authSecret } from './services/token.js';
+
+/** Nền tảng: đăng nhập, phân quyền theo chi nhánh, lỗi `{ code, message }`. */
+@Global()
+@Module({
+  controllers: [AuthController, HealthController, StaffController],
+  providers: [
+    { provide: AUTH_SECRET, useFactory: authSecret },
+    { provide: AuthService, inject: [DB, AUTH_SECRET], useFactory: (db: Db, s: string) => new AuthService(db, s) },
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_FILTER, useClass: ErrorFilter },
+    { provide: APP_INTERCEPTOR, useClass: IdempotencyLockInterceptor },
+  ],
+  exports: [AuthService],
+})
+export class PlatformModule {}

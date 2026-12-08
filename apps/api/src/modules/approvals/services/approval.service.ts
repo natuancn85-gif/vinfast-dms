@@ -1,0 +1,191 @@
+/**
+ * W9 — Xin duyệt: việc vượt ngưỡng của nhân viên được quản lý duyệt từ máy khác (điện thoại), không cần đổi người đăng nhập.
+ * Luồng: lệnh bị chặn trả 403 kèm `approval` → nhân viên bấm "Xin duyệt" (POST /approvals/requests) → quản lý duyệt
+ * → nhân viên gửi lại lệnh kèm `approvalId` → `requireApproval` kiểm và đánh dấu đã dùng (một lần).
+ * Người có quyền duyệt tự làm: ghi một dòng `self = true` để chủ đại lý xem lại.
+ */
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
+import { Decimal, hasPermission, needsOwner } from '@vin/shared';
+import { DomainError } from '../../../common/domain-error.js';
+import { audit } from '../../platform/index.js';
+
+type Q = Db | Tx;
+
+/** Loại việc cần duyệt và tên hiển thị. */
+export const APPROVAL_REQUEST_KINDS = {
+  expense: 'Phiếu chi vượt hạn mức ngày',
+  deposit_bank: 'Nộp tiền mặt vào ngân hàng',
+  deposit_refund: 'Trả lại tiền cọc / trả trước cho khách',
+  pos_sale: 'Bán quầy: giảm giá vượt ngưỡng hoặc cho khách nợ',
+  pos_return: 'Khách trả lại hàng bán quầy',
+  ro_price: 'Lệnh xưởng: giảm giá, giá công gõ tay, dòng nội bộ',
+  ro_debt: 'Đóng lệnh xưởng cho khách nợ',
+  vehicle_debt: 'Giao xe khi khách chưa trả đủ',
+  price_date: 'Bán xe lấy giá ngày cũ',
+  shift_open_gap: 'Mở ca với tiền đầu ca khác cuối ca trước',
+} as const;
+
+/**
+ * W14: quyền chuyên môn người duyệt phải có cho từng loại việc (ngoài `approve.manager` / `approve.owner`).
+ * Vai trò tự đặt có `approve.manager` (vd. quản lý xưởng) không duyệt được việc ngoài phần mình.
+ */
+export const APPROVAL_DOMAIN_PERMISSION: Record<string, string> = {
+  expense: 'money.view',
+  deposit_bank: 'money.view',
+  deposit_refund: 'money.view',
+  shift_cash_diff: 'money.view',
+  shift_open_gap: 'money.view',
+  pos_sale: 'sales.manage',
+  pos_return: 'sales.manage',
+  vehicle_debt: 'sales.manage',
+  vehicle_discount: 'sales.manage',
+  price_date: 'sales.manage',
+  ro_price: 'money.view',
+  ro_debt: 'money.view',
+  count_diff: 'stock.count',
+};
+
+/** Người duyệt có quyền chuyên môn của loại việc. */
+export async function assertApproveDomain(q: Q, p: { userId: string; branchId: string; kind: string }) {
+  const need = APPROVAL_DOMAIN_PERMISSION[p.kind];
+  if (!need || (await hasBranchPermission(q, p.userId, p.branchId, need))) return;
+  throw new DomainError('APPROVE_NOT_YOUR_AREA', 'Việc này ngoài phần bạn phụ trách: nhờ quản lý cửa hàng hoặc chủ đại lý duyệt.', 403);
+}
+export type ApprovalRequestKind = keyof typeof APPROVAL_REQUEST_KINDS;
+
+/** Người dùng có quyền ở chi nhánh (đọc trong giao dịch, không tin vào máy khách). */
+export async function hasBranchPermission(q: Q, userId: string, branchId: string, perm: string) {
+  const rows = await q
+    .select({ perms: roles.permissions })
+    .from(userBranchRoles)
+    .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+    .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
+  return rows.some((r) => hasPermission(r.perms, perm));
+}
+
+/**
+ * Duyệt theo mức (W10): việc vượt ngưỡng quản lý (`APPROVAL_LEVELS`) thì người duyệt phải có `approve.owner` (chủ đại lý).
+ * Dùng ở mọi chỗ quản lý bấm duyệt: ca lệch tiền, ưu đãi xe, kiểm kê, phiếu xin duyệt.
+ */
+export async function assertApproveLevel(q: Q, p: { userId: string; branchId: string; kind: string; amount: Decimal | null }) {
+  if (!needsOwner(p.kind, p.amount)) return;
+  if (await hasBranchPermission(q, p.userId, p.branchId, 'approve.owner')) return;
+  throw new DomainError('NEEDS_OWNER_APPROVAL', `Số tiền ${p.amount!.abs().toFixed(0)}đ vượt ngưỡng quản lý: chủ đại lý duyệt.`, 403);
+}
+
+/** Duyệt xong phải dùng trong 1 ngày. */
+const VALID_MS = 86_400_000;
+
+export interface NeedApproval {
+  branchId: string;
+  userId: string;
+  canApprove: boolean;
+  approvalId?: string | null;
+  kind: ApprovalRequestKind;
+  amount?: Decimal | null;
+  summary: string;
+  /** Mã lỗi khi chưa được duyệt (giữ mã cũ cho màn hình, test). */
+  code: string;
+  message: string;
+  now?: Date;
+}
+
+/** Gọi trong giao dịch của lệnh. Không đủ điều kiện thì ném 403 kèm `approval` để màn hình hiện nút "Xin duyệt". */
+export async function requireApproval(tx: Tx, p: NeedApproval) {
+  const now = p.now ?? new Date();
+  const amount = p.amount ? p.amount.toFixed(0) : null;
+  // Quản lý tự làm: chỉ trong ngưỡng của quản lý; vượt thì như nhân viên, xin chủ đại lý duyệt.
+  // W15: tự duyệt cũng phải có quyền chuyên môn của việc (quản lý xưởng tự lập phiếu chi thì như nhân viên, xin duyệt).
+  const domain = APPROVAL_DOMAIN_PERMISSION[p.kind];
+  const selfOk =
+    p.canApprove &&
+    (!domain || (await hasBranchPermission(tx, p.userId, p.branchId, domain))) &&
+    (!needsOwner(p.kind, p.amount) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')));
+  if (selfOk) {
+    await tx.insert(approvalRequests).values({ id: crypto.randomUUID(), branchId: p.branchId, kind: p.kind, amount, summary: p.summary, status: 'used', self: true, requestedBy: p.userId, decidedBy: p.userId, decidedAt: now, usedAt: now });
+    return;
+  }
+  if (p.approvalId) {
+    const [a] = await tx.select().from(approvalRequests).where(eq(approvalRequests.id, p.approvalId)).for('update');
+    const bad = (why: string) => new DomainError('APPROVAL_INVALID', `Phiếu duyệt không dùng được: ${why}.`, 403);
+    if (!a || a.branchId !== p.branchId) throw bad('không tìm thấy');
+    if (a.requestedBy !== p.userId) throw bad('không phải phiếu của bạn');
+    if (a.kind !== p.kind) throw bad('khác loại việc');
+    if (a.status === 'pending') throw new DomainError('APPROVAL_PENDING', 'Quản lý chưa duyệt. Chờ duyệt rồi bấm lại.', 403);
+    if (a.status === 'rejected') throw bad('quản lý không duyệt');
+    if (a.status === 'used') throw bad('đã dùng rồi');
+    if (now.getTime() - (a.decidedAt ?? a.createdAt).getTime() > VALID_MS) throw bad('quá 1 ngày, xin duyệt lại');
+    if (amount !== null && (a.amount === null || new Decimal(a.amount).lt(amount))) throw bad(`duyệt ${a.amount ?? 0}đ, việc này ${amount}đ`);
+    // W12: phiếu duyệt gắn với ĐÚNG việc đã xin (nội dung do máy chủ lập từ chính lệnh: khách, mã hàng, số tiền, lý do).
+    // Xin duyệt một đằng rồi dùng cho đơn khác cùng loại → không khớp nội dung → không dùng được.
+    if (a.summary !== p.summary) throw bad(`khác việc đã xin duyệt ("${a.summary}"). Xin duyệt lại cho việc này`);
+    await tx.update(approvalRequests).set({ status: 'used', usedAt: now }).where(eq(approvalRequests.id, a.id));
+    return;
+  }
+  const owner = needsOwner(p.kind, p.amount);
+  const who = owner ? 'chủ đại lý' : 'quản lý';
+  const message = owner ? p.message.replace(/quản lý duyệt/g, 'chủ đại lý duyệt') : p.message;
+  throw new DomainError(p.code, `${message} Bấm "Xin duyệt" để ${who} duyệt trên máy của họ.`, 403, { approval: { kind: p.kind, amount, summary: p.summary, level: owner ? 'owner' : 'manager' } });
+}
+
+export async function createApprovalRequest(db: Db, p: { id: string; branchId: string; userId: string; actor: string; kind: ApprovalRequestKind; amount?: string; summary: string }) {
+  return db.transaction(async (tx) => {
+    const [old] = await tx.select().from(approvalRequests).where(eq(approvalRequests.id, p.id));
+    // W17: khóa gửi trùng của người / chi nhánh khác → báo trùng khóa, không trả phiếu của người khác.
+    if (old && (old.requestedBy !== p.userId || old.branchId !== p.branchId || old.kind !== p.kind)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
+    if (old) return old;
+    // W17: chống làm ngập hộp duyệt: mỗi người tối đa 20 phiếu xin duyệt đang chờ ở một chi nhánh.
+    const [n] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(approvalRequests)
+      .where(and(eq(approvalRequests.branchId, p.branchId), eq(approvalRequests.requestedBy, p.userId), eq(approvalRequests.status, 'pending')));
+    if (n!.n >= 20) throw new DomainError('APPROVAL_TOO_MANY', 'Bạn đang có 20 phiếu xin duyệt chưa ai xử lý. Chờ duyệt bớt rồi xin tiếp.', 429);
+    const [r] = await tx.insert(approvalRequests).values({ id: p.id, branchId: p.branchId, kind: p.kind, amount: p.amount ?? null, summary: p.summary, requestedBy: p.userId }).returning();
+    await audit(tx, { actor: p.actor, action: 'request', entity: 'approval_requests', entityId: r!.id, after: { kind: p.kind, amount: p.amount ?? null, summary: p.summary } });
+    return r!;
+  });
+}
+
+export async function getApprovalRequest(q: Q, branchId: string, id: string, userId: string, canSeeAll: boolean) {
+  const [a] = await q.select().from(approvalRequests).where(eq(approvalRequests.id, id));
+  if (!a || a.branchId !== branchId || (!canSeeAll && a.requestedBy !== userId)) throw new DomainError('APPROVAL_NOT_FOUND', 'Không tìm thấy phiếu xin duyệt.', 404);
+  return a;
+}
+
+export async function decideApprovalRequest(db: Db, p: { branchId: string; id: string; userId: string; actor: string; approve: boolean; note?: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const [a] = await tx.select().from(approvalRequests).where(eq(approvalRequests.id, p.id)).for('update');
+    if (!a || a.branchId !== p.branchId) throw new DomainError('APPROVAL_NOT_FOUND', 'Không tìm thấy phiếu xin duyệt.', 404);
+    if (a.status !== 'pending') throw new DomainError('APPROVAL_NOT_PENDING', 'Phiếu này đã được xử lý.');
+    if (a.requestedBy === p.userId) throw new DomainError('APPROVAL_SELF', 'Không tự duyệt việc của mình.', 403);
+    if (p.approve) {
+      await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: a.kind });
+      await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: a.kind, amount: a.amount ? new Decimal(a.amount) : null });
+    }
+    const [r] = await tx
+      .update(approvalRequests)
+      .set({ status: p.approve ? 'approved' : 'rejected', decidedBy: p.userId, decidedAt: p.now, decisionNote: p.note ?? null })
+      .where(eq(approvalRequests.id, a.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: p.approve ? 'approve' : 'reject', entity: 'approval_requests', entityId: a.id, after: { kind: a.kind, amount: a.amount, note: p.note ?? null } });
+    return r!;
+  });
+}
+
+/** Phiếu xin duyệt đang chờ (hộp duyệt). */
+export async function pendingApprovalRequests(q: Q, branchId: string) {
+  return q
+    .select({ a: approvalRequests, who: users.username })
+    .from(approvalRequests)
+    .innerJoin(users, eq(users.id, approvalRequests.requestedBy))
+    .where(and(eq(approvalRequests.branchId, branchId), eq(approvalRequests.status, 'pending')))
+    .orderBy(desc(approvalRequests.createdAt));
+}
+
+/** Lịch sử duyệt (cả quản lý tự duyệt) để chủ đại lý xem lại. */
+export async function approvalHistory(q: Q, branchId: string) {
+  const rows = await q.select().from(approvalRequests).where(eq(approvalRequests.branchId, branchId)).orderBy(desc(approvalRequests.createdAt)).limit(200);
+  const names = new Map((await q.select({ id: users.id, u: users.username }).from(users)).map((x) => [x.id, x.u]));
+  return rows.map((r) => ({ ...r, requestedByName: names.get(r.requestedBy) ?? null, decidedByName: r.decidedBy ? (names.get(r.decidedBy) ?? null) : null }));
+}

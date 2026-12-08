@@ -1,0 +1,10 @@
+{
+  "name": "Cửa hàng VinFast — phần mềm quản lý",
+  "short_name": "Cửa hàng",
+  "lang": "vi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1f3a68",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

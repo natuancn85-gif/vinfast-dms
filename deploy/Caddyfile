@@ -1,0 +1,29 @@
+# Cổng vào duy nhất của cửa hàng (W1): web + /api.
+# SITE_ADDRESS: ":80" = mạng trong cửa hàng (http://<IP máy chủ>);
+#               tên miền thật (vd. pm.cuahang.vn) = Caddy tự lấy chứng chỉ HTTPS.
+# Camera quét mã trên điện thoại cần HTTPS (hoặc localhost): dùng tên miền, hoặc ":443" kèm "tls internal" rồi cài chứng chỉ lên máy.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+		-Server
+	}
+	handle /api/* {
+		reverse_proxy api:3100
+	}
+	handle {
+		root * /srv
+		@static path /assets/*
+		header @static Cache-Control "public, max-age=31536000, immutable"
+		# Web bán hàng cho khách (W6): http(s)://<địa chỉ>/shop, không cần đăng nhập.
+		@shop path /shop /shop/
+		rewrite @shop /shop.html
+		@shell path / /index.html /shop.html /sw.js /manifest.webmanifest
+		header @shell Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
