@@ -10,6 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';
 import { KvCol, KvGrid, KvRow, Modal } from '../components/Modal';
+import { SupplierPick } from './Suppliers';
 import { useApi } from '../lib/use-api';
 
 interface Shift {
@@ -30,10 +31,12 @@ interface DayShift extends Shift {
   bank: string;
 }
 
-type VoucherKind = 'debt' | 'expense' | 'deposit_bank' | 'deposit_refund';
+type VoucherKind = 'debt' | 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay' | 'other_in';
 const VOUCHER_KINDS: { k: VoucherKind; dir: 'thu' | 'chi'; label: string }[] = [
   { k: 'debt', dir: 'thu', label: 'Thu nợ khách' },
+  { k: 'other_in', dir: 'thu', label: 'Thu khác' },
   { k: 'expense', dir: 'chi', label: 'Chi phí' },
+  { k: 'supplier_pay', dir: 'chi', label: 'Trả nợ nhà cung cấp' },
   { k: 'deposit_bank', dir: 'chi', label: 'Nộp tiền mặt vào ngân hàng' },
   { k: 'deposit_refund', dir: 'chi', label: 'Trả lại tiền cọc / trả trước cho khách' },
 ];
@@ -43,8 +46,86 @@ const VOUCHER_KINDS: { k: VoucherKind; dir: 'thu' | 'chi'; label: string }[] = [
  * trái Mã phiếu (tự động), Thời gian, Loại thu/chi, Hình thức, Mã giao dịch; phải Đối tượng (khách), Người nộp / nhận, Giá trị, Lý do.
  * `dir` giới hạn loại phiếu (thu chỉ có loại thu, chi chỉ có loại chi); `onClose` có thì hiện thành khung nổi.
  */
-export function Voucher({ onDone, onClose, dir, initial = dir === 'chi' ? 'expense' : 'debt' }: { onDone: () => void; onClose?: () => void; dir?: 'thu' | 'chi'; initial?: VoucherKind }) {
+interface CashCategory {
+  id: string;
+  direction: 'in' | 'out';
+  name: string;
+  affectPnl: boolean;
+  active: boolean;
+  defaultFor: string | null;
+}
+
+/** W39: chọn loại thu / chi (danh mục, cờ hạch toán KQKD), tạo nhanh loại mới ngay trong phiếu. */
+function CategoryPick({ direction, kind, value, onChange }: { direction: 'in' | 'out'; kind: VoucherKind; value: string; onChange: (id: string) => void }) {
+  const r = useApi<CashCategory[]>('/cash/categories');
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [pnl, setPnl] = useState(true);
+  const [err, setErr] = useState<Error | null>(null);
+  const list = (r.data ?? []).filter((c) => c.direction === direction && c.active);
+  const def = list.find((c) => c.defaultFor === kind);
+  const cur = list.find((c) => c.id === value) ?? def;
+  const add = async () => {
+    setErr(null);
+    try {
+      const c = await api<CashCategory>('/cash/categories', { body: { direction, name: name.trim(), affectPnl: pnl } });
+      setAdding(false);
+      setName('');
+      r.reload();
+      onChange(c.id);
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  return (
+    <>
+      <KvRow label={direction === 'in' ? 'Loại thu' : 'Loại chi'} hint={cur ? (cur.affectPnl ? 'Hạch toán vào kết quả kinh doanh.' : 'Không hạch toán vào kết quả kinh doanh.') : undefined}>
+        <select className="input" aria-label={direction === 'in' ? 'Loại thu' : 'Loại chi'} value={cur?.id ?? ''} onChange={(e) => (e.target.value === '+' ? setAdding(true) : onChange(e.target.value))}>
+          {list.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+          <option value="+">+ Thêm loại {direction === 'in' ? 'thu' : 'chi'} mới…</option>
+        </select>
+      </KvRow>
+      {adding && (
+        <div className="kv-check stack">
+          <span className="kv-inline">
+            <Input aria-label="Tên loại mới" autoFocus placeholder={direction === 'in' ? 'VD: Thu tiền thanh lý' : 'VD: Chi tiền điện'} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+            <Button disabled={name.trim().length < 2} onClick={add}>
+              Lưu loại
+            </Button>
+            <Button kind="ghost" onClick={() => setAdding(false)}>
+              Thôi
+            </Button>
+          </span>
+          <label className="row small">
+            <input type="checkbox" checked={pnl} onChange={(e) => setPnl(e.target.checked)} /> Hạch toán vào kết quả kinh doanh
+          </label>
+          <ErrorBox error={err} />
+        </div>
+      )}
+    </>
+  );
+}
+
+export function Voucher({
+  onDone,
+  onClose,
+  dir,
+  initial = dir === 'chi' ? 'expense' : 'debt',
+  presetSupplierId,
+}: {
+  onDone: () => void;
+  onClose?: () => void;
+  dir?: 'thu' | 'chi';
+  initial?: VoucherKind;
+  presetSupplierId?: string;
+}) {
   const [kind, setKind] = useState<VoucherKind>(initial);
+  const [categoryId, setCategoryId] = useState('');
+  const [supplierId, setSupplierId] = useState(presetSupplierId ?? '');
   const [method, setMethod] = useState<'cash' | 'bank'>('cash');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -57,9 +138,10 @@ export function Voucher({ onDone, onClose, dir, initial = dir === 'chi' ? 'expen
   const [ok, setOk] = useState<string | null>(null);
   const [now] = useState(() => new Date().toISOString());
   const kinds = VOUCHER_KINDS.filter((x) => !dir || x.dir === dir);
-  const isIn = kind === 'debt';
+  const isIn = kind === 'debt' || kind === 'other_in';
+  const isSup = kind === 'supplier_pay';
   const needRef = kind === 'deposit_bank' || method === 'bank';
-  const needNote = kind === 'expense' || kind === 'deposit_refund';
+  const needNote = kind === 'expense' || kind === 'deposit_refund' || kind === 'other_in';
   const needCust = kind === 'debt' || kind === 'deposit_refund';
   const title = dir === 'thu' ? 'Lập phiếu thu' : dir === 'chi' ? 'Lập phiếu chi' : 'Phiếu thu / chi';
   const go = async (approvalId?: string) => {
@@ -68,7 +150,7 @@ export function Voucher({ onDone, onClose, dir, initial = dir === 'chi' ? 'expen
     setOk(null);
     try {
       const r = await api<{ docNo?: string }>('/cash/vouchers', {
-        body: { kind, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: kind === 'deposit_bank' ? undefined : cust?.id, partyName: party.trim() || undefined, note: note || undefined, bankRef: needRef ? bankRef : undefined, approvalId },
+        body: { kind, categoryId: categoryId || undefined, supplierId: isSup ? supplierId : undefined, method: kind === 'deposit_bank' ? 'cash' : method, amount, customerId: kind === 'deposit_bank' || isSup ? undefined : cust?.id, partyName: party.trim() || undefined, note: note || undefined, bankRef: needRef ? bankRef : undefined, approvalId },
         idempotencyKey: key,
       });
       setOk(`Đã ghi phiếu${r?.docNo ? ` ${r.docNo}` : ''}.`);
@@ -88,7 +170,7 @@ export function Voucher({ onDone, onClose, dir, initial = dir === 'chi' ? 'expen
   const save = (
     <Button
       busy={busy}
-      disabled={!amount || (needCust && !cust) || (needNote && note.trim().length < 3) || (needRef && bankRef.trim().length < 3)}
+      disabled={!amount || (needCust && !cust) || (isSup && !supplierId) || (needNote && note.trim().length < 3) || (needRef && bankRef.trim().length < 3)}
       onClick={() => go()}
     >
       Lưu phiếu
@@ -104,8 +186,8 @@ export function Voucher({ onDone, onClose, dir, initial = dir === 'chi' ? 'expen
           <KvRow label="Thời gian">
             <Input aria-label="Thời gian" value={fmtDateTime(now)} disabled />
           </KvRow>
-          <KvRow label={isIn ? 'Loại thu' : 'Loại chi'} req>
-            <Select value={kind} onChange={(e) => setKind(e.target.value as VoucherKind)} aria-label="Loại phiếu">
+          <KvRow label="Kiểu phiếu" req>
+            <Select value={kind} onChange={(e) => (setKind(e.target.value as VoucherKind), setCategoryId(''))} aria-label="Loại phiếu">
               {kinds.map((x) => (
                 <option key={x.k} value={x.k}>
                   {x.label}
@@ -113,6 +195,7 @@ export function Voucher({ onDone, onClose, dir, initial = dir === 'chi' ? 'expen
               ))}
             </Select>
           </KvRow>
+          <CategoryPick direction={isIn ? 'in' : 'out'} kind={kind} value={categoryId} onChange={setCategoryId} />
           {kind !== 'deposit_bank' && (
             <KvRow label="Hình thức" req>
               <Select value={method} onChange={(e) => setMethod(e.target.value as typeof method)} aria-label="Hình thức">
@@ -128,7 +211,12 @@ export function Voucher({ onDone, onClose, dir, initial = dir === 'chi' ? 'expen
           )}
         </KvCol>
         <KvCol>
-          {kind !== 'deposit_bank' && (
+          {isSup && (
+            <KvRow label="Nhà cung cấp" req hint="Công nợ phải trả NCC giảm theo phiếu này.">
+              <SupplierPick value={supplierId} onChange={(id) => setSupplierId(id)} />
+            </KvRow>
+          )}
+          {kind !== 'deposit_bank' && !isSup && (
             <KvRow label={isIn ? 'Khách nộp' : 'Khách nhận'} req={needCust} hint={needCust ? 'Bắt buộc: công nợ của khách được trừ / cộng theo phiếu này.' : 'Không bắt buộc với chi phí.'}>
               <CustomerPicker value={cust} onChange={setCust} />
             </KvRow>

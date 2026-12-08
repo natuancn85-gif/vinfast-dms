@@ -14,7 +14,7 @@ import { Voucher } from './Cash';
 interface Book {
   opening: string;
   closing: string;
-  lines: { at: string; docNo: string; docType: string; amount: string; memo: string | null; partyName?: string | null; customerId?: string | null; customerCode?: string | null; customerPhone?: string | null; bankRef?: string | null; createdByName?: string | null; balance: string }[];
+  lines: { at: string; docNo: string; docType: string; amount: string; memo: string | null; partyName?: string | null; customerId?: string | null; customerCode?: string | null; customerPhone?: string | null; bankRef?: string | null; createdByName?: string | null; categoryName?: string | null; affectPnl?: boolean | null; status?: string; reversesId?: string | null; balance: string }[];
 }
 interface Debt {
   customerId: string;
@@ -58,17 +58,20 @@ function CashBook() {
   const [types, setTypes] = useState<string[]>([]);
   const [text, setText] = useState('');
   const [open, setOpen] = useState<'' | 'thu' | 'chi'>('');
+  const [pnl, setPnl] = useState<'' | 'yes' | 'no'>('');
+  const [cats, setCats] = useState<string[]>([]);
   const range = timeRange(time);
   const r = useApi<Book>('/cash/book', { account, from: range.from ?? '2000-01-01', to: range.to ?? today() });
   const lines = r.data?.lines ?? [];
+  const catOpts = [...new Set(lines.map((l) => l.categoryName ?? '-'))].map((c) => [c, c === '-' ? 'Phiếu tự động (bán, xưởng…)' : c] as const);
   const typeOpts = [...new Set(lines.map((l) => l.docType))].map((t) => [t, `${t} · ${(DOC_TYPES as Record<string, string>)[t] ?? t}`] as const);
   const rows = lines.filter(
-    (l) => (!dir || (dir === 'out') === l.amount.startsWith('-')) && (!types.length || types.includes(l.docType)) && matchText(text, [l.docNo, l.memo, l.partyName, l.customerCode, l.customerPhone, l.bankRef, l.createdByName, l.amount.replace('-', ''), l.docType, (DOC_TYPES as Record<string, string>)[l.docType]]),
+    (l) => (!dir || (dir === 'out') === l.amount.startsWith('-')) && (!types.length || types.includes(l.docType)) && (!cats.length || cats.includes(l.categoryName ?? '-')) && (!pnl || (pnl === 'yes') === !!l.affectPnl) && matchText(text, [l.categoryName, l.docNo, l.memo, l.partyName, l.customerCode, l.customerPhone, l.bankRef, l.createdByName, l.amount.replace('-', ''), l.docType, (DOC_TYPES as Record<string, string>)[l.docType]]),
   );
   const sumIn = rows.reduce((a, l) => (l.amount.startsWith('-') ? a : a + BigInt(l.amount)), 0n);
   const sumOut = rows.reduce((a, l) => (l.amount.startsWith('-') ? a + BigInt(l.amount.slice(1)) : a), 0n);
   const shown = [...rows].reverse();
-  const { view, pager } = usePager(shown, 'phiếu', JSON.stringify([account, time, dir, types, text]));
+  const { view, pager } = usePager(shown, 'phiếu', JSON.stringify([account, time, dir, types, text, cats, pnl]));
   return (
     <ListLayout
       filters={
@@ -79,7 +82,7 @@ function CashBook() {
           <FilterGroup title="Thời gian">
             <TimeFilter value={time} onChange={setTime} />
           </FilterGroup>
-          <FilterGroup title="Loại thu chi">
+          <FilterGroup title="Thu / chi">
             <ChipPick
               options={
                 [
@@ -92,8 +95,24 @@ function CashBook() {
               onChange={setDir}
             />
           </FilterGroup>
+          <FilterGroup title="Loại thu chi">
+            {catOpts.length ? <CheckList options={catOpts} value={cats} onChange={setCats} /> : <span className="small muted">Chưa có</span>}
+          </FilterGroup>
+          <FilterGroup title="Hạch toán KQKD">
+            <ChipPick
+              options={
+                [
+                  ['', 'Tất cả'],
+                  ['yes', 'Có'],
+                  ['no', 'Không'],
+                ] as const
+              }
+              value={pnl}
+              onChange={setPnl}
+            />
+          </FilterGroup>
           <FilterGroup title="Loại chứng từ">{typeOpts.length ? <CheckList options={typeOpts} value={types} onChange={setTypes} /> : <span className="small muted">Chưa có</span>}</FilterGroup>
-          <Button kind="ghost" onClick={() => (setDir(''), setTypes([]), setText(''), setTime(timeDefault('month')))}>
+          <Button kind="ghost" onClick={() => (setDir(''), setTypes([]), setCats([]), setPnl(''), setText(''), setTime(timeDefault('month')))}>
             Bỏ hết lọc
           </Button>
         </>
@@ -133,7 +152,7 @@ function CashBook() {
                 <tr>
                   <th>Mã phiếu</th>
                   <th>Thời gian</th>
-                  <th>Loại chứng từ</th>
+                  <th>Loại thu chi</th>
                   <th>Người nộp / nhận</th>
                   <th>Diễn giải</th>
                   <th>Người lập</th>
@@ -163,7 +182,11 @@ function CashBook() {
                       <strong>{l.docNo}</strong>
                     </td>
                     <td>{fmtDateTime(l.at)}</td>
-                    <td>{(DOC_TYPES as Record<string, string>)[l.docType] ?? l.docType}</td>
+                    <td>
+                      {l.categoryName ?? (DOC_TYPES as Record<string, string>)[l.docType] ?? l.docType}
+                      {l.categoryName && <span className="small muted"> · {l.affectPnl ? 'hạch toán KQKD' : 'không hạch toán'}</span>}
+                      {(l.status === 'cancelled' || l.reversesId) && <span className="small error"> · {l.reversesId ? 'phiếu hủy' : 'đã hủy'}</span>}
+                    </td>
                     <td>
                       {l.customerId ? (
                         <Link to={`/customers/${l.customerId}`} title="Xem khách hàng">

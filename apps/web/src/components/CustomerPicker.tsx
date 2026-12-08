@@ -10,6 +10,7 @@ import { maskPhone } from '../lib/format';
 import { ScanInput } from './ScanInput';
 import { Button, ErrorBox, Field, Input, Notice, Select } from './ui';
 import { KvRow, Modal } from './Modal';
+import { useApi } from '../lib/use-api';
 
 export interface Customer {
   id: string;
@@ -32,12 +33,15 @@ export interface Customer {
   groupName?: string | null;
   /** W29: khu vực (thay tỉnh / xã / địa chỉ). */
   area?: string | null;
+  /** W39: người phụ trách (tài khoản nhân viên), Facebook. */
+  ownerUserId?: string | null;
+  facebook?: string | null;
   createdByName?: string | null;
   createdAt?: string;
 }
 /** W29: bỏ ô Tỉnh/Thành phố, Phường/Xã, Địa chỉ (anh dặn), thay bằng Khu vực. Dữ liệu cũ vẫn giữ trên máy chủ. */
 // `address` không còn ô trên màn, chỉ giữ địa chỉ đọc từ căn cước (khai VinFast cần).
-const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'area', 'address', 'source', 'groupName', 'note'] as const;
+const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'area', 'address', 'source', 'groupName', 'note', 'ownerUserId', 'facebook'] as const;
 type FormKey = 'name' | 'phone' | (typeof EXTRA_KEYS)[number];
 export type CustomerDraft = Record<FormKey, string>;
 type Form = CustomerDraft;
@@ -132,6 +136,12 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
               <option key={x} value={x} />
             ))}
           </datalist>
+        </KvRow>
+        <KvRow label="Người phụ trách" hint="Nhân viên chăm sóc khách này.">
+          <OwnerPick value={form.ownerUserId} onChange={(v) => set('ownerUserId')({ target: { value: v } })} />
+        </KvRow>
+        <KvRow label="Facebook">
+          <Input aria-label="Facebook khách" placeholder="Tên hoặc đường dẫn Facebook" value={form.facebook} onChange={set('facebook')} maxLength={200} />
         </KvRow>
         <KvRow label="Ghi chú">
           <Input aria-label="Ghi chú khách" value={form.note} onChange={set('note')} maxLength={500} />
@@ -368,5 +378,20 @@ export function CustomerQuick({ value, onChange, draft, setDraft }: { value: Cus
       </details>
       <ErrorBox error={err} />
     </div>
+  );
+}
+
+/** W39: chọn người phụ trách khách trong nhân viên đang làm ở chi nhánh. */
+export function OwnerPick({ value, onChange, label = 'Người phụ trách', emptyLabel = 'Chưa giao' }: { value: string; onChange: (id: string) => void; label?: string; emptyLabel?: string }) {
+  const r = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
+  return (
+    <select className="input" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{emptyLabel}</option>
+      {(r.data ?? []).map((u) => (
+        <option key={u.id} value={u.id}>
+          {u.name} ({u.username})
+        </option>
+      ))}
+    </select>
   );
 }

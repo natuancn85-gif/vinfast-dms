@@ -26,6 +26,7 @@ import { WorkshopDesk } from './screens/WorkshopDesk';
 import { Warranty, WarrantyClaim } from './screens/Warranty';
 import { ClaimBatch, Claims } from './screens/Claims';
 import { DailyReport, Money, MoneyVoucher } from './screens/Money';
+import { Suppliers } from './screens/Suppliers';
 import { VfLedger } from './screens/VfLedger';
 import { Purchasing, PurchasingNew, Stock } from './screens/Stock';
 import { ShopListings } from './screens/ShopListings';
@@ -162,6 +163,7 @@ export const ROUTES: {
   { pattern: '/stock-out/scrap/new', perm: 'stock.transfer', render: () => <StockIssueNew kind="scrap" /> },
   { pattern: '/stock', perm: 'stock.view', render: () => <Stock /> },
   { pattern: '/purchasing', perm: 'stock.view', render: () => <Purchasing /> },
+  { pattern: '/suppliers', perm: 'docs.view', render: () => <Suppliers /> },
   { pattern: '/purchasing/new', perm: 'purchase.manage', render: () => <PurchasingNew /> },
   { pattern: '/claims', perm: 'claims.manage', render: () => <Claims /> },
   {

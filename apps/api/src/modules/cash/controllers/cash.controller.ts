@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { bankAccountDto, bankReconcileDto, closeShiftDto, createCustomerDto, updateCustomerDto, hasPermission, openShiftDto, paymentFixDto, vnDay, voucherDto } from '@vin/shared';
+import { bankAccountDto, cashCategoryDto, bankReconcileDto, closeShiftDto, createCustomerDto, updateCustomerDto, hasPermission, openShiftDto, paymentFixDto, vnDay, voucherDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { shiftPayments, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -59,6 +59,7 @@ export class CashController {
       area: p.area?.slice(0, 100) || undefined,
       from: ymd(p.from),
       to: ymd(p.to),
+      owner: p.owner === '-' || /^[0-9a-f-]{36}$/.test(p.owner ?? '') ? p.owner : undefined,
     });
   }
 
@@ -165,6 +166,21 @@ export class CashController {
   @Can('money.view')
   shifts(@Req() req: Req, @Query('day') d?: string) {
     return shiftsOfDay(this.db, req.branchId, day(d));
+  }
+
+  /** W39: GET /api/v1/cash/categories — loại thu / loại chi (có cờ hạch toán KQKD). */
+  @Get('cash/categories')
+  @Can('docs.view')
+  categories(@Req() req: Req) {
+    return listCashCategories(this.db, req.branchId);
+  }
+
+  /** W39: POST /api/v1/cash/categories { direction, name, affectPnl } — tạo nhanh loại thu / chi. */
+  @Post('cash/categories')
+  @Can('cash.collect')
+  addCategory(@Req() req: Req, @Body() body: unknown) {
+    const b = parseBody(cashCategoryDto, body);
+    return createCashCategory(this.db, { branchId: req.branchId, actor: req.user.username, ...b });
   }
 
   /** POST /api/v1/cash/vouchers (Idempotency-Key) — thu nợ khách, chi phí, nộp tiền vào ngân hàng. */

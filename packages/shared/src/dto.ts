@@ -158,6 +158,8 @@ export const receiveDoDto = z.object({
 export const receiveManualDto = z.object({
   warehouseId: z.string().uuid(),
   supplier: z.string().trim().min(1).max(200),
+  /** W39: NCC trong danh mục (khi có thì tên lấy theo danh mục, công nợ ghi theo NCC). */
+  supplierId: z.string().uuid().optional(),
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr5, unitCost: z.string().regex(/^\d{1,15}$/, 'Giá nhập là số đồng, không dấu chấm, không số lẻ') })).min(1).max(500),
   note: z.string().trim().max(300).optional(),
 });
@@ -199,6 +201,9 @@ export const createCustomerDto = z.object({
   groupName: z.string().trim().max(60).optional(),
   /** W29: khu vực (thay tỉnh / xã / địa chỉ). */
   area: z.string().trim().max(150).optional(),
+  /** W39 (KiotViet): người phụ trách (tài khoản nhân viên), Facebook. Chuỗi rỗng = bỏ. */
+  ownerUserId: z.union([z.literal(''), z.string().uuid()]).optional(),
+  facebook: z.string().trim().max(200).optional(),
 });
 /** W25: sửa thông tin khách (bổ sung sau). Ô gửi chuỗi rỗng = xóa ô đó. */
 export const updateCustomerDto = createCustomerDto.partial();
@@ -220,7 +225,12 @@ export const openShiftDto = z.object({
 });
 export const closeShiftDto = z.object({ countedCash: moneyStr9, note: z.string().trim().max(300).optional() });
 export const voucherDto = z.object({
-  kind: z.enum(['debt', 'expense', 'deposit_bank', 'deposit_refund']),
+  /** W39: supplier_pay = chi trả nợ nhà cung cấp; other_in = thu khác (không gắn công nợ). */
+  kind: z.enum(['debt', 'expense', 'deposit_bank', 'deposit_refund', 'supplier_pay', 'other_in']),
+  /** W39: loại thu / loại chi trong danh mục (cờ hạch toán KQKD đi theo loại). */
+  categoryId: z.string().uuid().optional(),
+  /** W39: nhà cung cấp (chi trả NCC). */
+  supplierId: z.string().uuid().optional(),
   method: z.enum(['cash', 'bank']).default('cash'),
   amount: moneyStr9,
   customerId: z.string().uuid().optional(),
@@ -545,3 +555,23 @@ export const staffRolesDto = z.object({ roles: roleAssign });
 export const staffActiveDto = z.object({ active: z.boolean() });
 export const staffPasswordDto = z.object({ tempPassword: z.string().min(8).max(200) });
 export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), permissions: z.array(z.string().max(60)).max(100) });
+
+// ---------------------------------------------------------------- W39 nhà cung cấp, loại thu chi (theo cấu trúc KiotViet)
+const optText = (n: number) => z.string().trim().max(n).optional();
+export const supplierDto = z.object({
+  code: z.string().trim().max(30).regex(/^[A-Za-z0-9._-]*$/, 'Mã NCC: chữ không dấu, số').optional(),
+  name: z.string().trim().min(2, 'Tên NCC ít nhất 2 ký tự').max(200),
+  phone: z.string().trim().regex(/^(\+?84|0)\d{9,10}$/, 'Số điện thoại 10–11 số').or(z.literal('')).optional(),
+  email: z.string().trim().email('Email chưa đúng').max(120).or(z.literal('')).optional(),
+  address: optText(300),
+  province: optText(100),
+  ward: optText(100),
+  groupName: optText(80),
+  companyName: optText(200),
+  taxCode: z.string().trim().regex(/^[0-9-]*$/, 'Mã số thuế chỉ có số').max(20).optional(),
+  idNo: z.string().trim().regex(/^(\d{12})?$/, 'Số CCCD 12 chữ số').optional(),
+  note: optText(1000),
+  active: z.boolean().optional(),
+});
+export type SupplierIn = z.infer<typeof supplierDto>;
+export const cashCategoryDto = z.object({ direction: z.enum(['in', 'out']), name: z.string().trim().min(2).max(80), affectPnl: z.boolean().default(true) });

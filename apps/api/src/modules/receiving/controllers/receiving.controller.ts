@@ -61,6 +61,6 @@ export class ReceivingController {
   @Can('stock.transfer')
   manual(@Req() req: Req, @Body() body: unknown) {
     const b = parseBody(receiveManualDto, body);
-    return receiveManual(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, warehouseId: b.warehouseId, supplier: b.supplier, lines: b.lines, note: b.note, userId: req.user.id, actor: req.user.username, now: new Date() });
+    return receiveManual(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, warehouseId: b.warehouseId, supplier: b.supplier, supplierId: b.supplierId, lines: b.lines, note: b.note, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 }

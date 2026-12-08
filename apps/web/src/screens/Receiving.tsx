@@ -13,6 +13,7 @@ import { useSession } from '../lib/session';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { Link } from '../lib/router';
 import { useApi } from '../lib/use-api';
+import { SupplierPick } from './Suppliers';
 import { Decimal } from '@vin/shared';
 import { ItemSearch, specOf } from '../components/ItemSearch';
 import type { ProductRow } from './Products';
@@ -496,6 +497,7 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const [wh, setWh] = useState('');
   const [addingItem, setAddingItem] = useState(false);
   const [supplier, setSupplier] = useState('');
+  const [supplierId, setSupplierId] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<ManualLine[]>([]);
   const [busy, setBusy] = useState(false);
@@ -531,7 +533,7 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       const r = await api<{ docNo: string }>('/receiving/manual', {
         method: 'POST',
         idempotencyKey: key.current,
-        body: { warehouseId: wh, supplier: supplier.trim(), note: note.trim() || undefined, lines: lines.map((l) => ({ productCode: l.productCode, qty: l.qty, unitCost: l.unitCost })) },
+        body: { warehouseId: wh, supplier: supplier.trim(), supplierId: supplierId || undefined, note: note.trim() || undefined, lines: lines.map((l) => ({ productCode: l.productCode, qty: l.qty, unitCost: l.unitCost })) },
       });
       key.current = newKey();
       setOk(`Đã nhập kho, phiếu ${r.docNo}.`);
@@ -612,8 +614,8 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         <SideTop />
         <span className="field-label">Kho nhập</span>
         <WarehousePick value={wh} onChange={setWh} />
-        <Field label="Nhà cung cấp">
-          <Input value={supplier} maxLength={200} onChange={(e) => setSupplier(e.target.value)} />
+        <Field label="Nhà cung cấp" hint="Chọn trong danh mục để công nợ NCC tự cộng. NCC chưa có: chọn «+ Thêm nhà cung cấp mới».">
+          <SupplierPick value={supplierId} allowNew onChange={(id, s) => (setSupplierId(id), setSupplier(s?.name ?? ''))} />
         </Field>
         <dl className="tf-dl">
           <dt>Mã phiếu nhập</dt>

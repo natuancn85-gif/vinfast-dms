@@ -3,7 +3,7 @@
  * thêm và sửa thông tin, lịch sử mua (xe, phụ tùng, sửa chữa), công nợ.
  */
 import { useEffect, useState } from 'react';
-import { CustomerForm, customerBody, emptyForm, type Customer } from '../components/CustomerPicker';
+import { CustomerForm, OwnerPick, customerBody, emptyForm, type Customer } from '../components/CustomerPicker';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
@@ -24,6 +24,7 @@ interface Row {
   gender: string | null;
   area: string | null;
   createdByName: string | null;
+  ownerName?: string | null;
   vehicles: number;
   spent: string;
   debt: string;
@@ -90,6 +91,7 @@ function Detail({ id, onSaved, onClose }: { id: string; onSaved: () => void; onC
               ['Email', cur.email],
               ['Khu vực', cur.area],
               ['Nhóm khách', cur.groupName],
+              ['Facebook', cur.facebook],
               ['Loại khách', cur.customerType || 'Cá nhân'],
               ['Mã số thuế', cur.taxCode],
               ['Nguồn', cur.source],
@@ -193,6 +195,7 @@ export function Customers({ openId }: { openId?: string } = {}) {
   const [q, setQ] = useState('');
   const [text, setText] = useState('');
   const [group, setGroup] = useState('');
+  const [owner, setOwner] = useState('');
   const [gender, setGender] = useState('');
   const [area, setArea] = useState('');
   const [from, setFrom] = useState('');
@@ -206,7 +209,7 @@ export function Customers({ openId }: { openId?: string } = {}) {
     const t = setTimeout(() => setText(q.trim()), 350);
     return () => clearTimeout(t);
   }, [q]);
-  const params = Object.fromEntries(Object.entries({ q: text, group, gender, area, from, to }).filter(([, v]) => v)) as Record<string, string>;
+  const params = Object.fromEntries(Object.entries({ q: text, group, gender, area, from, to, owner }).filter(([, v]) => v)) as Record<string, string>;
   const list = useApi<Row[]>('/customers/list', params);
   const { view, pager } = usePager(list.data ?? [], 'khách', JSON.stringify(params));
   const groups = useApi<{ name: string; count: number }[]>('/customers/groups');
@@ -235,6 +238,10 @@ export function Customers({ openId }: { openId?: string } = {}) {
             </Select>
           </div>
           <div>
+            <h3>Người phụ trách</h3>
+            <OwnerPick label="Lọc người phụ trách" emptyLabel="Tất cả" value={owner} onChange={setOwner} />
+          </div>
+          <div>
             <h3>Giới tính</h3>
             <div className="chips">
               {['', 'Nam', 'Nữ'].map((g) => (
@@ -253,7 +260,7 @@ export function Customers({ openId }: { openId?: string } = {}) {
             <Input type="date" aria-label="Tạo từ ngày" value={from} onChange={(e) => setFrom(e.target.value)} />
             <Input type="date" aria-label="Tạo đến ngày" value={to} onChange={(e) => setTo(e.target.value)} style={{ marginTop: 6 }} />
           </div>
-          <Button kind="ghost" onClick={() => (setQ(''), setGroup(''), setGender(''), setArea(''), setFrom(''), setTo(''))}>
+          <Button kind="ghost" onClick={() => (setQ(''), setGroup(''), setOwner(''), setGender(''), setArea(''), setFrom(''), setTo(''))}>
             Bỏ hết lọc
           </Button>
         </aside>
@@ -289,6 +296,7 @@ export function Customers({ openId }: { openId?: string } = {}) {
                     { key: 'v', label: 'Số xe đã mua', align: 'right', render: (x) => x.vehicles || '' },
                     { key: 's', label: 'Tổng mua', align: 'right', render: (x) => fmtMoney(x.spent) },
                     { key: 'd', label: 'Còn nợ', align: 'right', render: (x) => (x.debt !== '0' ? <span className="error">{fmtMoney(x.debt)}</span> : '') },
+                    { key: 'o', label: 'Người phụ trách', render: (x) => x.ownerName ?? '' },
                     { key: 'u', label: 'Người tạo', render: (x) => x.createdByName ?? '' },
                     { key: 't', label: 'Ngày tạo', render: (x) => fmtDate(x.createdAt) },
                   ]}

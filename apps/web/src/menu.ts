@@ -55,6 +55,7 @@ export const MENU: MenuGroup[] = [
     label: 'Mua hàng',
     icon: '🛒',
     items: [
+      { path: '/suppliers', label: 'Nhà cung cấp', perm: 'docs.view', ready: true },
       { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase.manage', ready: true },
       { path: '/receiving', label: 'Nhập hàng', perm: 'stock.transfer', mobile: true, ready: true },
     ],

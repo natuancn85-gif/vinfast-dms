@@ -43,6 +43,9 @@ export const customers = pgTable(
     createdBy: uuid('created_by').references(() => users.id),
     /** W29: mã khách như KiotViet (KH000001); khách chuyển từ KiotViet giữ mã cũ. */
     code: text('code').default(sql`'KH' || lpad(nextval('customer_code_seq')::text, 6, '0')`),
+    /** W39 (KiotViet): người phụ trách khách, Facebook. */
+    ownerUserId: uuid('owner_user_id').references(() => users.id),
+    facebook: text('facebook'),
     createdAt: created(),
   },
   (t) => [

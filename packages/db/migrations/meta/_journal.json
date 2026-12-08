@@ -239,6 +239,13 @@
       "when": 1796696125010,
       "tag": "0033_w38_ho_so_nhan_vien",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796708115318,
+      "tag": "0034_w39_ncc_loai_thu_chi",
+      "breakpoints": true
     }
   ]
 }

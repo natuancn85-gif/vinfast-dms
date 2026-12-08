@@ -8,6 +8,7 @@ import { isCancelledDo } from '@vin/dms';
 import { branches, dmsDeliveryOrderLines, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
+import { getSupplier, supplierPartner } from '../../purchasing/index.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOf, itemInfoOf, itemKindsOf, kindFromDms } from '../../catalog/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
@@ -296,12 +297,17 @@ export async function receiveDo(
 export async function receiveManual(
   db: Db,
   engine: PostingEngine,
-  p: { id: string; branchId: string; warehouseId: string; supplier: string; lines: { productCode: string; qty: string; unitCost: string }[]; note?: string; userId: string; actor: string; now: Date },
+  p: { id: string; branchId: string; warehouseId: string; supplier: string; supplierId?: string; lines: { productCode: string; qty: string; unitCost: string }[]; note?: string; userId: string; actor: string; now: Date },
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
+    // W39: chọn NCC trong danh mục thì tên theo danh mục, công nợ ghi theo NCC (supplier:<id>); không thì như cũ (tên gõ tay).
+    const sup = p.supplierId ? await getSupplier(tx, wh.companyId, p.supplierId) : null;
+    if (sup && !sup.active) throw new DomainError('SUPPLIER_INACTIVE', `NCC «${sup.name}» đang ngừng hoạt động.`);
+    const supplierName = sup?.name ?? p.supplier;
+    const partner = sup ? supplierPartner(sup.id) : p.supplier;
     const kinds = await itemKindsOf(tx, wh.companyId, [...new Set(p.lines.map((l) => l.productCode))]);
     const stock: StockLine[] = [];
     const lines: (typeof receiptLines.$inferInsert)[] = [];
@@ -318,11 +324,11 @@ export async function receiveManual(
       lines.push({ receiptId: p.id, productCode: l.productCode, itemKind: k, qtyReceived: qty.toString(), unitCost: unit.toFixed(0), value: value.toFixed(0) });
       total = total.plus(value);
     }
-    const [r] = await tx.insert(receipts).values({ id: p.id, branchId: p.branchId, warehouseId: wh.id, kind: 'manual', supplier: p.supplier, note: p.note ?? null, createdBy: p.userId, createdAt: p.now }).returning();
+    const [r] = await tx.insert(receipts).values({ id: p.id, branchId: p.branchId, warehouseId: wh.id, kind: 'manual', supplier: supplierName, supplierId: sup?.id ?? null, note: p.note ?? null, createdBy: p.userId, createdAt: p.now }).returning();
     await tx.insert(receiptLines).values(lines);
-    const doc = await engine.post({ id: p.id, docType: 'GRN', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines(total, 'ap_supplier', p.supplier, null, 'Nhập hàng ngoài'), payload: { receiptId: p.id } }, tx);
+    const doc = await engine.post({ id: p.id, docType: 'GRN', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines(total, 'ap_supplier', partner, null, `Nhập hàng ${supplierName}`), payload: { receiptId: p.id, supplierId: sup?.id ?? null } }, tx);
     await tx.update(receipts).set({ docId: doc.doc.id }).where(eq(receipts.id, p.id));
-    await audit(tx, { actor: p.actor, action: 'receive', entity: 'receipts', entityId: p.id, after: { docNo: doc.doc.docNo, supplier: p.supplier, lines: lines.length } });
+    await audit(tx, { actor: p.actor, action: 'receive', entity: 'receipts', entityId: p.id, after: { docNo: doc.doc.docNo, supplier: supplierName, lines: lines.length } });
     return { receipt: r!, duplicate: false, docNo: doc.doc.docNo };
   });
 }
