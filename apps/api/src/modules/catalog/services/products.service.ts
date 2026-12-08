@@ -82,7 +82,7 @@ export async function listProducts(db: Db, p: ProductQuery) {
   const [rows, total] = await Promise.all([
     db.execute<Record<string, unknown>>(sql`
       select i.id, i.kind, i.product_code, i.name, i.dms_name, i.uom, i.model, i.color, i.is_gift, i.barcodes, i.vat_rate, i.source, i.active,
-        i.group_name, i.brand, i.location, i.min_stock::text, i.max_stock::text, i.note, i.created_at, i.tracking,
+        i.group_name, i.brand, i.location, i.home_warehouse, i.min_stock::text, i.max_stock::text, i.note, i.created_at, i.tracking,
         x.supplier, s.qty::text as qty, s.value::text as value, s.by_wh, lc.last_cost::text as last_cost
       ${base} order by i.kind, i.product_code limit ${limit} offset ${Math.max(p.offset ?? 0, 0)}`),
     db.execute<{ n: number; qty: string; value: string }>(sql`select count(*)::int n, coalesce(sum(greatest(s.qty, 0)), 0)::text qty, coalesce(sum(greatest(s.value, 0)), 0)::text value ${base}`),
@@ -118,6 +118,7 @@ export async function listProducts(db: Db, p: ProductQuery) {
       groupName: r.group_name as string | null,
       brand: r.brand as string | null,
       location: r.location as string | null,
+      homeWarehouse: r.home_warehouse as string | null,
       supplier: r.supplier as string | null,
       minStock: r.min_stock as string | null,
       maxStock: r.max_stock as string | null,

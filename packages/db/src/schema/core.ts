@@ -61,7 +61,8 @@ export const warehouses = pgTable(
     dmsWarehouseName: text('dms_warehouse_name'),
     createdAt: created(),
   },
-  (t) => [uniqueIndex('warehouses_branch_kind_name_uq').on(t.branchId, t.kind, t.name)],
+  // W35 (anh dặn): mọi chi nhánh có cùng danh sách kho; tên kho là khóa chung giữa các chi nhánh.
+  (t) => [uniqueIndex('warehouses_branch_kind_name_uq').on(t.branchId, t.kind, t.name), uniqueIndex('warehouses_branch_name_uq').on(t.branchId, t.name)],
 );
 
 /** Vị trí: kệ, ngăn. */

@@ -182,6 +182,15 @@ async function assertVatChange(tx: Q, branchId: string, userId: string | null, f
   throw new DomainError('VAT_RATE_NEEDS_OWNER', `Đổi thuế suất VAT (${from ?? DEFAULT_VAT}% → ${to ?? DEFAULT_VAT}%) chỉ chủ đại lý làm.`, 403);
 }
 
+/** W35: kho để hàng phải là kho có thật (tên chung mọi chi nhánh). Trả loại kho. */
+async function homeKind(tx: Q, companyId: string, name: string) {
+  const r = await tx.execute<{ kind: string }>(sql`
+    select w.kind from warehouses w join branches b on b.id = w.branch_id
+    where b.company_id = ${companyId} and w.name = ${name} and w.kind <> 'in_transit' limit 1`);
+  if (!r.rows[0]) throw new DomainError('WAREHOUSE_UNKNOWN', `Không có kho "${name}".`, 400);
+  return r.rows[0].kind;
+}
+
 export async function createItem(db: Db, branchId: string, dto: CreateItem, actor: string, userId: string | null = null) {
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
@@ -193,6 +202,7 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
     if (dup) throw new DomainError('ITEM_CODE_TAKEN', `Mã ${dto.productCode} đã có trong danh mục.`, 409);
     const barcodes = [...new Set(dto.barcodes ?? [])];
     await assertBarcodesFree(tx, companyId, barcodes, null);
+    const hk = dto.homeWarehouse ? await homeKind(tx, companyId, dto.homeWarehouse) : null;
     const [it] = await tx
       .insert(items)
       .values({
@@ -203,7 +213,8 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
         uom: dto.uom ?? null,
         model: dto.model ?? null,
         color: dto.color ?? null,
-        isGift: dto.isGift ?? false,
+        isGift: dto.isGift ?? hk === 'gift',
+        homeWarehouse: dto.homeWarehouse || null,
         barcodes,
         vatRate: dto.vatRate ?? null,
         tracking: trackingOf(dto.kind),
@@ -234,6 +245,11 @@ export async function updateItem(db: Db, branchId: string, id: string, dto: Upda
     if (dto.model !== undefined) set.model = dto.model;
     if (dto.color !== undefined) set.color = dto.color;
     if (dto.isGift !== undefined) set.isGift = dto.isGift;
+    if (dto.homeWarehouse !== undefined) {
+      set.homeWarehouse = dto.homeWarehouse || null;
+      if (dto.homeWarehouse && dto.isGift === undefined) set.isGift = (await homeKind(tx, companyId, dto.homeWarehouse)) === 'gift';
+      else if (dto.homeWarehouse) await homeKind(tx, companyId, dto.homeWarehouse);
+    }
     if (dto.vatRate !== undefined) set.vatRate = dto.vatRate;
     if (dto.active !== undefined) set.active = dto.active;
     for (const k of ['groupName', 'brand', 'location', 'supplier', 'note'] as const) if (dto[k] !== undefined) set[k] = dto[k] || null;

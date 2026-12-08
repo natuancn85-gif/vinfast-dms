@@ -51,13 +51,15 @@ export const createItemDto = z.object({
   groupName: z.string().trim().max(80).optional(),
   brand: z.string().trim().max(80).optional(),
   location: z.string().trim().max(80).optional(),
+  /** W35: kho để hàng (tên kho chung mọi chi nhánh). */
+  homeWarehouse: z.string().trim().max(80).optional(),
   supplier: z.string().trim().max(120).optional(),
   minStock: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).optional(),
   maxStock: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).optional(),
   note: z.string().trim().max(500).optional(),
 });
 export const updateItemDto = createItemDto
-  .pick({ name: true, uom: true, model: true, color: true, isGift: true, barcodes: true, vatRate: true, groupName: true, brand: true, location: true, supplier: true, note: true })
+  .pick({ name: true, uom: true, model: true, color: true, isGift: true, barcodes: true, vatRate: true, groupName: true, brand: true, location: true, homeWarehouse: true, supplier: true, note: true })
   .extend({
     active: z.boolean().optional(),
     vatRate: z.number().int().min(0).max(100).nullable().optional(),
@@ -86,6 +88,9 @@ export const bulkPriceDto = z.object({
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), price: moneyStr })).min(1).max(2000),
 });
 export type BulkPrice = z.infer<typeof bulkPriceDto>;
+/** W35: thêm kho, tạo cùng lúc ở mọi chi nhánh. */
+export const WAREHOUSE_PURPOSES = ['main', 'gift', 'showroom', 'consignment', 'scrap'] as const;
+export const createWarehouseDto = z.object({ name: z.string().trim().min(2).max(60), kind: z.enum(WAREHOUSE_PURPOSES) });
 
 // ---------------------------------------------------------------- T04 kho: chuyển kho, kiểm kê
 const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');

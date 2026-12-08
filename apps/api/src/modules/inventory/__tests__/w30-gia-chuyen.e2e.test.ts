@@ -230,4 +230,34 @@ describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
     expect(Number(b.onHand ?? 0)).toBe(0);
     expect((await call('chu', 'GET', '/catalog/product-filters')).body.locations).toContain('Kệ A1');
   });
+
+  it('W35: kho chung mọi chi nhánh; thêm kho thì mọi chi nhánh có; hàng chọn kho để', async () => {
+    expect((await call('thukho', 'POST', '/inventory/warehouses', { name: 'Kho tự thêm', kind: 'main' })).status).toBe(403);
+    const add = await call('chu', 'POST', '/inventory/warehouses', { name: 'Kho phụ kiện W35', kind: 'main' });
+    expect(add.status).toBe(201);
+    expect((await call('chu', 'POST', '/inventory/warehouses', { name: 'kho phụ kiện w35', kind: 'gift' })).body.code).toBe('WAREHOUSE_NAME_TAKEN');
+    const ws = (await call('chu', 'GET', '/inventory/warehouses')).body as any[];
+    const mine = ws.filter((w) => w.name === 'Kho phụ kiện W35');
+    expect(mine.map((w) => w.branchId).sort()).toEqual([env.hb.branchId, env.kb.branchId].sort());
+    const types = (await call('chu', 'GET', '/inventory/warehouse-types')).body as any[];
+    expect(new Set(types.map((t) => t.branches))).toEqual(new Set([types[0].branches]));
+    const g = await call('chu', 'POST', '/catalog/items', { kind: 'external', productCode: 'QUA-W35', name: 'Móc khóa W35 (giả)', homeWarehouse: 'Kho quà tặng' });
+    expect([g.status, g.body.isGift, g.body.homeWarehouse]).toEqual([201, true, 'Kho quà tặng']);
+    expect((await call('chu', 'POST', '/catalog/items', { kind: 'external', productCode: 'SAI-W35', name: 'x', homeWarehouse: 'Không có kho này' })).body.code).toBe('WAREHOUSE_UNKNOWN');
+    const kb = (await call('chu', 'GET', '/catalog/products?q=QUA-W35', undefined, undefined, env.kb.branchId)).body.rows[0];
+    expect(kb.homeWarehouse).toBe('Kho quà tặng');
+  });
+
+  it('W36: thẻ kho một mã (mọi kho chi nhánh) và tồn ở mọi chi nhánh', async () => {
+    const card = (await call('chu', 'GET', '/inventory/item-card?productCode=PT-W30-B')).body;
+    expect(card.rows.length).toBeGreaterThan(0);
+    const sum = card.rows.reduce((s: number, r: any) => s + Number(r.qty), 0);
+    expect(Number(card.rows[0].balance)).toBe(sum);
+    const all = (await call('chu', 'GET', '/inventory/item-stock?productCode=PT-W30-B')).body as any[];
+    expect(all.map((b) => b.branchId).sort()).toEqual([env.hb.branchId, env.kb.branchId].sort());
+    const hb = all.find((b) => b.branchId === env.hb.branchId);
+    expect(Number(hb.total)).toBe(sum);
+    expect(new Set(all.map((b) => b.warehouses.map((w: any) => w.name).join('|'))).size).toBe(1);
+    expect((await call('chu', 'GET', '/inventory/item-card?productCode=')).status).toBe(400);
+  });
 });

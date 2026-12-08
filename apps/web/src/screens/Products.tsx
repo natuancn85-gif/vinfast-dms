@@ -12,7 +12,8 @@ import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { SearchBar } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 import { useWarehouses } from '../lib/warehouses';
-import { EditItem, NewItem, type CatalogRow } from './Catalog';
+import { NewItem, type CatalogRow } from './Catalog';
+import { ItemDetail } from './ItemDetail';
 
 export interface ProductRow extends CatalogRow {
   dmsName: string | null;
@@ -387,12 +388,12 @@ export function Products() {
                           {show('supplier') && <td>{it.supplier ?? ''}</td>}
                           {show('status') && <td>{it.active ? 'Đang kinh doanh' : 'Ngừng'}</td>}
                           {show('created') && <td className="small">{fmtDateTime(it.createdAt)}</td>}
-                          <td className="small muted">{open === it.id ? 'Đóng' : 'Sửa'}</td>
+                          <td className="small muted">{open === it.id ? 'Đóng' : 'Xem'}</td>
                         </tr>,
                         open === it.id && (
                           <tr key={it.id + '-d'} className="inv-detail">
                             <td colSpan={ncols} onClick={(e) => e.stopPropagation()}>
-                              <EditItem item={it} onClose={() => setOpen(null)} onSaved={done} />
+                              <ItemDetail it={it} onClose={() => setOpen(null)} onSaved={done} />
                             </td>
                           </tr>
                         ),

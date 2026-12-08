@@ -2,7 +2,7 @@ import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, 
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
+import { createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -10,9 +10,9 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { companyOf } from '../../catalog/index.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
-import { AuthService, type CurrentUser } from '../../platform/index.js';
+import { audit, AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
-import { companyWarehouses, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
+import { companyWarehouses, createWarehouseAll, itemCard, itemStockAll, warehouseTypes, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
 import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
 import { createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
 
@@ -44,6 +44,26 @@ export class InventoryController {
     return companyWarehouses(this.db, await companyOf(this.db, req.branchId), req.branchId);
   }
 
+  /** GET /api/v1/inventory/warehouse-types — W35: danh sách kho chung mọi chi nhánh (Kho phụ tùng, Kho xe, Kho quà tặng…). */
+  @Get('warehouse-types')
+  @Can('stock.view')
+  async warehouseTypes(@Req() req: Req) {
+    return warehouseTypes(this.db, await companyOf(this.db, req.branchId));
+  }
+
+  /** POST /api/v1/inventory/warehouses { name, kind } — W35: thêm kho ở mọi chi nhánh cùng lúc (chủ). */
+  @Post('warehouses')
+  @Can('org.manage')
+  async addWarehouse(@Req() req: Req, @Body() body: unknown) {
+    const dto = parseBody(createWarehouseDto, body);
+    const companyId = await companyOf(this.db, req.branchId);
+    return this.db.transaction(async (tx) => {
+      const r = await createWarehouseAll(tx, companyId, dto);
+      await audit(tx, { actor: req.user.username, action: 'create', entity: 'warehouses', entityId: dto.name, after: dto });
+      return r;
+    });
+  }
+
   /** GET /api/v1/inventory/counts?status= — phiên kiểm kê của chi nhánh. */
   @Get('counts')
   @Can('stock.count')
@@ -67,6 +87,24 @@ export class InventoryController {
     const wh = await warehouseOf(this.db, warehouseId);
     if (wh.companyId !== (await companyOf(this.db, req.branchId))) throw new DomainError('WAREHOUSE_UNKNOWN', 'Không tìm thấy kho.', 404);
     return stockCard(this.db, warehouseId, String(productCode ?? '').trim());
+  }
+
+  /** GET /api/v1/inventory/item-card?productCode=&warehouse= — W36: thẻ kho một mã ở chi nhánh đang chọn (mọi kho), mới nhất trước. */
+  @Get('item-card')
+  @Can('stock.view')
+  async itemCard(@Req() req: Req, @Query('productCode') productCode: string, @Query('warehouse') warehouse?: string, @Query('limit') limit?: string) {
+    const code = String(productCode ?? '').trim();
+    if (!code) throw new DomainError('VALIDATION_FAILED', 'Thiếu mã hàng.');
+    return itemCard(this.db, req.branchId, code, { warehouse: warehouse?.trim() || undefined, withValue: await this.canSeeCost(req), limit: Number(limit) || undefined });
+  }
+
+  /** GET /api/v1/inventory/item-stock?productCode= — W36: tồn một mã ở mọi chi nhánh, từng kho. */
+  @Get('item-stock')
+  @Can('stock.view')
+  async itemStock(@Req() req: Req, @Query('productCode') productCode: string) {
+    const code = String(productCode ?? '').trim();
+    if (!code) throw new DomainError('VALIDATION_FAILED', 'Thiếu mã hàng.');
+    return itemStockAll(this.db, await companyOf(this.db, req.branchId), code);
   }
 
   /** GET /api/v1/inventory/serials/:serial — thẻ xe/pin: thông tin DMS, đang ở kho nào, lịch sử. */

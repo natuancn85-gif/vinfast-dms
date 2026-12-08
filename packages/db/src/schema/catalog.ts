@@ -52,6 +52,8 @@ export const items = pgTable(
     groupName: text('group_name'),
     brand: text('brand'),
     location: text('location'),
+    /** W35: kho để hàng (tên kho, giống nhau ở mọi chi nhánh). Trống = theo loại hàng (Kho phụ tùng; quà tặng: Kho quà tặng). */
+    homeWarehouse: text('home_warehouse'),
     supplier: text('supplier'),
     minStock: numeric('min_stock', { precision: 18, scale: 3 }),
     maxStock: numeric('max_stock', { precision: 18, scale: 3 }),
