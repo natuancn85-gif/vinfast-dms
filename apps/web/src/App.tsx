@@ -1,4 +1,5 @@
-import { Staff, StaffLog, StaffRoles } from './screens/Staff';
+import { Staff, StaffRoles } from './screens/Staff';
+import { BookLock, History } from './screens/Settings';
 import { CommissionReport, Commissions } from './screens/Commissions';
 import { vi } from '@vin/shared';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -54,7 +55,10 @@ export const ROUTES: {
   { pattern: '/customers', perm: 'sales.manage', render: () => <Customers /> },
   { pattern: '/staff', perm: 'users.manage', render: () => <Staff /> },
   { pattern: '/staff/roles', perm: 'users.manage', render: () => <StaffRoles /> },
-  { pattern: '/staff/log', perm: 'users.manage', render: () => <StaffLog /> },
+  // W41: Nhật ký đổi quyền gộp vào Lịch sử thao tác (Cài đặt).
+  { pattern: '/staff/log', perm: 'audit.view', render: () => <History /> },
+  { pattern: '/settings/history', perm: 'audit.view', render: () => <History /> },
+  { pattern: '/settings/book-lock', perm: 'docs.view', render: () => <BookLock /> },
   { pattern: '/commissions', perm: 'money.view', render: () => <Commissions /> },
   { pattern: '/commissions/report', perm: 'money.view', render: () => <CommissionReport /> },
   { pattern: '/customers/:id', perm: 'sales.manage', render: (p) => <Customers openId={p.id} /> },
@@ -340,7 +344,7 @@ export function App() {
           <Link to="/password" className="small">
             {s.user.username}
           </Link>
-          <button type="button" className="btn btn-ghost" onClick={s.logout}>
+          <button type="button" className="btn btn-ghost" onClick={() => s.logout()}>
             {vi.auth.logout}
           </button>
         </header>

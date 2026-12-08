@@ -2,7 +2,7 @@
  * W33 — Phân quyền nhân viên (anh dặn): danh sách nhân viên, vai trò (Quản lý, Kế toán, Bán hàng, Kỹ thuật, Kho…), tick bật / tắt quyền.
  * Màn chỉ giúp làm đúng (khóa ô không được bật, tự bật quyền đi kèm); luật thật kiểm ở máy chủ.
  */
-import { ALL, dependentsOf, isPermission, OWNER_ONLY_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_REQUIRES, PERMISSIONS, permLabel, withRequires, type Permission } from '@vin/shared';
+import { accessHoursText, ALL, dependentsOf, isPermission, OWNER_ONLY_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_REQUIRES, PERMISSIONS, permLabel, withRequires, type Permission } from '@vin/shared';
 import { Fragment, useMemo, useState } from 'react';
 import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, matchText, usePager } from '../components/ListKit';
 import { Button, ErrorBox, Field, Input, Loading, Notice, Page } from '../components/ui';
@@ -21,6 +21,7 @@ interface Role {
   id: string;
   code: string;
   name: string;
+  description?: string | null;
   permissions: string[];
   users: number;
   builtIn: boolean;
@@ -41,7 +42,13 @@ interface Staff {
   perms: string[];
   isMe: boolean;
   editBlock: string | null;
+  /** W41 */
+  viewOthersTrans?: boolean;
+  viewOthersCustomers?: boolean;
+  accessHours?: Window[];
+  lastSeenAt?: string | null;
 }
+type Window = { day: number; from: string; to: string };
 type Assign = { branchId: string; roleId: string };
 const key = (a: Assign) => `${a.branchId}|${a.roleId}`;
 
@@ -52,7 +59,7 @@ function Tabs({ at }: { at: 'users' | 'roles' | 'log' }) {
         [
           ['users', 'Nhân viên', '/staff'],
           ['roles', 'Vai trò, quyền', '/staff/roles'],
-          ['log', 'Nhật ký đổi quyền', '/staff/log'],
+          ['log', 'Lịch sử thao tác', '/settings/history'],
         ] as const
       ).map(([k, l, to]) => (
         <Link key={k} to={to} className={`chip${at === k ? ' on' : ''}`}>
@@ -173,6 +180,185 @@ function StaffDetail({ s, meta, roles, onDone, onEdit }: { s: Staff; meta: Meta;
             Đặt mật khẩu tạm
           </Button>
         </div>
+      )}
+      <ScopeBox s={s} locked={locked} onDone={onDone} />
+      {(!locked || s.isMe) && <Devices userId={s.id} locked={locked && !s.isMe} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- W41: phạm vi dữ liệu, thời gian truy cập, thiết bị
+
+const DAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+export const hoursText = (h?: Window[]) => accessHoursText(h);
+
+/**
+ * Cờ dữ liệu như KiotViet: xem, sửa giao dịch của nhân viên khác; xem khách nhân viên khác phụ trách.
+ * Thời gian truy cập: toàn thời gian hoặc khung giờ theo ngày trong tuần (ngoài giờ không đăng nhập được, phiên đang mở bị đẩy ra).
+ */
+function ScopeBox({ s, locked, onDone }: { s: Staff; locked: boolean; onDone: () => void }) {
+  const owner = s.perms.includes(ALL);
+  const [trans, setTrans] = useState(s.viewOthersTrans ?? true);
+  const [cust, setCust] = useState(s.viewOthersCustomers ?? true);
+  const [limited, setLimited] = useState(!!s.accessHours?.length);
+  const first = s.accessHours?.[0];
+  const [days, setDays] = useState<number[]>(s.accessHours?.length ? [...new Set(s.accessHours.map((w) => w.day))] : [1, 2, 3, 4, 5, 6]);
+  const [from, setFrom] = useState(first?.from ?? '07:30');
+  const [to, setTo] = useState(first?.to ?? '18:00');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  // Khung giờ khác nhau từng ngày (đặt qua máy khác): giữ nguyên, chỉ báo.
+  const mixed = new Set((s.accessHours ?? []).map((w) => `${w.from}-${w.to}`)).size > 1;
+  const hours: Window[] | null = limited ? days.map((d) => ({ day: d, from, to })) : null;
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    setOk(null);
+    try {
+      await api(`/staff/users/${s.id}/scope`, { method: 'PUT', body: { viewOthersTrans: trans, viewOthersCustomers: cust, accessHours: hours } });
+      setOk('Đã lưu phạm vi và thời gian truy cập.');
+      onDone();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const dis = locked || owner;
+  return (
+    <div className="card stack" style={{ padding: 12 }}>
+      <strong>Phạm vi dữ liệu, thời gian truy cập</strong>
+      {owner && <span className="small muted">Chủ đại lý luôn xem hết và làm việc toàn thời gian.</span>}
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={trans} disabled={dis} onChange={(e) => setTrans(e.target.checked)} />
+        Xem hóa đơn, giao dịch của nhân viên khác <span className="small muted">(tắt: chỉ thấy hóa đơn mình tạo)</span>
+      </label>
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={cust} disabled={dis} onChange={(e) => setCust(e.target.checked)} />
+        Xem khách hàng nhân viên khác phụ trách <span className="small muted">(tắt: chỉ thấy khách mình phụ trách hoặc chưa ai phụ trách)</span>
+      </label>
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <span>Thời gian truy cập:</span>
+        <label className="row" style={{ gap: 4 }}>
+          <input type="radio" name={`h-${s.id}`} checked={!limited} disabled={dis} onChange={() => setLimited(false)} /> Toàn thời gian
+        </label>
+        <label className="row" style={{ gap: 4 }}>
+          <input type="radio" name={`h-${s.id}`} checked={limited} disabled={dis} onChange={() => setLimited(true)} /> Theo khung giờ
+        </label>
+      </div>
+      {limited && (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          {DAY_ORDER.map((d) => (
+            <label key={d} className="row" style={{ gap: 4 }}>
+              <input type="checkbox" checked={days.includes(d)} disabled={dis} onChange={(e) => setDays(e.target.checked ? [...days, d] : days.filter((x) => x !== d))} />
+              {DAYS[d]}
+            </label>
+          ))}
+          <span>từ</span>
+          <Input aria-label="Giờ bắt đầu" type="time" value={from} disabled={dis} onChange={(e) => setFrom(e.target.value)} style={{ width: 120 }} />
+          <span>đến</span>
+          <Input aria-label="Giờ kết thúc" type="time" value={to} disabled={dis} onChange={(e) => setTo(e.target.value)} style={{ width: 120 }} />
+          {mixed && <span className="small muted">Đang đặt: {hoursText(s.accessHours)}. Lưu sẽ dùng một khung giờ cho các ngày đã tick.</span>}
+        </div>
+      )}
+      <ErrorBox error={err} />
+      {ok && <Notice tone="ok">{ok}</Notice>}
+      {!dis && (
+        <div className="row">
+          <Button busy={busy} disabled={limited && (!days.length || from === to)} onClick={save}>
+            Lưu phạm vi
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface Session {
+  id: string;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  revokedAt: string | null;
+  revokedBy: string | null;
+}
+const device = (ua: string | null) => {
+  if (!ua) return 'Không rõ';
+  const os = /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  const br = /Edg\//.test(ua) ? 'Edge' : /CocCoc/.test(ua) ? 'Cốc Cốc' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+  return [br, os].filter(Boolean).join(' / ') || ua.slice(0, 40);
+};
+
+/** Thiết bị đăng nhập: máy nào, IP, lần cuối dùng; đăng xuất từ xa một máy hoặc tất cả. */
+function Devices({ userId, locked }: { userId: string; locked: boolean }) {
+  const [show, setShow] = useState(false);
+  const list = useApi<Session[]>(show ? `/staff/users/${userId}/sessions` : null);
+  const [err, setErr] = useState<Error | null>(null);
+  const revoke = async (sessionId?: string) => {
+    setErr(null);
+    try {
+      await api(`/staff/users/${userId}/sessions/revoke`, { body: sessionId ? { sessionId } : {} });
+      list.reload();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
+  if (!show)
+    return (
+      <div className="row">
+        <Button kind="secondary" onClick={() => setShow(true)}>
+          Thiết bị đăng nhập
+        </Button>
+      </div>
+    );
+  const open = (list.data ?? []).filter((x) => !x.revokedAt);
+  return (
+    <div className="card stack" style={{ padding: 12 }}>
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <strong>Thiết bị đăng nhập</strong>
+        {!locked && open.length > 0 && (
+          <Button kind="danger" onClick={() => revoke()}>
+            Đăng xuất mọi thiết bị
+          </Button>
+        )}
+      </div>
+      <ErrorBox error={err ?? list.error} onRetry={list.reload} />
+      {list.loading && !list.data && <Loading />}
+      {list.data && !list.data.length && <span className="muted">Chưa đăng nhập lần nào.</span>}
+      {list.data && list.data.length > 0 && (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Thiết bị</th>
+              <th>Địa chỉ IP</th>
+              <th>Đăng nhập lúc</th>
+              <th>Dùng lần cuối</th>
+              <th>Trạng thái</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.data.map((x) => (
+              <tr key={x.id}>
+                <td>{device(x.userAgent)}</td>
+                <td className="mono small">{x.ip ?? ''}</td>
+                <td>{fmtDateTime(x.createdAt)}</td>
+                <td>{fmtDateTime(x.lastSeenAt)}</td>
+                <td className="small">{x.revokedAt ? <span className="muted">Đã đăng xuất ({x.revokedBy})</span> : <span className="tag tag-ok">Đang đăng nhập</span>}</td>
+                <td>
+                  {!x.revokedAt && !locked && (
+                    <Button kind="secondary" onClick={() => revoke(x.id)}>
+                      Đăng xuất
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );
@@ -456,13 +642,14 @@ export function Staff() {
                   <th>Chức danh</th>
                   <th>Vai trò</th>
                   <th>Trạng thái</th>
+                  <th>Dùng lần cuối</th>
                   <th>Sửa được</th>
                 </tr>
               </thead>
               <tbody>
                 <tr className="inv-total">
                   <td colSpan={2}>{rows.length} nhân viên</td>
-                  <td colSpan={6} />
+                  <td colSpan={7} />
                 </tr>
                 {view.map((s) => (
                   <Fragment key={s.id}>
@@ -479,12 +666,14 @@ export function Staff() {
                       <td>
                         {s.active ? <span className="tag tag-ok">Đang làm</span> : <span className="tag tag-muted">Đã khóa</span>}
                         {s.active && s.mustChangePassword && <span className="tag tag-warn"> chưa đổi mật khẩu tạm</span>}
+                        {!!s.accessHours?.length && <span className="tag tag-muted"> ⏰ {hoursText(s.accessHours)}</span>}
                       </td>
+                      <td className="small">{s.lastSeenAt ? fmtDateTime(s.lastSeenAt) : <span className="muted">Chưa</span>}</td>
                       <td className="small muted">{s.editBlock ? '🔒 Không' : 'Được'}</td>
                     </tr>
                     {open === s.id && (
                       <tr>
-                        <td colSpan={8}>
+                        <td colSpan={9}>
                           <StaffDetail s={s} meta={meta.data!} roles={roles.data!} onDone={reload} onEdit={() => setEditing(s)} />
                         </td>
                       </tr>
@@ -549,9 +738,10 @@ function PermTicks({ meta, value, onChange, disabled }: { meta: Meta; value: str
   );
 }
 
-function RoleEditor({ role, meta, onDone, onClose }: { role: Role | null; meta: Meta; onDone: () => void; onClose: () => void }) {
-  const [name, setName] = useState(role?.name ?? '');
-  const [perms, setPerms] = useState<string[]>(role?.permissions ?? []);
+function RoleEditor({ role, copyOf, meta, onDone, onClose }: { role: Role | null; copyOf?: Role | null; meta: Meta; onDone: () => void; onClose: () => void }) {
+  const [name, setName] = useState(role?.name ?? (copyOf ? `${copyOf.name} (bản sao)` : ''));
+  const [desc, setDesc] = useState(role?.description ?? copyOf?.description ?? '');
+  const [perms, setPerms] = useState<string[]>(role?.permissions ?? copyOf?.permissions.filter((p) => p !== ALL) ?? []);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -561,7 +751,7 @@ function RoleEditor({ role, meta, onDone, onClose }: { role: Role | null; meta: 
     setErr(null);
     setOk(null);
     try {
-      await api(role ? `/staff/roles/${role.id}` : '/staff/roles', { method: role ? 'PUT' : 'POST', body: { name: name.trim(), permissions: perms } });
+      await api(role ? `/staff/roles/${role.id}` : '/staff/roles', { method: role ? 'PUT' : 'POST', body: { name: name.trim(), description: desc.trim(), permissions: perms } });
       setOk(role ? `Đã lưu. ${role.users} người đang giữ vai trò này có quyền mới ngay.` : 'Đã thêm vai trò.');
       onDone();
       if (!role) onClose();
@@ -574,7 +764,7 @@ function RoleEditor({ role, meta, onDone, onClose }: { role: Role | null; meta: 
   const isAll = !!role?.permissions.includes(ALL);
   return (
     <Modal
-      title={role ? `Vai trò: ${role.name}` : 'Thêm vai trò'}
+      title={role ? `Vai trò: ${role.name}` : copyOf ? `Sao chép vai trò: ${copyOf.name}` : 'Thêm vai trò'}
       size="lg"
       note="Tick quyền theo từng nhóm việc. Bật quyền nào thì tự bật kèm quyền cần có. Sửa vai trò là đổi quyền của mọi người đang giữ vai trò đó."
       onClose={onClose}
@@ -604,6 +794,9 @@ function RoleEditor({ role, meta, onDone, onClose }: { role: Role | null; meta: 
           <KvRow label="Tên vai trò" req hint={role ? `${role.users} người đang giữ vai trò này.` : 'Ví dụ: Thu ngân, Kỹ thuật viên, Bán xe.'}>
             <Input aria-label="Tên vai trò" autoFocus={!role} value={name} maxLength={80} disabled={locked} onChange={(e) => setName(e.target.value)} />
           </KvRow>
+          <KvRow label="Mô tả">
+            <Input aria-label="Mô tả vai trò" value={desc} maxLength={300} disabled={locked} placeholder="Ví dụ: Giữ két, thu tiền khách, nộp tiền cuối ca" onChange={(e) => setDesc(e.target.value)} />
+          </KvRow>
           <KvSection title="Quyền">
             <PermTicks meta={meta} value={perms} onChange={setPerms} disabled={locked} />
           </KvSection>
@@ -619,15 +812,17 @@ export function StaffRoles() {
   const meta = useApi<Meta>('/staff/meta');
   const roles = useApi<Role[]>('/staff/roles');
   const [open, setOpen] = useState<string | 'new' | null>(null);
+  const [copy, setCopy] = useState<Role | null>(null);
   const [text, setText] = useState('');
   const [view, setView] = useState<'list' | 'matrix'>('list');
-  const rows = (roles.data ?? []).filter((r) => matchText(text, [r.name, ...r.permissions.map(permLabel)]));
+  const rows = (roles.data ?? []).filter((r) => matchText(text, [r.name, r.description, ...r.permissions.map(permLabel)]));
   const cur = open && open !== 'new' ? (roles.data ?? []).find((r) => r.id === open) ?? null : null;
   return (
     <Page title="Nhân viên, phân quyền">
       <Tabs at="roles" />
       <ErrorBox error={meta.error ?? roles.error} onRetry={roles.reload} />
       {meta.data && open && <RoleEditor key={open} role={cur} meta={meta.data} onDone={roles.reload} onClose={() => setOpen(null)} />}
+      {meta.data && copy && <RoleEditor key={`copy-${copy.id}`} role={null} copyOf={copy} meta={meta.data} onDone={roles.reload} onClose={() => setCopy(null)} />}
       <ListLayout
         filters={
           <>
@@ -659,12 +854,13 @@ export function StaffRoles() {
                   <th className="num">Số người</th>
                   <th>Quyền</th>
                   <th>Sửa được</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 <tr className="inv-total">
                   <td>{rows.length} vai trò</td>
-                  <td colSpan={3} />
+                  <td colSpan={4} />
                 </tr>
                 {rows.map((r) => (
                   <tr key={r.id} className="clickable" onClick={() => setOpen(r.id)}>
@@ -672,10 +868,24 @@ export function StaffRoles() {
                       <strong>{r.name}</strong>
                       {!r.builtIn && <span className="tag tag-muted"> tự thêm</span>}
                       {r.missing.length > 0 && <span className="tag tag-warn"> thiếu quyền đi kèm</span>}
+                      {r.description && <div className="small muted">{r.description}</div>}
                     </td>
                     <td className="num">{r.users}</td>
                     <td className="small">{r.permissions.includes(ALL) ? 'Toàn quyền' : `${r.permissions.length} quyền: ${r.permissions.map(permLabel).join(', ')}`}</td>
                     <td className="small muted">{r.editBlock ? '🔒 Không' : 'Được'}</td>
+                    <td>
+                      {!r.permissions.includes(ALL) && r.assignable && (
+                        <Button
+                          kind="secondary"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCopy(r);
+                          }}
+                        >
+                          Sao chép
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -102,7 +102,14 @@ export async function updateCustomer(db: Db, branchId: string, id: string, dto: 
   });
 }
 
-export async function findCustomers(q: Q, branchId: string, text: string) {
+/** W41: người dùng tắt cờ "xem khách nhân viên khác" chỉ thấy khách mình phụ trách hoặc chưa ai phụ trách. */
+export async function assertCustomerVisible(q: Q, id: string, mineOnly?: string) {
+  if (!mineOnly) return;
+  const [c] = await q.select({ owner: customers.ownerUserId }).from(customers).where(eq(customers.id, id));
+  if (c?.owner && c.owner !== mineOnly) throw new DomainError('CUSTOMER_NOT_FOUND', 'Khách hàng này do nhân viên khác phụ trách.', 404);
+}
+
+export async function findCustomers(q: Q, branchId: string, text: string, mineOnly?: string) {
   const companyId = await companyOfBranch(q, branchId);
   const t = text.trim();
   let phone: string | null = null;
@@ -117,6 +124,7 @@ export async function findCustomers(q: Q, branchId: string, text: string) {
     .where(
       and(
         eq(customers.companyId, companyId),
+        mineOnly ? sql`(${customers.ownerUserId} is null or ${customers.ownerUserId} = ${mineOnly})` : undefined,
         phone
           ? eq(customers.phone, phone)
           : /^\d{12}$/.test(t)
@@ -1232,7 +1240,7 @@ export async function saveBankAccount(db: Db, p: { branchId: string; id?: string
  * Danh sách khách. W29: ô tìm khớp mọi thông tin của khách (tên, SĐT, SĐT phụ, CCCD, email, công ty, mã số thuế, khu vực,
  * địa chỉ cũ, nguồn, nhóm, giới tính, ghi chú, người tạo) và số xe đã mua. Lọc nhóm, giới tính, khu vực, ngày tạo.
  */
-export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; gender?: string; area?: string; from?: string; to?: string; owner?: string; limit?: number }) {
+export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; gender?: string; area?: string; from?: string; to?: string; owner?: string; mineOnly?: string; limit?: number }) {
   const companyId = await companyOfBranch(q, branchId);
   const t = (o.text ?? '').trim();
   const digits = t.replace(/\D/g, '');
@@ -1243,6 +1251,7 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
       ${digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'} or c.id_no like ${'%' + digits + '%'}` : sql``}
       or exists (select 1 from vehicle_sales v where v.customer_id = c.id and v.vin ilike ${like}))`);
   if (o.group) conds.push(sql`c.group_name = ${o.group}`);
+  if (o.mineOnly) conds.push(sql`(c.owner_user_id is null or c.owner_user_id = ${o.mineOnly}::uuid)`);
   if (o.owner) conds.push(o.owner === '-' ? sql`c.owner_user_id is null` : sql`c.owner_user_id = ${o.owner}::uuid`);
   if (o.gender) conds.push(sql`c.gender = ${o.gender}`);
   if (o.area) conds.push(sql`c.area ilike ${'%' + o.area + '%'}`);

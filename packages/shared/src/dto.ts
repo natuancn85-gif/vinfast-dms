@@ -558,7 +558,20 @@ export const staffProfileDto = z.object({
 export const staffRolesDto = z.object({ roles: roleAssign });
 export const staffActiveDto = z.object({ active: z.boolean() });
 export const staffPasswordDto = z.object({ tempPassword: z.string().min(8).max(200) });
-export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), permissions: z.array(z.string().max(60)).max(100) });
+export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(300).optional(), permissions: z.array(z.string().max(60)).max(100) });
+
+// ---------------------------------------------------------------- W41 Cài đặt: phạm vi người dùng, thiết bị, khóa sổ
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ dạng HH:MM');
+export const accessWindowDto = z.object({ day: z.number().int().min(0).max(6), from: hhmm, to: hhmm }).refine((w) => w.from !== w.to, 'Giờ bắt đầu và kết thúc phải khác nhau');
+export const staffScopeDto = z.object({
+  viewOthersTrans: z.boolean(),
+  viewOthersCustomers: z.boolean(),
+  /** null / [] = toàn thời gian. */
+  accessHours: z.array(accessWindowDto).max(50).nullable(),
+});
+export type StaffScopeIn = z.infer<typeof staffScopeDto>;
+export const sessionRevokeDto = z.object({ sessionId: z.string().uuid().optional() });
+export const bookLockDto = z.object({ lockedUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), reason: z.string().trim().max(300).optional() });
 
 // ---------------------------------------------------------------- W39 nhà cung cấp, loại thu chi (theo cấu trúc KiotViet)
 const optText = (n: number) => z.string().trim().max(n).optional();

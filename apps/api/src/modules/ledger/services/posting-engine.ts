@@ -70,6 +70,7 @@ export class PostingEngine {
       return { doc: old, duplicate: true };
     }
     const now = this.clock();
+    await this.assertOpen(tx, cmd.branchId, now, 'ghi');
     const docNo = await this.nextDocNo(tx, cmd.branchId, cmd.docType, now);
     const [doc] = await tx
       .insert(documents)
@@ -91,6 +92,7 @@ export class PostingEngine {
     if (!orig) throw new DomainError('NOT_FOUND', 'Không tìm thấy chứng từ', 404);
     if (orig.reversesId) throw new DomainError('DOC_IS_REVERSAL', 'Không hủy được chứng từ đảo');
     if (orig.status === 'cancelled') throw new DomainError('DOC_ALREADY_CANCELLED', `Chứng từ ${orig.docNo} đã hủy rồi`);
+    await this.assertOpen(tx, orig.branchId, orig.txnTime, 'hủy', orig.docNo);
 
     const stock = await tx.select().from(stockLedger).where(eq(stockLedger.docId, orig.id)).orderBy(stockLedger.lineNo);
     const money = await tx.select().from(moneyLedger).where(eq(moneyLedger.docId, orig.id)).orderBy(moneyLedger.lineNo);
@@ -111,6 +113,17 @@ export class PostingEngine {
     await tx.update(documents).set({ status: 'cancelled' }).where(eq(documents.id, orig.id));
     await audit(tx, { actor: cmd.by ?? 'hệ thống', action: 'cancel', entity: 'documents', entityId: orig.id, before: { status: 'posted' }, after: { status: 'cancelled', reason: cmd.reason, reversalId: rev!.id } });
     return { doc: rev!, duplicate: false };
+  }
+
+  /** W41: khóa sổ: chứng từ có ngày (giờ VN) đến hết ngày khóa sổ của công ty thì không ghi, không hủy được, kể cả chủ đại lý. */
+  private async assertOpen(tx: Tx, branchId: string, at: Date, verb: 'ghi' | 'hủy', docNo?: string) {
+    const r = await tx.execute<{ until: string | null }>(sql`select to_char(c.books_locked_until, 'YYYY-MM-DD') until from branches b join companies c on c.id = b.company_id where b.id = ${branchId}`);
+    const until = r.rows[0]?.until;
+    const day = vnDay(at);
+    if (until && day <= until) {
+      const d = (x: string) => x.split('-').reverse().join('/');
+      throw new DomainError('BOOKS_LOCKED', `Đã khóa sổ đến hết ngày ${d(until)}: không ${verb} được ${docNo ? `chứng từ ${docNo} ` : 'chứng từ '}ngày ${d(day)}.`, 409);
+    }
   }
 
   private async writeLines(tx: Tx, doc: Doc, plan: PostingPlan) {

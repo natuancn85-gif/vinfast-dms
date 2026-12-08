@@ -101,7 +101,17 @@ export const MENU: MenuGroup[] = [
       { path: '/staff', label: 'Danh sách nhân viên', perm: 'users.manage', ready: true },
       { path: '/commissions', label: 'Bảng hoa hồng', perm: 'money.view', ready: true },
       { path: '/commissions/report', label: 'Doanh số, hoa hồng nhân viên', perm: 'money.view', ready: true },
-      { path: '/staff/roles', label: 'Thiết lập nhân viên (vai trò, quyền)', perm: 'users.manage', ready: true },
+    ],
+  },
+  {
+    // W41 (anh dặn): Cài đặt theo KiotViet "Thiết lập": người dùng, vai trò, lịch sử thao tác, khóa sổ.
+    label: 'Cài đặt',
+    icon: '🔧',
+    items: [
+      { path: '/staff', label: 'Quản lý người dùng', perm: 'users.manage', ready: true },
+      { path: '/staff/roles', label: 'Vai trò, phân quyền', perm: 'users.manage', ready: true },
+      { path: '/settings/history', label: 'Lịch sử thao tác', perm: 'audit.view', ready: true },
+      { path: '/settings/book-lock', label: 'Khóa sổ', perm: 'org.manage', ready: true },
     ],
   },
   {

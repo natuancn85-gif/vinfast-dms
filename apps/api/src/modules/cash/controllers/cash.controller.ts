@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
-import { handoverShift, handoverShifts, listHandovers, setHandoverMethod, shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { assertCustomerVisible, handoverShift, handoverShifts, listHandovers, setHandoverMethod, shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -39,10 +39,15 @@ export class CashController {
     @Inject(AuthService) private readonly auth: AuthService,
   ) {}
 
+  /** W41: tắt cờ "xem khách nhân viên khác" → id của mình (chỉ thấy khách mình phụ trách / chưa ai phụ trách). */
+  private async mineOnly(req: Req) {
+    return (await this.auth.dataScope(req.user.id, req.branchId)).othersCustomers ? undefined : req.user.id;
+  }
+
   @Get('customers')
   @Can('sales.manage')
-  customers(@Req() req: Req, @Query('q') q = '') {
-    return findCustomers(this.db, req.branchId, q);
+  async customers(@Req() req: Req, @Query('q') q = '') {
+    return findCustomers(this.db, req.branchId, q, await this.mineOnly(req));
   }
 
   @Post('customers')
@@ -54,7 +59,8 @@ export class CashController {
   /** GET /api/v1/customers/list?q=&group= — W26: màn Khách hàng (kèm số xe, tổng mua, nợ). */
   @Get('customers/list')
   @Can('sales.manage')
-  customerList(@Req() req: Req, @Query() p: Record<string, string | undefined>) {
+  async customerList(@Req() req: Req, @Query() p: Record<string, string | undefined>) {
+    const mineOnly = await this.mineOnly(req);
     const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
     return listCustomers(this.db, req.branchId, {
       text: p.q?.slice(0, 100),
@@ -64,6 +70,7 @@ export class CashController {
       from: ymd(p.from),
       to: ymd(p.to),
       owner: p.owner === '-' || /^[0-9a-f-]{36}$/.test(p.owner ?? '') ? p.owner : undefined,
+      mineOnly,
     });
   }
 
@@ -76,7 +83,8 @@ export class CashController {
   /** GET /api/v1/customers/:id/history — W26: lịch sử mua xe, hàng, sửa chữa. */
   @Get('customers/:id/history')
   @Can('sales.manage')
-  history(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+  async history(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    await assertCustomerVisible(this.db, id, await this.mineOnly(req));
     return customerHistory(this.db, req.branchId, id);
   }
 
@@ -90,14 +98,16 @@ export class CashController {
   /** PATCH /api/v1/customers/:id — W25: bổ sung thông tin khách (ô tùy chọn). */
   @Patch('customers/:id')
   @Can('sales.manage')
-  updateCustomer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+  async updateCustomer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    await assertCustomerVisible(this.db, id, await this.mineOnly(req));
     return updateCustomer(this.db, req.branchId, id, parseBody(updateCustomerDto, body), req.user.username);
   }
 
   /** GET /api/v1/customers/:id — thông tin + khách còn nợ, tiền cọc đang gửi. */
   @Get('customers/:id')
   @Can('sales.manage')
-  customer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+  async customer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    await assertCustomerVisible(this.db, id, await this.mineOnly(req));
     return customerCard(this.db, req.branchId, id);
   }
 

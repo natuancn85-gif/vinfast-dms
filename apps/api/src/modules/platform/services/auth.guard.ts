@@ -1,7 +1,9 @@
 import { Inject, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { eq } from 'drizzle-orm';
-import { users, type Db } from '@vin/db';
+import { userSessions, users, type Db } from '@vin/db';
+import { currentRequest } from '../../../common/request-context.js';
+import { inAccessHours } from './access-hours.js';
 import { CAN_KEY, PUBLIC_KEY } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { DB } from '../../../db.provider.js';
@@ -44,7 +46,18 @@ export class AuthGuard implements CanActivate {
     const u = await this.db.query.users.findFirst({ where: eq(users.id, claims.sub) });
     if (!u?.active) throw new DomainError('AUTH_REQUIRED', 'Tài khoản đã ngừng hoạt động', 401);
     if (claims.pv !== passwordStamp(u.passwordHash)) throw new DomainError('AUTH_REQUIRED', 'Mật khẩu đã đổi: đăng nhập lại', 401);
+    // W41: phiên đã đăng xuất / bị thu hồi (Thiết bị đăng nhập) → token hết hiệu lực ngay.
+    if (claims.sid) {
+      const [sess] = await this.db.select({ userId: userSessions.userId, revokedAt: userSessions.revokedAt, lastSeenAt: userSessions.lastSeenAt }).from(userSessions).where(eq(userSessions.id, claims.sid));
+      if (!sess || sess.userId !== u.id || sess.revokedAt) throw new DomainError('AUTH_REQUIRED', 'Phiên đăng nhập đã kết thúc: đăng nhập lại', 401);
+      if (Date.now() - sess.lastSeenAt.getTime() > 60_000) await this.db.update(userSessions).set({ lastSeenAt: new Date() }).where(eq(userSessions.id, claims.sid));
+    }
+    // W41: hết khung giờ được phép thì phiên đang mở cũng bị đẩy ra (chủ đại lý không bị giới hạn).
+    if (u.accessHours?.length && !inAccessHours(u.accessHours, new Date()) && !(await this.auth.isOwner(u.id)))
+      throw new DomainError('AUTH_REQUIRED', 'Ngoài khung giờ được phép làm việc: đã đăng xuất', 401);
     req.user = { id: u.id, username: u.username };
+    const rc = currentRequest();
+    if (rc) Object.assign(rc, { userId: u.id, username: u.username, sessionId: claims.sid });
     // W20: mật khẩu tạm chưa đổi → chỉ được xem mình là ai và đổi mật khẩu (tải lại trang không lách được).
     if (u.mustChangePassword && !/\/auth\/(me|change-password|logout)(\?|$)/.test(req.url ?? ''))
       throw new DomainError('PASSWORD_CHANGE_REQUIRED', 'Đổi mật khẩu tạm trước khi làm việc.', 403);
@@ -55,6 +68,7 @@ export class AuthGuard implements CanActivate {
     if (typeof b !== 'string' || !UUID.test(b)) throw new DomainError('BRANCH_REQUIRED', 'Chưa chọn chi nhánh', 400);
     if (!(await this.auth.can(u.id, b, need))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền làm việc này ở chi nhánh này', 403);
     req.branchId = b;
+    if (rc) rc.branchId = b;
     return true;
   }
 }

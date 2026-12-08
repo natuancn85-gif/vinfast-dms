@@ -60,7 +60,8 @@ export class ReportsController {
       groups: many(q.groups, ['done', 'open', 'cancelled'] as const),
       returned: pick(q.returned, ['yes', 'no'] as const),
       methods: many(q.methods, ['cash', 'bank', 'debt'] as const),
-      creatorId: uuid(q.creatorId),
+      // W41: tắt cờ "xem giao dịch nhân viên khác" → chỉ hóa đơn mình tạo.
+      creatorId: (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? uuid(q.creatorId) : req.user.id,
       q: q.q?.slice(0, 100),
       from: day(q.from),
       to: day(q.to),

@@ -106,6 +106,8 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | Claim VinFast | `/claims`, `/claims/:id` | Claims.tsx | `/claim-batches`, `/gsm-claims` (claims) |
 | Nhân viên | Danh sách `/staff`, Vai trò `/staff/roles`, Nhật ký `/staff/log` | Staff.tsx | `/staff` (platform) |
 | | Bảng hoa hồng `/commissions`, Doanh số `/commissions/report` | Commissions.tsx | `/commissions` (commissions) |
+| Cài đặt (W41) | Quản lý người dùng `/staff` (phạm vi dữ liệu, khung giờ, thiết bị), Vai trò `/staff/roles` (mô tả, sao chép) | Staff.tsx (`ScopeBox`, `Devices`, `RoleEditor`) | `/staff/users/:id/scope`, `/staff/users/:id/sessions` (platform) |
+| | Lịch sử thao tác `/settings/history`, Khóa sổ `/settings/book-lock` | Settings.tsx (`History`, `BookLock`) | `/settings/history`, `/settings/book-lock` (platform) |
 | Quản lý | Trợ lý `/agent` | Agent.tsx | `/agent` (agent) |
 | | Chuyển từ KiotViet `/opening` | Opening.tsx | `/opening` (opening) |
 | Khác | Trang đầu `/`, Đăng nhập, Đổi mật khẩu, Chọn chi nhánh, Hàng đợi `/queue` | Home, Login, ChangePassword, BranchPicker, Queue | `/auth` (platform) |
@@ -143,7 +145,7 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 | File | Bảng chính |
 | --- | --- |
 | core.ts | companies, branches, warehouses, locations, audit_log, alerts |
-| ledger.ts | users, roles, user_branch_roles, doc_counters, **documents, stock_ledger, money_ledger** (sổ lõi) |
+| ledger.ts | users, roles, user_branch_roles, user_sessions (W41), doc_counters, **documents, stock_ledger, money_ledger** (sổ lõi) |
 | catalog.ts | items, item_prices, item_groups, price_books, price_book_items |
 | inventory.ts | serial_units (từng xe/pin theo số khung), transfers, stock_counts(+lines), stock_issues |
 | receiving.ts / purchasing.ts | receipts(+lines) / purchase_orders(+lines), dms_poso_lines |
@@ -161,7 +163,7 @@ Mẫu ngắn, dễ chép: `apps/api/src/modules/inventory/services/stock-issue.s
 
 ### 3.6 Module máy chủ (`apps/api/src/modules/`) làm gì
 
-platform (đăng nhập, nhân viên, vai trò, nhật ký) · ledger (bộ ghi sổ) · approvals (xin duyệt vượt ngưỡng: `requireApproval`, `assertApproveLevel`) ·
+platform (đăng nhập, phiên/thiết bị, khung giờ, nhân viên, vai trò, lịch sử thao tác `audit()` tự ghi người/chi nhánh/IP, khóa sổ) · ledger (bộ ghi sổ) · approvals (xin duyệt vượt ngưỡng: `requireApproval`, `assertApproveLevel`) ·
 alerts (cảnh báo lệch, việc của tôi) · dms-gateway (thả file DMS → sự kiện `dms.<màn>.upserted`) · catalog (hàng, nhóm, bảng giá) ·
 inventory (kho, số khung, chuyển, kiểm, xuất nội bộ/hủy, thẻ kho) · receiving (nhập xe, nhập theo DO, hàng ngoài) ·
 purchasing (đặt phụ tùng, nhà cung cấp, công nợ NCC) · cash (khách hàng, ca, phiếu thu/chi, loại thu chi, sổ quỹ, tài khoản NH) ·
