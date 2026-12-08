@@ -101,6 +101,9 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
 
   it('xe chưa có trên file DMS: nhận tạm giá 0 → file DO về thì tự bổ sung giá vốn', async () => {
     expect((await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: STUB }] }, randomUUID())).body.code).toBe('VEH_STUB_NEEDS_CODE');
+    // W37: xe nhập tay phải chọn đúng mã xe có trong Hàng hóa.
+    const bad = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: STUB, productCode: 'KHONG-PHAI-XE' }] }, randomUUID());
+    expect(bad.body.code).toBe('VEH_CODE_UNKNOWN');
     const r = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: STUB, productCode: 'EH9M_2026_BLK' }] }, randomUUID());
     expect(r.status).toBe(201);
     expect(await alerts('VEH_STUB_PENDING')).toEqual([STUB]);

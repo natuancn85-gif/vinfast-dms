@@ -498,3 +498,12 @@ textarea { font-family: inherit; }
 .inv-total-row td { background: #fff8e1; }
 @media (max-width: 900px) { .idt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .modal.card { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* W37: Nhập hàng: ô tìm + nút thêm hàng mới; ô gõ số khung, số máy, pin trên dòng. */
+.rcv-find { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.rcv-find > :first-child { flex: 2 1 320px; }
+.rcv-plus { min-height: 40px; min-width: 42px; font-size: 1.2rem; padding: 0 10px; }
+.rcv-vin { width: 180px; }
+.rcv-sm { width: 120px; }
+.warn-text { color: #b45309; }
+.nowrap { white-space: nowrap; }

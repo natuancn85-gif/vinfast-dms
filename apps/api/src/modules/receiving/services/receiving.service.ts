@@ -138,6 +138,11 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
       if (bat && s.batterySerials.length && !s.batterySerials.map((x) => x.toUpperCase()).includes(bat)) throw new DomainError('VEH_SERIAL_MISMATCH', `Xe ${s.vin}: số pin ${bat} khác DMS. Không nhận, báo VinFast.`);
       const productCode = s.productCode ?? v.productCode?.trim();
       if (!productCode) throw new DomainError('VEH_STUB_NEEDS_CODE', `Xe ${s.vin} chưa có trên file DMS: nhập mã sản phẩm theo tem xe để nhận tạm.`);
+      // W37: xe nhập tay (chưa có trên DMS) phải chọn đúng một mã xe có trong Hàng hóa.
+      if (s.status === 'stub' && !s.productCode) {
+        const k = (await itemKindsOf(tx, await companyOf(tx, p.branchId), [productCode])).get(productCode);
+        if (k !== 'vehicle') throw new DomainError('VEH_CODE_UNKNOWN', `Mã ${productCode} không phải mã xe trong Hàng hóa. Chọn dòng xe có sẵn hoặc thêm mã xe mới.`);
+      }
       const cost = s.status === 'on_do' && s.unitCost ? money(s.unitCost) : new Decimal(0);
       const [d] = s.dmsDoNo ? await tx.select({ lineKey: dmsDeliveryOrderLines.lineKey }).from(dmsDeliveryOrderLines).where(and(eq(dmsDeliveryOrderLines.dmsDoNo, s.dmsDoNo), eq(dmsDeliveryOrderLines.vin, s.vin))) : [];
       stock.push({ warehouseId: p.warehouseId, itemKind: 'vehicle', productCode, serial: s.vin, qty: new Decimal(1), value: cost });

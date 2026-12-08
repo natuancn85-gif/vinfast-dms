@@ -263,8 +263,9 @@ function KvRow({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-export function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => void; onCancel: () => void }) {
-  const [d, setD] = useState({ kind: 'external' as ItemKind, productCode: '', name: '', uom: 'Cái', vat: '10', price: '' });
+/** W37: `kinds` giới hạn loại hàng được thêm (VD: nhập xe thì chỉ Xe máy điện); mặc định hàng thêm tay. */
+export function NewItem({ onSaved, onCancel, kinds = MANUAL_KINDS }: { onSaved: (it: CatalogRow) => void; onCancel: () => void; kinds?: readonly ItemKind[] }) {
+  const [d, setD] = useState({ kind: kinds[0] ?? ('external' as ItemKind), productCode: '', name: '', uom: 'Cái', vat: '10', price: '', model: '', color: '' });
   const [ex, setEx] = useState<Extra>(extraOf());
   const groups = useApi<{ id: string; name: string }[]>('/catalog/groups');
   const [busy, setBusy] = useState(false);
@@ -278,7 +279,7 @@ export function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => vo
     setBusy(true);
     setErr(null);
     try {
-      const it = await api<CatalogRow>('/catalog/items', { method: 'POST', body: { kind: d.kind, productCode: d.productCode.trim(), name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? undefined : Number(d.vat), ...extraBody(ex, false) } });
+      const it = await api<CatalogRow>('/catalog/items', { method: 'POST', body: { kind: d.kind, productCode: d.productCode.trim(), name: d.name.trim(), uom: d.uom.trim() || undefined, vatRate: d.vat === '' ? undefined : Number(d.vat), ...(d.kind === 'vehicle' ? { model: d.model.trim() || undefined, color: d.color.trim() || undefined } : {}), ...extraBody(ex, false) } });
       // Giá bán lẻ mới: chung mọi chi nhánh.
       if (d.price) await api(`/catalog/items/${it.id}/prices`, { method: 'POST', body: { kind: 'retail', price: d.price, branchOnly: false } });
       onSaved({ ...it, retailPrice: d.price || null });
@@ -302,7 +303,7 @@ export function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => vo
           <div className="kv-col">
             <KvRow label="Loại">
               <Select aria-label="Loại mã mới" value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as ItemKind })}>
-                {MANUAL_KINDS.map((k) => (
+                {kinds.map((k) => (
                   <option key={k} value={k}>
                     {ITEM_KIND_LABEL[k]}
                   </option>
@@ -315,6 +316,14 @@ export function NewItem({ onSaved, onCancel }: { onSaved: (it: CatalogRow) => vo
             <KvRow label="Tên hàng">
               <Input aria-label="Tên hàng" value={d.name} maxLength={200} onChange={(e) => setD({ ...d, name: e.target.value })} />
             </KvRow>
+            {d.kind === 'vehicle' && (
+              <KvRow label="Dòng xe, màu">
+                <span className="kv-inline">
+                  <Input aria-label="Dòng xe" placeholder="Evo, Feliz…" value={d.model} maxLength={60} onChange={(e) => setD({ ...d, model: e.target.value })} />
+                  <Input aria-label="Màu" placeholder="Màu" value={d.color} maxLength={60} onChange={(e) => setD({ ...d, color: e.target.value })} />
+                </span>
+              </KvRow>
+            )}
             <KvRow label="Nhóm hàng">
               <Input aria-label="Nhóm hàng" list="nhom-hang-moi" value={ex.groupName} maxLength={80} onChange={(e) => setEx({ ...ex, groupName: e.target.value })} placeholder="Chọn hoặc gõ nhóm mới" />
               <datalist id="nhom-hang-moi">

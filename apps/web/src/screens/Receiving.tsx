@@ -17,6 +17,7 @@ import { Decimal } from '@vin/shared';
 import { ItemSearch, specOf } from '../components/ItemSearch';
 import type { ProductRow } from './Products';
 import { useWarehouses, whLabel } from '../lib/warehouses';
+import { NewItem } from './Catalog';
 
 interface ScannedVehicle {
   vin: string;
@@ -106,45 +107,103 @@ function SideTop() {
   );
 }
 
+/** W37: một dòng xe trên phiếu: chọn dòng xe (mã hàng) rồi gõ số khung, hoặc quét số khung lấy từ DMS. */
+interface VehLine extends ScannedVehicle {
+  key: string;
+  /** Đang chờ gõ số khung (dòng xe đã chọn, chưa có số khung). */
+  draft?: boolean;
+  warn?: string;
+  /** Số khung không nhận được (sai, trùng, đã trong kho…). */
+  bad?: boolean;
+}
+const lineKey = () => crypto.randomUUID();
+const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
+
 function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const { branch } = useSession();
   const [wh, setWh] = useState('');
-  const [list, setList] = useState<ScannedVehicle[]>([]);
+  const [list, setList] = useState<VehLine[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [queued, setQueued] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const focusKey = useRef<string | null>(null);
+
+  /** Hỏi máy chủ số khung: có trên DO / chưa có trên DMS / đã ở trong kho. */
+  const lookup = async (vin: string): Promise<ScannedVehicle | string> => {
+    try {
+      const v = await api<ScannedVehicle>(`/receiving/vehicles/${encodeURIComponent(vin)}`);
+      if (v.status === 'in_stock') return `${vin}: xe đã ở trong kho, không nhận lại.`;
+      return v;
+    } catch (e) {
+      // Mất mạng lúc quét: vẫn cho nhận tạm, máy chủ kiểm lại khi gửi.
+      if (e instanceof ApiError && e.code === 'NETWORK') return { vin, status: 'stub', dmsDoNo: null, productCode: null, productName: null, unitCost: null, engineNo: null, batterySerials: [] };
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
 
   const scan = async (vin: string) => {
     setErr(null);
     setDone(null);
     setQueued(false);
-    if (list.some((v) => v.vin === vin)) return setErr(`${vin} đã quét rồi.`);
-    try {
-      const v = await api<ScannedVehicle>(`/receiving/vehicles/${encodeURIComponent(vin)}`);
-      if (v.status === 'in_stock') return setErr(`${vin}: xe đã ở trong kho, không nhận lại.`);
-      setList((l) => [...l, v]);
-    } catch (e) {
-      // Mất mạng lúc quét: vẫn cho nhận tạm, máy chủ kiểm lại khi gửi.
-      if (e instanceof ApiError && e.code === 'NETWORK') setList((l) => [...l, { vin, status: 'stub', dmsDoNo: null, productCode: null, productName: null, unitCost: null, engineNo: null, batterySerials: [] }]);
-      else setErr(e instanceof Error ? e.message : String(e));
-    }
+    if (list.some((v) => v.vin === vin)) return setErr(`${vin} đã có trên phiếu.`);
+    const v = await lookup(vin);
+    if (typeof v === 'string') return setErr(v);
+    if (v.status === 'stub' && !v.productCode) return setErr(`${vin} chưa có trên file DMS. Tìm dòng xe ở ô trên, chọn, rồi gõ số khung vào dòng đó để nhận tạm.`);
+    setList((l) => [...l, { ...v, key: lineKey() }]);
+  };
+
+  /** Chọn dòng xe: thêm một dòng chờ gõ số khung. */
+  const pick = (p: ProductRow) => {
+    setErr(null);
+    setDone(null);
+    const k = lineKey();
+    focusKey.current = k;
+    setList((l) => [...l, { key: k, draft: true, vin: '', status: 'stub', dmsDoNo: null, productCode: p.productCode, productName: p.name, uom: p.uom, spec: specOf(p), unitCost: null, engineNo: null, batterySerials: [] }]);
+  };
+
+  const set = (k: string, patch: Partial<VehLine>) => setList((l) => l.map((x) => (x.key === k ? { ...x, ...patch } : x)));
+
+  /** Gõ xong số khung ở dòng đã chọn dòng xe: kiểm với DMS. */
+  const confirmVin = async (line: VehLine, raw: string) => {
+    const vin = raw.trim().toUpperCase();
+    if (!vin) return;
+    if (!VIN_RE.test(vin)) return set(line.key, { vin, bad: true, warn: 'Số khung 17 ký tự, không có I, O, Q.' });
+    if (list.some((x) => x.key !== line.key && x.vin === vin)) return set(line.key, { vin, bad: true, warn: 'Số khung này đã có ở dòng khác.' });
+    const v = await lookup(vin);
+    if (typeof v === 'string') return set(line.key, { vin, bad: true, warn: v });
+    const other = v.productCode && v.productCode !== line.productCode;
+    set(line.key, {
+      ...v,
+      productCode: v.productCode ?? line.productCode,
+      productName: v.productCode ? v.productName : line.productName,
+      uom: v.uom ?? line.uom,
+      spec: v.spec || line.spec,
+      // Xe chưa có trên DMS: giữ số máy, pin anh gõ tay.
+      engineNo: v.engineNo ?? line.engineNo,
+      batterySerials: v.batterySerials.length ? v.batterySerials : line.batterySerials,
+      draft: false,
+      bad: false,
+      warn: other ? `DMS ghi xe này là ${v.productCode}, đã đổi theo DMS.` : undefined,
+    });
   };
 
   const receive = async () => {
     setBusy(true);
     setErr(null);
     try {
+      const ok = list.filter((v) => !v.draft && !v.bad && VIN_RE.test(v.vin));
       const r = await sendOrQueue<{ receipt: { docNo?: string } }>({
         path: '/receiving/vehicles',
         key,
-        label: `Nhận ${list.length} xe`,
+        label: `Nhận ${ok.length} xe`,
         branchId: branch!.branchId,
-        body: { warehouseId: wh, vehicles: list.map((v) => ({ vin: v.vin, engineNo: v.engineNo ?? undefined, batterySerial: v.batterySerials[0], productCode: v.productCode ?? undefined })) },
+        body: { warehouseId: wh, vehicles: ok.map((v) => ({ vin: v.vin, engineNo: v.engineNo || undefined, batterySerial: v.batterySerials[0] || undefined, productCode: v.productCode ?? undefined })) },
       });
       if (r.queued) setQueued(true);
-      else setDone(`Đã nhận ${list.length} xe.`);
+      else setDone(`Đã nhận ${ok.length} xe.`);
       setList([]);
       setKey(crypto.randomUUID());
     } catch (e) {
@@ -153,28 +212,37 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       setBusy(false);
     }
   };
-  const total = list.reduce((s, v) => s.plus(v.unitCost ?? 0), new Decimal(0));
+  const ready = list.filter((v) => !v.draft && !v.bad && VIN_RE.test(v.vin));
+  const pending = list.filter((v) => v.draft || v.bad || !VIN_RE.test(v.vin));
+  const total = ready.reduce((s, v) => s.plus(v.unitCost ?? 0), new Decimal(0));
   const dos = [...new Set(list.map((v) => v.dmsDoNo).filter(Boolean))];
 
   return (
     <div className="tf-grid">
       <div className="card stack">
         <Head tab={tab} setTab={setTab}>
-          <ScanInput mode="vin" label="Quét số khung" onScan={scan} autoFocus />
+          <div className="rcv-find">
+            <ItemSearch label="Tìm dòng xe" placeholder="Tìm xe theo tên, mã hàng, dòng xe, màu, số khung…" kinds="vehicle" showPrice onPick={pick} />
+            <button type="button" className="btn btn-secondary rcv-plus" title="Thêm mã xe mới vào Hàng hóa" aria-label="Thêm hàng hóa mới" onClick={() => setAdding(true)}>
+              +
+            </button>
+            <ScanInput mode="vin" label="Quét số khung" onScan={scan} />
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            Xe có trên file DMS: quét số khung là đủ. Xe mới chưa có trên DMS: tìm dòng xe, chọn, rồi gõ số khung, số máy, số pin của từng xe.
+          </p>
         </Head>
+        {adding && <NewItem kinds={['vehicle']} onCancel={() => setAdding(false)} onSaved={(it) => (setAdding(false), pick({ ...(it as ProductRow), onHand: '0', byWarehouse: {} } as ProductRow))} />}
         {err && <Notice tone="warn">{err}</Notice>}
         <div className="inv-table">
           <table className="table">
             <thead>
               <tr>
                 <th>STT</th>
+                <th>Hàng</th>
                 <th>Số khung</th>
-                <th>Mã hàng</th>
-                <th>Tên hàng</th>
-                <th>ĐVT</th>
-                <th>Thông số</th>
                 <th>Số máy</th>
-                <th>Pin</th>
+                <th>Số pin</th>
                 <th>Số DO</th>
                 <th className="num">Giá nhập</th>
                 <th>Trạng thái</th>
@@ -184,31 +252,70 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
             <tbody>
               {list.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="muted">
-                    Quét hoặc gõ số khung ở ô trên. Tên, mã, số máy, pin, giá nhập tự lấy từ file DMS.
+                  <td colSpan={9} className="muted">
+                    Chưa có xe. Tìm dòng xe ở ô trên (tên, mã, màu…) hoặc quét số khung.
                   </td>
                 </tr>
               )}
-              {list.map((v, i) => (
-                <tr key={v.vin} className={v.status === 'stub' ? 'warn' : undefined}>
-                  <td>{i + 1}</td>
-                  <td className="mono">{v.vin}</td>
-                  <td className="mono">{v.productCode ?? ''}</td>
-                  <td>{v.productName ?? ''}</td>
-                  <td>{v.uom ?? ''}</td>
-                  <td className="small">{v.spec ?? ''}</td>
-                  <td className="mono small">{v.engineNo ?? ''}</td>
-                  <td className="mono small">{v.batterySerials.join(', ')}</td>
-                  <td>{v.dmsDoNo ?? ''}</td>
-                  <td className="num">{v.unitCost ? fmtMoney(v.unitCost) : ''}</td>
-                  <td className="small">{STATUS[v.status]}</td>
-                  <td>
-                    <button type="button" className="x-btn" aria-label={`Bỏ ${v.vin}`} onClick={() => setList((l) => l.filter((x) => x.vin !== v.vin))}>
-                      ×
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {list.map((v, i) => {
+                const fromDms = v.status === 'on_do';
+                return (
+                  <tr key={v.key} className={v.bad ? 'warn' : undefined}>
+                    <td>{i + 1}</td>
+                    <td>
+                      {v.productName ?? ''}
+                      <div className="small muted">
+                        <span className="mono">{v.productCode ?? ''}</span>
+                        {v.spec ? ` · ${v.spec}` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      {v.draft || !fromDms ? (
+                        <Input
+                          aria-label={`Số khung dòng ${i + 1}`}
+                          className="mono rcv-vin"
+                          autoFocus={focusKey.current === v.key}
+                          placeholder="Gõ 17 ký tự số khung"
+                          defaultValue={v.vin}
+                          maxLength={17}
+                          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                          onBlur={(e) => void confirmVin(v, e.target.value)}
+                        />
+                      ) : (
+                        <span className="mono">{v.vin}</span>
+                      )}
+                      {v.warn && <div className="small warn-text">{v.warn}</div>}
+                    </td>
+                    <td>
+                      {fromDms && v.engineNo ? (
+                        <span className="mono small">{v.engineNo}</span>
+                      ) : (
+                        <Input aria-label={`Số máy dòng ${i + 1}`} className="mono rcv-sm" value={v.engineNo ?? ''} maxLength={40} onChange={(e) => set(v.key, { engineNo: e.target.value.toUpperCase() })} />
+                      )}
+                    </td>
+                    <td>
+                      {fromDms && v.batterySerials.length ? (
+                        <span className="mono small">{v.batterySerials.join(', ')}</span>
+                      ) : (
+                        <Input aria-label={`Số pin dòng ${i + 1}`} className="mono rcv-sm" value={v.batterySerials[0] ?? ''} maxLength={40} onChange={(e) => set(v.key, { batterySerials: e.target.value ? [e.target.value.toUpperCase()] : [] })} />
+                      )}
+                    </td>
+                    <td>{v.dmsDoNo ?? ''}</td>
+                    <td className="num">{v.unitCost ? fmtMoney(v.unitCost) : ''}</td>
+                    <td className="small">{v.draft ? 'Chờ gõ số khung' : STATUS[v.status]}</td>
+                    <td className="nowrap">
+                      {v.productCode && (
+                        <button type="button" className="link-btn" title="Thêm một xe cùng dòng" onClick={() => pick({ productCode: v.productCode!, name: v.productName ?? '', uom: v.uom ?? null, model: null, color: null } as ProductRow)}>
+                          +1
+                        </button>
+                      )}
+                      <button type="button" className="x-btn" aria-label={`Bỏ dòng ${i + 1}`} onClick={() => setList((l) => l.filter((x) => x.key !== v.key))}>
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -225,14 +332,15 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
           <dt>Số DO</dt>
           <dd>{dos.join(', ') || '—'}</dd>
           <dt>Số xe</dt>
-          <dd>{list.length}</dd>
+          <dd>{ready.length}</dd>
           <dt>Tổng giá nhập</dt>
           <dd>{fmtMoney(total.toFixed(0))}</dd>
         </dl>
+        {pending.length > 0 && <Notice tone="warn">Còn {pending.length} dòng chưa có số khung đúng.</Notice>}
         {done && <Notice tone="ok">{done}</Notice>}
         {queued && <Queued />}
-        <Button busy={busy} disabled={!wh || !list.length} onClick={receive}>
-          Hoàn thành ({list.length} xe)
+        <Button busy={busy} disabled={!wh || !ready.length || pending.length > 0} onClick={receive}>
+          Hoàn thành ({ready.length} xe)
         </Button>
       </aside>
     </div>
@@ -386,6 +494,7 @@ interface ManualLine {
 /** Hàng ngoài VinFast (mũ, áo mưa, phụ kiện mua ngoài): nhà cung cấp, mã, số lượng, giá nhập. Ghi phải trả nhà cung cấp. */
 function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const [wh, setWh] = useState('');
+  const [addingItem, setAddingItem] = useState(false);
   const [supplier, setSupplier] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<ManualLine[]>([]);
@@ -441,9 +550,13 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         <Head tab={tab} setTab={setTab}>
           <div className="row">
             <ItemSearch label="Tìm hàng nhập" placeholder="Tìm theo mã, tên, mã vạch, nhóm, thương hiệu, vị trí…" warehouseId={wh || undefined} kinds="part,accessory,external" showPrice onPick={add} />
+            <button type="button" className="btn btn-secondary rcv-plus" title="Thêm hàng hóa mới" aria-label="Thêm hàng hóa mới" onClick={() => setAddingItem(true)}>
+              +
+            </button>
             <ScanInput label="Quét mã vạch" onScan={(c) => void scan(c)} />
           </div>
         </Head>
+        {addingItem && <NewItem onCancel={() => setAddingItem(false)} onSaved={(it) => (setAddingItem(false), add({ ...(it as ProductRow), onHand: '0', byWarehouse: {}, lastCost: null } as ProductRow))} />}
         <ErrorBox error={err} />
         <div className="inv-table">
           <table className="table">
