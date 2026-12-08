@@ -412,3 +412,42 @@ textarea { font-family: inherit; }
 .perm-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
 .perm-row input { margin-top: 3px; }
 .perm-row.muted { color: var(--c-muted); }
+
+/* W34 (anh dặn): menu ngang trên cùng kiểu KiotViet, bỏ cột menu bên trái. */
+.w-app.w-app--top { display: block; padding: 0; }
+.w-app--top .w-head { position: sticky; top: 0; z-index: 50; }
+.w-app--top .topbar { position: static; border-radius: 0; min-height: 52px; padding: 6px 20px; background: #fff; border: 0; border-bottom: 1px solid var(--c-line); box-shadow: none; gap: 14px; }
+.w-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; color: var(--c-ink) !important; text-decoration: none; }
+.w-app--top .topbar-title { color: var(--c-muted); font-weight: 500; padding-left: 14px; border-left: 1px solid var(--c-line); }
+.w-menu { display: flex; align-items: stretch; gap: 2px; padding: 0 12px; min-height: 46px; background: linear-gradient(180deg, #1f4fd1 0%, #1a43b8 100%); box-shadow: 0 6px 18px rgba(20, 28, 61, 0.16); }
+.w-menu__group { position: relative; display: flex; }
+.w-menu__head { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; background: transparent; color: #e6ecff; font: inherit; font-weight: 600; font-size: 0.92rem; cursor: pointer; white-space: nowrap; border-bottom: 3px solid transparent; }
+.w-menu__head:hover, .w-menu__group.show .w-menu__head { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.w-menu__head.active { color: #fff; background: rgba(0, 0, 0, 0.16); border-bottom-color: #ffd24d; }
+.w-menu__caret { font-size: 0.7rem; opacity: 0.7; }
+.w-menu__drop { display: none; position: absolute; top: 100%; left: 0; min-width: 240px; padding: 6px; background: #fff; border-radius: 0 0 12px 12px; box-shadow: 0 12px 32px rgba(20, 28, 61, 0.2); border: 1px solid var(--c-line); border-top: 0; z-index: 60; }
+.w-menu__group:hover .w-menu__drop, .w-menu__group.show .w-menu__drop { display: flex; flex-direction: column; }
+.w-menu__group:last-child .w-menu__drop { left: auto; right: 0; }
+.w-menu__item { display: block; padding: 9px 12px; border-radius: 8px; color: var(--c-ink); text-decoration: none; font-size: 0.93rem; white-space: nowrap; }
+.w-menu__item:hover { background: var(--c-info-bg); color: var(--c-primary); }
+.w-menu__item.active { background: var(--c-info-bg); color: var(--c-primary); font-weight: 600; }
+.w-app--top .w-body { max-width: 1480px; margin: 0 auto; padding: 16px 20px 0; }
+.w-app--top main { max-width: none; }
+@media (max-width: 1180px) {
+  .w-menu__head { padding: 0 8px; font-size: 0.86rem; }
+  .w-menu__head > span[aria-hidden]:first-child { display: none; }
+}
+@media (max-width: 900px) {
+  .w-app--top .nav-toggle { display: inline-flex; }
+  .w-app--top .topbar { padding: 6px 10px; }
+  .w-menu { display: none; flex-direction: column; padding: 6px; max-height: calc(100vh - 60px); overflow-y: auto; }
+  .w-menu.open { display: flex; }
+  .w-menu__head { min-height: 44px; justify-content: flex-start; }
+  .w-menu__caret { margin-left: auto; }
+  .w-menu__drop { position: static; min-width: 0; border-radius: 10px; box-shadow: none; margin: 2px 0 6px; }
+  .w-menu__group { flex-direction: column; }
+  .w-menu__group:hover .w-menu__drop { display: none; }
+  .w-menu__group.show .w-menu__drop { display: flex; }
+  .w-app--top .w-body { padding: 10px 8px 0; }
+}
+@media (max-width: 600px) { .w-brand span:last-child { display: none; } }

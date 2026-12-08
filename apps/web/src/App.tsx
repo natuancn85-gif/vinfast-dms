@@ -237,38 +237,67 @@ function pageTitle(path: string) {
   return activeItem(path)?.label ?? '';
 }
 
-/** Menu dọc bên trái (kiểu app kiot-dvnn): nền xanh đêm, chia nhóm, mục đang mở sáng lên. */
-function SideNav({ path, onPick }: { path: string; onPick: () => void }) {
+/**
+ * W34 (anh dặn): menu ngang trên cùng kiểu KiotViet. Thanh xanh có các nhóm; rê chuột hoặc bấm vào nhóm thì xổ ra mục con.
+ * Màn nhỏ (điện thoại): nút ☰ mở danh sách nhóm xếp dọc.
+ */
+function TopNav({ path, open, onPick }: { path: string; open: boolean; onPick: () => void }) {
   const { can } = useSession();
   const active = activeItem(path);
+  const [drop, setDrop] = useState<string | null>(null);
+  useEffect(() => setDrop(null), [path]);
+  useEffect(() => {
+    if (!drop) return;
+    const close = (e: MouseEvent) => !(e.target as HTMLElement).closest('.w-menu__group') && setDrop(null);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setDrop(null);
+    document.addEventListener('click', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [drop]);
   return (
-    <aside className="w-rail" aria-label="Menu">
-      <Link to="/" className="w-rail__logo" onClick={onPick}>
-        <span className="w-logo-mark">V</span>
-        <span>{vi.common.appName}</span>
-      </Link>
-      <nav className="w-nav">
-        {MENU.map((g) => {
-          const items = g.items.filter((i) => can(i.perm));
-          if (!items.length) return null;
-          return (
-            <div key={g.label} className="w-nav__group">
-              <div className="w-nav__head">
-                <span className="w-nav__icon" aria-hidden>
-                  {g.icon}
-                </span>
-                {g.label}
-              </div>
+    <nav className={`w-menu${open ? ' open' : ''}`} aria-label="Menu">
+      {MENU.map((g) => {
+        const items = g.items.filter((i) => can(i.perm));
+        if (!items.length) return null;
+        const here = items.some((i) => i.path === active?.path);
+        return (
+          <div key={g.label} className={`w-menu__group${drop === g.label ? ' show' : ''}`} onMouseLeave={() => drop === g.label && setDrop(null)}>
+            <button
+              type="button"
+              className={`w-menu__head${here ? ' active' : ''}`}
+              aria-expanded={drop === g.label}
+              aria-haspopup="true"
+              onClick={() => setDrop((d) => (d === g.label ? null : g.label))}
+            >
+              <span aria-hidden>{g.icon}</span>
+              {g.label}
+              <span className="w-menu__caret" aria-hidden>
+                ▾
+              </span>
+            </button>
+            <div className="w-menu__drop" role="menu">
               {items.map((i) => (
-                <Link key={i.path} to={i.path} onClick={onPick} className={`w-nav__item${active?.path === i.path ? ' active' : ''}`}>
+                <Link
+                  key={i.path}
+                  to={i.path}
+                  role="menuitem"
+                  onClick={() => {
+                    setDrop(null);
+                    onPick();
+                  }}
+                  className={`w-menu__item${active?.path === i.path ? ' active' : ''}`}
+                >
                   {i.label}
                 </Link>
               ))}
             </div>
-          );
-        })}
-      </nav>
-    </aside>
+          </div>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -283,13 +312,16 @@ export function App() {
   if (s.mustChangePassword) return <ChangePassword forced />;
   if (!s.branch) return <BranchPicker />;
   return (
-    <div className={`shell w-app${navOpen ? ' nav-open' : ''}`}>
-      <SideNav path={path} onPick={() => setNavOpen(false)} />
-      <div className="w-body">
+    <div className="shell w-app w-app--top">
+      <div className="w-head">
         <header className="topbar">
-          <button type="button" className="btn btn-ghost nav-toggle" aria-label="Mở menu" onClick={() => setNavOpen((o) => !o)}>
+          <button type="button" className="btn btn-ghost nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>
             ☰
           </button>
+          <Link to="/" className="w-brand" onClick={() => setNavOpen(false)}>
+            <span className="w-logo-mark">V</span>
+            <span>{vi.common.appName}</span>
+          </Link>
           <span className="topbar-title">{pageTitle(path)}</span>
           <span className="spacer" />
           {s.branches.length > 1 ? (
@@ -310,6 +342,9 @@ export function App() {
             {vi.auth.logout}
           </button>
         </header>
+        <TopNav path={path} open={navOpen} onPick={() => setNavOpen(false)} />
+      </div>
+      <div className="w-body">
         {!online && <div className="offline">{vi.common.offline}</div>}
         {queue.length > 0 && (
           <Link to="/queue" className="offline queue-bar">
