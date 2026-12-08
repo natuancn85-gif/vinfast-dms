@@ -12,6 +12,7 @@
     "db:migrate": "pnpm --filter @vin/db db:migrate",
     "test:int": "pnpm --filter @vin/api test",
     "dev:web": "pnpm --filter @vin/shared build && pnpm --filter @vin/web dev",
+    "serve:web": "pnpm --filter @vin/shared build && pnpm --filter @vin/web build && pnpm --filter @vin/web preview",
     "dev:api": "pnpm --filter \"./packages/**\" build && pnpm --filter @vin/api build && pnpm --filter @vin/api start",
     "db:migrate:prod": "pnpm --filter @vin/db migrate"
   },

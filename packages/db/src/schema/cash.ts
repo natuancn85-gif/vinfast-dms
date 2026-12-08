@@ -163,6 +163,8 @@ export const retailSales = pgTable(
     docId: uuid('doc_id').references(() => documents.id),
     cancelReason: text('cancel_reason'),
     createdBy: uuid('created_by').references(() => users.id),
+    /** W34: người bán (người chốt khách); trống = người tạo. */
+    sellerId: uuid('seller_id').references(() => users.id),
     createdAt: created(),
   },
   (t) => [index('retail_sales_branch_idx').on(t.branchId, t.createdAt)],

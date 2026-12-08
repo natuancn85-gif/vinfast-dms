@@ -255,6 +255,8 @@ export const createSaleDto = z.object({
   approvalId,
   /** W30: bán theo bảng giá (trống = bảng giá chung). */
   priceBookId: z.string().uuid().optional(),
+  /** W34: người bán (nhân viên chốt khách); trống = người đang đăng nhập. */
+  sellerId: z.string().uuid().optional(),
 });
 /** Khách trả lại một phần đơn quầy. */
 export const saleReturnDto = z.object({
@@ -298,6 +300,8 @@ export const createVehicleSaleDto = z.object({
   approvalId,
   /** W30: hàng bán kèm theo bảng giá (giá xe luôn theo giá VinFast). */
   priceBookId: z.string().uuid().optional(),
+  /** W34: người bán (nhân viên chốt khách); trống = người đang đăng nhập. */
+  sellerId: z.string().uuid().optional(),
 });
 export const handoverDto = z.object({
   checklist: z.array(z.string().trim().min(1).max(100)).min(1).max(50),

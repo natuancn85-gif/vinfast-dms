@@ -12,7 +12,7 @@ import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { requireApproval } from '../../approvals/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, sellerOf } from '../../platform/index.js';
 
 const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
 
@@ -24,6 +24,8 @@ export interface SaleIn {
   invoiceRequested?: boolean;
   approvalId?: string;
   priceBookId?: string;
+  /** W34: người bán; trống = người tạo. */
+  sellerId?: string;
 }
 
 export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
@@ -135,6 +137,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
         invoiceRequested: !!p.dto.invoiceRequested,
         docId: doc.doc.id,
         createdBy: p.userId,
+        sellerId: await sellerOf(tx, p.branchId, p.userId, p.dto.sellerId),
         createdAt: p.now,
       })
       .returning();

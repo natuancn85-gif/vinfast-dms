@@ -184,4 +184,36 @@ describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
     const ros = (await call('chu', 'GET', '/workshop/repair-orders?all=1')).body;
     for (const r of ros) expect(['repair', 'warranty']).toContain(r.kind);
   });
+
+  it('W34: người bán trên hóa đơn (mặc định người tạo, chọn được người khác), bảng hoa hồng, doanh số theo người bán', async () => {
+    const id = async (u: string) => (await pool.query(`select id from users where username = $1`, [u])).rows[0].id as string;
+    const banhang = await id('banhang');
+    const khokb = await id('khokb');
+    // chu đã mở ca ở W32. Bán hai đơn: một không chọn người bán, một chọn "banhang".
+    const s1 = await call('chu', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PT-W30-A', qty: '1' }], payments: [{ method: 'cash', amount: '200000' }] }, randomUUID());
+    expect(s1.status).toBe(201);
+    const s2 = await call('chu', 'POST', '/pos/sales', { warehouseId: wh, sellerId: banhang, lines: [{ productCode: 'PT-W30-B', qty: '2' }], payments: [{ method: 'cash', amount: '1000000' }] }, randomUUID());
+    expect(s2.status).toBe(201);
+    // Người không làm ở chi nhánh này: không chọn được.
+    expect((await call('chu', 'POST', '/pos/sales', { warehouseId: wh, sellerId: khokb, lines: [{ productCode: 'PT-W30-B', qty: '1' }], payments: [{ method: 'cash', amount: '500000' }] }, randomUUID())).body.code).toBe('SELLER_INVALID');
+    const inv = (await call('chu', 'GET', '/reports/invoices?kind=goods')).body;
+    const rows = inv.rows ?? inv;
+    const by = (no: string) => rows.find((r: any) => r.id === no);
+    expect(by(s1.body.sale?.id ?? s1.body.id)).toMatchObject({ seller: 'chu', creator: 'chu' });
+    expect(by(s2.body.sale?.id ?? s2.body.id)).toMatchObject({ seller: 'banhang', creator: 'chu' });
+    expect((await call('banhang', 'GET', '/staff/sellers')).body.map((x: any) => x.username)).toEqual(expect.arrayContaining(['banhang', 'chu', 'thukho']));
+    // Bảng hoa hồng: mọi hàng 2%, nhóm Gương 10.000đ/cái, mã PT-W30-B 5%.
+    const t = await call('chu', 'POST', '/commissions/tables', { name: 'Bán lẻ (giả)' });
+    expect(t.status).toBe(201);
+    expect((await call('banhang', 'POST', '/commissions/tables', { name: 'Tự đặt' })).status).toBe(403);
+    expect((await call('chu', 'PUT', `/commissions/tables/${t.body.id}/rules`, { rules: [{ kind: 'pct', value: '2' }, { groupName: 'Gương', kind: 'amount', value: '10000' }, { productCode: 'PT-W30-B', kind: 'pct', value: '5' }] })).status).toBe(200);
+    expect((await call('chu', 'PUT', `/commissions/tables/${t.body.id}/rules`, { rules: [{ kind: 'pct', value: '120' }] })).status).toBe(400);
+    for (const u of [banhang, await id('chu')]) expect((await call('chu', 'PUT', `/commissions/staff/${u}`, { tableId: t.body.id })).status).toBe(200);
+    const rep = (await call('chu', 'GET', '/commissions/report')).body;
+    const bh = rep.find((r: any) => r.sellerId === banhang);
+    expect(bh).toMatchObject({ docs: 1, revenue: '1000000', commission: '50000', tableName: 'Bán lẻ (giả)' });
+    const chu = rep.find((r: any) => r.name === 'chu');
+    // Gương (nhóm Gương): 10.000đ một cái, tính cả đơn W31 đã bán trước? Chỉ đơn bán quầy của chu trong tháng.
+    expect(chu.lines.find((l: any) => l.productCode === 'PT-W30-A')).toMatchObject({ commission: '10000' });
+  });
 });

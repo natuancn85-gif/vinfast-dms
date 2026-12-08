@@ -94,7 +94,7 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
         v.cancel_reason as note
       from vehicle_sales v where ${inB(sql`v.branch_id`)}
       union all
-      select 'goods', r.id, r.created_at, coalesce(d.doc_no, 'BL' || upper(substr(r.id::text, 1, 6))), r.customer_id, r.created_by, r.created_by, r.branch_id,
+      select 'goods', r.id, r.created_at, coalesce(d.doc_no, 'BL' || upper(substr(r.id::text, 1, 6))), r.customer_id, coalesce(r.seller_id, r.created_by), r.created_by, r.branch_id,
         r.total, r.paid, r.status::text, r.discount,
         (select string_agg(l.name || case when l.qty <> 1 then ' x' || trim_scale(l.qty)::text else '' end, ', ') from retail_sale_lines l where l.sale_id = r.id),
         (select string_agg(l.product_code || ' ' || l.name, ' ') from retail_sale_lines l where l.sale_id = r.id),
@@ -175,6 +175,8 @@ export async function invoiceSellers(db: Db, branchId: string) {
       select salesperson_id from vehicle_sales where branch_id = ${branchId}
       union select created_by from vehicle_sales where branch_id = ${branchId}
       union select created_by from retail_sales where branch_id = ${branchId}
+      union select seller_id from retail_sales where branch_id = ${branchId}
+      union select ubr.user_id from user_branch_roles ubr join users au on au.id = ubr.user_id where ubr.branch_id = ${branchId} and au.active
       union select advisor_id from repair_orders where branch_id = ${branchId}) order by 2`);
   return r.rows;
 }

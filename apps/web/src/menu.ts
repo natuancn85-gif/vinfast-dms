@@ -93,12 +93,21 @@ export const MENU: MenuGroup[] = [
     items: [{ path: '/claims', label: 'Claim VinFast, GSM, hồ sơ', perm: 'claims.manage', ready: true }],
   },
   {
+    // W34 (anh dặn): nhóm Nhân viên theo KiotViet.
+    label: 'Nhân viên',
+    icon: '👥',
+    items: [
+      { path: '/staff', label: 'Danh sách nhân viên', perm: 'users.manage', ready: true },
+      { path: '/commissions', label: 'Bảng hoa hồng', perm: 'money.view', ready: true },
+      { path: '/commissions/report', label: 'Doanh số, hoa hồng nhân viên', perm: 'money.view', ready: true },
+      { path: '/staff/roles', label: 'Thiết lập nhân viên (vai trò, quyền)', perm: 'users.manage', ready: true },
+    ],
+  },
+  {
     label: 'Quản lý',
     icon: '⚙',
     items: [
       { path: '/approvals', label: 'Chờ duyệt', perm: 'approve.manager', mobile: true, ready: true },
-      // W33: nhân viên, vai trò, tick quyền (anh dặn).
-      { path: '/staff', label: 'Nhân viên, phân quyền', perm: 'users.manage', ready: true },
       { path: '/agent', label: 'Trợ lý', perm: 'agent.use', ready: true },
       { path: '/opening', label: 'Chuyển từ KiotViet (đầu kỳ)', perm: 'org.manage', ready: true },
     ],

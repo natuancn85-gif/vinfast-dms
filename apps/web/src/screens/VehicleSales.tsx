@@ -394,6 +394,9 @@ export function NewVehicleSale() {
   const [q] = useState(() => queryOf(currentPath()));
   const { user } = useSession();
   const w = useWarehouses();
+  // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
+  const sellers = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
+  const [seller, setSeller] = useState('');
   const [cust, setCust] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());
   const [adding, setAdding] = useState(false);
@@ -504,6 +507,7 @@ export function NewVehicleSale() {
 
   const reset = () => {
     clearCar();
+    setSeller('');
     setCust(null);
     setDraft(emptyForm());
     setAdding(false);
@@ -548,6 +552,7 @@ export function NewVehicleSale() {
             ],
             attachments: docs,
             priceBookId: bookId || undefined,
+            sellerId: seller || undefined,
             approvalId,
           },
           idempotencyKey: key,
@@ -565,7 +570,7 @@ export function NewVehicleSale() {
         const d = own + extra;
         return { productCode: r.item.productCode, qty: r.qty, ...(d > 0n ? { discount: d.toString() } : {}) };
       });
-      await api('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, approvalId }, idempotencyKey: key });
+      await api('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, sellerId: seller || undefined, approvalId }, idempotencyKey: key });
       reset();
       setDone(`Đã bán đồ ${fmtMoney(total.toString())} cho ${c?.name ?? 'khách lẻ'}. Xem ở mục Hóa đơn.`);
     } catch (e) {
@@ -797,10 +802,23 @@ export function NewVehicleSale() {
 
         <aside className="sale-pay card">
           <div className="row small muted">
-            <span>{user?.username}</span>
+            <span title="Người tạo đơn (tài khoản đang đăng nhập)">Người tạo: {user?.username}</span>
             <span className="spacer" />
             <span>{fmtDateTime(new Date())}</span>
           </div>
+          <label className="row small" style={{ gap: 8 }}>
+            <span className="muted">Người bán</span>
+            <Select aria-label="Người bán" value={seller} onChange={(e) => setSeller(e.target.value)} style={{ flex: 1 }}>
+              <option value="">{(sellers.data ?? []).find((x) => x.id === user?.id)?.name ?? user?.username} (tôi)</option>
+              {(sellers.data ?? [])
+                .filter((x) => x.id !== user?.id)
+                .map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+            </Select>
+          </label>
           <div className="pay-cust">
             <span className="small muted">{car ? 'Đơn bán xe · Khách' : 'Hóa đơn bán đồ · Khách'}</span>
             <strong>{custName || (car ? 'Chưa chọn khách' : 'Khách lẻ')}</strong>

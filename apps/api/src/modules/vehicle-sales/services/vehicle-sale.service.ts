@@ -14,7 +14,7 @@ import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, sellerOf } from '../../platform/index.js';
 import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHOLDS, vehicleSaleAlerts } from './vehicle-sale-rules.js';
 
 type Q = Db | Tx;
@@ -39,6 +39,8 @@ export interface VehicleSaleIn {
   attachments?: { ref: string; name: string }[];
   approvalId?: string;
   priceBookId?: string;
+  /** W34: người bán; trống = người tạo. */
+  sellerId?: string;
 }
 
 /** W24: một dòng hàng bán kèm / quà trên đơn xe (lưu jsonb). */
@@ -205,7 +207,7 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
         id: p.id,
         branchId: p.branchId,
         customerId: p.dto.customerId,
-        salespersonId: p.userId,
+        salespersonId: await sellerOf(tx, p.branchId, p.userId, p.dto.sellerId),
         productCode: veh.productCode,
         model: p.dto.model,
         color: p.dto.color ?? null,

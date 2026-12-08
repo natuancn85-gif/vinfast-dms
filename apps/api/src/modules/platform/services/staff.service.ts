@@ -300,3 +300,26 @@ export async function staffLog(q: Q, a: Actor) {
     order by l.at desc limit 300`);
   return r.rows.map((x) => ({ id: x.id, at: new Date(x.at).toISOString(), actor: x.actor, action: x.action, entity: x.entity, target: x.target, before: x.before, after: x.after }));
 }
+
+/**
+ * W34: người bán chọn trên đơn phải là nhân viên đang làm, có vai trò ở chi nhánh này. Trả id người bán (trống = người tạo).
+ */
+export async function sellerOf(q: Q, branchId: string, userId: string, sellerId?: string | null) {
+  if (!sellerId || sellerId === userId) return userId;
+  const [r] = await q
+    .select({ id: users.id })
+    .from(users)
+    .innerJoin(userBranchRoles, eq(userBranchRoles.userId, users.id))
+    .where(and(eq(users.id, sellerId), eq(users.active, true), eq(userBranchRoles.branchId, branchId)))
+    .limit(1);
+  if (!r) throw new DomainError('SELLER_INVALID', 'Người bán phải là nhân viên đang làm ở chi nhánh này.');
+  return r.id;
+}
+
+/** W34: nhân viên đang làm ở chi nhánh (để chọn người bán). */
+export async function branchStaff(q: Q, branchId: string) {
+  const r = await q.execute<{ id: string; name: string; username: string }>(sql`
+    select distinct u.id, u.full_name as name, u.username from users u join user_branch_roles ubr on ubr.user_id = u.id
+    where ubr.branch_id = ${branchId} and u.active order by 2`);
+  return r.rows;
+}

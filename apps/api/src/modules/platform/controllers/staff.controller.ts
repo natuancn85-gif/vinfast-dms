@@ -5,7 +5,7 @@ import { Can } from '../../../common/can.decorator.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import type { CurrentUser } from '../services/auth.service.js';
-import { createRole, createStaff, listRoles, listStaff, resetStaffPassword, setStaffActive, setStaffRoles, staffLog, staffMeta, updateRole } from '../services/staff.service.js';
+import { branchStaff, createRole, createStaff, listRoles, listStaff, resetStaffPassword, setStaffActive, setStaffRoles, staffLog, staffMeta, updateRole } from '../services/staff.service.js';
 
 type Req = { user: CurrentUser; branchId: string };
 const actor = (r: Req) => ({ id: r.user.id, username: r.user.username, branchId: r.branchId });
@@ -19,6 +19,13 @@ export class StaffController {
   @Can('users.manage')
   meta(@Req() req: Req) {
     return staffMeta(this.db, actor(req));
+  }
+
+  /** W34: nhân viên đang làm ở chi nhánh, để chọn người bán trên đơn. */
+  @Get('sellers')
+  @Can('sales.manage')
+  sellers(@Req() req: Req) {
+    return branchStaff(this.db, req.branchId);
   }
 
   @Get('users')
