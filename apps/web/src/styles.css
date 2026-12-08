@@ -405,3 +405,10 @@ textarea { font-family: inherit; }
 .pb-find th { padding-top: 4px; padding-bottom: 6px; }
 .pb-find input { width: 100%; min-width: 120px; border: 1px solid var(--c-line); border-radius: 8px; padding: 6px 8px; font: inherit; font-weight: 400; text-transform: none; }
 .toast { position: fixed; right: 24px; bottom: 24px; background: #fff; border: 1px solid #16a34a; color: #166534; border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.12); z-index: 50; }
+
+/* W33: tick quyền theo nhóm */
+.perm-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.perm-group { display: flex; flex-direction: column; gap: 6px; }
+.perm-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.perm-row input { margin-top: 3px; }
+.perm-row.muted { color: var(--c-muted); }

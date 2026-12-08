@@ -1,3 +1,4 @@
+import { Staff, StaffLog, StaffRoles } from './screens/Staff';
 import { vi } from '@vin/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ALL_ITEMS, MENU } from './menu';
@@ -49,6 +50,9 @@ export const ROUTES: {
   { pattern: '/dashboard', perm: 'money.view', render: () => <Dashboard /> },
   { pattern: '/invoices', perm: 'sales.manage', render: () => <Invoices /> },
   { pattern: '/customers', perm: 'sales.manage', render: () => <Customers /> },
+  { pattern: '/staff', perm: 'users.manage', render: () => <Staff /> },
+  { pattern: '/staff/roles', perm: 'users.manage', render: () => <StaffRoles /> },
+  { pattern: '/staff/log', perm: 'users.manage', render: () => <StaffLog /> },
   { pattern: '/customers/:id', perm: 'sales.manage', render: (p) => <Customers openId={p.id} /> },
   { pattern: '/bank-accounts', perm: 'money.view', render: () => <BankAccounts /> },
   { pattern: '/password', render: () => <ChangePassword /> },

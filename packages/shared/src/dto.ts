@@ -503,3 +503,21 @@ export const bankAccountDto = z.object({
   isDefault: z.boolean().default(false),
   active: z.boolean().default(true),
 });
+
+// ---------------------------------------------------------------- W33 phân quyền nhân viên
+const roleAssign = z.array(z.object({ branchId: z.string().uuid(), roleId: z.string().uuid() })).max(100);
+export const staffCreateDto = z.object({
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9._-]{3,40}$/, 'Tên đăng nhập 3–40 ký tự: chữ không dấu, số, dấu chấm, gạch.'),
+  fullName: z.string().trim().min(2).max(120),
+  /** Mật khẩu tạm do người tạo tự gõ; nhân viên phải đổi khi đăng nhập lần đầu. */
+  tempPassword: z.string().min(8).max(200),
+  roles: roleAssign.min(1),
+});
+export const staffRolesDto = z.object({ roles: roleAssign });
+export const staffActiveDto = z.object({ active: z.boolean() });
+export const staffPasswordDto = z.object({ tempPassword: z.string().min(8).max(200) });
+export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), permissions: z.array(z.string().max(60)).max(100) });

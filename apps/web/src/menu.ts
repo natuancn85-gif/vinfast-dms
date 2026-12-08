@@ -97,6 +97,8 @@ export const MENU: MenuGroup[] = [
     icon: '⚙',
     items: [
       { path: '/approvals', label: 'Chờ duyệt', perm: 'approve.manager', mobile: true, ready: true },
+      // W33: nhân viên, vai trò, tick quyền (anh dặn).
+      { path: '/staff', label: 'Nhân viên, phân quyền', perm: 'users.manage', ready: true },
       { path: '/agent', label: 'Trợ lý', perm: 'agent.use', ready: true },
       { path: '/opening', label: 'Chuyển từ KiotViet (đầu kỳ)', perm: 'org.manage', ready: true },
     ],
