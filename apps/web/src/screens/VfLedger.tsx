@@ -311,6 +311,7 @@ function PendingBook() {
                 label: '',
                 render: (w) => (
                   <Button
+                    kind="secondary"
                     onClick={async () => {
                       const reason = window.prompt(`Lý do ghi lại ĐXBH ${w.dmsWcNo} (ít nhất 5 ký tự):`, 'VinFast đổi số duyệt trên DMS');
                       if (!reason || reason.trim().length < 5) return;
@@ -342,7 +343,7 @@ function PendingBook() {
           { key: 'r', label: 'Lệnh', render: (w) => `${w.roNo} (${w.dmsRoNo})` },
           { key: 'q', label: 'Đề nghị', align: 'right', render: (w) => fmtMoney(w.requested) },
           { key: 'a', label: 'Duyệt', align: 'right', render: (w) => fmtMoney(w.approved) },
-          { key: 'b', label: '', render: (w) => manage && <Button onClick={() => book(`/vf-ledger/warranty/${encodeURIComponent(w.dmsWcNo)}/book`, w.dmsWcNo)}>Ghi sổ</Button> },
+          { key: 'b', label: '', render: (w) => manage && <Button kind="secondary" onClick={() => book(`/vf-ledger/warranty/${encodeURIComponent(w.dmsWcNo)}/book`, w.dmsWcNo)}>Ghi sổ</Button> },
         ]}
       />
       <h2>GSM đã duyệt, chưa ghi sổ</h2>
@@ -353,7 +354,7 @@ function PendingBook() {
           { key: 'n', label: 'GSM', render: (g) => g.dmsGsmNo },
           { key: 's', label: 'Trạng thái DMS', render: (g) => g.dmsStatus },
           { key: 'a', label: 'Số tiền', align: 'right', render: (g) => fmtMoney(g.amount) },
-          { key: 'b', label: '', render: (g) => can('claims.manage') && <Button onClick={() => book(`/gsm-claims/${encodeURIComponent(g.dmsGsmNo)}/book`, g.dmsGsmNo)}>Ghi sổ</Button> },
+          { key: 'b', label: '', render: (g) => can('claims.manage') && <Button kind="secondary" onClick={() => book(`/gsm-claims/${encodeURIComponent(g.dmsGsmNo)}/book`, g.dmsGsmNo)}>Ghi sổ</Button> },
         ]}
       />
     </div>

@@ -68,7 +68,7 @@ function Info({ it, onEdit }: { it: ProductRow; onEdit: () => void }) {
       </div>
       <div className="row idt-actions">
         <span className="spacer" />
-        <Button onClick={onEdit}>✎ Chỉnh sửa</Button>
+        <Button kind="secondary" onClick={onEdit}>Chỉnh sửa</Button>
       </div>
     </div>
   );

@@ -2,6 +2,9 @@
 import { vi } from '@vin/shared';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import type { ApiError } from '../lib/api';
+import { Link } from '../lib/router';
+import { moneyShort } from '../lib/format';
+import { Icon, type IconName } from './Icon';
 
 export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return (
@@ -15,6 +18,10 @@ export function Page({ title, actions, children }: { title: string; actions?: Re
   );
 }
 
+/**
+ * Cẩm nang UI: mỗi màn hình một nút chính (đặc, `primary`). Nút phụ dùng `secondary` (viền) hoặc `ghost` (chữ).
+ * `danger` là nút chữ màu đỏ, không đặc, để không lấn nút chính.
+ */
 export function Button({ kind = 'primary', busy, children, ...rest }: { kind?: 'primary' | 'secondary' | 'danger' | 'ghost'; busy?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button type="button" className={`btn btn-${kind}`} disabled={busy || rest.disabled} aria-busy={busy || undefined} {...rest}>
@@ -91,5 +98,63 @@ export function DataTable<T>({ rows, columns, rowKey, onRow }: { rows: T[]; colu
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** Số hero: câu trả lời của màn hình, to nhất, nằm trên cùng. Tiền tự làm tròn, đơn vị viết nhỏ hơn số. */
+export function Hero({ label, money, value, unit, sub }: { label: ReactNode; money?: string; value?: ReactNode; unit?: string; sub?: ReactNode }) {
+  const m = money !== undefined ? moneyShort(money) : null;
+  return (
+    <div className="hero">
+      <span className="hero-label">{label}</span>
+      <span className="hero-num">
+        {m ? m.num : value}
+        {(m?.unit ?? unit) && <span className="unit">{m ? m.unit : unit}</span>}
+      </span>
+      {sub && <span className="hero-sub">{sub}</span>}
+    </div>
+  );
+}
+
+/** Dòng danh sách theo mẫu: icon · tiêu đề + dòng phụ · giá trị hoặc ›. Có `to` thì cả dòng bấm được. */
+export function ListRow({ icon, title, sub, value, to }: { icon?: IconName; title: ReactNode; sub?: ReactNode; value?: ReactNode; to?: string }) {
+  const body = (
+    <>
+      {icon && (
+        <span className="list-row__icon">
+          <Icon name={icon} />
+        </span>
+      )}
+      <span className="list-row__text">
+        <span>{title}</span>
+        {sub && <span className="list-row__sub">{sub}</span>}
+      </span>
+      {value !== undefined && <span className="list-row__value">{value}</span>}
+      {to && (
+        <span className="list-row__go">
+          <Icon name="chevron" size={18} />
+        </span>
+      )}
+    </>
+  );
+  return to ? (
+    <Link to={to} className="list-row">
+      {body}
+    </Link>
+  ) : (
+    <div className="list-row">{body}</div>
+  );
+}
+
+/** Phần ít dùng thu gọn sau "›" (thứ bậc 1 – vài – ẩn). */
+export function More({ title, children, open }: { title: ReactNode; children: ReactNode; open?: boolean }) {
+  return (
+    <details className="more" open={open}>
+      <summary>
+        {title}
+        <Icon name="chevron" size={18} />
+      </summary>
+      {children}
+    </details>
   );
 }

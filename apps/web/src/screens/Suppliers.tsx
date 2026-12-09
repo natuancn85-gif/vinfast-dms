@@ -192,11 +192,11 @@ function Detail({ s, canEdit, canPay, onEdit, onChanged }: { s: Supplier; canEdi
           onChange={setTab}
         />
         <span style={{ flex: 1 }} />
-        {canPay && Number(s.debt) > 0 && <Button onClick={() => setPay(true)}>Thanh toán</Button>}
+        {canPay && Number(s.debt) > 0 && <Button kind="secondary" onClick={() => setPay(true)}>Thanh toán</Button>}
         {canEdit && (
           <>
             <Button kind="secondary" onClick={onEdit}>
-              ✎ Chỉnh sửa
+              Chỉnh sửa
             </Button>
             <Button kind="ghost" onClick={toggle}>
               {s.active ? 'Ngừng hoạt động' : 'Cho hoạt động lại'}

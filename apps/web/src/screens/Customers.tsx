@@ -107,7 +107,7 @@ function Detail({ id, onSaved, onClose }: { id: string; onSaved: () => void; onC
       )}
       <div className="row">
         <Button kind="secondary" disabled={!edit} onClick={() => setForm(edit)}>
-          ✎ Sửa thông tin
+          Sửa thông tin
         </Button>
         {cur?.freeDeposit && cur.freeDeposit !== '0' && <span className="small">Tiền cọc còn: {fmtMoney(cur.freeDeposit)}</span>}
       </div>

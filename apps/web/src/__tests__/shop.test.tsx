@@ -35,7 +35,7 @@ describe('Trang bán hàng cho khách', () => {
     expect(send.disabled).toBe(true);
     fireEvent.click(screen.getByLabelText('Tôi đồng ý cho liên hệ.'));
     fireEvent.click(send);
-    await screen.findByText('Cảm ơn anh/chị!');
+    await screen.findByText('Cảm ơn anh/chị');
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ branchId: '11111111-1111-4111-8111-111111111111', kind: 'test_ride', name: 'Khách Giả', phone: '0900000001', productCode: 'XE-GIA', consent: true });
     expect(posts[0].website).toBeUndefined();

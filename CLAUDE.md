@@ -134,7 +134,8 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 ### 3.4 Mảnh dùng chung (đừng viết lại)
 
 - `components/ListKit.tsx` (W31, khuôn mọi danh sách): `ListLayout` (lọc trái, tìm + nút trên), `SearchBar`, `FilterGroup`, `CheckList`, `ChipPick`, `TimeFilter` + `inTime`, `usePager` (chia trang), `matchText` / `fold` (tìm không dấu).
-- `components/ui.tsx`: `Page`, `Button`, `Field`, `Input`, `Select`, `Textarea`, `ErrorBox`, `Notice`, `Loading`, `Empty`, `DataTable`.
+- `components/ui.tsx`: `Page`, `Button`, `Field`, `Input`, `Select`, `Textarea`, `ErrorBox`, `Notice`, `Loading`, `Empty`, `DataTable`, `Hero` (số to nhất trên cùng), `ListRow` (icon · tiêu đề + dòng phụ · giá trị hoặc ›), `More` (phần ít dùng thu gọn); `components/Icon.tsx` (icon nét đều).
+- **Giao diện theo Cẩm nang UI** (12/2026, `docs/viec/UI-cam-nang.md`): token ở đầu `styles.css` (một màu nhấn `--c-primary`, chữ `--c-ink/-2/-3`, `--s-1..4` lưới 8pt, `--r-card/--r-inner/--r-pill`, `--fs-s/m/l/hero`). Mỗi màn một `Button` đặc; nút phụ `kind="secondary"`/`"ghost"`, nút nguy hiểm `"danger"` (chữ đỏ). Không viết màu, cỡ chữ, độ đậm cứng trong file màn hình.
 - `components/`: `Payments` (tiền mặt + nhiều tài khoản CK), `CustomerPicker`, `ItemSearch`, `ScanInput` (quét mã/số khung), `Photos`, `Docs`, `CopySheet`, `PasteTable`, `AskApproval`/`ApprovalCard` (xin duyệt khi API trả 403 kèm `approval`).
 - `lib/`: `useApi(path, query)` đọc, tự tải lại khi đổi chi nhánh; `useCommand(path, {idempotent:true})` ghi chứng từ; `api()` tự gắn token, `X-Branch-Id`, `Idempotency-Key`; `fmtMoney`, `fmtDate`; `useWarehouses`, `whLabel`; `useSession().can('quyền')`.
 
