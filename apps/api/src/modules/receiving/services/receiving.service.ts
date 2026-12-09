@@ -120,6 +120,8 @@ export interface VehicleIn {
 /** Nhận nhiều xe một lần (quét liên tục rồi bấm Nhận). Trả các số DO để xác nhận trên app DMS. */
 export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: string; branchId: string; warehouseId: string; vehicles: VehicleIn[]; userId: string; actor: string; now: Date }) {
   return db.transaction(async (tx) => {
+    // W43 (Gemini vòng 2): hai máy gửi cùng khóa chống trùng → người sau chờ, rồi nhận lại phiếu đã tạo (không lỗi 409).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'receipt:' + p.id}))`);
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     if (old) return { receipt: old, duplicate: true, dmsDoNos: [] as string[] };
     await ensureWarehouse(tx, p.warehouseId, p.branchId);
@@ -208,7 +210,11 @@ export async function resolveStubs(tx: Tx, engine: PostingEngine, branchId: stri
       { warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: at.productCode, serial: l.serial, qty: new Decimal(-1), value: at.value.neg() },
       { warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: d.productCode, serial: l.serial, qty: new Decimal(1), value: at.value.plus(cost) },
     ];
-    const r = await engine.post({ id: docId, docType: 'GRV', branchId, createdBy: null, stock, money: moneyLines(cost, 'ap_vf', VF, d.dmsDoNo, `Bổ sung giá vốn xe ${l.serial}`), payload: { receiptLineId: l.id } }, tx);
+    // W43 (Gemini vòng 2): xe nhận tạm đã chuyển sang chi nhánh khác → giá trị hàng tồn ghi ở chi nhánh đang giữ xe
+    // (cùng chi nhánh với dòng sổ kho), nợ VinFast vẫn ở chi nhánh nhận xe.
+    const wh = await warehouseOf(tx, at.warehouseId);
+    const mLines = moneyLines(cost, 'ap_vf', VF, d.dmsDoNo, `Bổ sung giá vốn xe ${l.serial}`).map((m) => (m.account === 'inventory' && wh && wh.branchId !== branchId ? { ...m, branchId: wh.branchId } : m));
+    const r = await engine.post({ id: docId, docType: 'GRV', branchId, createdBy: null, stock, money: mLines, payload: { receiptLineId: l.id } }, tx);
     await tx
       .update(receiptLines)
       .set({ dmsDoNo: d.dmsDoNo, doLineKey: d.lineKey, qtyExpected: '1', unitCost: cost.toFixed(0), value: cost.toFixed(0), stubResolvedAt: now, stubDocId: r.doc.id })
@@ -254,6 +260,8 @@ export async function receiveDo(
   p: { id: string; branchId: string; dmsDoNo: string; warehouseId: string; edits: { productCode: string; qty: string; reason?: string }[]; userId: string; actor: string; now: Date },
 ) {
   return db.transaction(async (tx) => {
+    // W43 (Gemini vòng 2): hai máy gửi cùng khóa chống trùng → người sau chờ, rồi nhận lại phiếu đã tạo (không lỗi 409).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'receipt:' + p.id}))`);
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
@@ -320,6 +328,8 @@ export async function receiveManual(
   p: { id: string; branchId: string; warehouseId: string; supplier: string; supplierId?: string; lines: { productCode: string; qty: string; unitCost: string }[]; note?: string; userId: string; actor: string; now: Date },
 ) {
   return db.transaction(async (tx) => {
+    // W43 (Gemini vòng 2): hai máy gửi cùng khóa chống trùng → người sau chờ, rồi nhận lại phiếu đã tạo (không lỗi 409).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'receipt:' + p.id}))`);
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);

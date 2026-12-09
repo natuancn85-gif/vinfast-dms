@@ -32,12 +32,17 @@ interface Row {
   ip: string | null;
   device: string | null;
   detail: string;
+  /** W43: từng trường trước / sau. */
+  changes?: { field: string; before: string; after: string }[];
 }
 interface Result {
   rows: Row[];
   total: number;
   truncated: boolean;
 }
+
+/** W43: thao tác cần chú ý → màu dòng: xóa / hủy đỏ, sửa (có thông tin trước khi sửa) vàng. */
+const hot = (r: Row): 'del' | 'edit' | null => (r.op === 'delete' || r.op === 'cancel' ? 'del' : r.op === 'update' && r.changes?.some((c) => c.before !== '—') ? 'edit' : null);
 
 const today = () => vnDay(new Date());
 const daysAgo = (n: number) => vnDay(new Date(Date.now() - n * 86400_000));
@@ -145,12 +150,13 @@ export function History() {
                 </tr>
                 {view.map((r) => (
                   <Fragment key={r.id}>
-                    <tr className="clickable" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                    {/* W43 (anh dặn): dòng xóa / hủy / sửa tô màu nổi bật. */}
+                    <tr className={`clickable${hot(r) ? ` hist-${hot(r)}` : ''}`} onClick={() => setOpen(open === r.id ? null : r.id)}>
                       <td className="mono" title={r.fullName ?? ''}>
                         {r.username}
                       </td>
                       <td>{r.featureLabel}</td>
-                      <td>{r.opLabel}</td>
+                      <td>{hot(r) ? <span className={`hist-badge hist-badge-${hot(r)}`}>{r.opLabel}</span> : r.opLabel}</td>
                       <td>{fmtDateTime(r.at)}</td>
                       <td>{r.branchName ?? ''}</td>
                       <td className="mono small">{r.ip ?? ''}</td>
@@ -167,7 +173,29 @@ export function History() {
                               {r.ip ? ` · IP ${r.ip}` : ''}
                               {r.device ? ` · ${r.device}` : ''}
                             </div>
-                            <div style={{ whiteSpace: 'pre-wrap' }}>{r.detail.split(' | ').join('\n')}</div>
+                            <div style={{ whiteSpace: 'pre-wrap' }}>{r.detail.split(' | ')[0]}</div>
+                            {r.changes && r.changes.length > 0 ? (
+                              <table className="table hist-diff">
+                                <thead>
+                                  <tr>
+                                    <th>Thông tin</th>
+                                    <th>{r.op === 'delete' ? 'Trước khi xóa' : r.op === 'cancel' ? 'Trước khi hủy' : 'Trước khi sửa'}</th>
+                                    <th>{r.op === 'delete' ? 'Sau khi xóa' : r.op === 'cancel' ? 'Sau khi hủy' : 'Sau khi sửa'}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {r.changes.map((c, i) => (
+                                    <tr key={i}>
+                                      <td>{c.field}</td>
+                                      <td className="hist-old">{c.before}</td>
+                                      <td className="hist-new">{c.after}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : (
+                              <div style={{ whiteSpace: 'pre-wrap' }}>{r.detail.split(' | ').slice(1).join('\n')}</div>
+                            )}
                           </div>
                         </td>
                       </tr>

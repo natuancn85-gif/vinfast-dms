@@ -3,7 +3,7 @@
  * thủ kho xuất / nhận trả phụ tùng theo lệnh, KTV bắt đầu / xong việc (ảnh), đóng lệnh thu tiền, bảng chép DMS 2 lần ngồi.
  */
 import { PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { AskApproval } from '../components/AskApproval';
@@ -615,7 +615,8 @@ export function RepairOrder({ id }: { id: string }) {
   const { can } = useSession();
   const r = useApi<RoView>(`/workshop/repair-orders/${id}`);
   const [pays, setPays] = useState<PayRow[]>([]);
-  const [closeKey] = useState(() => crypto.randomUUID());
+  // W43 (Gemini H4): khóa mới mỗi khi trạng thái lệnh đổi (mở lại rồi đóng lại không dùng khóa của phiếu đã hủy).
+  const closeKey = useMemo(() => crypto.randomUUID(), [r.data?.status]);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);

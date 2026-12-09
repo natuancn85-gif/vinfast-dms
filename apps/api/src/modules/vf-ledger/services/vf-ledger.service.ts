@@ -142,8 +142,14 @@ export async function pendingBookings(q: Q, branchId: string) {
     .where(and(eq(dmsGsmClaims.branchId, branchId), sql`not exists (select 1 from ${gsmBookings} b where b.dms_gsm_no = ${dmsGsmClaims.dmsGsmNo})`));
   // W21: đã ghi sổ mà sau đó VinFast khóa / từ chối / đổi số duyệt → ghi lại theo DMS.
   const booked = await q.select({ b: wtyBookings, wc: dmsWarrantyClaims }).from(wtyBookings).leftJoin(dmsWarrantyClaims, eq(dmsWarrantyClaims.dmsWcNo, wtyBookings.dmsWcNo)).where(eq(wtyBookings.branchId, branchId));
+  // W43 (Gemini H5): số ghi sổ đã chặn trần (đề nghị − phần khách / đại lý đã chịu) → so với trần đó, không thì "Ghi lại theo DMS"
+  // ra đúng số cũ, mục đổi số không bao giờ hết.
+  const wdone = new Map(
+    (await q.select({ w: wtyDecisions.dmsWcNo, s: sql<string>`coalesce(sum(${wtyDecisions.amount}), 0)` }).from(wtyDecisions).where(eq(wtyDecisions.branchId, branchId)).groupBy(wtyDecisions.dmsWcNo)).map((x) => [x.w, x.s]),
+  );
+  const cap = (wc: typeof dmsWarrantyClaims.$inferSelect) => Decimal.min(D(wc.approvedAmount), D(wc.totalRequested).minus(wdone.get(wc.dmsWcNo) ?? '0'));
   const changed = booked
-    .filter(({ b, wc }) => wc && (isWcRejected(wc.dmsStatus, wc.locked) || !D(wc.approvedAmount).eq(D(b.approved))))
+    .filter(({ b, wc }) => wc && (isWcRejected(wc.dmsStatus, wc.locked) || !cap(wc).eq(D(b.approved))))
     .map(({ b, wc }) => ({ dmsWcNo: b.dmsWcNo, booked: b.approved, approved: isWcRejected(wc!.dmsStatus, wc!.locked) ? '0' : (wc!.approvedAmount ?? '0'), dmsStatus: wc!.dmsStatus }));
   return {
     changed,

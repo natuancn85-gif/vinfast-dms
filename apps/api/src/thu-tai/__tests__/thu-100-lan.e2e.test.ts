@@ -4,6 +4,9 @@
  * Chạy riêng (không nằm trong bộ test thường), CSDL riêng `<tên CSDL test>_thu100` để chạy song song khi đang sửa:
  *   THU_100=1 npx vitest run src/thu-tai
  * Ghi lỗi ra docs/viec/W40-thu-100-lan/loi.jsonl và bao-cao.md (ghi dần trong lúc chạy).
+ * W43: thêm 11 tính năng làm sau W40 (sửa khách, NCC, hồ sơ, quyền riêng, khung giờ, khóa sổ, bảng giá, hủy phiếu thu chi,
+ * hủy đặt hàng, hủy / mở lại lệnh sửa chữa, lịch sử thao tác). Anh dặn chạy 200 lần:
+ *   THU_100=1 THU_LAN=200 THU_RA=W43-thu-200-lan npx vitest run src/thu-tai
  */
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +22,7 @@ import { hashPassword } from '../../modules/platform/index.js';
 
 const RUN = !!process.env.THU_100 && !!TEST_DB_URL;
 const N = Number(process.env.THU_LAN ?? 100);
-const OUT = join(import.meta.dirname, '../../../../../docs/viec/W40-thu-100-lan');
+const OUT = join(import.meta.dirname, '../../../../../docs/viec', process.env.THU_RA ?? 'W40-thu-100-lan');
 const PASS = 'matkhau-thu-100';
 
 // ---------------------------------------------------------------- số ngẫu nhiên có hạt giống (chạy lại ra y hệt)
@@ -52,7 +55,7 @@ const tally = (feature: string, k: string) => {
   counts[feature][k] = (counts[feature][k] ?? 0) + 1;
 };
 function writeReport(done = false) {
-  const lines = [`# Thử tải W40 — ${done ? 'XONG' : 'đang chạy'} (${new Date().toISOString()})`, '', `Mỗi tính năng ${N} lần, hạt giống ${process.env.THU_SEED ?? 20261208}.`, '', '## Kết quả từng tính năng (mã trả về: số lần)', ''];
+  const lines = [`# Thử tải ${N} lần mỗi tính năng — ${done ? 'XONG' : 'đang chạy'} (${new Date().toISOString()})`, '', `Mỗi tính năng ${N} lần, hạt giống ${process.env.THU_SEED ?? 20261208}.`, '', '## Kết quả từng tính năng (mã trả về: số lần)', ''];
   for (const [f, c] of Object.entries(counts)) lines.push(`- **${f}**: ${Object.entries(c).map(([k, v]) => `${k}: ${v}`).join(', ')}`);
   lines.push('', `## Lỗi phát hiện (${errs.length})`, '');
   for (const k of ['CAU_TRUC', 'PHAN_QUYEN', 'TIEN', 'KHO', 'GHI_TRUNG', 'TU_CHOI_HOP_LE', 'KHAC'] as Kind[]) {
@@ -71,7 +74,7 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
     writeFileSync(join(OUT, 'loi.jsonl'), '');
     // CSDL riêng để chạy song song với bộ test thường
     const url = new URL(TEST_DB_URL!);
-    const dbName = url.pathname.slice(1) + '_thu100';
+    const dbName = url.pathname.slice(1) + (process.env.THU_DB ?? '_thu100');
     const admin = new pg.Pool({ connectionString: TEST_DB_URL });
     if (!(await admin.query(`select 1 from pg_database where datname = $1`, [dbName])).rowCount) await admin.query(`create database "${dbName}"`);
     await admin.end();
@@ -97,10 +100,11 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
     for (const [n, r] of [
       ['quanly2', 'manager'],
       ['thungan2', 'cashier'],
+      ['nvrieng', 'cashier'],
     ]) {
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [n, h]);
       uid[n] = u.rows[0].id;
-      await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, KB, r]);
+      await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, n === 'nvrieng' ? HB : KB, r]);
     }
 
     const { AppModule } = await import('../../app.module.js');
@@ -110,7 +114,7 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
     await app.listen(0);
     const base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
     const tok: Record<string, string> = {};
-    for (const n of [...roles.map((r) => `u_${r}`), 'quanly2', 'thungan2']) {
+    for (const n of [...roles.map((r) => `u_${r}`), 'quanly2', 'thungan2', 'nvrieng']) {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: PASS }) });
       tok[n] = ((await r.json()) as { token: string }).token;
     }
@@ -131,12 +135,12 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
       return { status: r.status, body: await r.json().catch(() => null) };
     };
     /** Gọi một lệnh của tính năng; ghi lỗi 500 và lỗi từ chối đầu vào hợp lệ. */
-    const run = async (feature: string, user: string, method: string, path: string, body: unknown, valid: boolean, opt: { key?: string; branch?: string } = {}) => {
+    const run = async (feature: string, user: string, method: string, path: string, body: unknown, valid: boolean | null, opt: { key?: string; branch?: string } = {}) => {
       const r = await call(user, method, path, body, opt);
       tally(feature, r.status >= 400 && r.body?.code ? `${r.status} ${r.body.code}` : String(r.status));
       if (r.status >= 500) bug('CAU_TRUC', feature, `Lỗi máy chủ ${r.status} ${method} ${path.replace(/[0-9a-f-]{36}/g, ':id')}`, { body, res: r.body });
-      if (!valid && r.status < 300) bug('KHAC', feature, `Nhận đầu vào sai ${method} ${path.replace(/[0-9a-f-]{36}/g, ':id')}`, { body, res: r.body });
-      if (valid && r.status >= 400 && r.status < 500 && r.status !== 403 && r.status !== 409 && !RULES.has(r.body?.code)) bug('TU_CHOI_HOP_LE', feature, `Từ chối đầu vào hợp lệ: ${r.body?.code ?? r.status} ${r.body?.message ?? ''}`.slice(0, 200), { body, res: r.body });
+      if (valid === false && r.status < 300) bug('KHAC', feature, `Nhận đầu vào sai ${method} ${path.replace(/[0-9a-f-]{36}/g, ':id')}`, { body, res: r.body });
+      if (valid === true && r.status >= 400 && r.status < 500 && r.status !== 403 && r.status !== 409 && !RULES.has(r.body?.code)) bug('TU_CHOI_HOP_LE', feature, `Từ chối đầu vào hợp lệ: ${r.body?.code ?? r.status} ${r.body?.message ?? ''}`.slice(0, 200), { body, res: r.body });
       return r;
     };
     const RULES = new Set(['RETURN_CASH_TOO_MUCH', 'DEPOSIT_NO_CUSTOMER', 'SALE_HAS_RETURNS', 'CASH_NOT_ENOUGH', 'DEBT_OVERPAID', 'SUPPLIER_OVERPAID', 'DEPOSIT_REFUND_OVER', 'DEPOSIT_OVER_CASH', 'VIN_STUB_PENDING', 'STOCK_NOT_ENOUGH', 'RETURN_TOO_MUCH', 'COUNT_NOT_SUBMITTED', 'DEBT_NEEDS_CUSTOMER', 'PAID_TOO_MUCH', 'SHIFT_NOT_OPEN', 'REFUND_BANK_REF_REQUIRED']);
@@ -172,7 +176,7 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
     {
       const F = 'Phân quyền (mọi đường dẫn × vai trò)';
       const modDir = join(import.meta.dirname, '../../modules');
-      const eps: { method: string; path: string; perm: string }[] = [];
+      const eps: { method: string; path: string; perms: string[] }[] = [];
       for (const m of readdirSync(modDir)) {
         let files: string[] = [];
         try {
@@ -189,9 +193,11 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
             if (c) prefix = c[1] ?? '';
             const d = line.match(/@(Get|Post|Put|Patch|Delete)\((?:'([^']*)')?/);
             if (d) pending = { method: d[1].toUpperCase(), path: [prefix, d[2] ?? ''].filter(Boolean).join('/') };
-            const p = line.match(/@Can\('([^']+)'\)/);
+            const p = line.match(/@Can\(([^)]*)\)/);
             if (p && pending) {
-              eps.push({ ...pending, perm: p[1] });
+              // W42: @Can('a', 'b') = có một trong các quyền; @Can(BRANCH_MEMBER) = chỉ cần có vai trò ở chi nhánh.
+              const perms = [...p[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+              if (perms.length) eps.push({ ...pending, perms });
               pending = null;
             }
           }
@@ -202,10 +208,10 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
       for (const ep of eps) {
         for (const r of roles) {
           const perms = DEFAULT_ROLES.find((x) => x.code === r)!.permissions as string[];
-          if (hasPermission(perms, ep.perm)) continue;
+          if (ep.perms.some((x) => hasPermission(perms, x))) continue;
           const res = await call(r, ep.method, fill(ep.path), ep.method === 'GET' ? undefined : {});
           tally(F, String(res.status));
-          if (res.status !== 403) bug('PHAN_QUYEN', F, `${r} thiếu quyền ${ep.perm} mà ${ep.method} /${ep.path} trả ${res.status}`, res.body);
+          if (res.status !== 403) bug('PHAN_QUYEN', F, `${r} thiếu quyền ${ep.perms.join(' / ')} mà ${ep.method} /${ep.path} trả ${res.status}`, res.body);
         }
         // chủ đại lý HB gọi sang chi nhánh KB (không có vai trò ở KB) → 403
         const x = await call('owner', ep.method, fill(ep.path), ep.method === 'GET' ? undefined : {}, { branch: KB });
@@ -716,6 +722,213 @@ describe.skipIf(!RUN)('W40: thử 100 lần mỗi tính năng', () => {
       const rs = await Promise.all([0, 1].map(() => call('cashier', 'POST', '/cash/shifts/close', { countedCash: '0' })));
       rs.forEach((x) => tally(F, `kết ca cùng lúc ${x.status}${x.body?.code ? ' ' + x.body.code : ''}`));
       for (const x of rs) if (x.status >= 500) bug('CAU_TRUC', F, `Kết ca cùng lúc lỗi ${x.status}`, x.body);
+      await invariants(F);
+    }
+
+    // ================================================================ W43: các tính năng làm sau W40
+    const bad = <T,>(...xs: T[]) => pick(xs);
+    // ---------------------------------------------------------------- 19. Sửa khách hàng
+    {
+      const F = 'Sửa khách hàng';
+      for (let i = 0; i < N; i++) {
+        const valid = chance(0.75);
+        const body = valid
+          ? { name: `Khách sửa ${i}`, address: `${int(1, 300)} đường thử`, email: chance(0.5) ? `khach${i}@vi-du.vn` : '', gender: pick(['Nam', 'Nữ'] as const) }
+          : bad({ name: '' }, { email: 'khong-phai-email' }, { idNo: '12' }, { birthDate: '2026-13-40' }, { gender: 'khác' });
+        await run(F, pick(['owner', 'manager', 'sales']), 'PATCH', `/customers/${pick(customers)}`, body, valid);
+      }
+      const x = await call('owner', 'PATCH', `/customers/${randomUUID()}`, { name: 'không có' });
+      if (x.status < 300 || x.status >= 500) bug('KHAC', F, `Sửa khách không tồn tại trả ${x.status}`, x.body);
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 20. Sửa nhà cung cấp
+    {
+      const F = 'Sửa nhà cung cấp';
+      for (let i = 0; i < N; i++) {
+        const valid = chance(0.75);
+        const body = valid ? { name: `NCC sửa ${i}`, address: `Kho ${i}`, taxCode: chance(0.5) ? '0109999999' : undefined } : bad({ name: 'A' }, { name: 'Tốt', phone: '12' }, { name: 'Tốt', email: 'x@' }, { name: 'Tốt', taxCode: 'abc' });
+        await run(F, pick(['owner', 'manager', 'warehouse']), 'PUT', `/suppliers/${pick(suppliers)}`, body, valid);
+      }
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 21. Hồ sơ nhân viên (lịch sử phải có thông tin trước khi sửa)
+    {
+      const F = 'Sửa hồ sơ nhân viên';
+      for (let i = 0; i < N; i++) {
+        const valid = chance(0.75);
+        const body = valid
+          ? { title: pick(['Thu ngân', 'Thu ngân ca sáng', 'Thu ngân ca chiều', 'Trưởng ca']) + ` ${i}`, phone: chance(0.5) ? `09${String(20000000 + i).padStart(8, '0')}` : '', gender: pick(['male', 'female', ''] as const) }
+          : bad({ phone: '123' }, { email: 'sai' }, { birthDate: '31/12/2000' }, { fullName: 'A' });
+        await run(F, pick(['owner', 'manager']), 'PUT', `/staff/users/${uid.nvrieng}/profile`, body, valid);
+      }
+      const rows = await q(`select before, after from audit_log where action = 'staff_profile' and entity_id = $1 order by at desc limit 20`, [uid.nvrieng]);
+      if (rows.some((r) => !r.before)) bug('KHAC', F, 'Sửa hồ sơ mà lịch sử không ghi thông tin trước khi sửa', rows[0]);
+      // thu ngân không sửa được hồ sơ người khác
+      const x = await call('cashier', 'PUT', `/staff/users/${uid.nvrieng}/profile`, { title: 'tự đặt' });
+      if (x.status !== 403) bug('PHAN_QUYEN', F, `Thu ngân sửa được hồ sơ người khác (${x.status})`, x.body);
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 22. Quyền riêng ngoài vai trò (W43)
+    {
+      const F = 'Quyền riêng ngoài vai trò';
+      const cashierRole = (await q(`select id from roles where code = 'cashier'`))[0].id as string;
+      const extras = ['product.view', 'customer.view', 'stock.view', 'report.daily', 'supplier.view', 'product.update', 'pricebook.view', 'ro.view', 'product.cost', 'user.view'];
+      const login = async () => {
+        const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'nvrieng', password: PASS }) });
+        tok.nvrieng = ((await r.json()) as { token: string }).token;
+      };
+      for (let i = 0; i < N; i++) {
+        const valid = chance(0.8);
+        const extra = valid ? Array.from({ length: int(0, 3) }, () => pick(extras)) : bad(['khong-co-quyen'], ['*'], ['a'.repeat(61)]);
+        const who = pick(['owner', 'owner', 'manager']);
+        const r = await run(F, who, 'PUT', `/staff/users/${uid.nvrieng}/roles`, { roles: [{ branchId: HB, roleId: cashierRole, extra }] }, who === 'owner' ? valid : valid ? null : false);
+        if (r.status < 300 && valid && i % 20 === 0) {
+          // quyền vừa tick có tác dụng ngay, bỏ tick thì mất
+          await login();
+          const has = extra.includes('product.view') || extra.includes('product.update') || extra.includes('product.cost');
+          const g = await call('nvrieng', 'GET', '/catalog/products');
+          tally(F, `xem hàng sau khi tick ${has ? 'có' : 'không'}: ${g.status}`);
+          if (has && g.status !== 200) bug('PHAN_QUYEN', F, `Tick thêm xem hàng mà vẫn bị chặn (${g.status})`, { extra });
+          if (!has && g.status === 200) bug('PHAN_QUYEN', F, 'Không tick xem hàng mà vẫn xem được hàng', { extra });
+        }
+      }
+      // người không có quyền quản lý người dùng
+      for (const r of ['cashier', 'sales', 'warehouse']) {
+        const x = await call(r, 'PUT', `/staff/users/${uid.nvrieng}/roles`, { roles: [{ branchId: HB, roleId: cashierRole, extra: ['user.update'] }] });
+        if (x.status !== 403) bug('PHAN_QUYEN', F, `${r} tự cấp quyền riêng được (${x.status})`, x.body);
+      }
+      // trả về thu ngân thường
+      await call('owner', 'PUT', `/staff/users/${uid.nvrieng}/roles`, { roles: [{ branchId: HB, roleId: cashierRole, extra: [] }] });
+      await login();
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 23. Phạm vi dữ liệu, khung giờ đăng nhập
+    {
+      const F = 'Phạm vi dữ liệu, khung giờ';
+      for (let i = 0; i < N; i++) {
+        const valid = chance(0.75);
+        const win = () => {
+          const a = int(0, 22);
+          return { day: int(0, 6), from: `${String(a).padStart(2, '0')}:00`, to: `${String(a + 1).padStart(2, '0')}:30` };
+        };
+        const body = valid
+          ? { viewOthersTrans: chance(0.5), viewOthersCustomers: chance(0.5), accessHours: chance(0.4) ? null : Array.from({ length: int(1, 4) }, win) }
+          : bad({ viewOthersTrans: true, viewOthersCustomers: true, accessHours: [{ day: 9, from: '08:00', to: '17:00' }] }, { viewOthersTrans: true, viewOthersCustomers: true, accessHours: [{ day: 1, from: '25:00', to: '17:00' }] }, { viewOthersTrans: true, viewOthersCustomers: true, accessHours: [{ day: 1, from: '08:00', to: '08:00' }] }, { viewOthersTrans: 'có' });
+        await run(F, pick(['owner', 'manager']), 'PUT', `/staff/users/${uid.nvrieng}/scope`, body, valid);
+      }
+      await call('owner', 'PUT', `/staff/users/${uid.nvrieng}/scope`, { viewOthersTrans: true, viewOthersCustomers: true, accessHours: null });
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 24. Khóa sổ
+    {
+      const F = 'Khóa sổ';
+      const day = (n: number) => new Date(Date.now() - n * 86400_000 + 7 * 3600_000).toISOString().slice(0, 10);
+      for (let i = 0; i < N; i++) {
+        const valid = chance(0.8);
+        const body = valid ? { lockedUntil: chance(0.3) ? null : day(int(30, 400)), reason: `khóa thử ${i}` } : bad({ lockedUntil: '2026-13-01' }, { lockedUntil: '01/01/2026' }, { lockedUntil: 'abc' });
+        await run(F, pick(['owner', 'manager']), 'PUT', '/settings/book-lock', body, valid);
+      }
+      const x = await call('cashier', 'PUT', '/settings/book-lock', { lockedUntil: null });
+      if (x.status !== 403) bug('PHAN_QUYEN', F, `Thu ngân bỏ khóa sổ được (${x.status})`, x.body);
+      await call('owner', 'PUT', '/settings/book-lock', { lockedUntil: null });
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 25. Bảng giá (tạo, đặt giá, bỏ giá)
+    {
+      const F = 'Bảng giá';
+      const books: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const r = await run(F, 'owner', 'POST', '/catalog/price-books', { name: `Bảng giá thử ${i}`, branchIds: [HB] }, true);
+        if (r.body?.id) books.push(r.body.id);
+      }
+      for (let i = 0; i < N && books.length; i++) {
+        const valid = chance(0.8);
+        const lines = Array.from({ length: int(1, 6) }, () => ({ productCode: pick(stockItems).code, price: chance(0.2) ? '' : String(int(1, 300) * 1000) }));
+        const body = valid ? { lines } : bad({ lines: [] }, { lines: [{ productCode: 'KHONG-CO-MA', price: '1000' }] }, { lines: [{ productCode: stockItems[0].code, price: '-1' }] }, { lines: [{ productCode: stockItems[0].code, price: '1.5' }] });
+        await run(F, pick(['owner', 'manager']), 'POST', `/catalog/price-books/${pick(books)}/prices`, body, valid);
+      }
+      for (const r of ['cashier', 'sales']) {
+        const x = await call(r, 'POST', `/catalog/price-books/${books[0]}/prices`, { lines: [{ productCode: stockItems[0].code, price: '1' }] });
+        if (x.status !== 403) bug('PHAN_QUYEN', F, `${r} đổi được giá trong bảng giá (${x.status})`, x.body);
+      }
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 26. Hủy phiếu thu chi (cả hủy lại, hủy cùng lúc)
+    {
+      const F = 'Hủy phiếu thu chi';
+      for (const r of ['cashier', 'manager', 'owner']) await call(r, 'POST', '/cash/shifts', { openingCash: '0' });
+      const cat = (await q(`select id from cash_categories where direction = 'in' limit 1`))[0]?.id;
+      for (let i = 0; i < N; i++) {
+        const key = randomUUID();
+        const made = await call(pick(['manager', 'owner']), 'POST', '/cash/vouchers', { kind: 'other_in', categoryId: cat, method: 'cash', amount: String(int(1, 50) * 10_000), note: 'thu để hủy' }, { key });
+        tally(F, `lập ${made.status}`);
+        if (made.status >= 300) continue;
+        if (i % 10 === 0) {
+          const rs = await Promise.all([0, 1].map(() => call(pick(['manager', 'owner']), 'POST', `/cash/vouchers/${key}/cancel`, { reason: 'lập nhầm' })));
+          rs.forEach((x) => tally(F, `hủy cùng lúc ${x.status}`));
+          if (rs.filter((x) => x.status < 300).length > 1) {
+            const n = (await q(`select count(*)::int n from documents where reverses_id = $1`, [key]).catch(() => [{ n: 0 }]))[0].n;
+            if (n > 1) bug('TIEN', F, 'Hủy một phiếu 2 lần cùng lúc tạo 2 chứng từ đảo', { key, n });
+          }
+          continue;
+        }
+        await run(F, pick(['manager', 'owner', 'cashier']), 'POST', `/cash/vouchers/${key}/cancel`, chance(0.9) ? { reason: 'lập nhầm' } : { reason: '' }, null);
+        if (chance(0.2)) await run(F, 'owner', 'POST', `/cash/vouchers/${key}/cancel`, { reason: 'hủy lại' }, null);
+      }
+      await run(F, 'owner', 'POST', `/cash/vouchers/${randomUUID()}/cancel`, { reason: 'không có' }, null);
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 27. Hủy đặt phụ tùng
+    {
+      const F = 'Hủy đặt phụ tùng';
+      const orders = (await q(`select id from purchase_orders where branch_id = $1`, [HB])).map((r) => r.id as string);
+      for (let i = 0; i < N && orders.length; i++)
+        await run(F, pick(['warehouse', 'manager', 'owner', 'cashier']), 'POST', `/purchasing/orders/${pick(orders)}/cancel`, chance(0.9) ? { reason: 'khách không lấy' } : { reason: '' }, null);
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 28. Hủy, mở lại lệnh sửa chữa
+    {
+      const F = 'Hủy, mở lại lệnh sửa chữa';
+      const ros = (await q(`select id from repair_orders where branch_id = $1`, [HB])).map((r) => r.id as string);
+      for (let i = 0; i < N && ros.length; i++) {
+        const id = pick(ros);
+        if (chance(0.5)) await run(F, pick(['service_advisor', 'manager', 'owner']), 'POST', `/workshop/repair-orders/${id}/cancel`, { reason: 'khách đổi ý' }, null);
+        else await run(F, pick(['manager', 'owner', 'service_advisor']), 'POST', `/workshop/repair-orders/${id}/reopen`, { reason: 'sửa lại giá' }, null);
+      }
+      await invariants(F);
+    }
+
+    // ---------------------------------------------------------------- 29. Lịch sử thao tác (lọc, tìm, xuất file; trước / sau)
+    {
+      const F = 'Lịch sử thao tác';
+      const feats = ['sales', 'staff', 'cash', 'inventory', 'catalog', 'customers', 'settings', 'workshop'];
+      const ops = ['create', 'update', 'cancel', 'delete', 'login', 'export'];
+      const day = (n: number) => new Date(Date.now() - n * 86400_000 + 7 * 3600_000).toISOString().slice(0, 10);
+      for (let i = 0; i < N; i++) {
+        const valid = chance(0.85);
+        const qs = valid
+          ? new URLSearchParams({ from: day(int(0, 30)), to: day(0), ...(chance(0.5) ? { features: pick(feats) } : {}), ...(chance(0.5) ? { ops: pick(ops) } : {}), ...(chance(0.3) ? { q: pick(['thu ngân', 'hủy', 'khách', 'xyz', 'Ca sáng']) } : {}) })
+          : new URLSearchParams(bad({ from: day(0), to: day(5) }, { from: '2020-01-01', to: day(0) }));
+        const who = pick(['owner', 'manager', 'cashier']);
+        const r = await run(F, who, 'GET', `/settings/history?${qs}`, undefined, who === 'cashier' ? null : valid);
+        if (who === 'cashier' && r.status === 200) bug('PHAN_QUYEN', F, 'Thu ngân xem được lịch sử thao tác', null);
+        if (r.status === 200 && !Array.isArray(r.body?.rows?.[0]?.changes ?? [])) bug('KHAC', F, 'Dòng lịch sử thiếu bảng trước / sau', r.body.rows[0]);
+      }
+      // dòng sửa hồ sơ phải có bảng trước → sau
+      const h = await call('owner', 'GET', `/settings/history?from=${day(1)}&to=${day(0)}&ops=update&q=tr%C6%B0%E1%BB%9Fng%20ca`);
+      const row = h.body?.rows?.find((x: any) => x.changes?.some((c: any) => c.field === 'Chức danh'));
+      if (!row) bug('KHAC', F, 'Không thấy dòng sửa chức danh có bảng trước / sau', h.body?.rows?.slice?.(0, 2));
+      else if (row.changes.find((c: any) => c.field === 'Chức danh').before === '—') bug('KHAC', F, 'Dòng sửa chức danh không ghi giá trị trước khi sửa', row);
+      for (let i = 0; i < 5; i++) await run(F, 'owner', 'POST', '/settings/history/export', { from: day(7), to: day(0) }, true);
       await invariants(F);
     }
 

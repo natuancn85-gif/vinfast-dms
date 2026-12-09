@@ -14,7 +14,7 @@ import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
-import { audit, sellerOf } from '../../platform/index.js';
+import { audit, sellerOf, snapshot } from '../../platform/index.js';
 import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHOLDS, vehicleSaleAlerts } from './vehicle-sale-rules.js';
 
 type Q = Db | Tx;
@@ -501,7 +501,7 @@ export async function cancelVehicleSale(
       .set({ status: 'cancelled', cancelReason: p.reason, paid: p.refund ? '0' : s.paid, updatedAt: p.now })
       .where(eq(vehicleSales.id, s.id))
       .returning();
-    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'vehicle_sales', entityId: s.id, after: { reason: p.reason, refund: p.refund, docNo } });
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'vehicle_sales', entityId: s.id, before: snapshot(s), after: { status: 'cancelled', reason: p.reason, refund: p.refund, docNo } });
     await syncVehicleSaleAlerts(tx, p.branchId, p.now);
     return { sale: r!, refundDocNo: docNo };
   });
@@ -525,6 +525,8 @@ export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: st
       .innerJoin(claimBatches, eq(claimBatches.id, claimBatchLines.batchId))
       .where(and(eq(claimBatchLines.vehicleSaleId, s.id), eq(claimBatchLines.included, true), inArray(claimBatches.status, ['built', 'sent', 'approved'])));
     if (inBatch) throw new DomainError('VEHICLE_SALE_IN_CLAIM', `Xe đã nằm trong đợt claim DC ${inBatch.no}: mở lại đợt claim, bỏ tick xe này trước.`);
+    // W43 (Gemini H2): cùng khóa nợ khách với phiếu thu nợ (postVoucher): đang thu nợ đúng lúc nhận lại xe thì làm lần lượt.
+    if (s.customerId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + s.customerId}))`);
     const rev = await engine.cancel({ id: p.key, docId: s.deliveryDocId, reason: `Nhận lại xe ${s.vin}: ${p.reason}`, by: p.userId }, tx);
     // W40 (Gemini vòng 3): khách đã trả bớt nợ của lần giao này thì sau khi đảo, nợ khách thành âm (cửa hàng giữ tiền khách).
     // Chuyển phần đó thành tiền khách đã trả của đơn (GC) để hủy đơn thì hoàn đủ, giao lại thì không tính nợ lần nữa.

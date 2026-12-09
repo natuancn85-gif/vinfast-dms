@@ -672,7 +672,7 @@ export function NewVehicleSale() {
   const vehicleOk = selling === 'vehicle' && hasCustomer && !(buy && !battery) && !missingRef(pays) && !missingPrice;
 
   return (
-    <Page title="Bán hàng">
+    <Page title="Bán xe">
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
       <AskApproval error={err} onApproved={(id) => void submit(id)} />

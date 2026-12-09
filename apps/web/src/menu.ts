@@ -28,12 +28,23 @@ export const MENU: MenuGroup[] = [
     ],
   },
   {
-    label: 'Bán hàng',
+    // W43 (anh dặn): "Bán hàng" đổi thành "Bán xe".
+    label: 'Bán xe',
     icon: '🛵',
     items: [
-      { path: '/sales/vehicles/new', label: 'Bán hàng (xe, đồ)', perm: ['vehicle_sale.create', 'invoice.create'], ready: true },
+      { path: '/sales/vehicles/new', label: 'Bán xe (xe, đồ)', perm: ['vehicle_sale.create', 'invoice.create'], ready: true },
       { path: '/invoices', label: 'Hóa đơn', perm: 'invoice.view', ready: true },
       { path: '/shop-listings', label: 'Xe đăng web', perm: 'shop.view', ready: true },
+    ],
+  },
+  {
+    label: 'Sửa chữa, bảo hành',
+    icon: '🔧',
+    items: [
+      // W32 (anh dặn): một danh sách gộp Sửa chữa + Bảo hành, có tìm, lọc; nút "+ Sửa chữa", "+ Bảo hành" mở khung lập lệnh.
+      // W43 (anh dặn): bấm "Sửa chữa, bảo hành" là vào lập phiếu luôn (như Bán xe), góc trên chuyển Sửa chữa / Bảo hành.
+      { path: '/workshop/new', label: 'Lập phiếu sửa chữa, bảo hành', perm: 'ro.create', ready: true },
+      { path: '/workshop', label: 'Danh sách sửa chữa, bảo hành', perm: 'ro.view', ready: true },
     ],
   },
   {
@@ -78,14 +89,6 @@ export const MENU: MenuGroup[] = [
       { path: '/vf-ledger', label: 'Công nợ VinFast', perm: 'vf_ledger.view', ready: true },
       { path: '/reports/daily', label: 'Báo cáo cuối ngày', perm: 'report.daily', ready: true },
       { path: '/morning', label: 'Báo sáng', perm: 'report.morning', ready: true },
-    ],
-  },
-  {
-    label: 'Bảo hành, sửa chữa',
-    icon: '🔧',
-    items: [
-      // W32 (anh dặn): một danh sách gộp Sửa chữa + Bảo hành, có tìm, lọc; nút "+ Sửa chữa", "+ Bảo hành" mở khung lập lệnh.
-      { path: '/workshop', label: 'Sửa chữa, bảo hành', perm: 'ro.view', ready: true },
     ],
   },
   {

@@ -169,7 +169,7 @@ function TodaySales({ tick }: { tick: number }) {
     if (!window.confirm(`Gỡ số hóa đơn ${s.invoiceNo} (hóa đơn đã hủy bên nơi xuất)?`)) return;
     setErr(null);
     try {
-      await api(`/pos/sales/${s.id}/invoice`, { method: 'PATCH', body: { invoiceNo: null } });
+      await api(`/pos/sales/${s.id}/invoice`, { method: 'PATCH', body: { invoiceNo: null }, noConfirm: true });
       r.reload();
     } catch (e) {
       setErr(e as Error);
@@ -231,8 +231,16 @@ function TodaySales({ tick }: { tick: number }) {
                       <Button kind="secondary" onClick={() => invoice(s)}>
                         Ghi số HĐ
                       </Button>
+                    ) : s.invoiceNo ? (
+                      s.invoiceNo
                     ) : (
-                      (s.invoiceNo ?? 'Đã bán')
+                      // W43 (Gemini H2): quên tick "Khách lấy hóa đơn" mà khách xin sau → vẫn ghi được số HĐ.
+                      <>
+                        Đã bán
+                        <Button kind="ghost" onClick={() => invoice(s)}>
+                          + Ghi số HĐ
+                        </Button>
+                      </>
                     )}
                     {s.invoiceNo && can('invoice.cancel') && (
                       <Button kind="ghost" onClick={() => clearInvoice(s)}>

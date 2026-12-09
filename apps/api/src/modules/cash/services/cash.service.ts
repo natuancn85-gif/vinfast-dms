@@ -10,7 +10,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { assertApproveDomain, assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 import { companyOf } from '../../catalog/index.js';
 import { getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
 import { CASH_THRESHOLDS, expectedCash, SHIFT_START_ZERO, TILL_MODE } from './cash-rules.js';
@@ -109,7 +109,9 @@ export async function assertCustomerVisible(q: Q, id: string, mineOnly?: string)
   if (c?.owner && c.owner !== mineOnly) throw new DomainError('CUSTOMER_NOT_FOUND', 'Khách hàng này do nhân viên khác phụ trách.', 404);
 }
 
-export async function findCustomers(q: Q, branchId: string, text: string, mineOnly?: string) {
+/** `phoneOk` = có quyền xem SĐT. W43 (Gemini H1): không có quyền thì chỉ tìm được theo SĐT / CCCD đủ số — gõ một đoạn số
+ * rồi thử dần sẽ dò ra số đang bị che. */
+export async function findCustomers(q: Q, branchId: string, text: string, mineOnly?: string, phoneOk = true) {
   const companyId = await companyOfBranch(q, branchId);
   const t = text.trim();
   let phone: string | null = null;
@@ -130,7 +132,7 @@ export async function findCustomers(q: Q, branchId: string, text: string, mineOn
           : /^\d{12}$/.test(t)
             ? eq(customers.idNo, t)
             : // W16/W27: gõ một đoạn số (đầu, giữa hay đuôi SĐT, CCCD) cũng tìm được, như KiotViet.
-              /^\d{4,11}$/.test(t)
+              /^\d{4,11}$/.test(t) && phoneOk
               ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'} or ${customers.idNo} like ${'%' + t + '%'})`
               : sql`(${customers.name} ilike ${'%' + t + '%'} or ${customers.companyName} ilike ${'%' + t + '%'} or ${customers.code} ilike ${t})`,
       ),
@@ -825,7 +827,9 @@ export async function postVoucher(
       const [r] = await tx
         .select({ s: sql<string>`coalesce(sum(${payments.amount}), 0)` })
         .from(payments)
-        .where(and(eq(payments.branchId, p.branchId), eq(payments.createdBy, p.userId), eq(payments.source, 'expense'), eq(payments.direction, 'out'), gte(payments.createdAt, vnToUtc(y, m, d))));
+        .where(and(eq(payments.branchId, p.branchId), eq(payments.createdBy, p.userId), eq(payments.source, 'expense'), eq(payments.direction, 'out'), gte(payments.createdAt, vnToUtc(y, m, d)),
+          // W43 (Gemini H7): phiếu chi đã hủy không tính vào hạn mức ngày (lập nhầm, hủy, lập lại bị chặn oan).
+          sql`not exists (select 1 from documents d where d.id = ${payments.docId} and d.status = 'cancelled')`));
       const today = new Decimal(r!.s).plus(amt);
       if (today.gt(CASH_THRESHOLDS.expensePerDay))
         await approve(
@@ -995,9 +999,9 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
       branchId: p.branchId,
       userId: p.userId,
       docId: rev.doc.id,
-      rows: rows.map((r) => ({ direction: r.direction === 'in' ? 'out' : 'in', method: r.method, amount: new Decimal(r.amount), source: 'cancel', refId: d.id, customerId: r.customerId, note: p.reason, bankRef: r.bankRef ?? `HUY-${d.docNo}` })),
+      rows: rows.map((r) => ({ direction: r.direction === 'in' ? 'out' : 'in', method: r.method, amount: new Decimal(r.amount), source: 'cancel', refId: d.id, customerId: r.customerId, note: p.reason, bankRef: r.bankRef ?? `HUY-${d.docNo}`, bankAccountId: r.bankAccountId })),
     });
-    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'documents', entityId: d.id, after: { docNo: d.docNo, reversal: rev.doc.docNo, reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'documents', entityId: d.id, before: snapshot(d), after: { status: 'cancelled', docNo: d.docNo, reversal: rev.doc.docNo, reason: p.reason } });
     return { docNo: rev.doc.docNo, duplicate: false };
   });
 }
@@ -1240,15 +1244,16 @@ export async function saveBankAccount(db: Db, p: { branchId: string; id?: string
  * Danh sách khách. W29: ô tìm khớp mọi thông tin của khách (tên, SĐT, SĐT phụ, CCCD, email, công ty, mã số thuế, khu vực,
  * địa chỉ cũ, nguồn, nhóm, giới tính, ghi chú, người tạo) và số xe đã mua. Lọc nhóm, giới tính, khu vực, ngày tạo.
  */
-export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; gender?: string; area?: string; from?: string; to?: string; owner?: string; mineOnly?: string; limit?: number }) {
+export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; gender?: string; area?: string; from?: string; to?: string; owner?: string; mineOnly?: string; limit?: number; phoneOk?: boolean }) {
   const companyId = await companyOfBranch(q, branchId);
   const t = (o.text ?? '').trim();
   const digits = t.replace(/\D/g, '');
   const like = `%${t.replace(/[\\%_]/g, (x) => '\\' + x)}%`;
   const conds = [sql`c.company_id = ${companyId}`];
   if (t)
-    conds.push(sql`(concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.id_no, c.email, c.company_name, c.tax_code, c.area, c.address, c.province, c.ward, c.source, c.group_name, c.gender, c.note, c.facebook, u.full_name, u.username, ow.full_name, ow.username) ilike ${like}
-      ${digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'} or c.id_no like ${'%' + digits + '%'}` : sql``}
+    conds.push(sql`(concat_ws(' ', c.code, c.name, ${o.phoneOk === false ? sql`null, null, null` : sql`c.phone, c.sub_phone, c.id_no`}, c.email, c.company_name, c.tax_code, c.area, c.address, c.province, c.ward, c.source, c.group_name, c.gender, c.note, c.facebook, u.full_name, u.username, ow.full_name, ow.username) ilike ${like}
+      ${o.phoneOk === false ? sql`or c.phone = ${digits} or c.phone = ${'0' + digits.replace(/^(84|0)/, '')} or c.id_no = ${digits}` : sql``}
+      ${o.phoneOk !== false && digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'} or c.id_no like ${'%' + digits + '%'}` : sql``}
       or exists (select 1 from vehicle_sales v where v.customer_id = c.id and v.vin ilike ${like}))`);
   if (o.group) conds.push(sql`c.group_name = ${o.group}`);
   if (o.mineOnly) conds.push(sql`(c.owner_user_id is null or c.owner_user_id = ${o.mineOnly}::uuid)`);

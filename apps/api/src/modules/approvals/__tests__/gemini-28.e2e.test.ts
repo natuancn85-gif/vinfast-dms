@@ -80,6 +80,12 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 14–16', () => {
     expect(v.status).toBe(201);
     const row = (await pool.query(`select bank_account_id from payments where bank_ref = 'FTG14B0001'`)).rows[0];
     expect(row.bank_account_id).toBe(b.body.id);
+    // W43 (Gemini H6): hủy phiếu → dòng đảo về đúng tài khoản B, không về tài khoản mặc định A.
+    const docId = (await pool.query(`select doc_id from payments where bank_ref = 'FTG14B0001'`)).rows[0].doc_id;
+    const cx = await call('quanly', 'POST', `/cash/vouchers/${docId}/cancel`, { reason: 'thu nhầm' });
+    expect([cx.status, cx.body?.code]).toEqual([201, undefined]);
+    const back = (await pool.query(`select bank_account_id from payments where source = 'cancel' and ref_id = $1`, [docId])).rows;
+    expect(back.map((x: any) => x.bank_account_id)).toEqual([b.body.id]);
     const bad = await call('quanly', 'POST', '/cash/vouchers', { kind: 'other_in', categoryId: cat.body.id, method: 'bank', amount: '150000', bankRef: 'FTG14C0001', bankAccountId: other.body.id, note: 'thu thử' });
     expect(bad.body.code).toBe('BANK_ACCOUNT_INVALID');
     const def = await call('quanly', 'POST', '/cash/vouchers', { kind: 'other_in', categoryId: cat.body.id, method: 'bank', amount: '150000', bankRef: 'FTG14A0001', note: 'thu thử' });

@@ -10,7 +10,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { companyOfBranch } from '../../cash/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 import { KiotVietFileError, parseCustomers, parseParts, type CustomerRow, type PartRow } from './kiotviet-parse.js';
 
 /** W23: giá vốn xe thấp hơn mức này coi là gõ nhầm (thiếu số không). */
@@ -264,7 +264,7 @@ export async function cancelOpening(db: Db, engine: PostingEngine, p: { id: stri
     if (!imp || imp.branchId !== p.branchId) throw new DomainError('OPENING_NOT_FOUND', 'Không tìm thấy phần đầu kỳ này.', 404);
     if (imp.status !== 'posted' || !imp.docId) throw new DomainError('OPENING_NOT_POSTED', 'Phần này chưa ghi, chỉ cần Bỏ.');
     const r = await engine.cancel({ id: p.key, docId: imp.docId, reason: p.reason, by: p.userId }, tx);
-    await audit(tx, { actor: p.actor, action: 'opening_cancel', entity: 'opening_imports', entityId: imp.id, after: { docId: imp.docId, reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'opening_cancel', entity: 'opening_imports', entityId: imp.id, before: snapshot(imp), after: { docId: imp.docId, reason: p.reason } });
     return { import: imp, docNo: r.doc.docNo, duplicate: r.duplicate };
   });
 }

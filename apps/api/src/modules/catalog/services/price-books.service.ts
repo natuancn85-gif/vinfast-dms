@@ -9,8 +9,8 @@ import { Decimal } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
-import { companyOf, pricesAt } from './catalog.service.js';
-import { dropPct, PRICE_DROP_OWNER_PCT } from './catalog-rules.js';
+import { companyOf, priceRows, pricesAt } from './catalog.service.js';
+import { dropPct, priceDropRef, PRICE_DROP_OWNER_PCT } from './catalog-rules.js';
 
 export interface PriceBookIn {
   name: string;
@@ -34,7 +34,13 @@ async function assertBookDrops(tx: Tx, branchId: string, userId: string, lines: 
   const gen = await pricesAt(tx, ids, { branchId: null, at: new Date() });
   // W40 (Gemini vòng 6): mốc = giá cao nhất giữa giá chung và giá riêng của MỌI chi nhánh bảng áp dụng.
   const owns = await Promise.all([...new Set([branchId, ...targets])].map((b) => pricesAt(tx, ids, { branchId: b, at: new Date() })));
-  const ref = (id: string) => [gen.get(id), ...owns.map((o) => o.get(id))].reduce<Decimal | null>((m, v) => (v ? (m ? Decimal.max(m, v) : v) : m), null);
+  // W43 (Gemini H7): mốc tính cả giá cao nhất 30 ngày (như sửa giá chung) — hạ giá chung 10% rồi lập bảng giá hạ thêm 10%
+  // không còn lọt (trước đây bảng giá chỉ so với giá đang bán).
+  const now = new Date();
+  const hist = await priceRows(tx, ids, 'retail');
+  const scopes = [null, ...new Set([branchId, ...targets])];
+  const ref = (id: string) =>
+    [gen.get(id), ...owns.map((o) => o.get(id)), ...scopes.map((b) => priceDropRef(hist.get(id) ?? [], b, now))].reduce<Decimal | null>((m, v) => (v ? (m ? Decimal.max(m, v) : v) : m), null);
   const big = lines.filter((l) => l.price.lte(0) || dropPct(ref(l.itemId), l.price) > PRICE_DROP_OWNER_PCT);
   if (!big.length || (await hasBranchPermission(tx, userId, branchId, 'approve.owner'))) return;
   throw new DomainError(
@@ -176,6 +182,16 @@ export async function setBookPrices(db: Db, branchId: string, id: string, lines:
     );
     let saved = 0;
     let removed = 0;
+    // W43: giá trước khi sửa của các mã được sửa, ghi vào lịch sử.
+    const ids = lines.map((l) => byCode.get(l.productCode)!);
+    const old = ids.length ? await tx.select({ itemId: priceBookItems.itemId, price: priceBookItems.price }).from(priceBookItems).where(and(eq(priceBookItems.bookId, id), inArray(priceBookItems.itemId, ids))) : [];
+    const oldBy = new Map(old.map((x) => [x.itemId, x.price]));
+    const priceBefore: Record<string, string | null> = {};
+    const priceAfter: Record<string, string | null> = {};
+    for (const l of lines) {
+      priceBefore[l.productCode] = oldBy.get(byCode.get(l.productCode)!) ?? null;
+      priceAfter[l.productCode] = l.price === null || l.price === '' ? null : l.price;
+    }
     for (const l of lines) {
       const itemId = byCode.get(l.productCode)!;
       if (l.price === null || l.price === '') {
@@ -189,7 +205,7 @@ export async function setBookPrices(db: Db, branchId: string, id: string, lines:
         saved++;
       }
     }
-    await audit(tx, { actor, action: 'set_prices', entity: 'price_books', entityId: id, after: { saved, removed } });
+    await audit(tx, { actor, action: 'set_prices', entity: 'price_books', entityId: id, before: { prices: priceBefore }, after: { saved, removed, prices: priceAfter } });
     return { saved, removed };
   });
 }

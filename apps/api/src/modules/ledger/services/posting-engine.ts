@@ -67,6 +67,9 @@ export class PostingEngine {
       if (old.docType !== cmd.docType || old.branchId !== cmd.branchId) {
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
       }
+      // W43 (Gemini H4): khóa của chứng từ ĐÃ HỦY (mở lại lệnh / đợt claim rồi đóng lại trên cùng màn hình) không trả
+      // "trùng": nơi gọi sẽ tưởng đã ghi sổ mà thật ra chứng từ đã bị đảo → mất doanh thu, công nợ.
+      if (old.status === 'cancelled') throw new DomainError('DOC_KEY_CANCELLED', 'Phiếu gửi lần trước đã bị hủy. Tải lại trang rồi làm lại.', 409);
       return { doc: old, duplicate: true };
     }
     const now = this.clock();

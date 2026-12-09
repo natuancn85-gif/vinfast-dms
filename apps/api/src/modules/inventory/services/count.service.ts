@@ -116,13 +116,16 @@ export async function recordCount(db: Db, p: { id: string; branchId: string; ent
         // Số sổ lấy lại đúng lúc nhập số đếm: hàng bán / nhập giữa lúc mở phiên và lúc đếm không bị tính hai lần khi duyệt.
         const book = await bookQty(tx, c.warehouseId, e.productCode, loc);
         if (l) await tx.update(stockCountLines).set({ countedQty: e.qty, expectedQty: book.toString() }).where(eq(stockCountLines.id, l.id));
+        else if (e.qty === null) continue;
         else {
           // W40 (Gemini vòng 8): mã theo số khung (xe, pin) không đếm theo số lượng — dùng phiên đếm xe (quét số khung).
           const [it] = await tx.select({ tracking: items.tracking, kind: items.kind }).from(items).innerJoin(warehouses, eq(warehouses.id, c.warehouseId)).innerJoin(branches, eq(branches.id, warehouses.branchId)).where(and(eq(items.companyId, branches.companyId), eq(items.productCode, e.productCode)));
-          if (it && (it.tracking === 'serial' || it.kind === 'vehicle')) throw new DomainError('COUNT_SERIAL_ITEM', `Mã ${e.productCode} quản lý theo số khung: đếm bằng phiên quét số khung, không gõ số lượng.`);
+          // W43 (Gemini H3): mã không có trong danh mục (gõ / quét nhầm) → không thêm vào phiếu (duyệt sẽ sinh tồn mã rác).
+          if (!it) throw new DomainError('ITEM_NOT_FOUND', `Mã ${e.productCode} không có trong danh mục hàng hóa.`);
+          if (it.tracking === 'serial' || it.kind === 'vehicle') throw new DomainError('COUNT_SERIAL_ITEM', `Mã ${e.productCode} quản lý theo số khung: đếm bằng phiên quét số khung, không gõ số lượng.`);
           // W40 (Gemini vòng 3): gửi 2 dòng cùng mã + kệ chưa có trên phiếu → dòng sau cập nhật dòng trước, không chèn trùng.
           const [ins] = await tx.insert(stockCountLines).values({ countId: c.id, itemKind: 'part', productCode: e.productCode, locationId: loc, expectedQty: book.toString(), countedQty: e.qty }).returning();
-          lines.push({ id: ins!.id, itemKind: 'part', productCode: e.productCode, locationId: loc, serial: null, expectedQty: book, countedQty: new Decimal(e.qty) });
+          lines.push({ id: ins!.id, itemKind: 'part', productCode: e.productCode, locationId: loc, serial: null, expectedQty: book, countedQty: new Decimal(e.qty!) });
         }
       }
     }

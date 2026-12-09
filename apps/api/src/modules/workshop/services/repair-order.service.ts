@@ -5,7 +5,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, getTableColumns, inArray, like, sql } from 'drizzle-orm';
-import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, type Db, type Tx } from '@vin/db';
+import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, wtyDecisions, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -14,7 +14,7 @@ import { pricesAt } from '../../catalog/index.js';
 import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { requireApproval } from '../../approvals/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 import { checkWarrantyLines, missingScrap, syncWarrantyAlerts, vehicleWarranty } from './warranty.service.js';
 import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP_THRESHOLDS, workshopAlerts, type PartLine } from './workshop-rules.js';
 
@@ -183,17 +183,19 @@ export async function reception(q: Q, branchId: string, text: string) {
   const ros = await q
     .select()
     .from(repairOrders)
-    .where(sql`(${repairOrders.vin} = ${t} or upper(${repairOrders.plateNo}) = ${t})`)
+    // W43 (Gemini vòng 9): chỉ lịch sử trong cùng công ty (chi nhánh khác cùng công ty vẫn thấy), không lộ dữ liệu công ty khác.
+    .where(sql`(${repairOrders.vin} = ${t} or upper(${repairOrders.plateNo}) = ${t}) and ${repairOrders.branchId} in (select id from branches where company_id = ${companyId})`)
     .orderBy(desc(repairOrders.openedAt))
     .limit(30);
   const vin = ros[0]?.vin ?? t;
+  const ourBranch = sql`in (select id from branches where company_id = ${companyId})`;
   const [sale] = await q
     .select({ customerId: vehicleSales.customerId, deliveredAt: vehicleSales.deliveredAt, branchId: vehicleSales.branchId })
     .from(vehicleSales)
-    .where(and(eq(vehicleSales.vin, vin), eq(vehicleSales.status, 'delivered')));
+    .where(and(eq(vehicleSales.vin, vin), eq(vehicleSales.status, 'delivered'), sql`${vehicleSales.branchId} ${ourBranch}`));
   const customerId = ros.find((r) => r.customerId)?.customerId ?? sale?.customerId ?? null;
   const [cust] = customerId ? await q.select().from(customers).where(and(eq(customers.id, customerId), eq(customers.companyId, companyId))) : [];
-  const dms = await q.select().from(dmsWorkOrders).where(eq(dmsWorkOrders.vin, vin)).orderBy(desc(dmsWorkOrders.openedAt)).limit(30);
+  const dms = await q.select().from(dmsWorkOrders).where(and(eq(dmsWorkOrders.vin, vin), sql`${dmsWorkOrders.branchId} ${ourBranch}`)).orderBy(desc(dmsWorkOrders.openedAt)).limit(30);
   return {
     vin,
     plateNo: ros.find((r) => r.plateNo)?.plateNo ?? null,
@@ -546,6 +548,10 @@ export async function reopenRo(db: Db, engine: PostingEngine, p: { key: string; 
     if (ro.status !== 'closed' || !ro.closeDocId) throw new DomainError('RO_NOT_CLOSED', 'Chỉ mở lại lệnh đã đóng.');
     const [wb] = await tx.select({ no: wtyBookings.dmsWcNo }).from(wtyBookings).where(eq(wtyBookings.roId, ro.id));
     if (wb) throw new DomainError('RO_WTY_BOOKED', `Lệnh đã ghi nhận bảo hành VinFast duyệt (${wb.no}): không mở lại.`);
+    // W43 (Gemini H4): đã chốt VinFast từ chối (khách trả / đại lý chịu) thì sổ chờ bảo hành đã tất toán theo lệnh này;
+    // mở lại rồi đóng lại sẽ ghi chờ bảo hành lần nữa, không còn gì đối trừ.
+    const [wd] = await tx.select({ no: wtyDecisions.dmsWcNo }).from(wtyDecisions).where(eq(wtyDecisions.roId, ro.id));
+    if (wd) throw new DomainError('RO_WTY_DECIDED', `Lệnh đã chốt bảo hành bị từ chối (${wd.no}): không mở lại.`);
     // Theo dòng tiền của chính chứng từ DV (chứng từ đảo trừ đúng các dòng này; đã sửa hình thức thu thì phiếu SK giữ nguyên).
     const paidIn = await tx
       .select({ account: moneyLedger.account, s: sql<string>`sum(${moneyLedger.amount})` })
@@ -589,7 +595,7 @@ export async function reopenRo(db: Db, engine: PostingEngine, p: { key: string; 
       .set({ status: 'done', closedAt: null, closeDocId: null, paid: null, debt: null })
       .where(eq(repairOrders.id, ro.id))
       .returning();
-    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'repair_orders', entityId: ro.id, after: { reason: p.reason, reversal: rev.doc.docNo, keptAsDeposit: keptSum.plus(credit).toFixed(0), gcNo } });
+    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'repair_orders', entityId: ro.id, before: snapshot(ro), after: { reason: p.reason, reversal: rev.doc.docNo, keptAsDeposit: keptSum.plus(credit).toFixed(0), gcNo } });
     await syncWorkshopAlerts(tx, p.branchId, p.now);
     return { ro: r!, duplicate: false, reversalNo: rev.doc.docNo, keptAsDeposit: keptSum.plus(credit).toFixed(0), depositDocNo: gcNo };
   });
@@ -603,7 +609,7 @@ export async function cancelRo(db: Db, p: { roId: string; branchId: string; acto
     const stuck = (await linesOf(tx, ro.id)).filter((l) => netQty(l).gt(0));
     if (stuck.length) throw new DomainError('RO_HAS_PARTS', `Còn phụ tùng đã xuất (${stuck.map((l) => l.productCode).join(', ')}): trả về kho trước khi hủy.`);
     const [r] = await tx.update(repairOrders).set({ status: 'cancelled', cancelReason: p.reason }).where(eq(repairOrders.id, ro.id)).returning();
-    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'repair_orders', entityId: ro.id, after: { reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'repair_orders', entityId: ro.id, before: snapshot(ro), after: { status: 'cancelled', reason: p.reason } });
     await syncWorkshopAlerts(tx, p.branchId, p.now);
     return r!;
   });

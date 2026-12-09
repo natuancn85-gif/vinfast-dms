@@ -1,5 +1,5 @@
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
-import { branches, roles, userBranchRoles, userSessions, users, type Db } from '@vin/db';
+import { branchPermissions, branches, roles, userBranchRoles, userSessions, users, type Db } from '@vin/db';
 import { ALL, hasPermission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { currentRequest } from '../../../common/request-context.js';
@@ -98,7 +98,7 @@ export class AuthService {
   /** W41: chủ đại lý (toàn quyền ở ít nhất một chi nhánh): không bị giới hạn khung giờ. */
   async isOwner(userId: string) {
     const rows = await this.db
-      .select({ perms: roles.permissions })
+      .select({ perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
       .where(eq(userBranchRoles.userId, userId));
@@ -108,7 +108,7 @@ export class AuthService {
   /** Chi nhánh và quyền của người dùng. */
   async branchesOf(userId: string) {
     const rows = await this.db
-      .select({ branchId: branches.id, dealerCode: branches.dmsDealerCode, name: branches.name, perms: roles.permissions })
+      .select({ branchId: branches.id, dealerCode: branches.dmsDealerCode, name: branches.name, perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(branches, eq(branches.id, userBranchRoles.branchId))
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
@@ -124,7 +124,7 @@ export class AuthService {
 
   async can(userId: string, branchId: string, permission: string): Promise<boolean> {
     const rows = await this.db
-      .select({ perms: roles.permissions })
+      .select({ perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
       .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
@@ -134,7 +134,7 @@ export class AuthService {
   /** W42: mọi quyền của người dùng ở một chi nhánh (gộp các vai trò; quyền cũ giữ nguyên, hasPermission tự quy đổi). */
   async permsAt(userId: string, branchId: string): Promise<string[]> {
     const rows = await this.db
-      .select({ perms: roles.permissions })
+      .select({ perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
       .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
@@ -144,7 +144,7 @@ export class AuthService {
   /** W42: có một trong các quyền (route mở cho nhiều thẻ, VD xem số khung: tồn kho hoặc lệnh sửa chữa). */
   async canAny(userId: string, branchId: string, perms: string[]): Promise<boolean> {
     const rows = await this.db
-      .select({ perms: roles.permissions })
+      .select({ perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
       .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));

@@ -5,7 +5,7 @@
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { branchPermissions, agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, hasPermission, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { APPROVAL_DOMAIN_PERMISSION, hasBranchPermission, pendingApprovalRequests } from '../../approvals/index.js';
 import { countDiffValue } from '../../inventory/index.js';
@@ -174,7 +174,8 @@ export async function snoozeAlert(db: Db, p: { branchId: string; id: string; use
  */
 /** W16: cảnh báo về chính quyết định của quản lý (cho đếm lại ca lệch): chỉ chủ đại lý đóng. */
 /** W21: tiền mặt sửa thành chuyển khoản là việc của quản lý (docs.cancel) → quản lý không tự đóng cảnh báo về việc mình làm. */
-const OWNER_CLOSES = new Set(['SHIFT_REOPENED', 'PAYMENT_FIXED_TO_BANK']);
+// W43 (Gemini H1): mở ca lệch tiền — người duyệt (quản lý) không tự đóng cảnh báo của chính việc mình duyệt.
+const OWNER_CLOSES = new Set(['SHIFT_REOPENED', 'PAYMENT_FIXED_TO_BANK', 'SHIFT_OPENING_GAP']);
 
 export async function resolveAlert(db: Db, p: { branchId: string; id: string; userId: string; username: string; text: string; now: Date }) {
   return db.transaction(async (tx) => {
@@ -245,7 +246,7 @@ export async function branchUsers(q: Q, branchId: string) {
 }
 
 export async function rolesOf(q: Q, userId: string, branchId: string) {
-  const r = await q.select({ code: roles.code, perms: roles.permissions }).from(userBranchRoles).innerJoin(roles, eq(roles.id, userBranchRoles.roleId)).where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
+  const r = await q.select({ code: roles.code, perms: branchPermissions }).from(userBranchRoles).innerJoin(roles, eq(roles.id, userBranchRoles.roleId)).where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
   return { codes: r.map((x) => x.code), perms: [...new Set(r.flatMap((x) => x.perms))] };
 }
 

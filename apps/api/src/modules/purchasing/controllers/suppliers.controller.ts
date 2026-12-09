@@ -5,7 +5,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { Can } from '../../../common/can.decorator.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
-import { AuthService, maskPhones, type CurrentUser } from '../../platform/index.js';
+import { AuthService, maskPhone, maskPhones, type CurrentUser } from '../../platform/index.js';
 import { createSupplier, listSuppliers, supplierLedger, updateSupplier } from '../services/suppliers.service.js';
 
 type Req = { user: CurrentUser; branchId: string };
@@ -43,7 +43,8 @@ export class SuppliersController {
     const dto = parseBody(supplierDto, body);
     if (!(await this.canPhone(req))) {
       const old = (await listSuppliers(this.db, req.branchId)).find((x) => x.id === id)?.phone ?? '';
-      if (dto.phone !== undefined && (dto.phone || '') !== old) throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được sửa số điện thoại nhà cung cấp.', 403);
+      // W43 (Gemini H5): form gửi lại số đang bị che (091***234) = không đổi (trước đây bấm Ngừng hoạt động bị chặn).
+      if (dto.phone !== undefined && (dto.phone || '') !== old && dto.phone !== maskPhone(old)) throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được sửa số điện thoại nhà cung cấp.', 403);
       dto.phone = old;
     }
     return updateSupplier(this.db, { branchId: req.branchId, id, actor: req.user.username, dto });

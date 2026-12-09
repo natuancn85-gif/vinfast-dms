@@ -109,6 +109,15 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 7', () => {
     expect([up.status, up.body.code]).toEqual([403, 'PRICE_DROP_NEEDS_OWNER']);
   });
 
+  it('W43 (Gemini H7): bảng giá so với giá cao nhất 30 ngày — hạ giá chung 10% rồi bảng giá hạ thêm 10% thì cần chủ', async () => {
+    const co = (await pool.query(`select company_id from branches where id = $1`, [env.hb.branchId])).rows[0].company_id;
+    const it = (await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source) values ($1, 'part', 'PT-H7-DROP', 'PT-H7-DROP', 'qty', 'manual') returning id`, [co])).rows[0].id;
+    await pool.query(`insert into item_prices (item_id, kind, price, effective_from, source) values ($1, 'retail', 1000000, now() - interval '5 days', 'manual'), ($1, 'retail', 900000, now() - interval '1 hour', 'manual')`, [it]);
+    const b = await call('quanly', 'POST', '/catalog/price-books', { name: 'Bảng H7', branchIds: [env.hb.branchId] });
+    const r = await call('quanly', 'POST', `/catalog/price-books/${b.body.id}/prices`, { lines: [{ productCode: 'PT-H7-DROP', price: '810000' }] });
+    expect([r.status, r.body.code]).toEqual([403, 'PRICE_DROP_NEEDS_OWNER']);
+  });
+
   it('3. VinFast chuyển khoản trả tiền: có dòng vào tài khoản ngân hàng; mã đó không dùng cho phiếu thu khách', async () => {
     const company = (await pool.query(`select company_id from branches where id = $1`, [env.hb.branchId])).rows[0].company_id;
     const acc = (await pool.query(`insert into bank_accounts (company_id, bank_name, account_no, account_name, is_default) values ($1, 'NH Giả', '0009998887', 'DAI LY GIA', true) returning id`, [company])).rows[0].id;

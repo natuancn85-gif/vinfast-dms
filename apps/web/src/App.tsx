@@ -1,10 +1,11 @@
 import { Staff, StaffRoles } from './screens/Staff';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { BookLock, History } from './screens/Settings';
 import { CommissionReport, Commissions } from './screens/Commissions';
 import { vi } from '@vin/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ALL_ITEMS, MENU } from './menu';
-import { Link, match, usePath } from './lib/router';
+import { Link, match, navigate, usePath } from './lib/router';
 import { useSession } from './lib/session';
 import { BranchPicker } from './screens/BranchPicker';
 import { ChangePassword } from './screens/ChangePassword';
@@ -233,6 +234,7 @@ function activeItem(path: string) {
   // Chi tiết đơn xe, danh sách cũ, bán quầy cũ: thuộc mục Hóa đơn / Bán hàng.
   if (path.startsWith('/sales/vehicles') && !path.startsWith('/sales/vehicles/new')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
   // W29: lệnh sửa chữa, thợ, xuất phụ tùng, bảo hành cũ: thuộc mục "Sửa chữa, bảo hành".
+  if (path.startsWith('/workshop/new')) return ALL_ITEMS.find((i) => i.path === '/workshop/new') ?? best;
   if (/^\/(workshop|warranty)(\/|$)/.test(path)) return ALL_ITEMS.find((i) => i.path === '/workshop') ?? best;
   if (path === '/pos') return ALL_ITEMS.find((i) => i.path === '/sales/vehicles/new') ?? best;
   return best;
@@ -271,18 +273,28 @@ function TopNav({ path, open, onPick }: { path: string; open: boolean; onPick: (
         const here = items.some((i) => i.path === active?.path);
         return (
           <div key={g.label} className={`w-menu__group${drop === g.label ? ' show' : ''}`} onMouseLeave={() => drop === g.label && setDrop(null)}>
+            {/* W43 (anh dặn): bấm tên nhóm là vào luôn mục đầu tiên; nút ▾ để xổ các mục khác. */}
             <button
               type="button"
               className={`w-menu__head${here ? ' active' : ''}`}
+              onClick={() => {
+                setDrop(null);
+                onPick();
+                navigate(items[0]!.path);
+              }}
+            >
+              <span aria-hidden>{g.icon}</span>
+              {g.label}
+            </button>
+            <button
+              type="button"
+              className={`w-menu__caret${here ? ' active' : ''}`}
+              aria-label={`Mở danh sách ${g.label}`}
               aria-expanded={drop === g.label}
               aria-haspopup="true"
               onClick={() => setDrop((d) => (d === g.label ? null : g.label))}
             >
-              <span aria-hidden>{g.icon}</span>
-              {g.label}
-              <span className="w-menu__caret" aria-hidden>
-                ▾
-              </span>
+              ▾
             </button>
             <div className="w-menu__drop" role="menu">
               {items.map((i) => (
@@ -359,7 +371,9 @@ export function App() {
           </Link>
         )}
         <main>
-          <Screen path={path} />
+          <ErrorBoundary resetKey={path}>
+            <Screen path={path} />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

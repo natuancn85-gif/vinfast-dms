@@ -134,7 +134,8 @@ export const countEntryDto = z.object({
   /** Quét xe/pin: danh sách serial thấy thực tế (gửi lại cả danh sách mỗi lần). */
   serials: z.array(z.string().trim().min(3).max(40)).max(2000).optional(),
   /** Phụ tùng: số đếm từng mã (theo kệ nếu có). */
-  counts: z.array(z.object({ productCode: z.string().trim().min(1).max(60), locationId: z.string().uuid().nullable().optional(), qty: qtyStr })).max(2000).optional(),
+  // W43 (Gemini H3): qty null = xóa số đã đếm (ô bị xóa trắng).
+  counts: z.array(z.object({ productCode: z.string().trim().min(1).max(60), locationId: z.string().uuid().nullable().optional(), qty: qtyStr.nullable() })).max(2000).optional(),
 });
 export const decideCountDto = z.object({ approve: z.boolean(), note: z.string().trim().max(300).optional() });
 export type CreateTransfer = z.infer<typeof createTransferDto>;
@@ -528,7 +529,8 @@ export const bankAccountDto = z.object({
 });
 
 // ---------------------------------------------------------------- W33 phân quyền nhân viên
-const roleAssign = z.array(z.object({ branchId: z.string().uuid(), roleId: z.string().uuid() })).max(100);
+/** W43: `extra` = quyền tick riêng cho nhân viên ở chi nhánh đó, ngoài quyền của vai trò. */
+const roleAssign = z.array(z.object({ branchId: z.string().uuid(), roleId: z.string().uuid(), extra: z.array(z.string().max(60)).max(200).optional() })).max(100);
 export const staffCreateDto = z.object({
   username: z
     .string()

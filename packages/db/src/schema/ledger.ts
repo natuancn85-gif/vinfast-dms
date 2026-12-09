@@ -67,9 +67,14 @@ export const userBranchRoles = pgTable(
     roleId: uuid('role_id')
       .notNull()
       .references(() => roles.id),
+    /** W43 (anh dặn): quyền tick riêng cho người này ở chi nhánh này, cộng thêm vào quyền của vai trò. */
+    extraPermissions: text('extra_permissions').array().notNull().default(sql`'{}'::text[]`),
   },
   (t) => [primaryKey({ columns: [t.userId, t.branchId, t.roleId] })],
 );
+
+/** W43: quyền thực của một người ở một chi nhánh = quyền vai trò + quyền tick riêng. Dùng khi join user_branch_roles với roles. */
+export const branchPermissions = sql<string[]>`(${roles.permissions} || ${userBranchRoles.extraPermissions})`;
 
 // ================================================================ Chứng từ
 

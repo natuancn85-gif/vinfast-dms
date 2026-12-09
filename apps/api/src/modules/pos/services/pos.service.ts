@@ -9,10 +9,10 @@ import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf } from '../../inventory/index.js';
+import { branchWarehouse, issueLines, lockStocks, qtyIn, splitValue, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { requireApproval } from '../../approvals/index.js';
-import { audit, sellerOf } from '../../platform/index.js';
+import { audit, sellerOf, snapshot } from '../../platform/index.js';
 
 const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
 
@@ -81,12 +81,21 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     // W27 (anh dặn): bán đồ được cả hàng trong Kho quà tặng: kho chọn (Kho phụ tùng) không đủ mà Kho quà tặng đủ thì xuất từ Kho quà tặng.
     const giftWh = wh.kind === 'main' ? await branchWarehouse(tx, p.branchId, 'gift') : null;
     if (giftWh) await lockStocks(tx, giftWh, priced.lines.map((l) => l.productCode));
-    for (const l of priced.lines) {
-      const from = giftWh && (await qtyIn(tx, wh.id, l.productCode)).lt(l.qty) && (await qtyIn(tx, giftWh, l.productCode)).gte(l.qty) ? giftWh : wh.id;
-      const r = await issueLines(tx, from, l.productCode, l.qty);
+    // W43 (Gemini H2): cùng một mã trên nhiều dòng → xuất MỘT lần theo tổng số (trước đây mỗi dòng đọc tồn riêng:
+    // tồn 1 mà hai dòng mỗi dòng 1 vẫn qua, kho âm), rồi chia giá vốn về từng dòng.
+    const linesOf = new Map<string, number[]>();
+    priced.lines.forEach((l, i) => linesOf.set(l.productCode, [...(linesOf.get(l.productCode) ?? []), i]));
+    const lineCost = new Map<number, Decimal>();
+    for (const [code, idx] of linesOf) {
+      const qtys = idx.map((i) => priced.lines[i]!.qty);
+      const total = qtys.reduce((a, q) => a.plus(q), new Decimal(0));
+      const from = giftWh && (await qtyIn(tx, wh.id, code)).lt(total) && (await qtyIn(tx, giftWh, code)).gte(total) ? giftWh : wh.id;
+      const r = await issueLines(tx, from, code, total);
       stock.push(...r.lines);
-      costs.push(r.value);
+      const parts = idx.length === 1 ? [r.value] : splitValue(r.value, qtys);
+      idx.forEach((i, k) => lineCost.set(i, parts[k]!));
     }
+    priced.lines.forEach((_, i) => costs.push(lineCost.get(i)!));
 
     const paid = p.dto.payments.reduce((s, x) => s.plus(money(x.amount)), new Decimal(0));
     if (paid.gt(priced.total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn tiền hàng ${priced.total.toFixed(0)}đ. Tiền thối không ghi vào phiếu.`);
@@ -230,10 +239,12 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
       customerId: s.customerId,
       note: p.reason,
       bankRef: x.method === 'bank' && x.reconciledAt ? p.refundBankRef!.trim() : x.bankRef,
+      // W43 (Gemini H6): hoàn đúng tài khoản ngân hàng đã nhận (trước đây về tài khoản mặc định → hai tài khoản lệch).
+      bankAccountId: x.bankAccountId,
     }));
     await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: rev.doc.id, rows: refunds });
     await tx.update(retailSales).set({ status: 'cancelled', cancelReason: p.reason }).where(eq(retailSales.id, s.id));
-    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'retail_sales', entityId: s.id, after: { reason: p.reason, reversal: rev.doc.docNo } });
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'retail_sales', entityId: s.id, before: snapshot(s), after: { status: 'cancelled', reason: p.reason, reversal: rev.doc.docNo } });
     return { docNo: rev.doc.docNo, duplicate: false };
   });
 }

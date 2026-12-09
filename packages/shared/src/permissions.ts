@@ -82,7 +82,7 @@ export const PERMISSIONS = {
   'cashbook.reconcile': 'Sổ quỹ: đối soát tiền về ngân hàng',
   'cashbook.cancel': 'Sổ quỹ: hủy phiếu thu chi',
   'shift.open': 'Ca thu ngân: mở ca, kết ca của mình',
-  'shift.view': 'Ca thu ngân: xem phiếu bàn giao ca mọi người',
+  'shift.view': 'Ca thu ngân: xem phiếu bàn giao ca mọi người (và số tiền phải có trong két: đừng cấp cho thu ngân, mất đếm mù)',
   'shift.handover': 'Ca thu ngân: nhận tiền nộp cuối ca',
   'bank_account.create': 'Tài khoản ngân hàng: thêm',
   'bank_account.update': 'Tài khoản ngân hàng: sửa',

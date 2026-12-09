@@ -47,7 +47,8 @@ export class CashController {
   @Get('customers')
   @Can('customer.view', 'invoice.create', 'vehicle_sale.create', 'ro.create')
   async customers(@Req() req: Req, @Query('q') q = '') {
-    return maskPhones(await findCustomers(this.db, req.branchId, q, await this.mineOnly(req)), await this.auth.can(req.user.id, req.branchId, 'customer.phone'), ['phone', 'subPhone']);
+    const canPhone = await this.auth.can(req.user.id, req.branchId, 'customer.phone');
+    return maskPhones(await findCustomers(this.db, req.branchId, q, await this.mineOnly(req), canPhone), canPhone, ['phone', 'subPhone']);
   }
 
   @Post('customers')
@@ -75,6 +76,7 @@ export class CashController {
       to: ymd(p.to),
       owner: p.owner === '-' || /^[0-9a-f-]{36}$/.test(p.owner ?? '') ? p.owner : undefined,
       mineOnly,
+      phoneOk: canPhone,
     }), canPhone);
   }
 

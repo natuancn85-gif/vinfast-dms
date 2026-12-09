@@ -98,6 +98,11 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
     expect([await acct('revenue_retail'), await acct('vat_output'), await acct('cogs')]).toEqual(['-181818', '-18182', '120000']);
   });
 
+  it('W43 (Gemini H2): hai dòng cùng mã cộng lại quá tồn → chặn (trước đây mỗi dòng đọc tồn riêng, kho âm)', async () => {
+    const r = await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'NGOAI-MU-01', qty: '3' }, { productCode: 'NGOAI-MU-01', qty: '3' }], payments: [{ method: 'cash', amount: '900000' }] }, randomUUID());
+    expect(r.body.code).toBe('STOCK_NOT_ENOUGH');
+  });
+
   it('chặn: xe không bán ở quầy, giảm quá 10% cần quản lý, khách nợ phải có khách, thiếu hàng', async () => {
     const sale = (lines: unknown, payments: unknown = [], extra = {}) => call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines, payments, ...extra }, randomUUID());
     expect((await sale([{ productCode: 'EH9M_2026_BLK', qty: '1' }])).body.code).toBe('POS_ITEM_NOT_RETAIL');

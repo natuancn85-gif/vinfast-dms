@@ -36,7 +36,7 @@ interface Staff {
   active: boolean;
   mustChangePassword: boolean;
   createdAt: string;
-  roles: { branchId: string; branchName: string; roleId: string; roleName: string }[];
+  roles: { branchId: string; branchName: string; roleId: string; roleName: string; extra?: string[] }[];
   /** W38 */
   profile?: Partial<Record<keyof Profile, string | null>>;
   perms: string[];
@@ -49,8 +49,9 @@ interface Staff {
   lastSeenAt?: string | null;
 }
 type Window = { day: number; from: string; to: string };
-type Assign = { branchId: string; roleId: string };
-const key = (a: Assign) => `${a.branchId}|${a.roleId}`;
+/** W43: `extra` = quyền tick riêng cho nhân viên ở chi nhánh đó, ngoài quyền vai trò. */
+type Assign = { branchId: string; roleId: string; extra?: string[] };
+const key = (a: Assign) => `${a.branchId}|${a.roleId}|${[...(a.extra ?? [])].sort().join(',')}`;
 
 function Tabs({ at }: { at: 'users' | 'roles' | 'log' }) {
   return (
@@ -73,14 +74,35 @@ function Tabs({ at }: { at: 'users' | 'roles' | 'log' }) {
 /** Bảng tick vai trò theo chi nhánh (hàng = chi nhánh, cột = vai trò). Vai trò có quyền cao hơn người làm bị khóa. */
 /** W42 (R1): mỗi chi nhánh một dòng, chọn đúng một vai trò (hoặc không làm ở chi nhánh đó). */
 function RoleGrid({ meta, roles, value, onChange, disabled }: { meta: Meta; roles: Role[]; value: Assign[]; onChange: (v: Assign[]) => void; disabled?: boolean }) {
-  const set = (branchId: string, roleId: string) => onChange([...value.filter((x) => x.branchId !== branchId), ...(roleId ? [{ branchId, roleId }] : [])]);
+  const [extraAt, setExtraAt] = useState<string | null>(null);
+  const set = (branchId: string, roleId: string) => {
+    const old = value.find((x) => x.branchId === branchId);
+    onChange([...value.filter((x) => x.branchId !== branchId), ...(roleId ? [{ branchId, roleId, extra: old?.extra ?? [] }] : [])]);
+  };
+  const setExtra = (branchId: string, extra: string[]) => onChange(value.map((x) => (x.branchId === branchId ? { ...x, extra } : x)));
+  const at = extraAt ? value.find((x) => x.branchId === extraAt) : undefined;
+  const atRole = at ? roles.find((r) => r.id === at.roleId) : undefined;
   return (
     <div className="inv-table">
+      {at && atRole && (
+        <ExtraPerms
+          meta={meta}
+          branchName={meta.branches.find((b) => b.id === at.branchId)?.name ?? ''}
+          role={atRole}
+          value={at.extra ?? []}
+          onSave={(v) => {
+            setExtra(at.branchId, v);
+            setExtraAt(null);
+          }}
+          onClose={() => setExtraAt(null)}
+        />
+      )}
       <table className="table">
         <thead>
           <tr>
             <th>Chi nhánh</th>
             <th>Vai trò</th>
+            <th>Quyền riêng (ngoài vai trò)</th>
           </tr>
         </thead>
         <tbody>
@@ -102,6 +124,20 @@ function RoleGrid({ meta, roles, value, onChange, disabled }: { meta: Meta; role
                   </select>
                   {mine.length > 1 && <span className="small muted"> Đang có {mine.length} vai trò ở chi nhánh này: lưu lại sẽ chỉ giữ một.</span>}
                 </td>
+                <td>
+                  {cur ? (
+                    <div className="stack" style={{ gap: 4 }}>
+                      {(mine[0]?.extra ?? []).length > 0 && <span className="small">{(mine[0]?.extra ?? []).filter(isPermission).map(permLabel).join(', ')}</span>}
+                      <span>
+                        <Button kind="ghost" disabled={disabled} onClick={() => setExtraAt(b.id)}>
+                          {(mine[0]?.extra ?? []).length ? `✎ Sửa quyền riêng (${(mine[0]?.extra ?? []).length})` : '+ Tick thêm quyền'}
+                        </Button>
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="small muted">Chọn vai trò trước</span>
+                  )}
+                </td>
               </tr>
             );
           })}
@@ -111,8 +147,37 @@ function RoleGrid({ meta, roles, value, onChange, disabled }: { meta: Meta; role
   );
 }
 
+/** W43 (anh dặn): ngoài vai trò, tick thêm bất kỳ ô nào trong 110 ô riêng cho nhân viên này (VD thu ngân thêm "xem hàng hóa"). */
+function ExtraPerms({ meta, branchName, role, value, onSave, onClose }: { meta: Meta; branchName: string; role: Role; value: string[]; onSave: (v: string[]) => void; onClose: () => void }) {
+  const base = useMemo(() => effectivePermissions(role.permissions), [role.permissions]);
+  const [all, setAll] = useState<string[]>(() => [...new Set([...base, ...value])]);
+  const baseSet = new Set(base);
+  const extra = all.filter((p) => !baseSet.has(p) && isPermission(p));
+  return (
+    <Modal
+      title={`Quyền riêng ở ${branchName}`}
+      note={`Ô đã tick sẵn và khóa là quyền của vai trò «${role.name}». Tick thêm ô nào thì chỉ nhân viên này có thêm ô đó.`}
+      size="lg"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="small muted" style={{ flex: 1 }}>
+            Tick thêm {extra.length} ô
+          </span>
+          <Button kind="secondary" onClick={onClose}>
+            Bỏ qua
+          </Button>
+          <Button onClick={() => onSave(extra.sort())}>Xong</Button>
+        </>
+      }
+    >
+      {role.permissions.includes(ALL) ? <Notice>Vai trò chủ đại lý đã toàn quyền, không cần tick thêm.</Notice> : <PermTicks meta={meta} value={all} onChange={setAll} fixed={baseSet} />}
+    </Modal>
+  );
+}
+
 function StaffDetail({ s, meta, roles, onDone, onEdit }: { s: Staff; meta: Meta; roles: Role[]; onDone: () => void; onEdit: () => void }) {
-  const mine = s.roles.filter((r) => meta.branches.some((b) => b.id === r.branchId)).map((r) => ({ branchId: r.branchId, roleId: r.roleId }));
+  const mine = s.roles.filter((r) => meta.branches.some((b) => b.id === r.branchId)).map((r) => ({ branchId: r.branchId, roleId: r.roleId, extra: r.extra ?? [] }));
   const [val, setVal] = useState<Assign[]>(mine);
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
@@ -172,8 +237,8 @@ function StaffDetail({ s, meta, roles, onDone, onEdit }: { s: Staff; meta: Meta;
       {ok && <Notice tone="ok">{ok}</Notice>}
       {!locked && (
         <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <Button busy={busy} disabled={!changed || !s.active} onClick={() => run(() => api(`/staff/users/${s.id}/roles`, { method: 'PUT', body: { roles: val } }), 'Đã lưu vai trò.')}>
-            Lưu vai trò
+          <Button busy={busy} disabled={!changed || !s.active} onClick={() => run(() => api(`/staff/users/${s.id}/roles`, { method: 'PUT', body: { roles: val } }), 'Đã lưu vai trò và quyền riêng.')}>
+            Lưu vai trò, quyền riêng
           </Button>
           <Button kind={s.active ? 'danger' : 'secondary'} busy={busy} onClick={() => run(() => api(`/staff/users/${s.id}/active`, { body: { active: !s.active } }), s.active ? 'Đã khóa tài khoản: nhân viên không đăng nhập được nữa.' : 'Đã mở lại tài khoản.')}>
             {s.active ? 'Khóa tài khoản (nghỉ việc)' : 'Mở lại tài khoản'}
@@ -716,14 +781,14 @@ function TriBox({ state, disabled, onClick, label }: { state: 'none' | 'some' | 
   );
 }
 
-function PermTicks({ meta, value, onChange, disabled }: { meta: Meta; value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
+function PermTicks({ meta, value, onChange, disabled, fixed }: { meta: Meta; value: string[]; onChange: (v: string[]) => void; disabled?: boolean; fixed?: Set<string> }) {
   const [note, setNote] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [text, setText] = useState('');
   const has = new Set(value);
   const mine = useMemo(() => new Set(effectivePermissions(meta.myPerms)), [meta.myPerms]);
-  const canGive = (p: Permission) => meta.owner || (mine.has(p) && !OWNER_ONLY_PERMISSIONS.includes(p));
-  const lockTitle = (p: Permission) => (OWNER_ONLY_PERMISSIONS.includes(p) ? 'Chỉ chủ đại lý cấp quyền này' : 'Bạn không có quyền này nên không cấp được');
+  const canGive = (p: Permission) => !fixed?.has(p) && (meta.owner || (mine.has(p) && !OWNER_ONLY_PERMISSIONS.includes(p)));
+  const lockTitle = (p: Permission) => (fixed?.has(p) ? 'Quyền của vai trò (sửa ở màn Vai trò)' : OWNER_ONLY_PERMISSIONS.includes(p) ? 'Chỉ chủ đại lý cấp quyền này' : 'Bạn không có quyền này nên không cấp được');
   const turnOn = (ps: Permission[]) => {
     const add = withRequires(ps).filter((x) => !has.has(x));
     const blocked = add.filter((x) => !canGive(x));
@@ -733,7 +798,7 @@ function PermTicks({ meta, value, onChange, disabled }: { meta: Meta; value: str
     setNote(extra.length ? `Bật kèm quyền cần có: ${extra.map(permLabel).join(', ')}.` : null);
   };
   const turnOff = (ps: Permission[]) => {
-    const deps = [...new Set(ps.flatMap(dependentsOf))].filter((d) => has.has(d) && !ps.includes(d));
+    const deps = [...new Set(ps.flatMap(dependentsOf))].filter((d) => has.has(d) && !ps.includes(d) && !fixed?.has(d));
     const off = new Set<string>([...ps, ...deps]);
     onChange(value.filter((x) => !off.has(x)));
     setNote(deps.length ? `Tắt luôn quyền cần nó: ${deps.map(permLabel).join(', ')}.` : null);
@@ -803,7 +868,7 @@ function PermTicks({ meta, value, onChange, disabled }: { meta: Meta; value: str
                                 <input type="checkbox" checked={has.has(it.key)} disabled={disabled || (lock && !has.has(it.key))} onChange={() => (has.has(it.key) ? turnOff([it.key]) : turnOn([it.key]))} />
                                 <span>
                                   {it.label}
-                                  {lock && ' 🔒'}
+                                  {fixed?.has(it.key) ? ' (vai trò)' : lock && ' 🔒'}
                                 </span>
                               </label>
                             );

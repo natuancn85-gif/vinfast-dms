@@ -78,7 +78,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | | Việc DMS hôm nay `/dms` | DmsToday.tsx | `/dms-imports` (dms-gateway) |
 | | Việc của tôi `/my-work`, Chờ duyệt `/approvals` | Approvals.tsx | `/my-work`, `/approvals` (alerts, approvals) |
 | | Cảnh báo lệch `/alerts`, `/alerts/:id` | Alerts.tsx, AlertDetail.tsx | `/alerts` (alerts) |
-| Bán hàng | Bán hàng xe + đồ `/sales/vehicles/new` | VehicleSales.tsx (`NewVehicleSale`) | `/vehicle-sales`, `/pos/sales`, `/customers` (vehicle-sales, pos, cash) |
+| Bán xe (W43 đổi tên) | Bán hàng xe + đồ `/sales/vehicles/new` | VehicleSales.tsx (`NewVehicleSale`) | `/vehicle-sales`, `/pos/sales`, `/customers` (vehicle-sales, pos, cash) |
 | | Chi tiết đơn xe `/sales/vehicles/:id` | VehicleSales.tsx (`VehicleSaleDetail`) | `/vehicle-sales/:id/...` |
 | | Bán quầy cũ `/pos` | Pos.tsx | `/pos/sales` (pos) |
 | | Hóa đơn `/invoices` | Invoices.tsx | `/reports/invoices` (reports) |
@@ -100,13 +100,13 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | | Tài khoản ngân hàng `/bank-accounts` | BankAccounts.tsx | `/bank-accounts` (cash) |
 | | Công nợ VinFast `/vf-ledger` | VfLedger.tsx | `/vf-ledger`, `/vf-payments`, `/vf-recons` (vf-ledger) |
 | | Báo sáng `/morning` | Morning.tsx | `/reports/morning` |
-| Bảo hành, sửa chữa | Danh sách `/workshop`, lệnh `/workshop/:id`, thợ `/workshop/tech`, xuất PT `/workshop/parts` | Workshop.tsx | `/workshop/repair-orders` (workshop) |
+| Sửa chữa, bảo hành (W43: menu thứ 3, bấm là lập phiếu) | Danh sách `/workshop`, lệnh `/workshop/:id`, thợ `/workshop/tech`, xuất PT `/workshop/parts` | Workshop.tsx | `/workshop/repair-orders` (workshop) |
 | | Lập lệnh `/workshop/new/sua-chua`, `/workshop/new/bao-hanh` | WorkshopDesk.tsx | `/workshop/reception`, `/workshop/quick` |
 | | Bảo hành cũ `/warranty`, `/warranty/:roId` | Warranty.tsx | `/workshop/warranty/...` |
 | Claim VinFast | `/claims`, `/claims/:id` | Claims.tsx | `/claim-batches`, `/gsm-claims` (claims) |
 | Nhân viên | Danh sách `/staff`, Vai trò `/staff/roles`, Nhật ký `/staff/log` | Staff.tsx | `/staff` (platform) |
 | | Bảng hoa hồng `/commissions`, Doanh số `/commissions/report` | Commissions.tsx | `/commissions` (commissions) |
-| Cài đặt (W41, W42) | Quản lý người dùng `/staff` (mỗi chi nhánh một vai trò, phạm vi dữ liệu, khung giờ, thiết bị), Vai trò `/staff/roles` (cây quyền: thẻ chức năng × Xem/Tạo/Sửa/Hủy/Khác, sao chép) | Staff.tsx (`RoleGrid`, `ScopeBox`, `Devices`, `RoleEditor`, `PermTicks`) | `/staff/users/:id/scope`, `/staff/users/:id/sessions` (platform) |
+| Cài đặt (W41–W43) | Quản lý người dùng `/staff` (mỗi chi nhánh một vai trò + quyền riêng W43, phạm vi dữ liệu, khung giờ, thiết bị), Vai trò `/staff/roles` (cây quyền: thẻ chức năng × Xem/Tạo/Sửa/Hủy/Khác, sao chép) | Staff.tsx (`RoleGrid`, `ScopeBox`, `Devices`, `RoleEditor`, `PermTicks`) | `/staff/users/:id/scope`, `/staff/users/:id/sessions` (platform) |
 | | Lịch sử thao tác `/settings/history`, Khóa sổ `/settings/book-lock` | Settings.tsx (`History`, `BookLock`) | `/settings/history`, `/settings/book-lock` (platform) |
 | Quản lý | Trợ lý `/agent` | Agent.tsx | `/agent` (agent) |
 | | Chuyển từ KiotViet `/opening` | Opening.tsx | `/opening` (opening) |

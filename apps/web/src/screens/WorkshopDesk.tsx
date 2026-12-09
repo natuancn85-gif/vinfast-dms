@@ -4,7 +4,7 @@
  * công việc, thu tiền. "Lưu lệnh (đang sửa)" = xe còn ở xưởng; "Xong, thu tiền" = đóng lệnh, xuất phụ tùng, thu tiền một lần.
  */
 import { PAY_TYPE_LABEL, type PayType } from '@vin/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AskApproval } from '../components/AskApproval';
 import { customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { MoneyInput, missingRef, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
@@ -50,7 +50,8 @@ interface OpenRo {
 }
 
 const priceOf = (l: Line) => BigInt(l.price || l.item.retailPrice || '0');
-const amountOf = (l: Line) => priceOf(l) * BigInt(Math.max(0, Math.round(Number(l.qty) || 0)));
+// W43 (Gemini H4): ô số lượng trống tính là 1 (đúng số gửi lên máy chủ), không hiện 0đ.
+const amountOf = (l: Line) => priceOf(l) * BigInt(Math.max(0, Math.round(Number(l.qty || '1') || 0)));
 
 /** Tìm công việc (danh mục loại "công việc"): gõ là ra. */
 function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
@@ -150,8 +151,10 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
     setKey(crypto.randomUUID());
   };
 
+  const lastFinish = useRef(false);
   const submit = async (finish: boolean, approvalId?: string) => {
     if (!rec) return;
+    lastFinish.current = finish;
     setBusy(true);
     setErr(null);
     setDone(null);
@@ -194,27 +197,31 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
   };
 
   return (
-    <Page title={kind === 'warranty' ? 'Bảo hành' : 'Sửa chữa'}>
+    <Page
+      title={kind === 'warranty' ? 'Phiếu bảo hành' : 'Phiếu sửa chữa'}
+      actions={
+        // W43 (anh dặn): góc trên chọn Sửa chữa / Bảo hành, chuyển qua lại được, giữ nguyên xe và hàng đã nhập.
+        <div className="seg" role="group" aria-label="Loại phiếu">
+          <button type="button" className={`seg__btn${kind === 'repair' ? ' on' : ''}`} aria-pressed={kind === 'repair'} onClick={() => pickKind('repair')}>
+            Sửa chữa
+          </button>
+          <button type="button" className={`seg__btn${kind === 'warranty' ? ' on' : ''}`} aria-pressed={kind === 'warranty'} onClick={() => pickKind('warranty')}>
+            Bảo hành
+          </button>
+        </div>
+      }
+    >
       <div className="row">
         <Link to="/workshop">← Danh sách sửa chữa, bảo hành</Link>
       </div>
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
-      <AskApproval error={err} onApproved={(id) => void submit(false, id)} />
+      {/* W43 (Gemini H4): duyệt xong làm lại đúng việc đang bấm (Xong, thu tiền / Lưu), không tự đổi thành Lưu. */}
+      <AskApproval error={err} onApproved={(id) => void submit(lastFinish.current, id)} />
       <div className="sale-grid">
         <div className="sale-main">
           <section className="card stack">
-            <div className="row">
-              <h2 style={{ flex: 1 }}>Xe</h2>
-              <div className="chips" style={{ margin: 0 }}>
-                <button type="button" className={`chip${kind === 'repair' ? ' on' : ''}`} onClick={() => pickKind('repair')}>
-                  Sửa chữa
-                </button>
-                <button type="button" className={`chip${kind === 'warranty' ? ' on' : ''}`} onClick={() => pickKind('warranty')}>
-                  Bảo hành
-                </button>
-              </div>
-            </div>
+            <h2>Xe</h2>
             <ScanInput mode="raw" continuous={false} label="Quét số khung hoặc gõ biển số" onScan={lookup} />
             {rec && (
               <>

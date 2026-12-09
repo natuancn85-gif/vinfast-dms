@@ -285,12 +285,11 @@ export function CountSession({ id }: { id: string }) {
     return chain.current;
   };
   const partsEntry = (q: Record<string, string>) => ({
-    counts: Object.entries(q)
-      .filter(([, v]) => v !== '')
-      .map(([k, v]) => {
-        const [loc, code] = k.split('|');
-        return { productCode: code!, locationId: loc || null, qty: v };
-      }),
+    // W43 (Gemini H3): ô xóa trắng gửi null để máy chủ bỏ số đã đếm trước đó.
+    counts: Object.entries(q).map(([k, v]) => {
+      const [loc, code] = k.split('|');
+      return { productCode: code!, locationId: loc || null, qty: v === '' ? null : v };
+    }),
   });
 
   const onVehicle = (s: string) => {

@@ -5,7 +5,7 @@
  * Người có quyền duyệt tự làm: ghi một dòng `self = true` để chủ đại lý xem lại.
  */
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
+import { branchPermissions, approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
 import { Decimal, hasPermission, needsOwner, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
@@ -59,7 +59,7 @@ export type ApprovalRequestKind = keyof typeof APPROVAL_REQUEST_KINDS;
 /** Người dùng có quyền ở chi nhánh (đọc trong giao dịch, không tin vào máy khách). */
 export async function hasBranchPermission(q: Q, userId: string, branchId: string, perm: string) {
   const rows = await q
-    .select({ perms: roles.permissions })
+    .select({ perms: branchPermissions })
     .from(userBranchRoles)
     .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
     .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));

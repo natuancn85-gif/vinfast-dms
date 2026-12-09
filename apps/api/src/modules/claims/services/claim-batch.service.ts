@@ -26,7 +26,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch } from '../../cash/index.js';
 import type { PostingEngine } from '../../ledger/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 import {
   CLAIM_ALERTS,
   claimAlerts,
@@ -252,6 +252,9 @@ export async function uploadClaimFiles(db: Db, p: { branchId: string; userId: st
       .from(claimBatchLines)
       .innerJoin(claimBatches, eq(claimBatches.id, claimBatchLines.batchId))
       .where(and(eq(claimBatches.branchId, p.branchId), inArray(claimBatches.status, [...EDITABLE])));
+    // W43 (Gemini vòng 3): một xe có thể nằm ở nhiều đợt đang mở (đợt khác bỏ tick) → gắn file vào dòng ĐANG TICK
+    // (Map giữ dòng sau cùng: đưa dòng đang tick xuống cuối).
+    open.sort((a, b) => Number(a.l.included) - Number(b.l.included));
     const byInvoice = new Map(open.filter((x) => x.l.invoiceNo).map((x) => [x.l.invoiceNo!, x.l]));
     const byVin = new Map(open.map((x) => [x.l.vin, x.l]));
     const out: { fileName: string; status: 'linked' | 'unmatched' | 'duplicate' | 'not_pdf'; vin?: string; invoiceNo?: string; fileId?: string }[] = [];
@@ -386,7 +389,7 @@ export async function reopenBatch(db: Db, engine: PostingEngine, p: { key: strin
       .set({ status: 'draft', sentDocId: null, dossier: null, dmsDcNo: null, dmsStatus: null, dmsReason: null, prevDcNos, reopenReason: p.reason, updatedAt: p.now })
       .where(eq(claimBatches.id, b.id));
     await refreshBatch(tx, b.id);
-    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'claim_batches', entityId: b.id, before: snapshot(b), after: { reason: p.reason } });
     return batchView(tx, p.branchId, b.id);
   });
 }
@@ -415,7 +418,7 @@ export async function cancelBatch(db: Db, engine: PostingEngine, p: { key: strin
     if (b.sentDocId) await assertBatchUnpaid(tx, b);
     if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Hủy đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
     await tx.update(claimBatches).set({ status: 'cancelled', sentDocId: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
-    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'claim_batches', entityId: b.id, before: snapshot(b), after: { status: 'cancelled', reason: p.reason } });
     await syncClaimAlerts(tx, p.branchId, p.now);
     const [fresh] = await tx.select().from(claimBatches).where(eq(claimBatches.id, b.id));
     return { batch: fresh!, duplicate: false };

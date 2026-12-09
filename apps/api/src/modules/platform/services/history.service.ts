@@ -36,6 +36,8 @@ export interface HistoryRow {
   ip: string | null;
   device: string | null;
   detail: string;
+  /** W43: bảng đầy đủ từng trường: trước khi sửa / xóa / hủy → sau. */
+  changes: { field: string; before: string; after: string }[];
 }
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -174,6 +176,7 @@ export async function listHistory(db: Db, auth: AuthService, user: CurrentUser, 
       ip: x.ip,
       device: deviceName(x.user_agent),
       detail: detailText(x, roleNames, branchNames),
+      changes: changeRows(x, roleNames, branchNames),
     };
     if (text && !fold(`${row.username} ${row.fullName ?? ''} ${row.detail} ${row.ip ?? ''}`).includes(text)) continue;
     out.push(row);
@@ -208,6 +211,42 @@ function deviceName(ua: string | null): string | null {
 }
 
 const KEY_LABELS: Record<string, string> = {
+  // W43: các trường chụp lại trước khi hủy / sửa.
+  docNo: 'Số phiếu',
+  code: 'Mã',
+  kind: 'Loại',
+  total: 'Tổng tiền',
+  totalAmount: 'Tổng tiền',
+  subtotal: 'Tiền hàng',
+  discount: 'Giảm giá',
+  paid: 'Đã trả',
+  deposit: 'Tiền cọc',
+  refund: 'Hoàn tiền',
+  reversal: 'Phiếu đảo',
+  invoiceNo: 'Số hóa đơn',
+  vin: 'Số khung',
+  plateNo: 'Biển số',
+  odometer: 'Số km',
+  productCode: 'Mã hàng',
+  model: 'Loại xe',
+  color: 'Màu',
+  customerName: 'Khách',
+  sellerName: 'Người bán',
+  serviceType: 'Loại dịch vụ',
+  birthDate: 'Ngày sinh',
+  gender: 'Giới tính',
+  address: 'Địa chỉ',
+  startDate: 'Ngày vào làm',
+  qty: 'Số lượng',
+  lines: 'Số dòng',
+  saved: 'Số giá đã lưu',
+  removed: 'Số giá đã xóa',
+  extra: 'Quyền riêng',
+  uom: 'Đơn vị',
+  bankRef: 'Mã giao dịch ngân hàng',
+  cancelledAt: 'Lúc hủy',
+  postedAt: 'Lúc ghi sổ',
+  closedAt: 'Lúc đóng',
   name: 'Tên',
   fullName: 'Họ tên',
   description: 'Mô tả',
@@ -243,6 +282,42 @@ function val(k: string, v: unknown, roleNames: Map<string, string>, branchNames:
     return s.length > 80 ? s.slice(0, 77) + '…' : s;
   }
   return String(v);
+}
+
+const STATUS_VI: Record<string, string> = { cancelled: 'Đã hủy', draft: 'Phiếu tạm', posted: 'Đã ghi sổ', open: 'Đang mở', closed: 'Đã đóng', ordered: 'Đã đặt', delivered: 'Đã giao', in_transit: 'Đang chuyển', received: 'Đã nhận', done: 'Xong', new: 'Mới' };
+
+/** W43: bảng trước / sau đầy đủ (không cắt) cho màn Lịch sử thao tác. */
+function fullVal(k: string, v: unknown, roleNames: Map<string, string>, branchNames: Map<string, string>): string {
+  if (k === 'prices' && v && typeof v === 'object') return Object.entries(v as Record<string, string | null>).map(([c, p]) => `${c}: ${p === null ? 'không có giá' : Number(p).toLocaleString('vi-VN')}`).join('; ') || 'trống';
+  if ((k === 'extra' || k === 'permissions') && Array.isArray(v)) return (v as string[]).map(permLabel).join(', ') || 'không có';
+  if (k === 'roles' && Array.isArray(v))
+    return (v as { branchId: string; roleId?: string; role?: string; extra?: string[] }[])
+      .map((x) => `${roleNames.get(x.roleId ?? '') ?? x.role ?? '?'} (${branchNames.get(x.branchId) ?? 'chi nhánh khác'})${x.extra?.length ? ` + quyền riêng: ${x.extra.map(permLabel).join(', ')}` : ''}`)
+      .join('; ') || 'không vai trò';
+  if (k === 'status' && typeof v === 'string' && STATUS_VI[v]) return STATUS_VI[v];
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return new Date(v).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+  if (typeof v === 'object' && v !== null && !Array.isArray(v)) return JSON.stringify(v);
+  return val(k, v, roleNames, branchNames);
+}
+
+function changeRows(x: Raw, roleNames: Map<string, string>, branchNames: Map<string, string>): { field: string; before: string; after: string }[] {
+  const b = (x.before && typeof x.before === 'object' ? x.before : {}) as Record<string, unknown>;
+  const a = (x.after && typeof x.after === 'object' ? x.after : {}) as Record<string, unknown>;
+  if (!Object.keys(b).length && !Object.keys(a).length) return [];
+  const out: { field: string; before: string; after: string }[] = [];
+  const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => k !== 'reversalId');
+  const gone = x.action.includes('cancel') || x.action.includes('delete');
+  for (const k of keys) {
+    const inB = Object.hasOwn(b, k);
+    const inA = Object.hasOwn(a, k);
+    if (inB && inA && JSON.stringify(b[k]) === JSON.stringify(a[k])) continue;
+    out.push({
+      field: KEY_LABELS[k] ?? k,
+      before: inB ? fullVal(k, b[k], roleNames, branchNames) : '—',
+      after: inA ? fullVal(k, a[k], roleNames, branchNames) : gone ? '(đã hủy)' : '—',
+    });
+  }
+  return out;
 }
 
 function diffText(before: unknown, after: unknown, roleNames: Map<string, string>, branchNames: Map<string, string>): string {

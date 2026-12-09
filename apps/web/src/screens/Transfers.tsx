@@ -12,7 +12,7 @@ import { Queued } from '../components/QueueResult';
 import { ItemSearch, specOf } from '../components/ItemSearch';
 import { ScanInput } from '../components/ScanInput';
 import { Button, ErrorBox, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { sendOrQueue } from '../lib/offline-queue';
 import { Link, navigate } from '../lib/router';
@@ -613,7 +613,9 @@ export function TransferEditor({ id }: { id?: string }) {
       setDone('Đã lưu tạm.');
       draft.reload();
     } catch (e) {
-      setKey(crypto.randomUUID());
+      // W43 (Gemini vòng 6): rớt mạng / máy chủ lỗi thì có thể phiếu ĐÃ lưu → giữ khóa, bấm lại không tạo phiếu thứ hai.
+      // Chỉ đổi khóa khi máy chủ đã từ chối rõ ràng (4xx).
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) setKey(crypto.randomUUID());
       setErr(e as Error);
     } finally {
       setBusy(false);
@@ -731,7 +733,12 @@ export function TransferEditor({ id }: { id?: string }) {
           </dl>
           <label className="field">
             <span className="field-label">Chuyển từ kho</span>
-            <Select aria-label="Chuyển từ kho" value={fromWh} onChange={(e) => (setFromWh(e.target.value), setLines([]))}>
+            <Select aria-label="Chuyển từ kho" value={fromWh} onChange={(e) => {
+                // W43 (Gemini vòng 7): đổi kho đi xóa dòng đã chọn (tồn khác kho) → hỏi trước khi đang có dòng.
+                if (lines.length && !window.confirm('Đổi kho đi sẽ bỏ các dòng hàng đã chọn. Đổi?')) return;
+                setFromWh(e.target.value);
+                setLines([]);
+              }}>
               {sources.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.name}

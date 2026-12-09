@@ -10,7 +10,7 @@ import { Decimal, type CreateTransfer } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 import { costOf, stuckTransfers } from './inventory-rules.js';
 import { branchWarehouse, issueLines, lockStocks, transitWarehouse, warehouseOf, whereIsSerial } from './stock.service.js';
 import { createHash } from 'node:crypto';
@@ -208,7 +208,7 @@ export async function updateDraft(db: Db, p: { id: string; branchId: string; dto
     const t = await lockDraft(tx, p.id, p.branchId);
     if (t.status !== 'draft') throw new DomainError('TRANSFER_NOT_DRAFT', 'Phiếu đã chuyển, không sửa được.', 409);
     const [u] = await tx.update(transfers).set(await draftValues(tx, p)).where(eq(transfers.id, p.id)).returning();
-    await audit(tx, { actor: p.actor, action: 'update_draft', entity: 'transfers', entityId: p.id, after: { lines: p.dto.lines.length } });
+    await audit(tx, { actor: p.actor, action: 'update_draft', entity: 'transfers', entityId: p.id, before: snapshot(t), after: snapshot(u) });
     return u!;
   });
 }
@@ -231,7 +231,7 @@ export async function cancelDraft(db: Db, p: { id: string; branchId: string; act
     const t = await lockDraft(tx, p.id, p.branchId);
     if (t.status !== 'draft') throw new DomainError('TRANSFER_NOT_DRAFT', 'Chỉ hủy được phiếu tạm.', 409);
     const [u] = await tx.update(transfers).set({ status: 'cancelled' }).where(eq(transfers.id, p.id)).returning();
-    await audit(tx, { actor: p.actor, action: 'cancel_draft', entity: 'transfers', entityId: p.id });
+    await audit(tx, { actor: p.actor, action: 'cancel_draft', entity: 'transfers', entityId: p.id, before: snapshot(t), after: { status: 'cancelled' } });
     return u!;
   });
 }

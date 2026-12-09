@@ -13,7 +13,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch, createCustomer } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 
 type Q = Db | Tx;
 
@@ -176,7 +176,7 @@ export async function updateLead(db: Db, p: { branchId: string; id: string; user
       })
       .where(eq(onlineLeads.id, l.id))
       .returning();
-    await audit(tx, { actor: p.actor, action: 'lead_status', entity: 'online_leads', entityId: l.id, after: d });
+    await audit(tx, { actor: p.actor, action: 'lead_status', entity: 'online_leads', entityId: l.id, before: snapshot(l), after: d });
     await syncLeadAlerts(tx, p.branchId, p.now);
     return r!;
   });

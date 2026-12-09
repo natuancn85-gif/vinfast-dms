@@ -1,15 +1,20 @@
+// W43: phải đứng đầu — bù crypto.randomUUID khi mở qua wifi (http, không https).
+import './lib/polyfill';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { startQueue } from './lib/offline-queue';
 import { SessionProvider } from './lib/session';
 import './styles.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <SessionProvider>
-      <App />
-    </SessionProvider>
+    <ErrorBoundary>
+      <SessionProvider>
+        <App />
+      </SessionProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );
 
