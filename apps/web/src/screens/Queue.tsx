@@ -50,7 +50,7 @@ export function QueueScreen() {
               <>
                 <Notice tone="warn">Máy chủ không nhận: {c.error}</Notice>
                 <div className="row">
-                  <Button onClick={() => void retryQueued(c.key)}>Gửi lại</Button>
+                  <Button kind="secondary" onClick={() => void retryQueued(c.key)}>Gửi lại</Button>
                   <Button kind="danger" onClick={() => dropQueued(c.key)}>
                     Bỏ lệnh này
                   </Button>

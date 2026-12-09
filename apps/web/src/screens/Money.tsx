@@ -122,7 +122,7 @@ function CashBook() {
         can('cash.collect') && (
           <>
             <Button onClick={() => setOpen('thu')}>+ Phiếu thu</Button>
-            <Button onClick={() => setOpen('chi')}>+ Phiếu chi</Button>
+            <Button kind="secondary" onClick={() => setOpen('chi')}>+ Phiếu chi</Button>
           </>
         )
       }
@@ -268,13 +268,13 @@ export function Money() {
   const [tab, setTab] = useState<'book' | 'debts'>('book');
   return (
     <Page title="Sổ quỹ, công nợ khách">
-      <div className="row">
-        <Button kind={tab === 'book' ? 'primary' : 'secondary'} onClick={() => setTab('book')}>
+      <div className="chips" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'book'} className={`chip${tab === 'book' ? ' on' : ''}`} onClick={() => setTab('book')}>
           Sổ quỹ, ngân hàng
-        </Button>
-        <Button kind={tab === 'debts' ? 'primary' : 'secondary'} onClick={() => setTab('debts')}>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'debts'} className={`chip${tab === 'debts' ? ' on' : ''}`} onClick={() => setTab('debts')}>
           Khách còn nợ
-        </Button>
+        </button>
       </div>
       {tab === 'book' ? <CashBook /> : <Debts />}
     </Page>

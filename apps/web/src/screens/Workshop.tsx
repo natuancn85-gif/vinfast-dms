@@ -175,7 +175,7 @@ export function Workshop() {
             <Link to="/workshop/new/sua-chua" className="btn btn-primary">
               + Sửa chữa
             </Link>
-            <Link to="/workshop/new/bao-hanh" className="btn btn-primary">
+            <Link to="/workshop/new/bao-hanh" className="btn btn-secondary">
               + Bảo hành
             </Link>
             <Link to="/warranty" className="btn btn-secondary">
@@ -586,7 +586,7 @@ function PartsMove({ ro, kind, onDone }: { ro: RoView; kind: 'issue' | 'return';
         </div>
       ))}
       <ErrorBox error={err} />
-      <Button busy={busy} disabled={!lines.length || !whId} onClick={go}>
+      <Button kind="secondary" busy={busy} disabled={!lines.length || !whId} onClick={go}>
         {kind === 'issue' ? `Xuất ${lines.length} dòng` : `Nhận trả ${lines.length} dòng`}
       </Button>
     </div>
@@ -738,7 +738,7 @@ export function RepairOrder({ id }: { id: string }) {
             Khách trả <strong>{fmtMoney(ro.customerTotal)}</strong>. Thu thiếu thì phần còn lại ghi khách nợ.
           </p>
           <PaymentsInput value={pays} onChange={setPays} customerId={ro.customerId} due={ro.customerTotal} />
-          <Button busy={busy} disabled={!ro.canClose || missingRef(pays)} onClick={() => closeRo()}>
+          <Button kind={ro.status === 'done' ? 'primary' : 'secondary'} busy={busy} disabled={!ro.canClose || missingRef(pays)} onClick={() => closeRo()}>
             Đóng lệnh
           </Button>
         </div>

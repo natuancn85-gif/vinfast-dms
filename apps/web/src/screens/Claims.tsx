@@ -162,7 +162,7 @@ function GsmList() {
             { key: 'n', label: 'Mã GSM', render: (g) => g.dmsGsmNo },
             { key: 'a', label: 'Số tiền', align: 'right', render: (g) => fmtMoney(g.amount) },
             { key: 's', label: 'Trạng thái DMS', render: (g) => g.dmsStatus },
-            { key: 'b', label: 'Việc cần làm', render: (g) => (g.approved && g.invoiceNoToVf && !g.booked ? <Button onClick={() => book(g.dmsGsmNo)}>Ghi sổ VinFast nợ</Button> : g.step) },
+            { key: 'b', label: 'Việc cần làm', render: (g) => (g.approved && g.invoiceNoToVf && !g.booked ? <Button kind="secondary" onClick={() => book(g.dmsGsmNo)}>Ghi sổ VinFast nợ</Button> : g.step) },
           ]}
         />
       )}
@@ -446,7 +446,7 @@ export function ClaimBatch({ id }: { id: string }) {
           <h2>Bộ hồ sơ</h2>
           {savedFiles.map((f) => (
             <Button key={f.name} kind="ghost" onClick={() => download(`/claim-batches/${b.id}/dossier/${encodeURIComponent(f.name)}`, f.name)}>
-              ⬇ {f.name} ({Math.ceil(f.bytes / 1024)} KB)
+              Tải {f.name} ({Math.ceil(f.bytes / 1024)} KB)
             </Button>
           ))}
         </div>

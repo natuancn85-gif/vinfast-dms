@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ALL_ITEMS, MENU } from './menu';
 import { Link, match, usePath } from './lib/router';
 import { useSession } from './lib/session';
+import { Icon } from './components/Icon';
 import { BranchPicker } from './screens/BranchPicker';
 import { ChangePassword } from './screens/ChangePassword';
 import { Agent } from './screens/Agent';
@@ -274,10 +275,10 @@ function TopNav({ path, open, onPick }: { path: string; open: boolean; onPick: (
               aria-haspopup="true"
               onClick={() => setDrop((d) => (d === g.label ? null : g.label))}
             >
-              <span aria-hidden>{g.icon}</span>
+              <Icon name={g.icon} size={18} />
               {g.label}
               <span className="w-menu__caret" aria-hidden>
-                ▾
+                <Icon name="down" size={14} />
               </span>
             </button>
             <div className="w-menu__drop" role="menu">
@@ -309,6 +310,11 @@ export function App() {
   const online = useOnline();
   const queue = useQueue();
   const [navOpen, setNavOpen] = useState(false);
+  // Tên màn hình hiện ở tiêu đề lớn trên trang và trên thẻ trình duyệt, thanh trên không nhắc lại.
+  useEffect(() => {
+    const t = pageTitle(path);
+    document.title = t ? `${t} · ${vi.common.appName}` : vi.common.appName;
+  }, [path]);
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;
@@ -318,13 +324,12 @@ export function App() {
       <div className="w-head">
         <header className="topbar">
           <button type="button" className="btn btn-ghost nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>
-            ☰
+            <Icon name="menu" />
           </button>
           <Link to="/" className="w-brand" onClick={() => setNavOpen(false)}>
             <span className="w-logo-mark">V</span>
             <span>{vi.common.appName}</span>
           </Link>
-          <span className="topbar-title">{pageTitle(path)}</span>
           <span className="spacer" />
           {s.branches.length > 1 ? (
             <select className="input branch-select" aria-label={vi.branch.current} value={s.branch.branchId} onChange={(e) => s.selectBranch(e.target.value)}>

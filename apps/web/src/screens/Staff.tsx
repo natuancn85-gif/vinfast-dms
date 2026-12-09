@@ -149,7 +149,7 @@ function StaffDetail({ s, meta, roles, onDone, onEdit }: { s: Staff; meta: Meta;
       {(!locked || s.isMe) && (
         <div className="row">
           <Button kind="secondary" onClick={onEdit}>
-            ✎ Sửa thông tin
+            Sửa thông tin
           </Button>
         </div>
       )}

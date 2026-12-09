@@ -1,13 +1,14 @@
 /**
  * W26 — 1. Tổng quan (anh dặn: tổng quan về bán xe, đồ, nhân viên bán, chi nhánh; tham khảo trang Tổng quan app kiot-dvnn).
- * Ô số to ở trên, biểu đồ doanh thu theo ngày, rồi bảng theo chi nhánh, nhân viên bán, loại xe bán chạy, xe còn trong kho.
+ * Cẩm nang UI: một câu hỏi "bán được bao nhiêu?" → số doanh thu to nhất trên cùng; vài dòng phụ (từ đâu ra, theo ngày);
+ * phần còn lại (chi nhánh, nhân viên, loại xe, kho) thu gọn sau ›.
  */
 import { useState } from 'react';
 import { Link } from '../lib/router';
 import { useApi } from '../lib/use-api';
 import { useSession } from '../lib/session';
 import { fmtMoney } from '../lib/format';
-import { ErrorBox, Loading, Page } from '../components/ui';
+import { ErrorBox, Hero, ListRow, Loading, More, Page } from '../components/ui';
 
 export interface DashboardData {
   range: { from: string; to: string };
@@ -87,98 +88,83 @@ export function Dashboard() {
     >
       <ErrorBox error={r.error} onRetry={r.reload} />
       {!d && r.loading && <Loading />}
-      {d && <DashboardBody d={d} />}
+      {d && <DashboardBody d={d} periodLabel={PERIODS.find((p) => p.k === period)!.label.toLowerCase()} />}
     </Page>
   );
 }
 
-export function DashboardBody({ d }: { d: DashboardData }) {
+export function DashboardBody({ d, periodLabel = 'trong kỳ' }: { d: DashboardData; periodLabel?: string }) {
   const k = d.kpis;
   const total = n(k.vehicleRevenue) + n(k.goodsRevenue) + n(k.workshopRevenue);
   const max = Math.max(1, ...d.daily.map((x) => n(x.vehicle) + n(x.goods) + n(x.workshop)));
   const maxSeller = Math.max(1, ...d.bySeller.map((s) => s.vehicles));
+  const cashTotal = String(n(k.cashIn) + n(k.bankIn));
   return (
     <>
-      <div className="kpis">
-        <div className="kpi kpi-blue">
-          <span className="kpi-label">Xe bán (chốt đơn)</span>
-          <span className="kpi-num">{k.vehiclesOrdered}</span>
-          <span className="kpi-sub">Đã giao {k.vehiclesDelivered} xe</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Doanh thu xe</span>
-          <span className="kpi-num">{fmtMoney(k.vehicleRevenue)}</span>
-          <span className="kpi-sub">Giá bán sau giảm</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Doanh thu đồ, phụ tùng</span>
-          <span className="kpi-num">{fmtMoney(k.goodsRevenue)}</span>
-          <span className="kpi-sub">Đồ bán kèm xe + {k.posCount} hóa đơn bán lẻ</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Sửa chữa</span>
-          <span className="kpi-num">{fmtMoney(k.workshopRevenue)}</span>
-          <span className="kpi-sub">{k.workshopCount} lệnh đã đóng</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Tiền thu về</span>
-          <span className="kpi-num">{fmtMoney(String(n(k.cashIn) + n(k.bankIn)))}</span>
-          <span className="kpi-sub">
-            Tiền mặt {fmtMoney(k.cashIn)} · Ngân hàng {fmtMoney(k.bankIn)}
-          </span>
-        </div>
-        <Link to="/stock" className="kpi">
-          <span className="kpi-label">Xe trong kho</span>
-          <span className="kpi-num">{k.vehiclesInStock}</span>
-          <span className="kpi-sub">{k.openAlerts ? `${k.openAlerts} cảnh báo lệch chưa xử lý` : 'Không có cảnh báo'}</span>
-        </Link>
+      {/* Câu hỏi của màn: cửa hàng bán được bao nhiêu? Câu trả lời to nhất, nằm trên cùng. */}
+      <div className="card">
+        <Hero label={`Doanh thu ${periodLabel}`} money={String(total)} sub={`${k.vehiclesOrdered} xe bán · đã thu về ${fmtMoney(cashTotal)}`} />
       </div>
 
-      <div className="card">
-        <div className="row">
-          <h2 style={{ flex: 1 }}>Doanh thu theo ngày · tổng {fmtMoney(String(total))}</h2>
-          <div className="legend">
-            <span>
-              <i className="bar-veh" />
-              Xe
-            </span>
-            <span>
-              <i className="bar-goods" />
-              Đồ, phụ tùng
-            </span>
-            <span>
-              <i className="bar-ws" />
-              Sửa chữa
-            </span>
+      <div className="grid-2">
+        <div className="card">
+          <h2>Từ đâu ra</h2>
+          <div className="list">
+            <ListRow icon="scooter" title="Xe bán (chốt đơn)" sub={`Đã giao ${k.vehiclesDelivered} xe`} value={`${k.vehiclesOrdered} xe`} />
+            <ListRow icon="money" title="Doanh thu xe" sub="Giá bán sau giảm" value={fmtMoney(k.vehicleRevenue)} />
+            <ListRow icon="cart" title="Đồ, phụ tùng" sub={`Đồ bán kèm xe và ${k.posCount} hóa đơn bán lẻ`} value={fmtMoney(k.goodsRevenue)} />
+            <ListRow icon="wrench" title="Sửa chữa" sub={`${k.workshopCount} lệnh đã đóng`} value={fmtMoney(k.workshopRevenue)} />
+            <ListRow icon="money" title="Tiền đã thu về" sub={`Tiền mặt ${fmtMoney(k.cashIn)} · ngân hàng ${fmtMoney(k.bankIn)}`} value={fmtMoney(cashTotal)} />
+            <ListRow icon="box" title="Xe còn trong kho" sub={k.openAlerts ? `${k.openAlerts} chỗ lệch cần xem` : 'Không có chỗ lệch nào'} value={`${k.vehiclesInStock} xe`} to="/stock" />
           </div>
         </div>
-        <div className="bars" role="img" aria-label="Biểu đồ doanh thu theo ngày">
-          {d.daily.map((x) => {
-            const sum = n(x.vehicle) + n(x.goods) + n(x.workshop);
-            return (
-              <div key={x.day} className="bar" style={{ height: `${Math.max(2, (sum / max) * 100)}%` }} title={`${x.day.slice(8)}/${x.day.slice(5, 7)}: ${fmtMoney(String(sum))}`}>
-                {sum > 0 && (
-                  <>
-                    <span className="bar-veh" style={{ height: `${(n(x.vehicle) / sum) * 100}%` }} />
-                    <span className="bar-goods" style={{ height: `${(n(x.goods) / sum) * 100}%` }} />
-                    <span className="bar-ws" style={{ height: `${(n(x.workshop) / sum) * 100}%` }} />
-                  </>
-                )}
-              </div>
-            );
-          })}
+
+        <div className="card">
+          <div className="row">
+            <h2 style={{ flex: 1, margin: 0 }}>Theo ngày</h2>
+            <div className="legend">
+              <span>
+                <i className="bar-veh" />
+                Xe
+              </span>
+              <span>
+                <i className="bar-goods" />
+                Đồ, phụ tùng
+              </span>
+              <span>
+                <i className="bar-ws" />
+                Sửa chữa
+              </span>
+            </div>
+          </div>
+          <div className="bars" role="img" aria-label="Biểu đồ doanh thu theo ngày">
+            {d.daily.map((x) => {
+              const sum = n(x.vehicle) + n(x.goods) + n(x.workshop);
+              return (
+                <div key={x.day} className="bar" style={{ height: `${Math.max(2, (sum / max) * 100)}%` }} title={`${x.day.slice(8)}/${x.day.slice(5, 7)}: ${fmtMoney(String(sum))}`}>
+                  {sum > 0 && (
+                    <>
+                      <span className="bar-veh" style={{ height: `${(n(x.vehicle) / sum) * 100}%` }} />
+                      <span className="bar-goods" style={{ height: `${(n(x.goods) / sum) * 100}%` }} />
+                      <span className="bar-ws" style={{ height: `${(n(x.workshop) / sum) * 100}%` }} />
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="bar-axis">
+            {d.daily.map((x, i) => (
+              <span key={x.day}>{d.daily.length <= 10 || i % Math.ceil(d.daily.length / 10) === 0 ? `${x.day.slice(8)}/${x.day.slice(5, 7)}` : ''}</span>
+            ))}
+          </div>
+          {d.daily.length <= 1 && <p className="small muted">Hôm nay: {short(total)}</p>}
         </div>
-        <div className="bar-axis">
-          {d.daily.map((x, i) => (
-            <span key={x.day}>{d.daily.length <= 10 || i % Math.ceil(d.daily.length / 10) === 0 ? `${x.day.slice(8)}/${x.day.slice(5, 7)}` : ''}</span>
-          ))}
-        </div>
-        {d.daily.length <= 1 && <p className="small muted">Doanh thu hôm nay: {short(total)}</p>}
       </div>
 
-      <div className="grid-2" style={{ marginTop: 12 }}>
-        <div className="card">
-          <h2>Theo chi nhánh</h2>
+      {/* Phần còn lại thu gọn, bấm › để xem. */}
+      <div className="card">
+        <More title="Theo chi nhánh">
           <table className="mini">
             <thead>
               <tr>
@@ -201,9 +187,8 @@ export function DashboardBody({ d }: { d: DashboardData }) {
               ))}
             </tbody>
           </table>
-        </div>
-        <div className="card">
-          <h2>Nhân viên bán</h2>
+        </More>
+        <More title="Nhân viên bán">
           {d.bySeller.length === 0 ? (
             <p className="muted small">Chưa có đơn trong kỳ.</p>
           ) : (
@@ -233,9 +218,8 @@ export function DashboardBody({ d }: { d: DashboardData }) {
               </tbody>
             </table>
           )}
-        </div>
-        <div className="card">
-          <h2>Loại xe bán chạy</h2>
+        </More>
+        <More title="Loại xe bán chạy">
           {d.byModel.length === 0 ? (
             <p className="muted small">Chưa có xe bán trong kỳ.</p>
           ) : (
@@ -260,11 +244,10 @@ export function DashboardBody({ d }: { d: DashboardData }) {
               </tbody>
             </table>
           )}
-        </div>
-        <div className="card">
-          <h2>Xe còn trong kho</h2>
+        </More>
+        <More title="Xe còn trong kho theo loại">
           {d.stockByModel.length === 0 ? (
-            <p className="muted small">Kho xe trống.</p>
+            <p className="muted small">Kho xe đang trống.</p>
           ) : (
             <table className="mini">
               <thead>
@@ -283,7 +266,7 @@ export function DashboardBody({ d }: { d: DashboardData }) {
               </tbody>
             </table>
           )}
-        </div>
+        </More>
       </div>
     </>
   );

@@ -76,7 +76,7 @@ function LeadForm({ branchId, vehicle, consent, onClose }: { branchId: string; v
   if (done)
     return (
       <div className="card stack shop-form" role="status">
-        <h2>Cảm ơn anh/chị!</h2>
+        <h2>Cảm ơn anh/chị</h2>
         <p>Cửa hàng đã nhận thông tin và sẽ gọi lại sớm{kind === 'hold' ? ' để xác nhận giữ xe' : ''}.</p>
         <button type="button" className="btn btn-secondary" onClick={onClose}>
           Xem xe khác

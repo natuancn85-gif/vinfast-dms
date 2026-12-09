@@ -362,7 +362,7 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
               </ul>
             )}
           </div>
-          <Button onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>+ Thêm khách mới</Button>
+          <Button kind="secondary" onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>+ Thêm khách mới</Button>
         </div>
       )}
       {info && <Notice tone="ok">{info}</Notice>}

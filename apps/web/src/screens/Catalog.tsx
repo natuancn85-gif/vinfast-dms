@@ -632,7 +632,7 @@ export function Catalog() {
         <label className="row">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Cả mã ngừng bán
         </label>
-        <Button type="submit">Tìm</Button>
+        <Button kind="secondary" type="submit">Tìm</Button>
       </form>
       <ErrorBox error={r.error} onRetry={r.reload} />
       {r.loading && !r.data && <Loading />}

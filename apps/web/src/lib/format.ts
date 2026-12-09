@@ -38,3 +38,17 @@ export const isVin = (s: string) => VIN_RE.test(normalizeCode(s));
 
 /** Che số điện thoại khi hiện ở danh sách chung: 0912***678. */
 export const maskPhone = (p: string | null | undefined) => (p && p.length >= 7 ? `${p.slice(0, 4)}***${p.slice(-3)}` : (p ?? ''));
+
+/**
+ * Cẩm nang UI "số có nghĩa": tiền làm tròn để đọc nhanh, tách số và đơn vị (đơn vị viết nhỏ hơn số).
+ * 91.800.000 → { num: '91,8', unit: 'triệu' }; 1.250.000.000 → { num: '1,25', unit: 'tỷ' }. Chỉ để hiển thị, không dùng để tính.
+ */
+export function moneyShort(v: string | null | undefined): { num: string; unit: string } {
+  const x = Number(v ?? 0) || 0;
+  const a = Math.abs(x);
+  const fix = (n: number, d: number) => String(Number(n.toFixed(d))).replace('.', ',');
+  if (a >= 1e9) return { num: fix(x / 1e9, 2), unit: 'tỷ' };
+  if (a >= 1e6) return { num: fix(x / 1e6, a >= 1e8 ? 0 : 1), unit: 'triệu' };
+  if (a >= 1e3) return { num: fix(x / 1e3, 0), unit: 'nghìn' };
+  return { num: String(x), unit: '₫' };
+}
