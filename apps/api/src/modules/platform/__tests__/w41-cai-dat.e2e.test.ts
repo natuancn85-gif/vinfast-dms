@@ -136,7 +136,7 @@ describe.skipIf(!TEST_DB_URL)('W41: Cài đặt: lịch sử thao tác, thiết 
     const list = (await call('chu41', 'GET', '/staff/roles')).body as { id: string; description: string }[];
     expect(list.find((x) => x.id === r.body.id)?.description).toBe('Giữ két');
     const h = await call('chu41', 'GET', '/settings/history?features=roles&ops=update');
-    expect(h.body.rows[0].detail).toContain('Tắt quyền: Xem sổ tiền, công nợ');
+    expect(h.body.rows[0].detail).toContain('Tắt quyền: Xem tổng quan bán hàng, Sổ quỹ: xem phiếu thu chi'); // W42: ghi theo ô tick mới
   });
 
   it('thiết bị đăng nhập: quản lý đăng xuất từ xa → token hết hiệu lực ngay; tự đăng xuất cũng vậy', async () => {

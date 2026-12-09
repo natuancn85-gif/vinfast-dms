@@ -12,7 +12,7 @@
  */
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { branches, roles, staffProfiles, userBranchRoles, userSessions, users, type Db, type Tx } from '@vin/db';
-import { ALL, beyondActor, DEFAULT_ROLES, hasPermission, isPermission, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel } from '@vin/shared';
+import { ALL, beyondActor, DEFAULT_ROLES, effectivePermissions, hasPermission, isLegacyPermission, isPermission, withRequires, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from './audit.service.js';
 import { hashPassword, MIN_PASSWORD_LENGTH } from './password.js';
@@ -46,8 +46,8 @@ async function permsByBranch(q: Q, userId: string) {
 async function actorCtx(q: Q, a: Actor) {
   const by = await permsByBranch(q, a.id);
   const here = [...(by.get(a.branchId) ?? [])];
-  const scope = [...by.entries()].filter(([, s]) => hasPermission([...s], 'users.manage')).map(([b]) => b);
-  if (!hasPermission(here, 'users.manage')) throw new DomainError('FORBIDDEN', 'Bạn không có quyền quản lý nhân viên ở chi nhánh này.', 403);
+  const scope = [...by.entries()].filter(([, s]) => hasPermission([...s], 'user.view')).map(([b]) => b);
+  if (!hasPermission(here, 'user.view')) throw new DomainError('FORBIDDEN', 'Bạn không có quyền quản lý nhân viên ở chi nhánh này.', 403);
   return { perms: here, owner: here.includes(ALL), scope, by };
 }
 type Ctx = Awaited<ReturnType<typeof actorCtx>>;
@@ -65,7 +65,7 @@ function editBlock(ctx: Ctx, a: Actor, target: { id: string; by: Map<string, Set
     const mine = [...(ctx.by.get(b) ?? [])];
     if (!t.length || mine.includes(ALL)) continue;
     if (t.includes(ALL)) return 'Người này là chủ đại lý: chỉ chủ đại lý khác sửa được.';
-    if (t.includes('users.manage')) return 'Người này cũng quản lý nhân viên (ngang quyền bạn): chỉ chủ đại lý sửa được.';
+    if (hasPermission(t, 'user.update')) return 'Người này cũng quản lý nhân viên (ngang quyền bạn): chỉ chủ đại lý sửa được.';
     const over = beyondActor(mine, t);
     if (over.length) return `Người này có quyền bạn không có (${permList(over)}): chỉ người có quyền cao hơn sửa được.`;
   }
@@ -242,7 +242,16 @@ export async function createStaff(db: Db, a: Actor, dto: { username: string; ful
   });
 }
 
-const dedupe = (xs: { branchId: string; roleId: string }[]) => [...new Map(xs.map((x) => [`${x.branchId}|${x.roleId}`, x])).values()];
+/** W42 (R1): mỗi chi nhánh đúng một vai trò; muốn thêm quyền thì sửa vai trò hoặc tạo vai trò mới. */
+const dedupe = (xs: { branchId: string; roleId: string }[]) => {
+  const out = [...new Map(xs.map((x) => [`${x.branchId}|${x.roleId}`, x])).values()];
+  const seen = new Set<string>();
+  for (const x of out) {
+    if (seen.has(x.branchId)) throw new DomainError('ONE_ROLE_PER_BRANCH', 'Mỗi chi nhánh chỉ chọn một vai trò: muốn thêm quyền thì sửa vai trò hoặc tạo vai trò mới.');
+    seen.add(x.branchId);
+  }
+  return out;
+};
 
 async function targetOf(tx: Tx, ctx: Ctx, a: Actor, userId: string) {
   const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
@@ -301,6 +310,14 @@ export async function resetStaffPassword(db: Db, a: Actor, userId: string, tempP
   });
 }
 
+/** W42: quyền gửi lên (có thể còn mã cũ) → mã mới, bỏ trùng. */
+function normalizePerms(input: string[]) {
+  const bad = input.filter((p) => p !== ALL && !isPermission(p) && !isLegacyPermission(p));
+  if (bad.length) throw new DomainError('VALIDATION_FAILED', `Quyền không có: ${bad.join(', ')}.`);
+  // Gửi quyền cũ (công cụ cũ, bản sao vai trò cũ): quy đổi rồi tự bật kèm quyền cần có, như bấm tick trên form.
+  return input.some(isLegacyPermission) ? [...(input.includes(ALL) ? [ALL] : []), ...withRequires(input)] : effectivePermissions(input);
+}
+
 function checkRolePerms(ctx: Ctx, perms: string[]) {
   const bad = perms.filter((p) => p !== ALL && !isPermission(p));
   if (bad.length) throw new DomainError('VALIDATION_FAILED', `Quyền không có: ${bad.join(', ')}.`);
@@ -314,7 +331,7 @@ function checkRolePerms(ctx: Ctx, perms: string[]) {
 export async function createRole(db: Db, a: Actor, dto: { name: string; description?: string; permissions: string[] }) {
   return db.transaction(async (tx) => {
     const ctx = await actorCtx(tx, a);
-    const perms = [...new Set(dto.permissions)];
+    const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);
     const [dup] = await tx.select({ id: roles.id }).from(roles).where(sql`lower(${roles.name}) = lower(${dto.name})`);
     if (dup) throw new DomainError('ROLE_NAME_TAKEN', `Đã có vai trò «${dto.name}».`, 409);
@@ -337,7 +354,7 @@ export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: 
       const over = beyondActor(ctx.perms, r.permissions);
       if (over.length) throw new DomainError('ROLE_ABOVE_YOU', `Vai trò có quyền bạn không có (${permList(over)}): không sửa được.`, 403);
     }
-    const perms = [...new Set(dto.permissions)];
+    const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);
     const [dup] = await tx.select({ id: roles.id }).from(roles).where(and(sql`lower(${roles.name}) = lower(${dto.name})`, sql`${roles.id} <> ${r.id}`));
     if (dup) throw new DomainError('ROLE_NAME_TAKEN', `Đã có vai trò «${dto.name}».`, 409);

@@ -62,11 +62,11 @@ export class AuthGuard implements CanActivate {
     if (u.mustChangePassword && !/\/auth\/(me|change-password|logout)(\?|$)/.test(req.url ?? ''))
       throw new DomainError('PASSWORD_CHANGE_REQUIRED', 'Đổi mật khẩu tạm trước khi làm việc.', 403);
 
-    const need = this.reflector.getAllAndOverride<string>(CAN_KEY, targets);
+    const need = this.reflector.getAllAndOverride<string[] | string>(CAN_KEY, targets);
     if (!need) return true;
     const b = req.headers['x-branch-id'];
     if (typeof b !== 'string' || !UUID.test(b)) throw new DomainError('BRANCH_REQUIRED', 'Chưa chọn chi nhánh', 400);
-    if (!(await this.auth.can(u.id, b, need))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền làm việc này ở chi nhánh này', 403);
+    if (!(await this.auth.canAny(u.id, b, Array.isArray(need) ? need : [need]))) throw new DomainError('FORBIDDEN', 'Bạn không có quyền làm việc này ở chi nhánh này', 403);
     req.branchId = b;
     if (rc) rc.branchId = b;
     return true;

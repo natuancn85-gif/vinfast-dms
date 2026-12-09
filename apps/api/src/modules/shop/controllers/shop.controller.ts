@@ -54,40 +54,41 @@ export class ShopController {
 
   // ---- nội bộ
   @Get('shop/listings')
-  @Can('catalog.manage')
+  @Can('shop.view')
   listings(@Req() req: Req) {
     return listListings(this.db, req.branchId);
   }
 
   @Put('shop/listings')
-  @Can('catalog.manage')
+  @Can('shop.update')
   setListing(@Req() req: Req, @Body() body: unknown) {
     return setListing(this.db, { branchId: req.branchId, userId: req.user.id, actor: req.user.username, dto: parseBody(shopListingDto, body) });
   }
 
   @Get('online-leads')
-  @Can('sales.manage')
+  @Can('lead.view')
   async leads(@Req() req: Req, @Query('status') status?: string) {
     await this.db.transaction((tx) => syncLeadAlerts(tx, req.branchId, new Date()));
     return listLeads(this.db, req.branchId, status);
   }
 
   @Post('online-leads/:id/claim')
-  @Can('sales.manage')
+  @Can('lead.update')
   async claim(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     const manager = await this.auth.can(req.user.id, req.branchId, 'approve.manager');
     return claimLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, manager, now: new Date() });
   }
 
   @Post('online-leads/:id/status')
-  @Can('sales.manage')
+  @Can('lead.update')
   status(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return updateLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, dto: parseBody(leadUpdateDto, body), now: new Date() });
   }
 
   @Post('online-leads/:id/convert')
-  @Can('sales.manage')
-  convert(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return convertLead(this.db, { branchId: req.branchId, id, actor: req.user.username });
+  @Can('lead.update')
+  async convert(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    const canCreateCustomer = await this.auth.can(req.user.id, req.branchId, 'customer.create');
+    return convertLead(this.db, { branchId: req.branchId, id, actor: req.user.username, canCreateCustomer });
   }
 }

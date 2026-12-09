@@ -55,7 +55,7 @@ async function bookTargets(tx: Tx, companyId: string, branchIds: string[]) {
 }
 async function assertBookScope(tx: Tx, userId: string, targets: string[]) {
   for (const b of targets)
-    if (!(await hasBranchPermission(tx, userId, b, 'price.manage')))
+    if (!(await hasBranchPermission(tx, userId, b, 'pricebook.update')))
       throw new DomainError('PRICE_BOOK_SCOPE', 'Bảng giá áp cho chi nhánh bạn không được đặt giá. Chọn đúng chi nhánh của mình hoặc nhờ chủ đại lý.', 403);
 }
 

@@ -6,7 +6,7 @@
  */
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
-import { Decimal, hasPermission, needsOwner } from '@vin/shared';
+import { Decimal, hasPermission, needsOwner, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 
@@ -31,21 +31,21 @@ export const APPROVAL_REQUEST_KINDS = {
  * W14: quyền chuyên môn người duyệt phải có cho từng loại việc (ngoài `approve.manager` / `approve.owner`).
  * Vai trò tự đặt có `approve.manager` (vd. quản lý xưởng) không duyệt được việc ngoài phần mình.
  */
-export const APPROVAL_DOMAIN_PERMISSION: Record<string, string> = {
-  expense: 'money.view',
-  deposit_bank: 'money.view',
-  deposit_refund: 'money.view',
-  shift_cash_diff: 'money.view',
-  shift_open_gap: 'money.view',
-  pos_sale: 'sales.manage',
-  pos_return: 'sales.manage',
-  supplier_pay: 'money.view',
-  vehicle_debt: 'sales.manage',
-  vehicle_discount: 'sales.manage',
-  price_date: 'sales.manage',
-  ro_price: 'money.view',
-  ro_debt: 'money.view',
-  count_diff: 'stock.count',
+export const APPROVAL_DOMAIN_PERMISSION: Record<string, Permission> = {
+  expense: 'cashbook.view',
+  deposit_bank: 'cashbook.view',
+  deposit_refund: 'cashbook.view',
+  shift_cash_diff: 'shift.view',
+  shift_open_gap: 'shift.view',
+  pos_sale: 'invoice.view',
+  pos_return: 'invoice.view',
+  supplier_pay: 'cashbook.view',
+  vehicle_debt: 'vehicle_sale.view',
+  vehicle_discount: 'vehicle_sale.view',
+  price_date: 'vehicle_sale.view',
+  ro_price: 'cashbook.view',
+  ro_debt: 'cashbook.view',
+  count_diff: 'count.view',
 };
 
 /** Người duyệt có quyền chuyên môn của loại việc. */

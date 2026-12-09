@@ -215,7 +215,7 @@ export function Stock() {
           </>
         }
         search={<SearchBar label="Tìm hàng trong kho" placeholder="Tìm mã hoặc tên hàng trong kho đang chọn" value={q} onChange={setQ} />}
-        actions={can('stock.transfer') ? <TidyButton onDone={r.reload} /> : undefined}
+        actions={can('stock.tidy') ? <TidyButton onDone={r.reload} /> : undefined}
       >
         {card && whId && <StockCard warehouseId={whId} productCode={card} onClose={() => setCard(null)} />}
         <ErrorBox error={r.error ?? w.error} onRetry={r.reload} />
@@ -511,7 +511,7 @@ export function Purchasing() {
         }
         search={<SearchBar label="Tìm phiếu đặt" placeholder="Theo mã phiếu, số PO, số LSC, mã / tên phụ tùng…" value={text} onChange={setText} />}
         actions={
-          can('purchase.manage') && (
+          can('purchase_order.create') && (
             <Link to="/purchasing/new" className="btn btn-primary">
               + Đặt phụ tùng
             </Link>
@@ -563,7 +563,7 @@ export function Purchasing() {
                     <td>{o.tracking ? `${o.tracking.filter((l) => Number(l.received) >= (l.confirmed ?? l.ordered)).length}/${o.tracking.length} mã` : ''}</td>
                     <td>{ORDER_STATUS[o.status]}</td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      {can('purchase.manage') && o.status !== 'matched' && o.status !== 'cancelled' && (
+                      {can(['purchase_order.export', 'purchase_order.update', 'purchase_order.cancel']) && o.status !== 'matched' && o.status !== 'cancelled' && (
                         <span className="row">
                           <Button kind="secondary" onClick={() => file(o)}>
                             Tải file đặt

@@ -211,7 +211,7 @@ export function BookLock() {
       setBusy(false);
     }
   };
-  const manage = can('org.manage');
+  const manage = can('book_lock.update');
   return (
     <Page title="Khóa sổ">
       <ErrorBox error={lock.error} onRetry={lock.reload} />

@@ -558,7 +558,7 @@ export const staffProfileDto = z.object({
 export const staffRolesDto = z.object({ roles: roleAssign });
 export const staffActiveDto = z.object({ active: z.boolean() });
 export const staffPasswordDto = z.object({ tempPassword: z.string().min(8).max(200) });
-export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(300).optional(), permissions: z.array(z.string().max(60)).max(100) });
+export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(300).optional(), permissions: z.array(z.string().max(60)).max(200) });
 
 // ---------------------------------------------------------------- W41 Cài đặt: phạm vi người dùng, thiết bị, khóa sổ
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ dạng HH:MM');

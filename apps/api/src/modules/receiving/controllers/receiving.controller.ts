@@ -21,14 +21,14 @@ export class ReceivingController {
 
   /** GET /api/v1/receiving/vehicles/:vin — quét số khung: xe thuộc DO nào, số máy, pin. */
   @Get('vehicles/:vin')
-  @Can('stock.transfer')
+  @Can('receipt.create')
   scan(@Req() req: Req, @Param('vin') vin: string) {
     return scanVehicle(this.db, req.branchId, vin);
   }
 
   /** POST /api/v1/receiving/vehicles (Idempotency-Key) — Nhận các xe vừa quét. */
   @Post('vehicles')
-  @Can('stock.transfer')
+  @Can('receipt.create')
   vehicles(@Req() req: Req, @Body() body: unknown) {
     const b = parseBody(receiveVehiclesDto, body);
     return receiveVehicles(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, warehouseId: b.warehouseId, vehicles: b.vehicles, userId: req.user.id, actor: req.user.username, now: new Date() });
@@ -36,21 +36,21 @@ export class ReceivingController {
 
   /** GET /api/v1/receiving/receipts — W31: danh sách phiếu nhập hàng (mới trước). */
   @Get('receipts')
-  @Can('stock.view')
+  @Can('receipt.view')
   receipts(@Req() req: Req) {
     return listReceipts(this.db, req.branchId);
   }
 
   /** GET /api/v1/receiving/dos — đơn giao hàng phụ tùng, pin, phụ kiện đang về. */
   @Get('dos')
-  @Can('stock.view')
+  @Can('receipt.view')
   dos(@Req() req: Req) {
     return pendingDos(this.db, req.branchId);
   }
 
   /** POST /api/v1/receiving/dos/:doNo (Idempotency-Key) — Nhận đủ, hoặc chỉ gửi dòng lệch. */
   @Post('dos/:doNo')
-  @Can('stock.transfer')
+  @Can('receipt.create')
   receiveDo(@Req() req: Req, @Param('doNo') doNo: string, @Body() body: unknown) {
     const b = parseBody(receiveDoDto, body ?? {});
     return receiveDo(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dmsDoNo: doNo.trim(), warehouseId: b.warehouseId, edits: b.edits, userId: req.user.id, actor: req.user.username, now: new Date() });
@@ -58,7 +58,7 @@ export class ReceivingController {
 
   /** POST /api/v1/receiving/manual (Idempotency-Key) — nhập hàng ngoài VinFast. */
   @Post('manual')
-  @Can('stock.transfer')
+  @Can('receipt.create')
   manual(@Req() req: Req, @Body() body: unknown) {
     const b = parseBody(receiveManualDto, body);
     return receiveManual(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, warehouseId: b.warehouseId, supplier: b.supplier, supplierId: b.supplierId, lines: b.lines, note: b.note, userId: req.user.id, actor: req.user.username, now: new Date() });

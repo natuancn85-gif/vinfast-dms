@@ -25,7 +25,9 @@ interface Count {
   submittedAt: string | null;
 }
 interface CountDetail extends Count {
-  lines: { productCode: string; serial: string | null; locationId: string | null; expected: string; counted: string | null }[];
+  lines: { productCode: string; serial: string | null; locationId: string | null; expected: string | null; counted: string | null }[];
+  /** W42: vai trò không tick "Kiểm kho: xem tồn kho" = kiểm mù (máy chủ không gửi số trên sổ). */
+  blind?: boolean;
 }
 interface Due {
   shelves: { id: string; code: string; lastCounted: string | null }[];
@@ -342,7 +344,15 @@ export function CountSession({ id }: { id: string }) {
         <>
           <ScanInput mode="vin" label="Quét số khung" onScan={onVehicle} autoFocus />
           <p>
-            Đã quét <strong>{seen.length}</strong> / sổ kho {vehicles.filter((l) => l.expected !== '0').length} xe
+            {c.blind ? (
+              <>
+                Đã quét <strong>{seen.length}</strong> xe <span className="small muted">(kiểm mù: không hiện số trên sổ)</span>
+              </>
+            ) : (
+              <>
+                Đã quét <strong>{seen.length}</strong> / sổ kho {vehicles.filter((l) => l.expected !== '0').length} xe
+              </>
+            )}
           </p>
           <ul className="scan-list">
             {vehicles
@@ -413,12 +423,12 @@ export function CountSession({ id }: { id: string }) {
       {result && <Notice tone={result.diffs.length ? 'warn' : 'ok'}>{result.diffs.length ? `Lệch ${result.diffs.length} dòng, đã gửi quản lý duyệt.` : 'Khớp sổ. Xong.'}</Notice>}
       {!editable && (
         <DataTable
-          rows={c.lines.filter((l) => (l.counted ?? '0') !== l.expected)}
+          rows={c.blind ? c.lines : c.lines.filter((l) => (l.counted ?? '0') !== l.expected)}
           rowKey={(l) => `${l.locationId}|${l.productCode}|${l.serial}`}
           columns={[
             { key: 'c', label: 'Mã / số khung', render: (l) => <span className="mono">{l.serial ?? l.productCode}</span> },
             { key: 'k', label: 'Kệ', render: (l) => shelfCode(l.locationId) },
-            { key: 'e', label: 'Sổ', align: 'right', render: (l) => fmtQty(l.expected) },
+            ...(c.blind ? [] : [{ key: 'e', label: 'Sổ', align: 'right' as const, render: (l: CountDetail['lines'][number]) => fmtQty(l.expected ?? '0') }]),
             { key: 'n', label: 'Đếm', align: 'right', render: (l) => fmtQty(l.counted ?? '0') },
           ]}
         />

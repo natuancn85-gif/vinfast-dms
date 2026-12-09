@@ -1,11 +1,11 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { ITEM_KINDS, priceBookDto, priceBookPricesDto, type ItemKind } from '@vin/shared';
+import { BRANCH_MEMBER, hasPermission, ITEM_KINDS, priceBookDto, priceBookPricesDto, type ItemKind } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
-import type { CurrentUser } from '../../platform/index.js';
+import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { createGroup, listGroups, listProducts, productFilters, type ProductQuery } from '../services/products.service.js';
 import { createPriceBook, listPriceBooks, setBookPrices, updatePriceBook } from '../services/price-books.service.js';
 
@@ -16,12 +16,15 @@ const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined)
 /** W28: trang Hàng hóa (mọi kho của chi nhánh, lọc như KiotViet) và nhóm hàng. */
 @Controller('catalog')
 export class ProductsController {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(AuthService) private readonly auth: AuthService,
+  ) {}
 
   /** GET /api/v1/catalog/products?q=&warehouseId=&kinds=&groupName=&brand=&supplier=&location=&stock=&status=&createdFrom=&createdTo=&gift=&limit=&offset= */
   @Get('products')
-  @Can('stock.view')
-  products(@Req() req: Req, @Query() q: Record<string, string | undefined>) {
+  @Can('product.view')
+  async products(@Req() req: Req, @Query() q: Record<string, string | undefined>) {
     const pick = <T extends string>(v: string | undefined, ok: readonly T[]) => (ok.includes(v as T) ? (v as T) : undefined);
     const query: ProductQuery = {
       branchId: req.branchId,
@@ -43,52 +46,60 @@ export class ProductsController {
       code: q.code?.slice(0, 60) || undefined,
       name: q.name?.slice(0, 100) || undefined,
     };
-    return listProducts(this.db, query);
+    const out = await listProducts(this.db, query);
+    // W42: quyền mức trường: giá vốn (và tổng giá trị tồn), giá nhập cuối.
+    const perms = await this.auth.permsAt(req.user.id, req.branchId);
+    const cost = hasPermission(perms, 'product.cost');
+    const buy = hasPermission(perms, 'product.purchase_price');
+    // Giá theo từng bảng giá (màn Thiết lập giá) cần ô "Thiết lập giá: xem".
+    const books = hasPermission(perms, 'pricebook.view');
+    if (cost && buy && books) return out;
+    return { ...out, totalValue: cost ? out.totalValue : null, rows: out.rows.map((r) => ({ ...r, cost: cost ? r.cost : null, lastCost: buy ? r.lastCost : null, bookPrices: books ? r.bookPrices : {} })) };
   }
 
   /** GET /api/v1/catalog/product-filters — nhóm hàng, thương hiệu, nhà cung cấp, vị trí có sẵn. */
   @Get('product-filters')
-  @Can('stock.view')
+  @Can('product.view')
   filters(@Req() req: Req) {
     return productFilters(this.db, req.branchId);
   }
 
   @Get('groups')
-  @Can('docs.view')
+  @Can(BRANCH_MEMBER)
   groups(@Req() req: Req) {
     return listGroups(this.db, req.branchId);
   }
 
   /** POST /api/v1/catalog/groups { name } — tạo nhóm hàng. */
   @Post('groups')
-  @Can('catalog.manage')
+  @Can('product.create')
   addGroup(@Req() req: Req, @Body() body: unknown) {
     return createGroup(this.db, req.branchId, parseBody(z.object({ name: z.string().trim().min(1).max(80) }), body).name);
   }
 
   /** GET /api/v1/catalog/price-books — W30: bảng giá (ngoài bảng giá chung). */
   @Get('price-books')
-  @Can('docs.view')
+  @Can(BRANCH_MEMBER)
   priceBooks(@Req() req: Req) {
     return listPriceBooks(this.db, req.branchId);
   }
 
   /** POST /api/v1/catalog/price-books { name, validFrom, validTo, branchIds, copyPct } */
   @Post('price-books')
-  @Can('price.manage')
+  @Can('pricebook.create')
   addPriceBook(@Req() req: Req, @Body() body: unknown) {
     return createPriceBook(this.db, req.branchId, parseBody(priceBookDto, body), req.user.id, req.user.username);
   }
 
   @Patch('price-books/:id')
-  @Can('price.manage')
+  @Can('pricebook.update')
   editPriceBook(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return updatePriceBook(this.db, req.branchId, id, parseBody(priceBookDto.partial().omit({ copyPct: true }), body), req.user.username, req.user.id);
   }
 
   /** POST /api/v1/catalog/price-books/:id/prices { lines: [{ productCode, price | '' }] } — giá trống = bỏ mã khỏi bảng. */
   @Post('price-books/:id/prices')
-  @Can('price.manage')
+  @Can('pricebook.update')
   bookPrices(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return setBookPrices(this.db, req.branchId, id, parseBody(priceBookPricesDto, body).lines, req.user.id, req.user.username);
   }

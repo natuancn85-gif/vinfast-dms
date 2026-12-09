@@ -348,7 +348,7 @@ export function Transfers() {
                 ⚙
               </button>
             </div>
-            {can('stock.transfer') && (
+            {can('transfer.create') && (
               <Link to="/transfers/new" className="btn btn-primary">
                 + Chuyển hàng
               </Link>
@@ -518,7 +518,7 @@ interface EdLine {
 
 /** Màn tạo / sửa phiếu chuyển (ảnh 2 anh gửi): tìm hàng trên cùng, bảng hàng, cột bên phải: mã phiếu, trạng thái, tổng SL, chuyển tới, ghi chú, Lưu tạm / Hoàn thành. */
 export function TransferEditor({ id }: { id?: string }) {
-  const { branch, user } = useSession();
+  const { branch, user, can } = useSession();
   const w = useWarehouses();
   const brs = useBranches();
   const draft = useApi<Detail>(id ? `/inventory/transfers/${id}` : null);
@@ -534,10 +534,12 @@ export function TransferEditor({ id }: { id?: string }) {
   const [done, setDone] = useState<string | null>(null);
   const fromW = w.mine.find((x) => x.id === fromWh) as Warehouse | undefined;
   const kind = fromW?.kind === 'showroom' || fromW?.kind === 'gift' ? fromW.kind : 'main';
-  const stock = useApi<{ productCode: string; qty: string; serials: string[]; value?: string }[]>(fromWh ? '/inventory/stock' : null, { warehouseId: fromWh });
+  // W42: chỉ người được tạo / sửa phiếu chuyển mới tải dữ liệu soạn phiếu (tồn kho, người nhận).
+  const canEdit = can(['transfer.create', 'transfer.update']);
+  const stock = useApi<{ productCode: string; qty: string; serials: string[]; value?: string }[]>(canEdit && fromWh ? '/inventory/stock' : null, { warehouseId: fromWh });
   const codes = lines.map((l) => l.productCode).join(',');
-  const recv = useApi<Record<string, string>>(toBranch && codes ? '/inventory/transfers/stock' : null, { branchId: toBranch, kind, codes });
-  const people = useApi<{ id: string; name: string; username: string }[]>(toBranch ? '/inventory/branch-users' : null, { branchId: toBranch });
+  const recv = useApi<Record<string, string>>(canEdit && toBranch && codes ? '/inventory/transfers/stock' : null, { branchId: toBranch, kind, codes });
+  const people = useApi<{ id: string; name: string; username: string }[]>(canEdit && toBranch ? '/inventory/branch-users' : null, { branchId: toBranch });
   const stockOf = (c: string) => stock.data?.find((s) => s.productCode === c);
   const costOf = (c: string) => {
     const s = stockOf(c);

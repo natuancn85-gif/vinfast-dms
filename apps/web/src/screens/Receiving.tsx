@@ -723,7 +723,7 @@ export function Receiving() {
         }
         search={<SearchBar label="Tìm phiếu nhập" placeholder="Theo mã phiếu, số DO, mã / tên hàng, số khung, nhà cung cấp, ghi chú…" value={text} onChange={setText} />}
         actions={
-          can('stock.transfer') && (
+          can('receipt.create') && (
             <Link to="/receiving/new" className="btn btn-primary">
               + Nhập hàng
             </Link>

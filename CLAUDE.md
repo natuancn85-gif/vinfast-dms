@@ -26,7 +26,7 @@ Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `d
 - File Excel tải lên: `assertXlsxSafe` trước khi đọc.
 - Migration chỉ thêm, tương thích ngược; không sửa migration đã gộp.
 - Module A chỉ import module B qua `modules/B/index.ts`.
-- Lỗi người dùng gây ra: `throw new DomainError(code, 'câu tiếng Việt')`. Quyền mới: thêm vào `PERMISSIONS` (`@vin/shared`).
+- Lỗi người dùng gây ra: `throw new DomainError(code, 'câu tiếng Việt')`. Quyền mới: thêm vào `PERMISSIONS` **và** đặt vào thẻ trong `PERMISSION_TREE` (`@vin/shared`, W42).
 - Không lưu, không nhập mật khẩu của anh hay nhân viên: người dùng tạo bằng `pnpm --filter @vin/api nguoi-dung`, người chạy tự gõ mật khẩu tạm.
 
 ## 3. Bản đồ code (cập nhật 08/12/2026, bản W39)
@@ -106,7 +106,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | Claim VinFast | `/claims`, `/claims/:id` | Claims.tsx | `/claim-batches`, `/gsm-claims` (claims) |
 | Nhân viên | Danh sách `/staff`, Vai trò `/staff/roles`, Nhật ký `/staff/log` | Staff.tsx | `/staff` (platform) |
 | | Bảng hoa hồng `/commissions`, Doanh số `/commissions/report` | Commissions.tsx | `/commissions` (commissions) |
-| Cài đặt (W41) | Quản lý người dùng `/staff` (phạm vi dữ liệu, khung giờ, thiết bị), Vai trò `/staff/roles` (mô tả, sao chép) | Staff.tsx (`ScopeBox`, `Devices`, `RoleEditor`) | `/staff/users/:id/scope`, `/staff/users/:id/sessions` (platform) |
+| Cài đặt (W41, W42) | Quản lý người dùng `/staff` (mỗi chi nhánh một vai trò, phạm vi dữ liệu, khung giờ, thiết bị), Vai trò `/staff/roles` (cây quyền: thẻ chức năng × Xem/Tạo/Sửa/Hủy/Khác, sao chép) | Staff.tsx (`RoleGrid`, `ScopeBox`, `Devices`, `RoleEditor`, `PermTicks`) | `/staff/users/:id/scope`, `/staff/users/:id/sessions` (platform) |
 | | Lịch sử thao tác `/settings/history`, Khóa sổ `/settings/book-lock` | Settings.tsx (`History`, `BookLock`) | `/settings/history`, `/settings/book-lock` (platform) |
 | Quản lý | Trợ lý `/agent` | Agent.tsx | `/agent` (agent) |
 | | Chuyển từ KiotViet `/opening` | Opening.tsx | `/opening` (opening) |
@@ -189,7 +189,10 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 1. Kiểu dữ liệu gửi lên: zod trong `packages/shared/src/dto.ts` (`xxxDto`, `XxxIn`).
 2. Service ở `apps/api/src/modules/<m>/services/`, controller ở `controllers/` với `@Can('quyền')`, `parseBody(xxxDto, body)`, `req.branchId`.
    Controller mới khai trong `<m>.module.ts`; module mới thêm vào `app.module.ts`; module khác chỉ import qua `index.ts`.
-3. Lỗi cho người dùng: `throw new DomainError('MA_LOI', 'câu tiếng Việt')`. Quyền mới: `PERMISSIONS` trong `packages/shared/src/permissions.ts` (+ gán cho vai trò ở `DEFAULT_ROLES` cùng file).
+3. Lỗi cho người dùng: `throw new DomainError('MA_LOI', 'câu tiếng Việt')`. Quyền mới: `PERMISSIONS` + thẻ trong `PERMISSION_TREE` ở `packages/shared/src/permissions.ts` (+ `DEFAULT_ROLES`).
+   W42: quyền chi tiết `<thẻ>.<hành động>` (VD `transfer.receive`, `customer.phone`). `@Can('a', 'b')` = có một trong các quyền; `@Can(BRANCH_MEMBER)` = chỉ cần có vai trò ở chi nhánh (ô chọn, tìm hàng).
+   Quyền mức trường (giá vốn, SĐT, sửa giá…) chặn ở controller: `assertSaleFields`, `maskPhones` (platform), `auth.permsAt` / `auth.can`. Mã quyền cũ W33 vẫn đọc được (`LEGACY_PERMISSIONS`), đừng dùng cho chỗ mới.
+   Thêm đường dẫn mới thì chạy `w42-thu-tung-o.e2e.test.ts` (thử từng ô trên mọi đường dẫn).
 4. Test: `modules/<m>/__tests__/wNN-ten.e2e.test.ts` dùng `freshDb()` ở `src/test-kit/db.ts`.
 
 **Bảng / cột mới**

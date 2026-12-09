@@ -39,8 +39,8 @@ export function useBankAccounts() {
 export const onlyDigits = (s: string) => s.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
 export const dots = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-export function MoneyInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
-  return <Input inputMode="numeric" aria-label={label} placeholder="0" value={dots(value)} onChange={(e) => onChange(onlyDigits(e.target.value))} />;
+export function MoneyInput({ value, onChange, label, disabled, title }: { value: string; onChange: (v: string) => void; label: string; disabled?: boolean; title?: string }) {
+  return <Input inputMode="numeric" aria-label={label} placeholder="0" value={dots(value)} disabled={disabled} title={title} onChange={(e) => onChange(onlyDigits(e.target.value))} />;
 }
 
 /** Tiền cọc khách còn dùng được (không tính tiền đã gắn vào đơn xe chưa giao). */

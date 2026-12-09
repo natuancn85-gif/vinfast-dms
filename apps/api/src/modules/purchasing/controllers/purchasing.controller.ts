@@ -19,27 +19,27 @@ export class PurchasingController {
 
   /** GET /api/v1/purchasing/suggestions — Gợi ý đặt phụ tùng (số DMS + số PM tính từ tồn thật). */
   @Get('suggestions')
-  @Can('purchase.manage')
+  @Can('purchase_order.view')
   suggestions(@Req() req: Req) {
     return suggestions(this.db, req.branchId);
   }
 
   /** GET /api/v1/purchasing/vehicle-suggestions — báo cáo Gợi ý đặt xe. */
   @Get('vehicle-suggestions')
-  @Can('stock.view')
+  @Can('purchase_order.view')
   vehicles(@Req() req: Req) {
     return vehicleSuggestions(this.db, req.branchId, new Date());
   }
 
   @Get('orders')
-  @Can('stock.view')
+  @Can('purchase_order.view')
   list(@Req() req: Req) {
     return listOrders(this.db, req.branchId, new Date());
   }
 
   /** POST /api/v1/purchasing/orders (Idempotency-Key) — lập phiếu đặt phụ tùng. */
   @Post('orders')
-  @Can('purchase.manage')
+  @Can('purchase_order.create')
   create(@Req() req: Req, @Body() body: unknown) {
     return createOrder(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createPurchaseDto, body), userId: req.user.id, actor: req.user.username });
   }
@@ -47,7 +47,7 @@ export class PurchasingController {
   /** POST /api/v1/purchasing/orders/:id/file — Tạo file đặt (Excel nhập vào DMS). W17: POST vì lần đầu đổi phiếu sang "chờ ghép PO". */
   @Post('orders/:id/file')
   @HttpCode(200)
-  @Can('purchase.manage')
+  @Can('purchase_order.export')
   async file(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: { setHeader: (k: string, v: string) => void }) {
     const f = await exportOrderFile(this.db, { id, branchId: req.branchId, actor: req.user.username, now: new Date() });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -57,21 +57,21 @@ export class PurchasingController {
 
   /** GET /purchasing/orders/:id/po-candidates — W22: PO chưa ghép trong file POSO (chọn để ghép tay). */
   @Get('orders/:id/po-candidates')
-  @Can('purchase.manage')
+  @Can('purchase_order.update')
   candidates(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return poCandidates(this.db, req.branchId, id);
   }
 
   /** POST /purchasing/orders/:id/link {dmsPoNo} — W22: ghép tay với PO chọn từ file POSO (không gõ mã). */
   @Post('orders/:id/link')
-  @Can('purchase.manage')
+  @Can('purchase_order.update')
   link(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { dmsPoNo } = parseBody(z.object({ dmsPoNo: z.string().trim().min(3).max(40) }), body);
     return linkOrder(this.db, { id, branchId: req.branchId, dmsPoNo, actor: req.user.username, now: new Date() });
   }
 
   @Post('orders/:id/cancel')
-  @Can('purchase.manage')
+  @Can('purchase_order.cancel')
   cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return cancelOrder(this.db, { id, branchId: req.branchId, reason: parseBody(cancelDto, body).reason, actor: req.user.username, now: new Date() });
   }

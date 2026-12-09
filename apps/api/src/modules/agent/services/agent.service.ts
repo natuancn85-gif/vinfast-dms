@@ -44,7 +44,7 @@ const none = z.object({}).strict();
 export const AGENT_KINDS = {
   'alerts.summary': kind({
     title: 'Xem tóm tắt Bảng lệch',
-    permission: 'alerts.view',
+    permission: 'alert.view',
     writes: false,
     params: z.object({ area: z.string().max(30).optional() }).strict(),
     run: async (c, p) => {
@@ -55,7 +55,7 @@ export const AGENT_KINDS = {
   'approvals.list': kind({ title: 'Xem việc chờ duyệt', permission: 'approve.manager', writes: false, params: none, run: (c) => approvalsInbox(c.db, c.branchId, c.now) }),
   'vf.receivables': kind({
     title: 'Xem tiền VinFast còn nợ',
-    permission: 'money.view',
+    permission: 'vf_ledger.view',
     writes: false,
     params: none,
     run: async (c) => {

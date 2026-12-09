@@ -6,7 +6,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
-import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
+import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, hasPermission, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { APPROVAL_DOMAIN_PERMISSION, hasBranchPermission, pendingApprovalRequests } from '../../approvals/index.js';
 import { countDiffValue } from '../../inventory/index.js';
 import { DomainError } from '../../../common/domain-error.js';
@@ -256,10 +256,10 @@ export async function myWork(q: Q, p: { branchId: string; userId: string; now: D
   const isOwner = codes.includes('owner') || perms.includes('*');
   const mine = all.filter((a) => a.assignedTo === p.userId || (!a.assignedTo && (isOwner || a.owners.some((o) => codes.includes(o)))));
   // W17: duyệt mức chủ theo QUYỀN approve.owner (vai trò tự đặt như "Phó giám đốc"), không chỉ theo mã vai trò 'owner'.
-  const canOwner = isOwner || perms.includes('approve.owner');
-  const canApprove = canOwner || perms.includes('approve.manager');
+  const canOwner = isOwner || hasPermission(perms, 'approve.owner');
+  const canApprove = canOwner || hasPermission(perms, 'approve.manager');
   // W15: chỉ việc thuộc phần mình phụ trách (quyền chuyên môn của loại việc).
-  const inArea = (kind: string) => isOwner || !APPROVAL_DOMAIN_PERMISSION[kind] || perms.includes(APPROVAL_DOMAIN_PERMISSION[kind]!);
+  const inArea = (kind: string) => isOwner || !APPROVAL_DOMAIN_PERMISSION[kind] || hasPermission(perms, APPROVAL_DOMAIN_PERMISSION[kind]!);
   const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => (canOwner || x.level === 'manager') && inArea(('approvalKind' in x ? x.approvalKind : undefined) ?? x.kind)) : [];
   // W12: lệnh trợ lý chờ duyệt (ghi sổ bảo hành, GSM, đợt claim) — người khác xin.
   // W17: theo quyền của chính loại lệnh (kế toán có claims.manage thấy, quản lý không có thì không), kể cả lệnh chạy dở chờ duyệt lại.
@@ -277,7 +277,7 @@ export async function myWork(q: Q, p: { branchId: string; userId: string; now: D
       )
       .orderBy(asc(agentCommands.createdAt))
   )
-    .filter((c) => isOwner || (AGENT_APPROVE_PERMISSION[c.kind] ? perms.includes(AGENT_APPROVE_PERMISSION[c.kind]!) : perms.includes('approve.manager')))
+    .filter((c) => isOwner || (AGENT_APPROVE_PERMISSION[c.kind] ? hasPermission(perms, AGENT_APPROVE_PERMISSION[c.kind]!) : hasPermission(perms, 'approve.manager')))
     .map((c) => ({ id: c.id, kind: c.kind, prompt: c.prompt, createdAt: c.createdAt, retry: !!c.decidedBy }));
   return { roles: codes, alerts: mine, summary: summarize(mine), approvals, agentCommands: agent };
 }

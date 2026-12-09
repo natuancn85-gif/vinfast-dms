@@ -291,7 +291,7 @@ function PriceBooks() {
         placeholder={col === GENERAL ? 'Gõ giá' : dots(priceOf(GENERAL, it) ?? '')}
         title={col !== GENERAL && !now ? 'Chưa có giá riêng: bán theo Bảng giá chung' : ''}
         value={v ? dots(v) : ''}
-        disabled={!can('price.manage')}
+        disabled={!can('pricebook.update')}
         onChange={(e) => setEdits((x) => ({ ...x, [k]: e.target.value.replace(/\D/g, '').slice(0, 12) }))}
         onBlur={() => void save(col, it)}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
@@ -304,22 +304,24 @@ function PriceBooks() {
       <div className="row list-top">
         <h2 style={{ margin: 0, minWidth: 140 }}>{allBooks.length} bảng giá</h2>
         <SearchBar label="Tìm hàng để đặt giá" placeholder="Theo mã, tên hàng" value={text} onChange={setText} />
-        {can('price.manage') && <Button onClick={() => setForm('new')}>+ Bảng giá</Button>}
-        {can('price.manage') && (
+        {can('pricebook.create') && <Button onClick={() => setForm('new')}>+ Bảng giá</Button>}
+        {can('pricebook.update') && (
           <Button kind="secondary" onClick={() => setBulk(true)}>
             Import
           </Button>
         )}
-        <Button kind="secondary" disabled={!view.length} onClick={() => exportCsv(filtering ? all : view, cols, priceOf)}>
-          Xuất file
-        </Button>
+        {can('pricebook.export') && (
+          <Button kind="secondary" disabled={!view.length} onClick={() => exportCsv(filtering ? all : view, cols, priceOf)}>
+            Xuất file
+          </Button>
+        )}
       </div>
       <div className="inv-layout">
         <aside className="card inv-filter">
           <FilterGroup
             title="Bảng giá"
             link={
-              can('price.manage') && (
+              can('pricebook.create') && (
                 <button type="button" className="link-btn small" onClick={() => setForm('new')}>
                   Tạo mới
                 </button>
@@ -329,7 +331,7 @@ function PriceBooks() {
             <div className="pb-chips">
               {cols.map((c) => (
                 <span key={c.id} className="pb-chip">
-                  <button type="button" className="pb-chip-name" title="Sửa bảng giá" onClick={() => c.id !== GENERAL && can('price.manage') && setForm((books.data ?? []).find((b) => b.id === c.id) ?? null)}>
+                  <button type="button" className="pb-chip-name" title="Sửa bảng giá" onClick={() => c.id !== GENERAL && can('pricebook.update') && setForm((books.data ?? []).find((b) => b.id === c.id) ?? null)}>
                     {c.name}
                   </button>
                   <button type="button" aria-label={`Bỏ ${c.name}`} onClick={() => setShown(shown.filter((x) => x !== c.id))}>
@@ -575,7 +577,7 @@ function Programs() {
         {msg && <Notice tone="ok">{msg}</Notice>}
         <div className="row list-top">
           <SearchBar label="Tìm chương trình" placeholder="Theo mã, tên chương trình, mẫu xe, số thông báo…" value={text} onChange={setText} />
-          {can('claims.manage') && <Button onClick={() => (setF(emptyPolicy()), setErr(null))}>+ Chương trình VinFast</Button>}
+          {can('claim.policy') && <Button onClick={() => (setF(emptyPolicy()), setErr(null))}>+ Chương trình VinFast</Button>}
         </div>
         <p className="small muted" style={{ margin: 0 }}>
           Chương trình hiện ra khi bán xe (ô Chương trình giảm giá VinFast), tự lọc theo mẫu xe và ngày hiệu lực; số tiền vào Công nợ VinFast để làm claim.
@@ -668,7 +670,7 @@ function Programs() {
                   </tr>
                 )}
                 {view.map((p) => (
-                  <tr key={p.id} className="clickable" onClick={() => can('claims.manage') && setF({ code: p.code, name: p.name, modelPrefix: p.modelPrefix ?? '', amount: p.amount, validFrom: p.validFrom.slice(0, 10), validTo: p.validTo ? p.validTo.slice(0, 10) : '', needsThanks: p.needsThanks, note: p.note ?? '' })}>
+                  <tr key={p.id} className="clickable" onClick={() => can('claim.policy') && setF({ code: p.code, name: p.name, modelPrefix: p.modelPrefix ?? '', amount: p.amount, validFrom: p.validFrom.slice(0, 10), validTo: p.validTo ? p.validTo.slice(0, 10) : '', needsThanks: p.needsThanks, note: p.note ?? '' })}>
                     <td className="mono">{p.code}</td>
                     <td>{p.name}</td>
                     <td>{modelName(p.modelPrefix)}</td>

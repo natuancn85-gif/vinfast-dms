@@ -315,7 +315,7 @@ async function assertCompanyPrice(tx: Q, companyId: string, userId: string | nul
   if (!userId) return;
   const all = await tx.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId));
   const missing = [];
-  for (const b of all) if (!(await hasBranchPermission(tx, userId, b.id, 'price.manage'))) missing.push(b.name);
+  for (const b of all) if (!(await hasBranchPermission(tx, userId, b.id, 'pricebook.update'))) missing.push(b.name);
   if (missing.length) throw new DomainError('PRICE_COMPANY_FORBIDDEN', `Bạn không có quyền đặt giá ở ${missing.join(', ')}: chọn "chỉ chi nhánh này" hoặc nhờ chủ đại lý đặt giá chung.`, 403);
 }
 

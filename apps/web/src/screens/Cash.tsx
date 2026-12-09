@@ -581,7 +581,7 @@ function BankReconcile() {
 export function Cash() {
   const { can } = useSession();
   const mine = useApi<Shift | null>('/cash/shifts/mine');
-  const today = useApi<DayShift[]>(can('money.view') ? '/cash/shifts' : null);
+  const today = useApi<DayShift[]>(can('shift.view') ? '/cash/shifts' : null);
   const [opening, setOpening] = useState('');
   const [counted, setCounted] = useState('');
   const [note, setNote] = useState('');
@@ -686,7 +686,7 @@ export function Cash() {
                 key: 'x',
                 label: '',
                 render: (r) =>
-                  r.status === 'open' && can('docs.cancel') ? (
+                  r.status === 'open' && can('cashbook.cancel') ? (
                     <Button kind="ghost" onClick={() => setOpenShift(openShift === r.id ? null : r.id)}>
                       Xem dòng thu/chi
                     </Button>
@@ -699,8 +699,8 @@ export function Cash() {
           {openShift && <ShiftPayments key={openShift} shiftId={openShift} />}
         </>
       )}
-      {can('money.view') && <CashHandover />}
-      {can('money.view') && <BankReconcile />}
+      {can('shift.handover') && <CashHandover />}
+      {can('cashbook.reconcile') && <BankReconcile />}
     </Page>
   );
 }

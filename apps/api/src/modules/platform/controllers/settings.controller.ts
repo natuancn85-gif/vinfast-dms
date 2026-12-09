@@ -41,14 +41,14 @@ export class SettingsController {
 
   /** GET /api/v1/settings/book-lock — ngày khóa sổ của công ty (ai xem chứng từ cũng xem được, để biết vì sao bị chặn). */
   @Get('book-lock')
-  @Can('docs.view')
+  @Can('book_lock.view')
   bookLock(@Req() req: Req) {
     return getBookLock(this.db, req.branchId);
   }
 
   /** PUT /api/v1/settings/book-lock — đặt / bỏ khóa sổ (chỉ người quản lý công ty, chi nhánh). */
   @Put('book-lock')
-  @Can('org.manage')
+  @Can('book_lock.update')
   setLock(@Req() req: Req, @Body() body: unknown) {
     return setBookLock(this.db, req.user, req.branchId, parseBody(bookLockDto, body));
   }

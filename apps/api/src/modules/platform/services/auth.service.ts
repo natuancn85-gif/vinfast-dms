@@ -130,4 +130,24 @@ export class AuthService {
       .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
     return rows.some((r) => hasPermission(r.perms, permission));
   }
+
+  /** W42: mọi quyền của người dùng ở một chi nhánh (gộp các vai trò; quyền cũ giữ nguyên, hasPermission tự quy đổi). */
+  async permsAt(userId: string, branchId: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ perms: roles.permissions })
+      .from(userBranchRoles)
+      .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+      .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
+    return [...new Set(rows.flatMap((r) => r.perms))];
+  }
+
+  /** W42: có một trong các quyền (route mở cho nhiều thẻ, VD xem số khung: tồn kho hoặc lệnh sửa chữa). */
+  async canAny(userId: string, branchId: string, perms: string[]): Promise<boolean> {
+    const rows = await this.db
+      .select({ perms: roles.permissions })
+      .from(userBranchRoles)
+      .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+      .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
+    return rows.some((r) => perms.some((p) => hasPermission(r.perms, p)));
+  }
 }

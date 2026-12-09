@@ -11,6 +11,7 @@ import { SettingsController } from './controllers/settings.controller.js';
 import { StaffController } from './controllers/staff.controller.js';
 import { AUTH_SECRET, AuthGuard } from './services/auth.guard.js';
 import { AuthService } from './services/auth.service.js';
+import { FieldMaskInterceptor } from './services/field-mask.interceptor.js';
 import { authSecret } from './services/token.js';
 
 /** Nền tảng: đăng nhập, phân quyền theo chi nhánh, lỗi `{ code, message }`. */
@@ -23,6 +24,8 @@ import { authSecret } from './services/token.js';
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: ErrorFilter },
     { provide: APP_INTERCEPTOR, useClass: IdempotencyLockInterceptor },
+    // W42: che SĐT khách / giá vốn / giá nhập ở MỌI câu trả lời khi vai trò không tick.
+    { provide: APP_INTERCEPTOR, useClass: FieldMaskInterceptor },
   ],
   exports: [AuthService],
 })

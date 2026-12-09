@@ -24,7 +24,7 @@ interface Person {
 export function AlertDetail({ id }: { id: string }) {
   const { can } = useSession();
   const v = useApi<View>(`/alerts/${id}`);
-  const people = useApi<Person[]>(can('alerts.resolve') ? '/alerts/assignees' : null);
+  const people = useApi<Person[]>(can('alert.resolve') ? '/alerts/assignees' : null);
   const [text, setText] = useState('');
   const [who, setWho] = useState('');
   const [days, setDays] = useState('3');
@@ -107,13 +107,13 @@ export function AlertDetail({ id }: { id: string }) {
             <Button busy={busy} disabled={text.trim().length < 3} onClick={() => act('note', { text }, 'Đã ghi chú.')}>
               Ghi chú
             </Button>
-            {can('alerts.resolve') && (
+            {can('alert.resolve') && (
               <Button kind="secondary" busy={busy} disabled={text.trim().length < 3} onClick={() => act('resolve', { text }, 'Đã đánh dấu xử lý.')}>
                 Đã xử lý
               </Button>
             )}
           </div>
-          {can('alerts.resolve') && (
+          {can('alert.resolve') && (
             <>
               <div className="row">
                 <Select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Giao cho">

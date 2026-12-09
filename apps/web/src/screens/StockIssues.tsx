@@ -77,7 +77,7 @@ export function StockIssues({ kind }: { kind: Kind }) {
         }
         search={<SearchBar label="Tìm phiếu" placeholder="Theo số phiếu, lý do, mã / tên hàng, số khung, người làm, kho…" value={text} onChange={setText} />}
         actions={
-          can('stock.transfer') && (
+          can(kind === 'scrap' ? 'issue.scrap' : 'issue.internal') && (
             <Link to={`${PATH[kind]}/new`} className="btn btn-primary">
               + {TITLE[kind]}
             </Link>

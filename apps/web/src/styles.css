@@ -412,6 +412,17 @@ textarea { font-family: inherit; }
 .perm-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
 .perm-row input { margin-top: 3px; }
 .perm-row.muted { color: var(--c-muted); }
+/* W42: cây quyền */
+.perm-tree-group { display: flex; flex-direction: column; gap: 4px; }
+.perm-tree-head { display: flex; align-items: center; gap: 8px; }
+.perm-tree-head .fg-head { margin: 0; }
+.perm-card { border-top: 1px solid var(--c-line, #e5e7eb); padding: 6px 0 6px 22px; }
+.perm-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.perm-card-title { flex: 1; font-weight: 500; }
+.perm-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 16px; padding: 8px 0 4px 24px; }
+.perm-col { display: flex; flex-direction: column; gap: 4px; }
+.perm-col-head { text-transform: uppercase; letter-spacing: .03em; }
+.perm-note { grid-column: 1 / -1; margin: 0; }
 
 /* W34 (anh dặn): menu ngang trên cùng kiểu KiotViet, bỏ cột menu bên trái. */
 .w-app.w-app--top { display: block; padding: 0; }

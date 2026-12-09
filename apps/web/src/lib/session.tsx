@@ -21,7 +21,8 @@ interface Session {
   branches: BranchAccess[];
   branch: BranchAccess | null;
   mustChangePassword: boolean;
-  can: (perm: string) => boolean;
+  /** W42: nhiều quyền = có một trong các quyền. */
+  can: (perm: string | readonly string[]) => boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: (remote?: boolean) => void;
   selectBranch: (id: string) => void;
@@ -92,7 +93,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       branches,
       branch,
       mustChangePassword: mustChange,
-      can: (perm) => !!branch && hasPermission(branch.permissions, perm),
+      can: (perm) => !!branch && (typeof perm === 'string' ? [perm] : perm).some((p) => hasPermission(branch.permissions, p)),
       login: async (username, password) => {
         const r = await api<{ token: string; mustChangePassword: boolean; branches: BranchAccess[] }>('/auth/login', { body: { username, password } });
         store.token = r.token;
