@@ -88,7 +88,9 @@ export function money(v: Cell, field = 'tiền'): Decimal | null {
   }
   let s = String(v).trim().replace(/\s|đ|VND|vnđ/gi, '');
   const neg = /^\(.*\)$/.test(s) || s.startsWith('-');
-  s = s.replace(/[()\-]/g, '');
+  // W44 vòng 4 (Gemini): chỉ nhận dấu âm ở đầu hoặc ngoặc bao ngoài; "100-200", "2026-12-01" rơi vào cột tiền thì báo lỗi.
+  s = s.replace(/^\((.*)\)$/, '$1').replace(/^-/, '');
+  if (/[()\-]/.test(s)) throw new NormalizeError(field, v, `${field}: không đọc được "${v}"`);
   const p = splitNumber(s);
   if (!p) throw new NormalizeError(field, v, `${field}: không đọc được "${v}"`);
   if (p.frac && /[1-9]/.test(p.frac)) throw new NormalizeError(field, v, `${field}: có số lẻ ("${v}"), tiền phải là số nguyên đồng`);

@@ -237,7 +237,10 @@ export function parseCsv(s: string): Grid {
   let cur = '';
   let q = false;
   // W44 vòng 1 (Gemini): dòng đầu có thể là dòng tiêu đề báo cáo không có dấu tách → dò trên vài dòng đầu có chữ.
-  const sep = s.split('\n').filter((x) => x.trim()).slice(0, 5).some((x) => x.includes('\t')) ? '\t' : ',';
+  const head = s.split('\n').filter((x) => x.trim()).slice(0, 5);
+  // W44 vòng 4 (Gemini): Excel máy Windows vùng Việt Nam lưu CSV ngăn bằng dấu chấm phẩy.
+  const count = (c: string) => head.reduce((n, x) => n + x.split(c).length - 1, 0);
+  const sep = head.some((x) => x.includes('\t')) ? '\t' : count(';') > count(',') ? ';' : ',';
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
     if (q) {

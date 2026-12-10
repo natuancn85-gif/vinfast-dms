@@ -310,7 +310,8 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
   };
   const photo = async (f: File) => {
     setErr(null);
-    const qr = await readQrFromImage(f);
+    // W44 vòng 4 (Gemini): ảnh hỏng / không phải ảnh thì báo trên khung, không im lặng.
+    const qr = await readQrFromImage(f).catch(() => null);
     if (!qr || !looksLikeCccdQr(qr)) return setErr(new Error('Không đọc được mã QR trên ảnh: chụp rõ mặt trước căn cước (thấy mã QR góc trên), hoặc gõ tay.'));
     await fromQr(qr);
   };

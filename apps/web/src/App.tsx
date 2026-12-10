@@ -3,7 +3,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { BookLock, History } from './screens/Settings';
 import { CommissionReport, Commissions } from './screens/Commissions';
 import { vi } from '@vin/shared';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { ALL_ITEMS, MENU } from './menu';
 import { Link, match, navigate, usePath } from './lib/router';
 import { useSession } from './lib/session';
@@ -217,7 +217,9 @@ function Screen({ path }: { path: string }) {
   const { can } = useSession();
   for (const r of ROUTES) {
     const p = match(r.pattern, path);
-    if (p) return r.perm && !can(r.perm) ? <NotAllowed /> : <>{r.render(p)}</>;
+    // W44 vòng 4 (Gemini): đổi bản ghi trên cùng màn (VD /counts/A → /counts/B) thì dựng lại màn, không mang số đếm / ô nhập
+    // của phiếu cũ sang phiếu mới.
+    if (p) return r.perm && !can(r.perm) ? <NotAllowed /> : <Fragment key={`${r.pattern}|${JSON.stringify(p)}`}>{r.render(p)}</Fragment>;
   }
   const item = ALL_ITEMS.find((i) => match(i.path, path));
   if (item) return can(item.perm) ? <Placeholder title={item.label} /> : <NotAllowed />;
