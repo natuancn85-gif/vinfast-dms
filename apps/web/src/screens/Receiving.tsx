@@ -204,8 +204,9 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         body: { warehouseId: wh, vehicles: ok.map((v) => ({ vin: v.vin, engineNo: v.engineNo || undefined, batterySerial: v.batterySerials[0] || undefined, productCode: v.productCode ?? undefined })) },
       });
       if (r.queued) setQueued(true);
-      else setDone(`Đã nhận ${ok.length} xe.`);
-      setList([]);
+      else setDone(`Đã nhận ${ok.length} xe.${list.length > ok.length ? ` Còn ${list.length - ok.length} dòng chưa xong số khung vẫn giữ lại bên dưới.` : ''}`);
+      // W44 vòng 8 (Gemini): dòng xe đang nhập dở / số khung lỗi không gửi đi thì giữ lại, đừng xóa mất.
+      setList(list.filter((v) => !ok.includes(v)));
       setKey(crypto.randomUUID());
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -517,7 +518,9 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       if (it.kind === 'labor') throw new Error(`${it.productCode} là công việc xưởng, không nhập kho.`);
       const r = await api<{ rows: ProductRow[] }>('/catalog/products', { query: { code: it.productCode, limit: '1', ...(wh ? { warehouseId: wh } : {}) } });
       const p = r.rows.find((x) => x.productCode === it.productCode);
-      if (p) add(p);
+      // W44 vòng 8 (Gemini): không thấy mã thì báo, đừng im lặng.
+      if (!p) throw new Error(`Không tìm thấy mã ${it.productCode} trong danh mục để nhập.`);
+      add(p);
     } catch (e) {
       setErr(e as Error);
     }

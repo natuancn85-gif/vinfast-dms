@@ -291,7 +291,7 @@ export function Pos() {
     setLines((ls) => {
       const i = ls.findIndex((l) => l.item.id === it.id);
       if (i < 0) return [...ls, { item: it, qty: '1', discount: '' }];
-      return ls.map((l, j) => (j === i ? { ...l, qty: String(Number(l.qty || '0') + 1) } : l));
+      return ls.map((l, j) => (j === i ? { ...l, qty: String((Math.round(Number(l.qty || '0') * 1000) + 1000) / 1000) } /* W44 vòng 8: cộng theo phần nghìn, không ra 1.2000000000000002 */ : l));
     });
   };
   const scan = async (code: string) => {
