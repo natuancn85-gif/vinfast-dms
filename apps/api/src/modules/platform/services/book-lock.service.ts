@@ -8,8 +8,12 @@ import { vnDay } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from './audit.service.js';
 
-async function companyOf(db: Db, branchId: string) {
-  const [r] = await db.select({ id: companies.id, name: companies.name, lockedUntil: companies.booksLockedUntil }).from(branches).innerJoin(companies, eq(companies.id, branches.companyId)).where(eq(branches.id, branchId));
+type Q = Pick<Db, 'select'>;
+
+/** `lock` (W44): khóa dòng công ty đến hết giao dịch — hai người đặt khóa sổ cùng lúc thì người sau chờ, đọc số mới. */
+async function companyOf(db: Q, branchId: string, lock = false) {
+  const q = db.select({ id: companies.id, name: companies.name, lockedUntil: companies.booksLockedUntil }).from(branches).innerJoin(companies, eq(companies.id, branches.companyId)).where(eq(branches.id, branchId));
+  const [r] = lock ? await q.for('update', { of: companies }) : await q;
   if (!r) throw new DomainError('NOT_FOUND', 'Không thấy chi nhánh.', 404);
   return r;
 }
@@ -24,7 +28,9 @@ export async function setBookLock(db: Db, actor: { username: string }, branchId:
   if (dto.lockedUntil && dto.lockedUntil >= today) throw new DomainError('VALIDATION_FAILED', 'Chỉ khóa sổ được những ngày đã qua (trước hôm nay).');
   if (dto.lockedUntil && Number.isNaN(Date.parse(dto.lockedUntil))) throw new DomainError('VALIDATION_FAILED', 'Ngày khóa sổ không đúng.');
   return db.transaction(async (tx) => {
-    const c = await companyOf(db, branchId);
+    // W44 (kiểm Gemini 10/12): trước đây đọc ngoài giao dịch, không khóa → hai người đổi cùng lúc thì "trước / sau" trong
+    // Lịch sử thao tác và điều kiện "mở lại kỳ đã khóa phải ghi lý do" so với số cũ.
+    const c = await companyOf(tx, branchId, true);
     // Mở lại kỳ đã khóa (lùi ngày hoặc bỏ khóa) phải ghi lý do.
     const reopening = c.lockedUntil && (!dto.lockedUntil || dto.lockedUntil < c.lockedUntil);
     if (reopening && !dto.reason?.trim()) throw new DomainError('VALIDATION_FAILED', 'Mở lại kỳ đã khóa sổ cần ghi lý do.');

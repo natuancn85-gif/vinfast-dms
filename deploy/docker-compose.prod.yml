@@ -22,6 +22,8 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AGENT_AI_MODEL: ${AGENT_AI_MODEL:-}
       PORT: 3100
+      # W44: máy chuyển tiếp được tin header địa chỉ thật (Caddy trong mạng Docker). Mạng cửa hàng cũng là 172.16–31.x thì đổi cho hẹp lại.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12}
     ports: ["${API_BIND:-127.0.0.1}:3100:3100"]
   web:
     # Giao diện web + cổng vào /api (W1). Mở trình duyệt: http://<IP máy chủ> hoặc tên miền trong SITE_ADDRESS.

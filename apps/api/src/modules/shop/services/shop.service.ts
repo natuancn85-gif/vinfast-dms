@@ -199,15 +199,19 @@ export async function updateLead(db: Db, p: { branchId: string; id: string; user
 /** Đổi thành khách: tìm khách cùng số điện thoại, chưa có thì tạo. */
 export async function convertLead(db: Db, p: { branchId: string; id: string; actor: string; canCreateCustomer?: boolean }) {
   const companyId = await companyOfBranch(db, p.branchId);
-  const [l] = await db.select().from(onlineLeads).where(eq(onlineLeads.id, p.id));
-  if (!l || l.branchId !== p.branchId) throw new DomainError('LEAD_NOT_FOUND', 'Không tìm thấy khách online.', 404);
-  if (l.customerId) return { customerId: l.customerId, created: false };
-  const [c] = await db.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, l.phone)));
-  // W42: chưa có khách trùng SĐT thì phải tạo khách mới → cần ô "Khách hàng: tạo".
-  if (!c && p.canCreateCustomer === false) throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được tạo khách hàng mới (ô «Khách hàng: tạo»).', 403);
-  const customerId = c?.id ?? (await createCustomer(db, p.branchId, { name: l.name, phone: l.phone }, p.actor)).id;
-  await db.update(onlineLeads).set({ customerId }).where(eq(onlineLeads.id, l.id));
-  return { customerId, created: !c };
+  // W44 (kiểm Gemini 10/12): chạy trong một giao dịch, khóa dòng khách online. Trước đây hai người bấm "Đổi thành khách"
+  // cùng lúc thì người sau bị lỗi hệ thống (trùng SĐT) thay vì nhận lại khách người trước vừa tạo.
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select().from(onlineLeads).where(eq(onlineLeads.id, p.id)).for('update');
+    if (!l || l.branchId !== p.branchId) throw new DomainError('LEAD_NOT_FOUND', 'Không tìm thấy khách online.', 404);
+    if (l.customerId) return { customerId: l.customerId, created: false };
+    const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, l.phone)));
+    // W42: chưa có khách trùng SĐT thì phải tạo khách mới → cần ô "Khách hàng: tạo".
+    if (!c && p.canCreateCustomer === false) throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được tạo khách hàng mới (ô «Khách hàng: tạo»).', 403);
+    const customerId = c?.id ?? (await createCustomer(tx, p.branchId, { name: l.name, phone: l.phone }, p.actor)).id;
+    await tx.update(onlineLeads).set({ customerId }).where(eq(onlineLeads.id, l.id));
+    return { customerId, created: !c };
+  });
 }
 
 export async function syncLeadAlerts(tx: Tx, branchId: string, now: Date) {

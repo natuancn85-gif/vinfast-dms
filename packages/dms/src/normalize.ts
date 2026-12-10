@@ -150,6 +150,12 @@ function excelSerialToVn(serial: number): Date {
   return vnToUtc(wall.getUTCFullYear(), wall.getUTCMonth() + 1, wall.getUTCDate(), wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds());
 }
 
+/** W44: ngày có thật (31/02, tháng 13, 25 giờ… là sai), không để Date tự nhảy sang ngày khác. */
+function validDate(y: number, mo: number, d: number, h: number, mi: number, sec: number): boolean {
+  if (mo < 1 || mo > 12 || d < 1 || h > 23 || mi > 59 || sec > 59) return false;
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
 /**
  * Ngày / ngày giờ. Nhận: "06/12/2026", "06/12/2026 14:05", "2026-12-06", số ngày Excel, Date.
  * Date do thư viện Excel trả về mang giờ "trên tường" ở UTC → coi là giờ Việt Nam.
@@ -164,12 +170,14 @@ export function dateTime(v: Cell, field = 'ngày'): Date | null {
   let m = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
   if (m) {
     const [d, mo, y, h, mi, sec] = [m[1], m[2], m[3], m[4], m[5], m[6]].map((x) => (x === undefined ? 0 : Number(x)));
-    if (mo! < 1 || mo! > 12 || d! < 1 || d! > 31) throw new NormalizeError(field, v, `${field}: ngày sai "${s}"`);
+    if (!validDate(y!, mo!, d!, h!, mi!, sec!)) throw new NormalizeError(field, v, `${field}: ngày sai "${s}"`);
     return vnToUtc(y!, mo!, d!, h, mi, sec);
   }
   m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
   if (m) {
     const [y, mo, d, h, mi, sec] = [m[1], m[2], m[3], m[4], m[5], m[6]].map((x) => (x === undefined ? 0 : Number(x)));
+    // W44 (kiểm Gemini 10/12): nhánh năm-tháng-ngày trước đây không kiểm → "2026-13-45" lặng lẽ nhảy sang tháng sau.
+    if (!validDate(y!, mo!, d!, h!, mi!, sec!)) throw new NormalizeError(field, v, `${field}: ngày sai "${s}"`);
     return vnToUtc(y!, mo!, d!, h, mi, sec);
   }
   throw new NormalizeError(field, v, `${field}: không đọc được ngày "${s}" (cần ngày/tháng/năm)`);

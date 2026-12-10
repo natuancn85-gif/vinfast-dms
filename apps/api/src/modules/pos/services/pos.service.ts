@@ -293,7 +293,11 @@ export async function returnSale(
         const part = (v: string) => upTo(v, done.plus(q)).minus(upTo(v, done));
         const amt = part(l.amount);
         const c = part(l.cost);
-        const sv = splitVat(amt, l.vatRate);
+        // W44 (kiểm Gemini 10/12): tách thuế theo số đã trả CỘNG DỒN như tiền ở trên — trả từng phần thì tổng tiền trước thuế /
+        // tiền thuế của các lần cộng lại đúng bằng dòng gốc (tách riêng từng lần có thể lệch 1đ).
+        const vatUpTo = (n: Decimal) => splitVat(upTo(l.amount, n), l.vatRate);
+        const netPart = vatUpTo(done.plus(q)).net.minus(vatUpTo(done).net);
+        const sv = { net: netPart, vat: amt.minus(netPart) };
         refund = refund.plus(amt);
         net = net.plus(sv.net);
         vat = vat.plus(sv.vat);
