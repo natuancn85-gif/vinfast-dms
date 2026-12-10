@@ -1,6 +1,13 @@
 /** Zod schema dùng chung giữa API và web. */
 import { z } from 'zod';
 
+/** W44 vòng 1 (Gemini): ngày "năm-tháng-ngày" phải có trên lịch (không nhận 2026-02-30, 2026-13-01). */
+export function isRealYmd(s: string): boolean {
+  const [y, m, d] = s.split('-').map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
 export const alertDto = z.object({ code: z.string(), refId: z.string().optional(), dmsRef: z.string().optional(), message: z.string() });
 
 export const dmsImportSummaryDto = z.object({
@@ -173,7 +180,7 @@ export const createPurchaseDto = z
     orderType: z.enum(['reserve', 'urgent']).default('reserve'),
     /** Đơn Khẩn: Số LSC tham chiếu (bắt buộc). */
     dmsRoNo: z.string().trim().max(60).optional(),
-    desiredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày mong muốn nhận hàng dạng năm-tháng-ngày').optional(),
+    desiredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày mong muốn nhận hàng dạng năm-tháng-ngày').refine(isRealYmd, 'Ngày không có trên lịch').optional(),
     lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: z.number().int().min(1).max(100000), suggestedQty: z.number().int().min(0).optional() })).min(1).max(500),
     note: z.string().trim().max(300).optional(),
   })
@@ -189,7 +196,7 @@ export const createCustomerDto = z.object({
   taxCode: z.string().trim().max(20).optional(),
   address: z.string().trim().max(300).optional(),
   idNo: z.string().trim().regex(/^\d{12}$/, { error: 'Số CCCD 12 chữ số.' }).optional(),
-  birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealYmd, 'Ngày không có trên lịch').optional(),
   gender: z.enum(['Nam', 'Nữ']).optional(),
   // W25: trường tùy chọn (theo app kiot-dvnn của anh). Chỉ cần tên; bán xe cần thêm SĐT. Ô để trống thì bỏ qua.
   subPhone: z.string().trim().max(20).optional(),
@@ -255,7 +262,7 @@ export const bankReconcileDto = z.object({
 /** Sửa hình thức một dòng thu/chi (nhầm tiền mặt ↔ chuyển khoản). */
 export const paymentFixDto = z.object({ method: z.enum(['cash', 'bank']), bankRef: bankRef.optional(), reason: z.string().trim().min(3).max(300) });
 /** W30: bảng giá (bán buôn, khách quen…). */
-const ymdStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const ymdStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealYmd, 'Ngày không có trên lịch');
 export const priceBookDto = z.object({
   name: z.string().trim().min(1).max(80),
   active: z.boolean().optional(),
@@ -304,12 +311,12 @@ export const createVehicleSaleDto = z.object({
   /** Xe MAX bán kèm pin: mã pin để lấy giá. */
   batteryProductCode: z.string().trim().min(1).max(60).optional(),
   /** Ngày lấy giá YYYY-MM-DD, mặc định hôm nay. */
-  priceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  priceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealYmd, 'Ngày không có trên lịch').optional(),
   discount: moneyStr9.optional(),
   /** W25: mã chương trình giảm giá của VinFast (chính sách claim DC) áp cho đơn: giảm cho khách đúng số tiền chương trình. */
   vfProgramCode: z.string().trim().min(1).max(60).optional(),
   /** Hẹn khách trả đủ / nhận xe. */
-  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealYmd, 'Ngày không có trên lịch').optional(),
   vin: z.string().trim().min(5).max(30).optional(),
   payments: z.array(vehiclePayDto).max(5).default([]),
   /** W24: hàng bán kèm (accessory: có giá) và quà tặng (gift: 0đ, mã phải đánh dấu quà). */
@@ -387,7 +394,7 @@ export const openingVehiclesDto = z.object({
   /** Giá vốn gõ tay cho xe không tìm được giá trên đơn giao hàng DMS. */
   costs: z.array(z.object({ vin: z.string().trim().min(5).max(30), cost: moneyStr9 })).max(2000).default([]),
 });
-export const goLiveDto = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+export const goLiveDto = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealYmd, 'Ngày không có trên lịch') });
 export const openingCancelDto = z.object({ reason: z.string().trim().min(3).max(300) });
 
 // ---------------------------------------------------------------- T11 bảo hành (W1)
@@ -413,7 +420,7 @@ export const wtyDecisionDto = z.object({
 });
 
 // ---------------------------------------------------------------- T12B: claim VinFast (DC, GSM)
-const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng năm-tháng-ngày');
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng năm-tháng-ngày').refine(isRealYmd, 'Ngày không có trên lịch');
 
 /** Chính sách hỗ trợ bán xe theo thông báo VinFast (gốc PM). `modelPrefix` trống = mọi mẫu. */
 export const claimPolicyDto = z.object({
@@ -548,7 +555,7 @@ export const staffCreateDto = z.object({
   /** W38: hồ sơ như KiotViet. */
   profile: z.lazy(() => staffProfileDto).optional(),
 });
-const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD');
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD').refine(isRealYmd, 'Ngày không có trên lịch');
 /** W38: hồ sơ nhân viên (trống = bỏ trống). */
 export const staffProfileDto = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
@@ -577,7 +584,7 @@ export const staffScopeDto = z.object({
 });
 export type StaffScopeIn = z.infer<typeof staffScopeDto>;
 export const sessionRevokeDto = z.object({ sessionId: z.string().uuid().optional() });
-export const bookLockDto = z.object({ lockedUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), reason: z.string().trim().max(300).optional() });
+export const bookLockDto = z.object({ lockedUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealYmd, 'Ngày không có trên lịch').nullable(), reason: z.string().trim().max(300).optional() });
 
 // ---------------------------------------------------------------- W39 nhà cung cấp, loại thu chi (theo cấu trúc KiotViet)
 const optText = (n: number) => z.string().trim().max(n).optional();

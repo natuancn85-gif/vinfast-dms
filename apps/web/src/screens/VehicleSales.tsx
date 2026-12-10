@@ -194,7 +194,7 @@ interface ExtraRow {
   discount: string;
 }
 /** W40 (Gemini vòng 13): giá × số lượng (cho phép 3 chữ số lẻ), làm tròn nửa lên như máy chủ — không làm tròn số lượng trước. */
-const grossOf = (price: string | null, qty: string): bigint => {
+export const grossOf = (price: string | null, qty: string): bigint => {
   const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec((qty || '').trim());
   if (!m) return 0n;
   const milli = BigInt(m[1]!) * 1000n + BigInt(((m[2] ?? '') + '000').slice(0, 3));

@@ -38,9 +38,10 @@ export function clientIp(req: { ip?: string; headers: Headers }): string {
   if (!peer) return '?';
   if (!isTrustedProxy(peer)) return peer;
   const hops = (one('x-forwarded-for') ?? '').split(',').map((x) => plainIp(x.trim())).filter((x): x is string => !!x);
-  const hop = hops.at(-1) ?? peer;
-  if (!isTrustedProxy(hop)) return hop;
-  return plainIp(one('cf-connecting-ip')?.split(',')[0]?.trim()) ?? hop;
+  // W44 vòng 1 (Gemini): đi từ CUỐI về đầu, bỏ qua các chặng là máy chuyển tiếp của mình (VD cloudflared → Caddy → API
+  // có hai chặng nội bộ): ô đầu tiên không phải máy của mình mới là máy gọi. Không lấy xa hơn: các ô trước đó máy gọi tự ghi được.
+  for (let i = hops.length - 1; i >= 0; i--) if (!isTrustedProxy(hops[i]!)) return hops[i]!;
+  return plainIp(one('cf-connecting-ip')?.split(',')[0]?.trim()) ?? hops[0] ?? peer;
 }
 
 /** "::ffff:1.2.3.4" → "1.2.3.4"; bỏ chuỗi không phải địa chỉ IP. */

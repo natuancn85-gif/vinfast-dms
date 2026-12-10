@@ -356,9 +356,16 @@ export function Opening() {
   const [msg, setMsg] = useState<string | null>(null);
   const [cancel, setCancel] = useState<OpeningImport | null>(null);
   const done = (k: Kind) => (k === 'vehicles' ? st.data?.vehiclesMissing === 0 : !!st.data?.[k]);
+  const [loadErr, setLoadErr] = useState<Error | null>(null);
   const show = async (id: string) => {
     setMsg(null);
-    setPreview(await api<OpeningImport>(`/opening/${id}`));
+    setLoadErr(null);
+    // W44 vòng 1 (Gemini): mở bản xem trước lỗi mạng thì báo, không im lặng.
+    try {
+      setPreview(await api<OpeningImport>(`/opening/${id}`));
+    } catch (e) {
+      setLoadErr(e as Error);
+    }
   };
   return (
     <Page title="Chuyển từ KiotViet (số đầu kỳ)">
@@ -366,6 +373,7 @@ export function Opening() {
         Làm sau khi khóa sổ KiotViet cuối ngày. Mỗi bước: chọn file hoặc gõ số → xem trước → Ghi. File xuất từ KiotViet có dữ liệu khách: chỉ để trên máy cửa hàng.
       </Notice>
       {msg && <Notice tone="ok">{msg}</Notice>}
+      {loadErr && <ErrorBox error={loadErr} />}
       <ErrorBox error={st.error} onRetry={st.reload} />
       {st.loading && !st.data && <Loading />}
       {preview ? (

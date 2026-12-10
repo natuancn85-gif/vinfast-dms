@@ -137,7 +137,8 @@ export function qty(v: Cell, field = 'Số lượng'): number | null {
     const p = splitNumber(neg ? raw.slice(1) : raw);
     n = !p || (p.frac && /[1-9]/.test(p.frac)) ? NaN : Number(p.int) * (neg ? -1 : 1);
   }
-  if (!Number.isFinite(n) || !Number.isInteger(n)) {
+  // W44 vòng 1 (Gemini): số quá lớn (quá 9.007.199.254.740.991) mất chữ số cuối → báo lỗi như money().
+  if (!Number.isFinite(n) || !Number.isSafeInteger(n)) {
     throw new NormalizeError(field, v, `${field}: phải là số nguyên, gặp "${v}"`);
   }
   return n;

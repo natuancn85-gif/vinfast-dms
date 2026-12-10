@@ -15,7 +15,7 @@ import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { useApi } from '../lib/use-api';
 import type { CatalogItem } from './Pos';
-import { CustomerBox, StockSearch } from './VehicleSales';
+import { CustomerBox, grossOf, StockSearch } from './VehicleSales';
 import { RO_STATUS, WARRANTY_TEXT, type RoStatus } from './Workshop';
 
 type Kind = 'repair' | 'warranty';
@@ -51,7 +51,8 @@ interface OpenRo {
 
 const priceOf = (l: Line) => BigInt(l.price || l.item.retailPrice || '0');
 // W43 (Gemini H4): ô số lượng trống tính là 1 (đúng số gửi lên máy chủ), không hiện 0đ.
-const amountOf = (l: Line) => priceOf(l) * BigInt(Math.max(0, Math.round(Number(l.qty || '1') || 0)));
+// W44 vòng 1 (Gemini): số lượng lẻ (1,5 lít dầu) tính đúng như máy chủ, không làm tròn số lượng trước.
+const amountOf = (l: Line) => grossOf(priceOf(l).toString(), (l.qty || '1').trim());
 
 /** Tìm công việc (danh mục loại "công việc"): gõ là ra. */
 function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {

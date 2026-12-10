@@ -285,7 +285,7 @@ export async function itemCard(q: Q, branchId: string, productCode: string, o: {
     };
   });
   const rows = (o.warehouse ? all.filter((x) => x.warehouse === o.warehouse) : all).reverse();
-  return { total: rows.length, rows: rows.slice(0, Math.min(o.limit ?? 200, 1000)) };
+  return { total: rows.length, rows: rows.slice(0, Math.min(Math.max(o.limit ?? 200, 1), 1000)) };
 }
 
 /** W36: tồn một mã ở mọi chi nhánh, từng kho (kể cả kho đang 0), kèm tổng chi nhánh. */

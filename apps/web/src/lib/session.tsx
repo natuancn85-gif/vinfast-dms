@@ -97,7 +97,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       login: async (username, password) => {
         const r = await api<{ token: string; mustChangePassword: boolean; branches: BranchAccess[] }>('/auth/login', { body: { username, password } });
         store.token = r.token;
-        const me = await api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me');
+        // W44 vòng 1 (Gemini): đăng nhập được mà đọc /auth/me lỗi (rớt mạng) → bỏ mã vừa lưu, không để máy giữ phiên nửa vời.
+        const me = await api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me').catch((e: unknown) => {
+          store.token = null;
+          throw e;
+        });
         setUser(me.user);
         setBranches(me.branches);
         setMustChange(r.mustChangePassword);

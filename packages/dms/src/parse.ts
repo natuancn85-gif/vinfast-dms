@@ -227,7 +227,8 @@ export function parseCsv(s: string): Grid {
   let row: Cell[] = [];
   let cur = '';
   let q = false;
-  const sep = s.split('\n', 1)[0]!.includes('\t') ? '\t' : ',';
+  // W44 vòng 1 (Gemini): dòng đầu có thể là dòng tiêu đề báo cáo không có dấu tách → dò trên vài dòng đầu có chữ.
+  const sep = s.split('\n').filter((x) => x.trim()).slice(0, 5).some((x) => x.includes('\t')) ? '\t' : ',';
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
     if (q) {

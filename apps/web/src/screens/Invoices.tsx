@@ -221,7 +221,7 @@ export function Invoices() {
   const s = r.data?.summary;
   const sumCell = (c: Col) => (!s ? '' : c === 'gross' ? fmtMoney(s.gross) : c === 'disc' ? fmtMoney(s.discount) : c === 'total' ? fmtMoney(s.total) : c === 'paid' ? fmtMoney(s.paid) : c === 'due' ? fmtMoney(s.due) : '');
   const cell = (x: Inv, c: Col) => {
-    const due = Number(x.total) - Number(x.paid);
+    const due = BigInt(x.total || '0') - BigInt(x.paid || '0'); // W44 vòng 1 (Gemini): tiền không dùng number
     switch (c) {
       case 'no':
         return <strong>{x.no}</strong>;
@@ -266,7 +266,7 @@ export function Invoices() {
           </>
         );
       case 'due':
-        return due > 0 && x.status !== 'cancelled' ? <span className="error">{fmtMoney(String(due))}</span> : '';
+        return due > 0n && x.status !== 'cancelled' ? <span className="error">{fmtMoney(due.toString())}</span> : '';
       case 'seller':
         return x.seller ?? '';
       case 'creator':

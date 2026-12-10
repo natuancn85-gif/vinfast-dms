@@ -103,7 +103,8 @@ export function BankAccounts() {
   const r = useApi<Acc[]>('/bank-accounts/summary');
   const [edit, setEdit] = useState<Acc | null | 'new'>(null);
   const manage = can('bank_account.update');
-  const total = (r.data ?? []).filter((a) => a.active).reduce((s, a) => s + Number(a.balance), 0);
+  // W44 vòng 1 (Gemini): cộng tiền bằng BigInt (luật: tiền không dùng number).
+  const total = (r.data ?? []).filter((a) => a.active).reduce((s, a) => s + BigInt(a.balance || '0'), 0n);
   const branchName = (id: string | null) => (id ? (branches.find((b) => b.branchId === id)?.name ?? 'Chi nhánh khác') : 'Mọi chi nhánh');
   return (
     <Page title="Tài khoản ngân hàng" actions={manage && edit === null ? <Button onClick={() => setEdit('new')}>+ Thêm tài khoản</Button> : undefined}>
@@ -136,7 +137,7 @@ export function BankAccounts() {
               ))}
             <div className="kpi">
               <span className="kpi-label">Tổng các tài khoản</span>
-              <span className="kpi-num">{fmtMoney(String(total))}</span>
+              <span className="kpi-num">{fmtMoney(total.toString())}</span>
               <span className="kpi-sub">Tiền vào trừ tiền ra ghi trên phần mềm</span>
             </div>
           </div>

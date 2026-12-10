@@ -77,7 +77,8 @@ function RoleGrid({ meta, roles, value, onChange, disabled }: { meta: Meta; role
   const [extraAt, setExtraAt] = useState<string | null>(null);
   const set = (branchId: string, roleId: string) => {
     const old = value.find((x) => x.branchId === branchId);
-    onChange([...value.filter((x) => x.branchId !== branchId), ...(roleId ? [{ branchId, roleId, extra: old?.extra ?? [] }] : [])]);
+    // W44 vòng 1 (Gemini): đổi sang vai trò khác thì bỏ quyền riêng tick cho vai trò cũ (không lặng lẽ mang theo).
+    onChange([...value.filter((x) => x.branchId !== branchId), ...(roleId ? [{ branchId, roleId, extra: old?.roleId === roleId ? old.extra : [] }] : [])]);
   };
   const setExtra = (branchId: string, extra: string[]) => onChange(value.map((x) => (x.branchId === branchId ? { ...x, extra } : x)));
   const at = extraAt ? value.find((x) => x.branchId === extraAt) : undefined;

@@ -348,6 +348,8 @@ export async function receiveManual(
       if (k === 'vehicle' || k === 'battery') throw new DomainError('RECEIPT_USE_DO', `Mã ${l.productCode} là hàng VinFast theo serial: nhận theo đơn giao hàng.`);
       if (k === 'labor') throw new DomainError('RECEIPT_LABOR', `Mã ${l.productCode} là công việc xưởng, không nhập kho.`);
       const qty = new Decimal(l.qty);
+      // W44 vòng 1 (Gemini): dòng số lượng 0 không nhập gì, chỉ làm rác phiếu và sổ kho.
+      if (qty.lte(0)) throw new DomainError('VALIDATION_FAILED', `Mã ${l.productCode}: số lượng nhập phải lớn hơn 0.`);
       const unit = money(l.unitCost);
       const value = unit.mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       stock.push({ warehouseId: wh.id, itemKind: k, productCode: l.productCode, qty, value });

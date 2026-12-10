@@ -25,7 +25,7 @@ export async function dashboard(db: Db, p: { branchIds: string[]; from: string; 
   const cash = (await db.execute<{ cash: string; bank: string }>(sql`
     select coalesce(sum(case when direction = 'in' then amount else -amount end) filter (where method = 'cash'), 0)::text cash,
            coalesce(sum(case when direction = 'in' then amount else -amount end) filter (where method = 'bank'), 0)::text bank
-    from payments where branch_id in (${ids}) and source not in ('deposit_bank', 'vf_payment') and ${inRange(sql`created_at`)}`)).rows[0]!;
+    from payments where branch_id in (${ids}) and coalesce(source, '') not in ('deposit_bank', 'vf_payment') and ${inRange(sql`created_at`)}`)).rows[0]!;
   // W40 (Gemini vòng 9): tính cả dòng sửa hình thức (dòng đảo hình thức cũ + dòng hình thức mới) để tiền mặt / chuyển khoản đúng như sổ quỹ.
 
   const daily = await db.execute<{ day: string; veh: string; goods: string; ws: string }>(sql`

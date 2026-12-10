@@ -22,6 +22,7 @@ import { useWarehouses } from '../lib/warehouses';
 import { BulkPrices } from './Catalog';
 import type { CatalogItem } from './Pos';
 import type { ProductRow } from './Products';
+import { csvCell } from '../lib/csv';
 
 const KINDS: ItemKind[] = ['vehicle', 'battery', 'part', 'accessory', 'external'];
 const dots = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -168,7 +169,7 @@ type CmpWith = '' | 'cost' | 'lastCost' | typeof GENERAL;
 
 /** Tải bảng đang xem ra file CSV (mở được bằng Excel). */
 function exportCsv(rows: ProductRow[], cols: { id: string; name: string }[], priceOf: (col: string, it: ProductRow) => string | null) {
-  const esc = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const esc = csvCell;
   const head = ['Mã hàng', 'Tên hàng', 'Giá vốn', 'Giá nhập cuối', ...cols.map((c) => c.name)];
   const body = rows.map((it) => [it.productCode, it.name, it.cost ?? '', it.lastCost ?? '', ...cols.map((c) => priceOf(c.id, it) ?? '')]);
   const csv = '﻿' + [head, ...body].map((r) => r.map((v) => esc(String(v))).join(',')).join('\n');
