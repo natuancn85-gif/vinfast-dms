@@ -9,7 +9,7 @@ import { DocInput, DocLinks } from '../components/Docs';
 import { ScanInput } from '../components/ScanInput';
 import { Button, ErrorBox, Input, Loading, Notice, Page } from '../components/ui';
 import { api } from '../lib/api';
-import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
+import { fmtDateTime, fmtMoney, fmtQty, oneDot } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
@@ -225,7 +225,11 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
               }}
             />
           </div>
-          <ScanInput mode="code" continuous={false} label="Hoặc quét / gõ số khung, serial pin" onScan={(s) => setLines((ls) => (ls.some((l) => 'serial' in l && l.serial === s) ? ls : [...ls, { serial: s }]))} />
+          <ScanInput mode="code" continuous={false} label="Hoặc quét / gõ số khung, serial pin" onScan={(raw) => {
+            // W44 vòng 6 (Gemini P10): chuẩn hóa như máy chủ (chữ hoa, bỏ khoảng trắng) để chống trùng trên phiếu.
+            const s = raw.trim().toUpperCase();
+            if (s) setLines((ls) => (ls.some((l) => 'serial' in l && l.serial === s) ? ls : [...ls, { serial: s }]));
+          }} />
           <table className="table issue-lines">
             <thead>
               <tr>
@@ -261,7 +265,7 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
                     {'serial' in l ? (
                       '1 chiếc'
                     ) : (
-                      <Input aria-label={`Số lượng xuất ${l.productCode}`} inputMode="numeric" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: e.target.value.replace(/[^\d.]/g, '') } : x)))} />
+                      <Input aria-label={`Số lượng xuất ${l.productCode}`} inputMode="numeric" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: oneDot(e.target.value) } : x)))} />
                     )}
                     {'productCode' in l && Number(l.qty) > Number(l.max) && <div className="error small">Quá số tồn</div>}
                   </td>

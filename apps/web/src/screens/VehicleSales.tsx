@@ -440,7 +440,8 @@ export function NewVehicleSale() {
   const [pendingQr, setPendingQr] = useState<string | null>(null);
   useEffect(() => {
     const id = q.get('customer');
-    if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, () => undefined);
+    // W44 vòng 6 (Gemini P11): không nạp được khách từ đường dẫn thì báo, đừng im lặng.
+    if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, (e: Error) => setErr(e));
   }, [q]);
   const cars = useApi<CatalogItem[]>('/catalog/items', { kind: 'vehicle', limit: '200' });
   const stock = useApi<StockCar[]>(can('vehicle_sale.view') ? '/vehicle-sales/stock' : null);

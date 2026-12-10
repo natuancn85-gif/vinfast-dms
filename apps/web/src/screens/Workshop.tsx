@@ -13,7 +13,7 @@ import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, TimeFilter, in
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
-import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtMoney, fmtQty, oneDot } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
@@ -101,11 +101,7 @@ export const WARRANTY_TEXT = { valid: 'Còn bảo hành', expired: 'Hết bảo 
 const MONEY_KEYS = new Set<string>(['unitPrice', 'discount', 'totalAmount', 'laborAmountRequested', 'partsAmountRequested', 'totalRequested']);
 // W44 vòng 2 (Gemini): tính theo phần nghìn rồi đổi lại, tránh 1.1 − 0.8 = 0.30000000000000004 (máy chủ chỉ nhận 3 số lẻ).
 const milli = (v: string) => Math.round(Number(v || 0) * 1000);
-/** W44 vòng 5 (Gemini): ô số lượng dòng lệnh chỉ một dấu chấm, tối đa 3 số lẻ ("1.2.3" không thành NaN). */
-export const oneDot = (v: string) => {
-  const [i = '', ...rest] = v.replace(/,/g, '.').replace(/[^\d.]/g, '').split('.');
-  return rest.length ? `${i}.${rest.join('').slice(0, 3)}` : i;
-};
+export { oneDot };
 const net = (l: { qtyIssued: string; qtyReturned: string }) => (milli(l.qtyIssued) - milli(l.qtyReturned)) / 1000;
 
 // ---------------------------------------------------------------- danh sách + tiếp nhận
@@ -624,6 +620,8 @@ export function RepairOrder({ id }: { id: string }) {
   const [pays, setPays] = useState<PayRow[]>([]);
   // W43 (Gemini H4): khóa mới mỗi khi trạng thái lệnh đổi (mở lại rồi đóng lại không dùng khóa của phiếu đã hủy).
   const closeKey = useMemo(() => crypto.randomUUID(), [r.data?.status]);
+  // W44 vòng 6 (Gemini P11): mở lại lệnh cũng giữ một khóa cho tới khi trạng thái đổi (bấm lại khi mất mạng không làm 2 lần).
+  const reopenKey = useMemo(() => crypto.randomUUID(), [r.data?.status]);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -774,7 +772,7 @@ export function RepairOrder({ id }: { id: string }) {
           <div className="stack">
             <Notice tone="warn">Đảo chứng từ đóng lệnh; tiền khách đã trả giữ ở tiền cọc của khách, đóng lại thì chọn "Trừ tiền cọc". Hóa đơn điện tử đã xuất thì làm hóa đơn điều chỉnh riêng.</Notice>
             <Textarea placeholder="Lý do mở lại" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <Button kind="danger" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã mở lại lệnh.', () => api(`/workshop/repair-orders/${ro.id}/reopen`, { body: { reason }, idempotencyKey: crypto.randomUUID() }))}>
+            <Button kind="danger" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã mở lại lệnh.', () => api(`/workshop/repair-orders/${ro.id}/reopen`, { body: { reason }, idempotencyKey: reopenKey }))}>
               Mở lại lệnh
             </Button>
           </div>
