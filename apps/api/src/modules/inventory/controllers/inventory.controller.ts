@@ -154,7 +154,7 @@ export class InventoryController {
   @Get('transfers/stock')
   @Can('transfer.create', 'transfer.update')
   async transferStock(@Req() req: Req, @Query('branchId') branchId?: string, @Query('kind') kind?: string, @Query('codes') codes?: string) {
-    const id = branchId && /^[0-9a-f-]{36}$/i.test(branchId) ? branchId : req.branchId;
+    const id = branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId) ? branchId : req.branchId;
     const ok = await this.db.execute(sql`select 1 from branches a join branches b on b.company_id = a.company_id where a.id = ${req.branchId}::uuid and b.id = ${id}::uuid`);
     if (!ok.rows.length) throw new DomainError('BRANCH_UNKNOWN', 'Không thấy chi nhánh.', 404);
     const k = kind === 'showroom' || kind === 'gift' ? kind : 'main';
@@ -214,7 +214,7 @@ export class InventoryController {
   @Get('branch-users')
   @Can('transfer.create', 'transfer.update')
   async branchUsers(@Req() req: Req, @Query('branchId') branchId?: string) {
-    const id = branchId && /^[0-9a-f-]{36}$/i.test(branchId) ? branchId : req.branchId;
+    const id = branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId) ? branchId : req.branchId;
     const ok = await this.db.execute(sql`select 1 from branches a join branches b on b.company_id = a.company_id where a.id = ${req.branchId}::uuid and b.id = ${id}::uuid`);
     if (!ok.rows.length) throw new DomainError('BRANCH_UNKNOWN', 'Không thấy chi nhánh.', 404);
     return branchUsers(this.db, id);

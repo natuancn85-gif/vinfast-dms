@@ -43,6 +43,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const logout = useCallback((remote = true) => {
     const t = store.token;
     store.token = null;
+    // W44 vòng 3 (Gemini): bấm Đăng xuất trên máy dùng chung → quên chi nhánh đang chọn, người sau tự chọn lại.
+    if (remote) {
+      store.branchId = null;
+      setBranchId(null);
+    }
     setUser(null);
     setBranches([]);
     if (remote && t) void fetch('/api/v1/auth/logout', { method: 'POST', headers: { authorization: `Bearer ${t}` } }).catch(() => undefined);

@@ -195,7 +195,9 @@ export async function resolveStubs(tx: Tx, engine: PostingEngine, branchId: stri
     .select({ l: receiptLines })
     .from(receiptLines)
     .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
-    .where(and(eq(receipts.branchId, branchId), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt), isNotNull(receiptLines.serial)));
+    .where(and(eq(receipts.branchId, branchId), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt), isNotNull(receiptLines.serial)))
+    // W44 vòng 3 (Gemini): hai lần thả file DO cùng lúc → khóa dòng xe nhận tạm; lần sau chờ rồi thấy đã chốt (không ghi GRV, nợ VinFast hai lần).
+    .for('update', { of: receiptLines });
   let fixed = 0;
   for (const { l } of stubs) {
     const d = (await tx.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, l.serial!)).orderBy(desc(dmsDeliveryOrderLines.updatedAt))).find((x) => !isCancelledDo(x.dmsStatus));

@@ -74,7 +74,7 @@ export class CashController {
       area: p.area?.slice(0, 100) || undefined,
       from: ymd(p.from),
       to: ymd(p.to),
-      owner: p.owner === '-' || /^[0-9a-f-]{36}$/.test(p.owner ?? '') ? p.owner : undefined,
+      owner: p.owner === '-' || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(p.owner ?? '') ? p.owner : undefined,
       mineOnly,
       phoneOk: canPhone,
     }), canPhone);

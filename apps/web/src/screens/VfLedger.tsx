@@ -367,7 +367,7 @@ function PeriodLedger() {
   const [dlErr, setDlErr] = useState<Error | null>(null);
   const exportXlsx = () => {
     setDlErr(null);
-    download('/vf-ledger/export', `so-cong-no-vinfast-${period.replace('/', '-')}.xlsx`, { period }).catch((e: unknown) => setDlErr(e as Error));
+    download('/vf-ledger/export', `so-cong-no-vinfast-${period.replace(/[^0-9A-Za-z-]+/g, '-')}.xlsx`, { period }).catch((e: unknown) => setDlErr(e as Error));
   };
   return (
     <div className="stack">

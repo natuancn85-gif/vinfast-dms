@@ -198,8 +198,12 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
       const s = await stockByLocation(q, c.warehouseId, d.productCode);
       const kind = (s.itemKind ?? d.itemKind) as StockLine['itemKind'];
       const rem = left.get(d.productCode) ?? { qty: s.qty, value: s.value };
-      const unit = rem.qty.gt(0) ? costOf(d.diff.abs(), rem.qty, rem.value) : new Decimal(0);
-      if (d.diff.isNeg()) left.set(d.productCode, { qty: rem.qty.minus(d.diff.abs()), value: rem.value.minus(unit) });
+      // W44 vòng 3 (Gemini): dòng THỪA tính theo giá vốn bình quân của sổ lúc duyệt (trước đây dòng thiếu ở kệ khác xử lý trước
+      // làm hết tồn thì dòng thừa ra 0đ) và cộng vào phần còn lại, để các dòng sau của cùng mã tính đúng.
+      const unit = d.diff.isNeg()
+        ? rem.qty.gt(0) ? costOf(d.diff.abs(), rem.qty, rem.value) : new Decimal(0)
+        : s.qty.gt(0) && s.value.gt(0) ? s.value.mul(d.diff).div(s.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP) : new Decimal(0);
+      left.set(d.productCode, d.diff.isNeg() ? { qty: rem.qty.minus(d.diff.abs()), value: rem.value.minus(unit) } : { qty: rem.qty.plus(d.diff), value: rem.value.plus(unit) });
       stock.push({ warehouseId: c.warehouseId, locationId: d.locationId, itemKind: kind, productCode: d.productCode, qty: d.diff, value: d.diff.isNeg() ? unit.neg() : unit });
     }
   }

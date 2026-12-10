@@ -250,8 +250,10 @@ function PriceBooks() {
   const first = cols[0]?.id ?? GENERAL;
   const passCmp = (it: ProductRow) => {
     if (!filtering) return true;
-    const sell = Number(priceOf(first, it) ?? NaN);
-    const other = Number((cmpWith === GENERAL ? priceOf(GENERAL, it) : it[cmpWith as 'cost' | 'lastCost']) ?? NaN);
+    // W44 vòng 3 (Gemini): ô giá trống ("") là chưa có giá, không phải 0đ (Number("") = 0 lọt điều kiện "nhỏ hơn giá vốn").
+    const num = (v: string | null | undefined) => (v == null || String(v).trim() === '' ? NaN : Number(v));
+    const sell = num(priceOf(first, it));
+    const other = num(cmpWith === GENERAL ? priceOf(GENERAL, it) : it[cmpWith as 'cost' | 'lastCost']);
     if (Number.isNaN(sell) || Number.isNaN(other)) return false;
     return cmp === 'lt' ? sell < other : cmp === 'gt' ? sell > other : sell === other;
   };

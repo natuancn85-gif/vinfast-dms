@@ -58,7 +58,7 @@ export class CommissionsController {
   @Get('rules')
   @Can('commission.view')
   rules(@Req() req: Req, @Query('tables') tables = '') {
-    const ids = tables.split(',').filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+    const ids = tables.split(',').filter((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x));
     return tableRules(this.db, req.branchId, ids);
   }
 

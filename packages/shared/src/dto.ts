@@ -435,7 +435,8 @@ export const claimPolicyDto = z.object({
   note: z.string().trim().max(300).optional(),
   /** W43: phiếu chủ đại lý đã duyệt (thêm / đổi tiền, mẫu xe, ngày). */
   approvalId: z.string().uuid().optional(),
-});
+  // W44 vòng 3 (Gemini): hết hạn trước ngày bắt đầu = chính sách không bao giờ áp dụng.
+}).refine((d) => !d.validTo || d.validTo >= d.validFrom, { message: 'Ngày kết thúc phải từ ngày bắt đầu trở đi.', path: ['validTo'] });
 
 export const claimBatchCreateDto = z.object({
   /** Đơn đã xuất hóa đơn tới hết ngày này (mặc định hôm nay). */

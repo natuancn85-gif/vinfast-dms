@@ -33,7 +33,7 @@ export class CatalogController {
       limit: limit ? Number(limit) || 50 : 50,
       now: new Date(),
       onHandIn: onHand === 'main' || onHand === 'gift' || onHand === 'sale' ? onHand : undefined,
-      bookId: priceBookId && /^[0-9a-f-]{36}$/i.test(priceBookId) ? priceBookId : undefined,
+      bookId: priceBookId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(priceBookId) ? priceBookId : undefined,
     });
     // W42: không tick "Màn bán hàng: xem tồn kho" (hay tồn kho, lệnh sửa chữa) thì chỉ biết còn / hết hàng, không thấy số tồn.
     if (!onHand || (await this.auth.canAny(req.user.id, req.branchId, ['pos.view_stock', 'stock.view', 'ro.create', 'ro.update', 'ro.parts']))) return out;

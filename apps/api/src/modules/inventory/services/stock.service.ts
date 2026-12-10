@@ -1,5 +1,5 @@
 /** T04 — đọc tồn từ sổ kho (chỉ đọc; ghi sổ là việc của bộ ghi sổ). */
-import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { branches, documents, locations, serialUnits, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -106,7 +106,7 @@ export async function vehiclesInStock(q: Q, companyId: string) {
     .select({ vin: stockLedger.serial, branchId: stockLedger.branchId })
     .from(stockLedger)
     .innerJoin(branches, eq(branches.id, stockLedger.branchId))
-    .where(and(eq(branches.companyId, companyId), eq(stockLedger.itemKind, 'vehicle')))
+    .where(and(eq(branches.companyId, companyId), eq(stockLedger.itemKind, 'vehicle'), isNotNull(stockLedger.serial)))
     .groupBy(stockLedger.serial, stockLedger.branchId)
     .having(sql`sum(${stockLedger.qty}) > 0`) as Promise<{ vin: string; branchId: string }[]>;
 }

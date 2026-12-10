@@ -448,7 +448,8 @@ export async function returnParts(db: Db, engine: PostingEngine, p: { key: strin
           .set({ qtyReturned: D(l.qtyReturned).plus(part.qty).toString(), cost: D(l.cost).minus(v).toFixed(0) })
           .where(eq(repairOrderLines.id, l.id));
       }
-      const kind = (await tx.select({ k: items.kind }).from(items).where(eq(items.productCode, want.productCode)).limit(1))[0]?.k ?? 'part';
+      // W44 vòng 3 (Gemini): mã hàng tra trong danh mục của CÔNG TY chi nhánh (công ty khác trùng mã không lấy nhầm loại hàng).
+      const kind = (await tx.select({ k: items.kind }).from(items).where(and(eq(items.companyId, await companyOfBranch(tx, p.branchId)), eq(items.productCode, want.productCode))).limit(1))[0]?.k ?? 'part';
       stock.push({ warehouseId: wh.id, itemKind: kind === 'labor' || kind === 'vehicle' ? 'part' : kind, productCode: want.productCode, qty, value });
       total = total.plus(value);
       saved.push({ productCode: want.productCode, qty: qty.toString(), value: value.toFixed(0) });

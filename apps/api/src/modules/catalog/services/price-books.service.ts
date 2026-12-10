@@ -101,7 +101,13 @@ export async function listPriceBooks(db: Db, branchId: string) {
   });
 }
 
+/** W44 vòng 3 (Gemini): ngày hết hạn trước ngày bắt đầu = bảng giá không bao giờ áp dụng → báo lỗi ngay. */
+function assertBookDates(from: string | null | undefined, to: string | null | undefined) {
+  if (from && to && to < from) throw new DomainError('VALIDATION_FAILED', 'Ngày kết thúc bảng giá phải từ ngày bắt đầu trở đi.');
+}
+
 export async function createPriceBook(db: Db, branchId: string, dto: PriceBookIn, userId: string, actor: string) {
+  assertBookDates(dto.validFrom, dto.validTo);
   const companyId = await companyOf(db, branchId);
   await assertBranches(db, companyId, dto.branchIds ?? []);
   return db.transaction(async (tx) => {
@@ -139,6 +145,7 @@ export async function updatePriceBook(db: Db, branchId: string, id: string, dto:
   return db.transaction(async (tx) => {
     const [old] = await tx.select().from(priceBooks).where(and(eq(priceBooks.id, id), eq(priceBooks.companyId, companyId)));
     if (!old) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
+    assertBookDates(dto.validFrom !== undefined ? dto.validFrom : old.validFrom, dto.validTo !== undefined ? dto.validTo : old.validTo);
     if (userId) {
       await assertBookScope(tx, userId, await bookTargets(tx, companyId, old.branchIds));
       if (dto.branchIds) {

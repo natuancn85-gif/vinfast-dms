@@ -43,7 +43,8 @@ export class ReportsController {
   @Can('invoice.view')
   async invoices(@Req() req: { branchId: string; user: CurrentUser }, @Query() q: Record<string, string | undefined>) {
     const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) && isRealYmd(s) ? s : undefined); // W44 vòng 2: ngày không có trên lịch thì bỏ lọc
-    const uuid = (s?: string) => (s && /^[0-9a-f-]{36}$/i.test(s) ? s : undefined);
+    // W44 vòng 3 (Gemini): đúng khuôn UUID (36 dấu gạch cũng khớp khuôn cũ → lỗi 500 khi ép ::uuid).
+    const uuid = (s?: string) => (s && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) ? s : undefined);
     const pick = <T extends string>(s: string | undefined, ok: readonly T[]) => (ok.includes(s as T) ? (s as T) : undefined);
     const many = <T extends string>(s: string | undefined, ok: readonly T[]) => (s ?? '').split(',').filter((x): x is T => ok.includes(x as T));
     // W29: lọc nhiều chi nhánh như KiotViet: chỉ những chi nhánh tài khoản này được xem hóa đơn.
