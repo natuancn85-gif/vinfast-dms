@@ -15,6 +15,7 @@ import { branchPermissions, branches, roles, staffProfiles, userBranchRoles, use
 import { ALL, beyondActor, DEFAULT_ROLES, effectivePermissions, hasPermission, isLegacyPermission, isPermission, withRequires, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit, snapshot } from './audit.service.js';
+import { maskPhone } from './field-perms.js';
 import { hashPassword, MIN_PASSWORD_LENGTH } from './password.js';
 
 type Q = Db | Tx;
@@ -241,7 +242,7 @@ export async function updateStaffProfile(db: Db, a: Actor, userId: string, p: St
     await saveProfile(tx, userId, p);
     const before = { ...snapshot(old), fullName: oldU?.fullName };
     // Chỉ ghi các trường có gửi lên (so được trước / sau).
-    const after = Object.fromEntries(Object.entries({ ...p, phone: p.phone ? `${p.phone.slice(0, 4)}***${p.phone.slice(-3)}` : p.phone }).filter(([, v]) => v !== undefined));
+    const after = Object.fromEntries(Object.entries({ ...p, phone: p.phone ? maskPhone(p.phone) : p.phone }).filter(([, v]) => v !== undefined));
     await audit(tx, { actor: a.username, action: 'staff_profile', entity: 'users', entityId: userId, before: Object.fromEntries(Object.keys(after).map((k) => [k, (before as Record<string, unknown>)[k] ?? null])), after });
     return { ok: true };
   });
@@ -361,6 +362,8 @@ function checkRolePerms(ctx: Ctx, perms: string[]) {
 
 export async function createRole(db: Db, a: Actor, dto: { name: string; description?: string; permissions: string[] }) {
   return db.transaction(async (tx) => {
+    // W44 vòng 2 (Gemini): hai người tạo cùng tên một lúc thì người sau chờ rồi bị báo trùng (khóa chung như updateRole).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
     const ctx = await actorCtx(tx, a);
     const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);

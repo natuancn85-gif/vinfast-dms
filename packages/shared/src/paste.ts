@@ -44,7 +44,8 @@ export function parsePasteTable<K extends string>(text: string, want: Record<K, 
 /** Số tiền kiểu Việt Nam "1.234.567" / "1,234,567" / "-1.000" / "(1.000)" → chuỗi số nguyên đồng; không đọc được → null. */
 export function parseVnMoney(s: string | undefined): string | null {
   if (!s) return null;
-  let t = s.replace(/\s|₫|đ|VND/gi, '');
+  // W44 vòng 1 (Gemini): bỏ ký hiệu tiền chỉ ở ĐẦU / CUỐI ("1.000đ", "VND 1.000"); "1000đ500" là ô hỏng → không đọc, không ghép thành 1000500.
+  let t = s.replace(/\s/g, '').replace(/^(?:₫|đ|VND)+|(?:₫|đ|VND)+$/gi, '');
   let neg = false;
   if (/^\(.*\)$/.test(t)) {
     neg = true;

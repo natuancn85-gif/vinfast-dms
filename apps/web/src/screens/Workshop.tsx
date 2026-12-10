@@ -13,7 +13,7 @@ import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, TimeFilter, in
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
-import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtMoney, fmtQty, oneDot } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
@@ -99,7 +99,10 @@ interface EditLine {
 
 export const WARRANTY_TEXT = { valid: 'Còn bảo hành', expired: 'Hết bảo hành', unknown: 'Chưa rõ hạn bảo hành' } as const;
 const MONEY_KEYS = new Set<string>(['unitPrice', 'discount', 'totalAmount', 'laborAmountRequested', 'partsAmountRequested', 'totalRequested']);
-const net = (l: { qtyIssued: string; qtyReturned: string }) => Number(l.qtyIssued) - Number(l.qtyReturned);
+// W44 vòng 2 (Gemini): tính theo phần nghìn rồi đổi lại, tránh 1.1 − 0.8 = 0.30000000000000004 (máy chủ chỉ nhận 3 số lẻ).
+const milli = (v: string) => Math.round(Number(v || 0) * 1000);
+export { oneDot };
+const net = (l: { qtyIssued: string; qtyReturned: string }) => (milli(l.qtyIssued) - milli(l.qtyReturned)) / 1000;
 
 // ---------------------------------------------------------------- danh sách + tiếp nhận
 
@@ -508,7 +511,7 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
           <span>
             <strong>{r.productCode}</strong> <span className="small muted">{r.name}</span>
           </span>
-          <Input aria-label={`Số lượng ${r.productCode}`} inputMode="decimal" value={r.qty} onChange={(e) => patch(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} />
+          <Input aria-label={`Số lượng ${r.productCode}`} inputMode="decimal" value={r.qty} onChange={(e) => patch(i, { qty: oneDot(e.target.value) })} />
           <Select aria-label={`Phân loại TT ${r.productCode}`} value={r.payType} onChange={(e) => patch(i, { payType: e.target.value as PayType })}>
             {Object.entries(PAY_TYPE_LABEL).map(([k, v]) => (
               <option key={k} value={k}>
@@ -542,7 +545,7 @@ function PartsMove({ ro, kind, onDone }: { ro: RoView; kind: 'issue' | 'return';
   const [wh, setWh] = useState('');
   const parts = ro.lines.filter((l) => l.lineType === 'part');
   const [qty, setQty] = useState<Record<string, string>>(() =>
-    Object.fromEntries(parts.map((l) => [l.productCode, kind === 'issue' ? String(Math.max(0, Number(l.qty) - net(l))) : ''])),
+    Object.fromEntries(parts.map((l) => [l.productCode, kind === 'issue' ? String(Math.max(0, milli(l.qty) - Math.round(net(l) * 1000)) / 1000) : ''])),
   );
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
@@ -582,7 +585,7 @@ function PartsMove({ ro, kind, onDone }: { ro: RoView; kind: 'issue' | 'return';
           <span style={{ flex: 1 }}>
             <strong>{l.productCode}</strong> dùng {fmtQty(l.qty)}, đã xuất {fmtQty(String(net(l)))}
           </span>
-          <Input aria-label={`${kind === 'issue' ? 'Xuất' : 'Trả'} ${l.productCode}`} inputMode="decimal" style={{ width: 80 }} value={qty[l.productCode] ?? ''} onChange={(e) => setQty({ ...qty, [l.productCode]: e.target.value.replace(/[^\d.]/g, '') })} />
+          <Input aria-label={`${kind === 'issue' ? 'Xuất' : 'Trả'} ${l.productCode}`} inputMode="decimal" style={{ width: 80 }} value={qty[l.productCode] ?? ''} onChange={(e) => setQty({ ...qty, [l.productCode]: oneDot(e.target.value) })} />
         </div>
       ))}
       <ErrorBox error={err} />
@@ -617,6 +620,8 @@ export function RepairOrder({ id }: { id: string }) {
   const [pays, setPays] = useState<PayRow[]>([]);
   // W43 (Gemini H4): khóa mới mỗi khi trạng thái lệnh đổi (mở lại rồi đóng lại không dùng khóa của phiếu đã hủy).
   const closeKey = useMemo(() => crypto.randomUUID(), [r.data?.status]);
+  // W44 vòng 6 (Gemini P11): mở lại lệnh cũng giữ một khóa cho tới khi trạng thái đổi (bấm lại khi mất mạng không làm 2 lần).
+  const reopenKey = useMemo(() => crypto.randomUUID(), [r.data?.status]);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -767,7 +772,7 @@ export function RepairOrder({ id }: { id: string }) {
           <div className="stack">
             <Notice tone="warn">Đảo chứng từ đóng lệnh; tiền khách đã trả giữ ở tiền cọc của khách, đóng lại thì chọn "Trừ tiền cọc". Hóa đơn điện tử đã xuất thì làm hóa đơn điều chỉnh riêng.</Notice>
             <Textarea placeholder="Lý do mở lại" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <Button kind="danger" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã mở lại lệnh.', () => api(`/workshop/repair-orders/${ro.id}/reopen`, { body: { reason }, idempotencyKey: crypto.randomUUID() }))}>
+            <Button kind="danger" busy={busy} disabled={reason.trim().length < 3} onClick={() => run('Đã mở lại lệnh.', () => api(`/workshop/repair-orders/${ro.id}/reopen`, { body: { reason }, idempotencyKey: reopenKey }))}>
               Mở lại lệnh
             </Button>
           </div>

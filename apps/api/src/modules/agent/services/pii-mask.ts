@@ -6,7 +6,8 @@
  * Không che: số khung, mã DMS, số tiền, tên nhân viên trong ca (không phải dữ liệu khách).
  * Che một chiều: dữ liệu thật không rời máy chủ; câu trả lời của AI giữ nhãn đã che.
  */
-const NAME_KEYS = /^(customer|buyer|owner|contact|receiver|recipient|khach)[_]?(full)?name$|^fullname$|^customer$|^ten[_]?khach/i;
+// W44 vòng 4 (Gemini): thêm client_name, full_name, ho_ten.
+const NAME_KEYS = /^(customer|buyer|owner|contact|receiver|recipient|client|khach)[_]?(full)?[_]?name$|^full[_]?name$|^customer$|^ten[_]?khach|^ho[_]?(va[_]?)?ten$/i;
 const PHONE_KEYS = /phone|mobile|^sdt|tel$/i;
 const ID_KEYS = /cccd|citizen|idnumber|idno|national/i;
 const ADDR_KEYS = /address|^diachi|street|ward/i;
@@ -95,7 +96,7 @@ export function maskPii(v: unknown, key = ''): unknown {
     if (o !== v) return maskPii(o, key);
     const entries = Object.entries(v as Record<string, unknown>);
     // Bản ghi khách (có SĐT / CCCD bên cạnh) hoặc nằm dưới khóa "khách": trường `name` cũng là tên khách (W13).
-    const personish = NAME_KEYS.test(key) || /^(customer|buyer|khach)s?$/i.test(key) || entries.some(([k]) => PHONE_KEYS.test(k) || ID_KEYS.test(k));
+    const personish = NAME_KEYS.test(key) || /^(customer|buyer|khach)s?$/i.test(key) || entries.some(([k]) => PHONE_KEYS.test(k) || ID_KEYS.test(k) || ADDR_KEYS.test(k) || EMAIL_KEYS.test(k)); // W44 vòng 4: cả bản ghi chỉ có địa chỉ / email
     return Object.fromEntries(entries.map(([k, x]) => [k, personish && /^(name|ten)$/i.test(k) ? maskPii(x, 'customerName') : maskPii(x, k)]));
   }
   return undefined;

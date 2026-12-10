@@ -58,7 +58,7 @@ async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null
 }
 
 /** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
-export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null) {
+export async function createCustomer(db: Db | Tx, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null) {
   const companyId = await companyOfBranch(db, branchId);
   const phone = phoneOf(dto.phone) ?? null;
   const subPhone = phoneOf(dto.subPhone, 'SĐT phụ') ?? null;

@@ -426,7 +426,11 @@ export async function deliverVehicleSale(
     }
     // W40 (Gemini vòng 4): đơn mua đứt pin → xuất luôn pin gắn với số khung này (nếu pin có trong kho chi nhánh), ghi giá vốn pin.
     if (s.batteryProductCode) {
-      const [su] = await tx.select({ bs: serialUnits.batterySerials }).from(serialUnits).where(eq(serialUnits.serial, s.vin));
+      // W44 vòng 6 (Gemini): số khung chỉ duy nhất trong một công ty → lọc theo công ty của chi nhánh bán.
+      const [su] = await tx
+        .select({ bs: serialUnits.batterySerials })
+        .from(serialUnits)
+        .where(and(eq(serialUnits.serial, s.vin), sql`${serialUnits.companyId} = (select company_id from branches where id = ${s.branchId})`));
       for (const bsn of su?.bs ?? []) {
         const b = await whereIsSerial(tx, bsn);
         if (!b || b.branchId !== s.branchId || b.itemKind !== 'battery' || b.productCode !== s.batteryProductCode) continue;
@@ -538,8 +542,14 @@ export async function cancelVehicleSale(
 export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; actor: string; reason: string; now: Date }) {
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
-    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
-    if (again) return { sale: s, duplicate: true };
+    const [again] = await tx.select({ id: documents.id, reversesId: documents.reversesId, branchId: documents.branchId }).from(documents).where(eq(documents.id, p.key));
+    if (again) {
+      // W44 vòng 6 (Gemini): khóa đã dùng cho chứng từ khác thì báo, không giả vờ đã nhận lại xe.
+      const [orig] = again.reversesId ? await tx.select({ docType: documents.docType, payload: documents.payload }).from(documents).where(eq(documents.id, again.reversesId)) : [];
+      if (again.branchId !== p.branchId || orig?.docType !== 'BX' || (orig.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Mã chống trùng đã dùng cho thao tác khác. Tải lại trang rồi làm lại.', 409);
+      return { sale: s, duplicate: true };
+    }
     if (s.status !== 'delivered' || !s.deliveryDocId) throw new DomainError('VEHICLE_SALE_NOT_DELIVERED', 'Chỉ nhận lại xe của đơn đã giao.');
     const [inBatch] = await tx
       .select({ no: claimBatches.batchNo })

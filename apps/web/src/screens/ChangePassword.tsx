@@ -25,7 +25,8 @@ export function ChangePassword({ forced }: { forced?: boolean }) {
           const r = await api<{ token?: string }>('/auth/change-password', { body: { oldPassword: oldPw, newPassword: n1 } });
           setDone(true);
           passwordChanged(r?.token);
-          if (!forced) setTimeout(() => navigate('/'), 800);
+          // W44 vòng 6 (Gemini): người dùng đã sang màn khác trong lúc chờ thì không kéo về trang đầu.
+          if (!forced) setTimeout(() => window.location.hash.startsWith('#/password') && navigate('/'), 800);
         } catch (x) {
           setErr(x as Error);
         } finally {

@@ -24,6 +24,9 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
     const stock: StockLine[] = [];
     const saved: { itemKind: string; productCode: string; serial: string | null; qty: string; value: string }[] = [];
     await lockStocks(tx, wh.id, p.dto.lines.flatMap((l) => ('productCode' in l ? [l.productCode] : [])));
+    // W44 vòng 6 (Gemini): khóa theo số khung (cùng khóa với ghép số khung / nhận xe) để không vừa xuất vừa ghép cho khách cùng lúc.
+    for (const vin of [...new Set(p.dto.lines.flatMap((l) => ('serial' in l ? [l.serial.toUpperCase()] : [])))].sort())
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vin:' + vin}))`);
     const seen = new Set<string>();
     for (const l of p.dto.lines) {
       if ('serial' in l) {
@@ -83,7 +86,8 @@ export async function listStockIssues(db: Db, branchId: string, kind: 'internal'
   if (!rows.length) return [];
   const meta = await db.execute<{ id: string; doc_no: string | null; wh: string; who: string | null }>(sql`
     select s.id, d.doc_no, w.name wh, u.full_name who from stock_issues s join warehouses w on w.id = s.warehouse_id
-    left join documents d on d.id = s.doc_id left join users u on u.id = s.created_by where s.branch_id = ${branchId} and s.kind = ${kind}`);
+    left join documents d on d.id = s.doc_id left join users u on u.id = s.created_by
+    where s.id in (${sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `)})`); // W44 vòng 2 (Gemini): chỉ đọc phần phụ của 2000 phiếu đang hiện, không quét cả bảng
   const m = new Map(meta.rows.map((r) => [r.id, r]));
   const codes = [...new Set(rows.flatMap((r) => (r.lines as { productCode: string }[]).map((l) => l.productCode)))];
   // W32: dòng phiếu đủ thông tin hàng (tên, ĐVT, thông số) theo danh mục của công ty.

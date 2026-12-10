@@ -159,7 +159,11 @@ export async function askAssistant(
     }
     stop = res.stop_reason;
     messages.push({ role: 'assistant', content: res.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
-    if (res.stop_reason === 'pause_turn') continue;
+    if (res.stop_reason === 'pause_turn') {
+      // W44 vòng 6 (Gemini): dừng giữa chừng đúng vòng cuối thì vẫn trả câu báo, không trả lời trống.
+      if (round === MAX_ROUNDS - 1) answer = 'Trợ lý cần quá nhiều bước cho câu này. Anh/chị hỏi gọn hơn.';
+      continue;
+    }
     if (res.stop_reason === 'refusal') {
       answer = 'Trợ lý không trả lời câu này. Anh/chị hỏi cách khác hoặc xem trực tiếp trên màn hình.';
       break;

@@ -307,10 +307,15 @@ function fullVal(k: string, v: unknown, roleNames: Map<string, string>, branchNa
 
 /** W43 (Gemini G5): che SĐT khách trong bản ghi trước / sau (lịch sử thao tác không qua bộ che chung). */
 const AUDIT_PHONE_KEYS = new Set(['phone', 'subPhone', 'sub_phone', 'customerPhone', 'driverPhone']);
-function maskPhoneKeys(v: unknown): unknown {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+// W44 vòng 4 (Gemini): che cả trong mảng / đối tượng lồng (VD danh sách khách kèm SĐT), trước chỉ che lớp ngoài cùng.
+export function maskPhoneKeys(v: unknown, depth = 0): unknown {
+  if (!v || typeof v !== 'object' || depth > 8) return v;
+  if (Array.isArray(v)) return v.map((x) => maskPhoneKeys(x, depth + 1));
   const o = { ...(v as Record<string, unknown>) };
-  for (const k of Object.keys(o)) if (AUDIT_PHONE_KEYS.has(k) && typeof o[k] === 'string') o[k] = maskPhone(o[k] as string);
+  for (const k of Object.keys(o)) {
+    if (AUDIT_PHONE_KEYS.has(k) && typeof o[k] === 'string') o[k] = maskPhone(o[k] as string);
+    else if (o[k] && typeof o[k] === 'object') o[k] = maskPhoneKeys(o[k], depth + 1);
+  }
   return o;
 }
 

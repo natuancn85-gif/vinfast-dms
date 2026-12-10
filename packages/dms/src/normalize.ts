@@ -88,7 +88,9 @@ export function money(v: Cell, field = 'tiền'): Decimal | null {
   }
   let s = String(v).trim().replace(/\s|đ|VND|vnđ/gi, '');
   const neg = /^\(.*\)$/.test(s) || s.startsWith('-');
-  s = s.replace(/[()\-]/g, '');
+  // W44 vòng 4 (Gemini): chỉ nhận dấu âm ở đầu hoặc ngoặc bao ngoài; "100-200", "2026-12-01" rơi vào cột tiền thì báo lỗi.
+  s = s.replace(/^\((.*)\)$/, '$1').replace(/^-/, '');
+  if (/[()\-]/.test(s)) throw new NormalizeError(field, v, `${field}: không đọc được "${v}"`);
   const p = splitNumber(s);
   if (!p) throw new NormalizeError(field, v, `${field}: không đọc được "${v}"`);
   if (p.frac && /[1-9]/.test(p.frac)) throw new NormalizeError(field, v, `${field}: có số lẻ ("${v}"), tiền phải là số nguyên đồng`);
@@ -137,7 +139,8 @@ export function qty(v: Cell, field = 'Số lượng'): number | null {
     const p = splitNumber(neg ? raw.slice(1) : raw);
     n = !p || (p.frac && /[1-9]/.test(p.frac)) ? NaN : Number(p.int) * (neg ? -1 : 1);
   }
-  if (!Number.isFinite(n) || !Number.isInteger(n)) {
+  // W44 vòng 1 (Gemini): số quá lớn (quá 9.007.199.254.740.991) mất chữ số cuối → báo lỗi như money().
+  if (!Number.isFinite(n) || !Number.isSafeInteger(n)) {
     throw new NormalizeError(field, v, `${field}: phải là số nguyên, gặp "${v}"`);
   }
   return n;
@@ -148,6 +151,12 @@ function excelSerialToVn(serial: number): Date {
   const ms = Math.round((serial - 25569) * 86_400_000); // 25569 = 01/01/1970
   const wall = new Date(ms); // giờ "trên tường" ghi trong Excel
   return vnToUtc(wall.getUTCFullYear(), wall.getUTCMonth() + 1, wall.getUTCDate(), wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds());
+}
+
+/** W44: ngày có thật (31/02, tháng 13, 25 giờ… là sai), không để Date tự nhảy sang ngày khác. */
+function validDate(y: number, mo: number, d: number, h: number, mi: number, sec: number): boolean {
+  if (mo < 1 || mo > 12 || d < 1 || h > 23 || mi > 59 || sec > 59) return false;
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
 }
 
 /**
@@ -164,12 +173,14 @@ export function dateTime(v: Cell, field = 'ngày'): Date | null {
   let m = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
   if (m) {
     const [d, mo, y, h, mi, sec] = [m[1], m[2], m[3], m[4], m[5], m[6]].map((x) => (x === undefined ? 0 : Number(x)));
-    if (mo! < 1 || mo! > 12 || d! < 1 || d! > 31) throw new NormalizeError(field, v, `${field}: ngày sai "${s}"`);
+    if (!validDate(y!, mo!, d!, h!, mi!, sec!)) throw new NormalizeError(field, v, `${field}: ngày sai "${s}"`);
     return vnToUtc(y!, mo!, d!, h, mi, sec);
   }
   m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
   if (m) {
     const [y, mo, d, h, mi, sec] = [m[1], m[2], m[3], m[4], m[5], m[6]].map((x) => (x === undefined ? 0 : Number(x)));
+    // W44 (kiểm Gemini 10/12): nhánh năm-tháng-ngày trước đây không kiểm → "2026-13-45" lặng lẽ nhảy sang tháng sau.
+    if (!validDate(y!, mo!, d!, h!, mi!, sec!)) throw new NormalizeError(field, v, `${field}: ngày sai "${s}"`);
     return vnToUtc(y!, mo!, d!, h, mi, sec);
   }
   throw new NormalizeError(field, v, `${field}: không đọc được ngày "${s}" (cần ngày/tháng/năm)`);

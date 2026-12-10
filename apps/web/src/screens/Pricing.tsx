@@ -22,6 +22,7 @@ import { useWarehouses } from '../lib/warehouses';
 import { BulkPrices } from './Catalog';
 import type { CatalogItem } from './Pos';
 import type { ProductRow } from './Products';
+import { csvCell } from '../lib/csv';
 
 const KINDS: ItemKind[] = ['vehicle', 'battery', 'part', 'accessory', 'external'];
 const dots = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -148,7 +149,7 @@ function BookForm({ book, onDone, onCancel }: { book: PriceBook | null; onDone: 
             {f.copy === 'general' && (
               <label className="row small">
                 cộng / trừ
-                <Input aria-label="Phần trăm" inputMode="numeric" value={f.pct} onChange={(e) => setF({ ...f, pct: e.target.value.replace(/[^\d-]/g, '').slice(0, 4) })} style={{ width: 70 }} />% (VD −5 = giảm 5%, làm tròn nghìn đồng)
+                <Input aria-label="Phần trăm" inputMode="numeric" value={f.pct} onChange={(e) => setF({ ...f, pct: e.target.value.replace(/[^\d-]/g, '').replace(/(?!^)-/g, '').slice(0, 4) }) /* W44 vòng 2: dấu trừ chỉ ở đầu */} style={{ width: 70 }} />% (VD −5 = giảm 5%, làm tròn nghìn đồng)
               </label>
             )}
             <label className="row">
@@ -168,7 +169,7 @@ type CmpWith = '' | 'cost' | 'lastCost' | typeof GENERAL;
 
 /** Tải bảng đang xem ra file CSV (mở được bằng Excel). */
 function exportCsv(rows: ProductRow[], cols: { id: string; name: string }[], priceOf: (col: string, it: ProductRow) => string | null) {
-  const esc = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const esc = csvCell;
   const head = ['Mã hàng', 'Tên hàng', 'Giá vốn', 'Giá nhập cuối', ...cols.map((c) => c.name)];
   const body = rows.map((it) => [it.productCode, it.name, it.cost ?? '', it.lastCost ?? '', ...cols.map((c) => priceOf(c.id, it) ?? '')]);
   const csv = '﻿' + [head, ...body].map((r) => r.map((v) => esc(String(v))).join(',')).join('\n');
@@ -196,7 +197,14 @@ function PriceBooks() {
       return [GENERAL];
     }
   });
-  useEffect(() => localStorage.setItem(BOOKS_KEY, JSON.stringify(shown)), [shown]);
+  // W44 vòng 5: trình duyệt chặn / đầy bộ nhớ thì bỏ qua, không làm hỏng màn hình.
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOOKS_KEY, JSON.stringify(shown));
+    } catch {
+      /* bỏ qua */
+    }
+  }, [shown]);
   const [form, setForm] = useState<PriceBook | 'new' | null>(null);
   const [text, setText] = useState('');
   const [codeF, setCodeF] = useState('');
@@ -249,8 +257,10 @@ function PriceBooks() {
   const first = cols[0]?.id ?? GENERAL;
   const passCmp = (it: ProductRow) => {
     if (!filtering) return true;
-    const sell = Number(priceOf(first, it) ?? NaN);
-    const other = Number((cmpWith === GENERAL ? priceOf(GENERAL, it) : it[cmpWith as 'cost' | 'lastCost']) ?? NaN);
+    // W44 vòng 3 (Gemini): ô giá trống ("") là chưa có giá, không phải 0đ (Number("") = 0 lọt điều kiện "nhỏ hơn giá vốn").
+    const num = (v: string | null | undefined) => (v == null || String(v).trim() === '' ? NaN : Number(v));
+    const sell = num(priceOf(first, it));
+    const other = num(cmpWith === GENERAL ? priceOf(GENERAL, it) : it[cmpWith as 'cost' | 'lastCost']);
     if (Number.isNaN(sell) || Number.isNaN(other)) return false;
     return cmp === 'lt' ? sell < other : cmp === 'gt' ? sell > other : sell === other;
   };

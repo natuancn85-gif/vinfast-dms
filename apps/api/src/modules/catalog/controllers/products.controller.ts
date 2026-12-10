@@ -10,7 +10,7 @@ import { createGroup, listGroups, listProducts, productFilters, type ProductQuer
 import { createPriceBook, listPriceBooks, setBookPrices, updatePriceBook } from '../services/price-books.service.js';
 
 type Req = { user: CurrentUser; branchId: string };
-const uuidRe = /^[0-9a-f-]{36}$/i;
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
 
 /** W28: trang Hàng hóa (mọi kho của chi nhánh, lọc như KiotViet) và nhóm hàng. */

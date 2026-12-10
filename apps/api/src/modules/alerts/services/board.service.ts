@@ -296,9 +296,11 @@ export async function alertStats(q: Q, branchId: string, now: Date) {
   const newRed = open.items.filter((a) => a.severity === 'red' && a.openedAt >= since).slice(0, 10);
   // W12: cảnh báo đỏ TỰ KIỂM bị bấm "Đã xử lý" bằng tay trong 24 giờ: lệch có thể chưa hết (chỉ mở lại ở lần kiểm sau) → báo chủ đại lý.
   const hand = (await q.execute(sql`
-    select a.id, a.code, a.message, a.resolved_by "by", n.text "note"
-    from alerts a join alert_notes n on n.alert_id = a.id and n.kind = 'resolve'
-    where a.branch_id = ${branchId} and a.resolved_at >= ${since}
+    select a.id, a.code, a.message, a.resolved_by "by",
+      -- W44 vòng 6 (Gemini): cảnh báo đóng tay nhiều lần chỉ lên một dòng, kèm ghi chú đóng mới nhất.
+      (select n.text from alert_notes n where n.alert_id = a.id and n.kind = 'resolve' order by n.created_at desc limit 1) "note"
+    from alerts a
+    where a.branch_id = ${branchId} and a.resolved_at >= ${since} and exists (select 1 from alert_notes n where n.alert_id = a.id and n.kind = 'resolve')
     order by a.resolved_at desc`)).rows as { id: string; code: string; message: string; by: string; note: string | null }[];
   const handClosedRed = hand
     // W15: cảnh báo đỏ về tiền (đóng tay theo thiết kế: mở ca thiếu, cho đếm lại) cũng báo chủ khi bị đóng.

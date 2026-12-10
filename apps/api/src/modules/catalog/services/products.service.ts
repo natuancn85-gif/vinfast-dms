@@ -74,7 +74,8 @@ export async function listProducts(db: Db, p: ProductQuery) {
         where ${scope} and z.product_code = i.product_code group by w.name) t) s on true
     left join lateral (
       select coalesce(i.supplier, (select r.supplier from receipt_lines l join receipts r on r.id = l.receipt_id
-        where l.product_code = i.product_code and r.supplier is not null order by r.created_at desc limit 1),
+        where l.product_code = i.product_code and r.supplier is not null
+          and r.branch_id in (select b.id from branches b where b.company_id = i.company_id) order by r.created_at desc limit 1),
         case when i.source = 'dms' then 'VinFast' end) as supplier) x on true
     left join lateral (
       select l.unit_cost as last_cost from receipt_lines l join receipts r on r.id = l.receipt_id

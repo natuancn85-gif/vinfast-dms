@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { vnDay } from '@vin/shared';
+import { isRealYmd, vnDay } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { parseBody } from '../../../common/parse-body.js';
@@ -58,7 +58,7 @@ export class CommissionsController {
   @Get('rules')
   @Can('commission.view')
   rules(@Req() req: Req, @Query('tables') tables = '') {
-    const ids = tables.split(',').filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+    const ids = tables.split(',').filter((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x));
     return tableRules(this.db, req.branchId, ids);
   }
 
@@ -88,6 +88,8 @@ export class CommissionsController {
     const f = from ?? `${today.slice(0, 8)}01`;
     const t = to ?? today;
     if (!DAY.test(f) || !DAY.test(t)) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
+    // W44 vòng 2 (Gemini): 2026-02-30 khớp mẫu nhưng không có trên lịch → báo lỗi nhập, không để CSDL lỗi 500.
+    if (!isRealYmd(f) || !isRealYmd(t)) throw new DomainError('VALIDATION_FAILED', 'Ngày không có trên lịch.');
     return commissionReport(this.db, req.branchId, f, t);
   }
 }

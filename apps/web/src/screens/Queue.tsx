@@ -27,8 +27,12 @@ export function QueueScreen() {
           disabled={!q.length}
           onClick={async () => {
             setBusy(true);
-            await flushQueue();
-            setBusy(false);
+            // W44 vòng 5 (Gemini): gửi lỗi giữa chừng không để nút kẹt ở trạng thái đang gửi.
+            try {
+              await flushQueue();
+            } finally {
+              setBusy(false);
+            }
           }}
         >
           Gửi lại ngay

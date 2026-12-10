@@ -194,7 +194,7 @@ interface ExtraRow {
   discount: string;
 }
 /** W40 (Gemini vòng 13): giá × số lượng (cho phép 3 chữ số lẻ), làm tròn nửa lên như máy chủ — không làm tròn số lượng trước. */
-const grossOf = (price: string | null, qty: string): bigint => {
+export const grossOf = (price: string | null, qty: string): bigint => {
   const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec((qty || '').trim());
   if (!m) return 0n;
   const milli = BigInt(m[1]!) * 1000n + BigInt(((m[2] ?? '') + '000').slice(0, 3));
@@ -310,7 +310,8 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
   };
   const photo = async (f: File) => {
     setErr(null);
-    const qr = await readQrFromImage(f);
+    // W44 vòng 4 (Gemini): ảnh hỏng / không phải ảnh thì báo trên khung, không im lặng.
+    const qr = await readQrFromImage(f).catch(() => null);
     if (!qr || !looksLikeCccdQr(qr)) return setErr(new Error('Không đọc được mã QR trên ảnh: chụp rõ mặt trước căn cước (thấy mã QR góc trên), hoặc gõ tay.'));
     await fromQr(qr);
   };
@@ -439,7 +440,8 @@ export function NewVehicleSale() {
   const [pendingQr, setPendingQr] = useState<string | null>(null);
   useEffect(() => {
     const id = q.get('customer');
-    if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, () => undefined);
+    // W44 vòng 6 (Gemini P11): không nạp được khách từ đường dẫn thì báo, đừng im lặng.
+    if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, (e: Error) => setErr(e));
   }, [q]);
   const cars = useApi<CatalogItem[]>('/catalog/items', { kind: 'vehicle', limit: '200' });
   const stock = useApi<StockCar[]>(can('vehicle_sale.view') ? '/vehicle-sales/stock' : null);
@@ -528,7 +530,13 @@ export function NewVehicleSale() {
   const carPrice = BigInt(car?.retailPrice ?? '0');
   const batPrice = buy ? BigInt(battery?.retailPrice ?? '0') : 0n;
   const extrasGross = extras.reduce((a, r) => a + grossOf(r.item.retailPrice, r.qty), 0n);
-  const extrasDisc = extras.reduce((a, r) => a + BigInt(r.discount || '0'), 0n);
+  // W44 vòng 5 (Gemini): giảm của một dòng không quá tiền dòng đó (không kéo giảm sang dòng khác).
+  const ownDisc = (r: (typeof extras)[number]) => {
+    const g = grossOf(r.item.retailPrice, r.qty);
+    const d = BigInt(r.discount || '0');
+    return d > g ? g : d;
+  };
+  const extrasDisc = extras.reduce((a, r) => a + ownDisc(r), 0n);
   const gross = carPrice + batPrice + extrasGross;
   const shopDisc = BigInt(discount || '0') + extrasDisc;
   const disc = vfDisc + shopDisc;
@@ -600,7 +608,7 @@ export function NewVehicleSale() {
       let rest = BigInt(discount || '0');
       const lines = extras.map((r) => {
         const g = grossOf(r.item.retailPrice, r.qty);
-        const own = BigInt(r.discount || '0');
+        const own = ownDisc(r);
         const extra = rest > g - own ? (g - own > 0n ? g - own : 0n) : rest;
         rest -= extra;
         const d = own + extra;

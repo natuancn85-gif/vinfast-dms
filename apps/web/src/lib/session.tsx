@@ -1,7 +1,7 @@
 /** Phiên đăng nhập: người dùng, chi nhánh được làm, chi nhánh đang chọn, quyền ở chi nhánh đó. */
 import { hasPermission } from '@vin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, onUnauthorized, store } from './api';
+import { api, ApiError, onUnauthorized, store } from './api';
 import { setQueueUser } from './offline-queue';
 
 export interface BranchAccess {
@@ -43,6 +43,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const logout = useCallback((remote = true) => {
     const t = store.token;
     store.token = null;
+    // W44 vòng 3 (Gemini): bấm Đăng xuất trên máy dùng chung → quên chi nhánh đang chọn, người sau tự chọn lại.
+    if (remote) {
+      store.branchId = null;
+      setBranchId(null);
+    }
     setUser(null);
     setBranches([]);
     if (remote && t) void fetch('/api/v1/auth/logout', { method: 'POST', headers: { authorization: `Bearer ${t}` } }).catch(() => undefined);
@@ -66,7 +71,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // W20: tải lại trang vẫn phải đổi mật khẩu tạm (máy chủ cũng chặn mọi việc khác).
         setMustChange(!!r.mustChangePassword);
       })
-      .catch(() => (store.token = null))
+      // W44 vòng 6 (Gemini): mất mạng lúc mở app thì giữ phiên (chỉ máy chủ báo hết phiên 401 mới xóa đăng nhập).
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) store.token = null;
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -97,7 +105,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       login: async (username, password) => {
         const r = await api<{ token: string; mustChangePassword: boolean; branches: BranchAccess[] }>('/auth/login', { body: { username, password } });
         store.token = r.token;
-        const me = await api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me');
+        // W44 vòng 1 (Gemini): đăng nhập được mà đọc /auth/me lỗi (rớt mạng) → bỏ mã vừa lưu, không để máy giữ phiên nửa vời.
+        const me = await api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me').catch((e: unknown) => {
+          store.token = null;
+          throw e;
+        });
         setUser(me.user);
         setBranches(me.branches);
         setMustChange(r.mustChangePassword);

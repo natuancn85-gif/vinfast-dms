@@ -173,7 +173,7 @@ export function Voucher({
   const save = (
     <Button
       busy={busy}
-      disabled={!amount || (needCust && !cust) || (isSup && !supplierId) || (needNote && note.trim().length < 3) || (needRef && bankRef.trim().length < 3)}
+      disabled={!amount || /^0+$/.test(amount) || (needCust && !cust) || (isSup && !supplierId) || (needNote && note.trim().length < 3) || (needRef && bankRef.trim().length < 3)}
       onClick={() => go()}
     >
       Lưu phiếu

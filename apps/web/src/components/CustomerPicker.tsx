@@ -41,6 +41,15 @@ export interface Customer {
 }
 /** W29: bỏ ô Tỉnh/Thành phố, Phường/Xã, Địa chỉ (anh dặn), thay bằng Khu vực. Dữ liệu cũ vẫn giữ trên máy chủ. */
 // `address` không còn ô trên màn, chỉ giữ địa chỉ đọc từ căn cước (khai VinFast cần).
+/** W44 vòng 3 (Gemini): ô tìm gõ 12 số (CCCD) rồi bấm Khách mới → điền vào ô CCCD, không điền nhầm vào ô Điện thoại. */
+export function newFromQuery(raw: string): { phone?: string; idNo?: string; name?: string } {
+  const q = raw.trim();
+  if (/^\d{12}$/.test(q)) return { idNo: q };
+  if (/^\+?\d{9,11}$/.test(q)) return { phone: q };
+  if (/^\d+$/.test(q)) return {};
+  return { name: q };
+}
+
 const EXTRA_KEYS = ['subPhone', 'email', 'customerType', 'companyName', 'taxCode', 'idNo', 'birthDate', 'gender', 'area', 'address', 'source', 'groupName', 'note', 'ownerUserId', 'facebook'] as const;
 type FormKey = 'name' | 'phone' | (typeof EXTRA_KEYS)[number];
 export type CustomerDraft = Record<FormKey, string>;
@@ -87,7 +96,7 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
           </span>
         </KvRow>
         <KvRow label="Số CCCD" hint="12 số, cần khi khai DMS">
-          <Input aria-label="Số CCCD" inputMode="numeric" value={form.idNo} onChange={set('idNo')} maxLength={12} />
+          <Input aria-label="Số CCCD" inputMode="numeric" value={form.idNo} onChange={(e) => setForm({ ...form, idNo: e.target.value.replace(/\D/g, '').slice(0, 12) })} maxLength={12} />
         </KvRow>
         <KvRow label="Email">
           <Input aria-label="Email" type="email" value={form.email} onChange={set('email')} maxLength={120} />
@@ -277,7 +286,7 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
           Tìm
         </Button>
 {!searchOnly && (
-        <Button kind="ghost" onClick={() => setForm(emptyForm({ phone: q.match(/^\d+$/) ? q : '', name: q.match(/^\d+$/) ? '' : q }))}>
+        <Button kind="ghost" onClick={() => setForm(emptyForm(newFromQuery(q)))}>
           Khách mới
         </Button>
 )}

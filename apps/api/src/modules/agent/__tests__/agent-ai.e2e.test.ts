@@ -123,4 +123,11 @@ describe.skipIf(!TEST_DB_URL)('T15C: trợ lý AI (Claude giả)', () => {
     script = [() => msg('refusal', [])];
     expect((await call('ketoangia', 'POST', '/agent/ask', { question: 'Câu lạ' })).body.answer).toMatch(/không trả lời/);
   });
+
+  it('W44 vòng 6: Claude dừng giữa chừng (pause_turn) đủ 8 vòng → vẫn có câu báo, không trả lời trống', async () => {
+    script = Array.from({ length: 8 }, () => () => msg('pause_turn', [{ type: 'text', text: '' }]));
+    const r = await call('ketoangia', 'POST', '/agent/ask', { question: 'Tổng hợp mọi thứ giúp em' });
+    expect(r.status).toBe(201);
+    expect(r.body.answer).toContain('quá nhiều bước');
+  });
 });

@@ -3,6 +3,7 @@
  * Ô mức hoa hồng gõ "2%" là phần trăm doanh thu dòng hàng, gõ "50000" là số tiền mỗi đơn vị bán; xóa trống là bỏ mức.
  * Mức theo mã hàng hơn mức theo nhóm hàng hơn mức "Mọi hàng".
  */
+import { vnDay } from '@vin/shared';
 import { Fragment, useEffect, useState } from 'react';
 import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, TimeFilter, matchText, timeDefault, timeRange, usePager } from '../components/ListKit';
 import { Button, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
@@ -357,7 +358,7 @@ export function CommissionReport() {
   const [text, setText] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const range = timeRange(time);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = vnDay(new Date()); // W44 vòng 2 (Gemini): ngày giờ Việt Nam, không lấy ngày UTC (trước 7 giờ sáng bị lùi 1 ngày)
   const r = useApi<ReportRow[]>('/commissions/report', { from: range.from ?? '2020-01-01', to: range.to ?? today });
   const rows = (r.data ?? []).filter((x) => matchText(text, [x.name, x.tableName, ...x.lines.flatMap((l) => [l.doc, l.productCode, l.name])]));
   const { view, pager } = usePager(rows, 'nhân viên', JSON.stringify([text, time]));

@@ -5,7 +5,7 @@
  *   Xe/pin sang Mã đại lý khác: phải làm Điều chuyển trên DMS; điểm nhận chỉ bán khi DMS đã duyệt (T08 kiểm khi bán).
  */
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { documents, transfers, type Db, type Tx } from '@vin/db';
+import { documents, transfers, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, type CreateTransfer } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -68,7 +68,7 @@ async function targetOf(tx: Tx, from: Awaited<ReturnType<typeof warehouseOf>>, d
 }
 
 /** Xuất các dòng khỏi kho đi (kiểm tồn, serial), trả dòng sổ kho và dòng lưu phiếu. */
-async function shipLines(tx: Tx, fromId: string, fromName: string, target: string, lines: CreateTransfer['lines']) {
+async function shipLines(tx: Tx, fromId: string, fromName: string, target: string, lines: CreateTransfer['lines'], cross = false) {
   const out: StockLine[] = [];
   const inn: StockLine[] = [];
   const saved: TransferLineSaved[] = [];
@@ -81,6 +81,12 @@ async function shipLines(tx: Tx, fromId: string, fromName: string, target: strin
       seenSerial.add(serial);
       const at = await whereIsSerial(tx, serial);
       if (!at || at.warehouseId !== fromId) throw new DomainError('SERIAL_NOT_IN_WAREHOUSE', `${serial} không có trong ${fromName}.`);
+      // W44 vòng 4 (Gemini): xe đã ghép số khung cho đơn khách (chưa giao) không chuyển sang chi nhánh khác, vì giao xe chỉ
+      // xuất từ kho chi nhánh của đơn (như xuất hủy / xuất nội bộ, W40). Chuyển giữa các kho cùng chi nhánh vẫn được.
+      if (cross) {
+        const [held] = await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, serial), eq(vehicleSales.status, 'vin_matched')));
+        if (held) throw new DomainError('VIN_RESERVED', `${serial} đã ghép cho đơn bán xe của khách. Bỏ ghép số khung ở đơn trước khi chuyển chi nhánh.`);
+      }
       out.push({ warehouseId: fromId, itemKind: at.itemKind, productCode: at.productCode, serial, qty: new Decimal(-1), value: at.value.neg() });
       inn.push({ warehouseId: target, itemKind: at.itemKind, productCode: at.productCode, serial, qty: new Decimal(1), value: at.value });
       saved.push({ itemKind: at.itemKind, productCode: at.productCode, serial, qty: '1', value: at.value.toFixed(0) });
@@ -121,7 +127,7 @@ async function ship(tx: Tx, engine: PostingEngine, p: { id: string; docKey: stri
   await checkPair(p, from, to);
   const cross = from.branchId !== to.branchId;
   const target = cross ? await transitWarehouse(tx, to.branchId) : to.id;
-  const { out, inn, saved } = await shipLines(tx, from.id, from.name, target, p.dto.lines);
+  const { out, inn, saved } = await shipLines(tx, from.id, from.name, target, p.dto.lines, cross);
   const needsDms = cross && from.dealerCode !== to.dealerCode && saved.some((s) => s.serial);
   await checkReceiver(tx, p.dto.receiverId, cross, to.branchId);
   const values = {
@@ -254,7 +260,10 @@ export async function receiveTransfer(
       if (t.receiveKey === p.key) return { transfer: t, duplicate: true };
       throw new DomainError('TRANSFER_ALREADY_RECEIVED', 'Phiếu đã nhận rồi.', 409);
     }
-    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+    const [again] = await tx.select({ id: documents.id, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+    // W44 vòng 5 (Gemini): khóa đã dùng cho chứng từ KHÁC (không phải lần nhận phiếu này) → báo, không giả vờ "đã nhận".
+    const mine = (again?.payload as { transferId?: string; step?: string } | null) ?? null;
+    if (again && (mine?.transferId !== t.id || mine?.step !== 'receive')) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Mã chống trùng đã dùng cho thao tác khác. Tải lại trang rồi làm lại.', 409);
     if (again) return { transfer: t, duplicate: true };
     if (t.status !== 'in_transit') throw new DomainError('TRANSFER_NOT_IN_TRANSIT', 'Phiếu không ở trạng thái đang chuyển.');
     const lines = t.lines as TransferLineSaved[];
@@ -407,6 +416,8 @@ export interface TransferQuery {
   limit?: number;
 }
 export async function searchTransfers(q: Db, p: TransferQuery) {
+  // W44 vòng 6 (Gemini): không có chi nhánh nào được xem kho → danh sách trống (không sinh "in ()" lỗi SQL).
+  if (!p.branchIds.length) return { rows: [], summary: { count: 0, value: '0', qty: '0' } };
   const ids = (l: string[]) => sql.join(l.map((x) => sql`${x}::uuid`), sql`, `);
   const conds = [sql`(t.from_branch_id in (${ids(p.branchIds)}) or t.to_branch_id in (${ids(p.branchIds)}))`];
   // Phiếu tạm (kể cả phiếu tạm đã hủy) chỉ bên tạo thấy.

@@ -363,15 +363,21 @@ function PendingBook() {
 function PeriodLedger() {
   const [period, setPeriod] = useState(thisPeriod);
   const r = useApi<Ledger>('/vf-ledger', { period });
+  // W44 vòng 1 (Gemini): tải Excel lỗi thì báo, không im lặng.
+  const [dlErr, setDlErr] = useState<Error | null>(null);
+  const exportXlsx = () => {
+    setDlErr(null);
+    download('/vf-ledger/export', `so-cong-no-vinfast-${period.replace(/[^0-9A-Za-z-]+/g, '-')}.xlsx`, { period }).catch((e: unknown) => setDlErr(e as Error));
+  };
   return (
     <div className="stack">
       <div className="row">
         <Input aria-label="Kỳ" placeholder="tháng/năm" value={period} onChange={(e) => setPeriod(e.target.value)} style={{ width: 120 }} />
-        <Button kind="secondary" onClick={() => download('/vf-ledger/export', `so-cong-no-vinfast-${period.replace('/', '-')}.xlsx`, { period })}>
+        <Button kind="secondary" onClick={exportXlsx}>
           Tải Excel
         </Button>
       </div>
-      <ErrorBox error={r.error} />
+      <ErrorBox error={r.error ?? dlErr} />
       {r.data && (
         <>
           <DataTable

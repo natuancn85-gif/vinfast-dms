@@ -149,7 +149,14 @@ export function Products() {
     const t = setTimeout(() => setQ(text.trim()), 350);
     return () => clearTimeout(t);
   }, [text]);
-  useEffect(() => localStorage.setItem(COLS_KEY, JSON.stringify(cols)), [cols]);
+  // W44 vòng 5: trình duyệt chặn / đầy bộ nhớ thì bỏ qua, không làm hỏng màn hình.
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLS_KEY, JSON.stringify(cols));
+    } catch {
+      /* bỏ qua */
+    }
+  }, [cols]);
   const query = { q, warehouseId: wh, groupName: group, stock, createdFrom: from, createdTo: to, supplier, brand, location, kinds: kinds.join(','), gift, status, limit: String(size), offset: String(page * size) };
   const clean = Object.fromEntries(Object.entries(query).filter(([, v]) => v)) as Record<string, string>;
   // W31: về trang 1 khi đổi điều kiện lọc.
@@ -326,7 +333,7 @@ export function Products() {
               <div className="col-picker card">
                 {COLS.map(([c, l]) => (
                   <label key={c}>
-                    <input type="checkbox" checked={show(c)} onChange={(e) => setCols((cs) => (e.target.checked ? COLS.map(([k]) => k).filter((k) => k === c || cs.includes(k)) : cs.filter((x) => x !== c)))} /> {l}
+                    <input type="checkbox" checked={show(c)} onChange={(e) => setCols((cs) => (e.target.checked ? COLS.map(([k]) => k).filter((k) => k === c || cs.includes(k)) : cs.filter((x) => x !== c).length ? cs.filter((x) => x !== c) : cs))} /* W44 vòng 2: giữ ít nhất một cột */ /> {l}
                   </label>
                 ))}
               </div>

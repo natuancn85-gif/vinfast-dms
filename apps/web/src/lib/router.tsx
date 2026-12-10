@@ -30,7 +30,7 @@ export function match(pattern: string, path: string): Record<string, string> | n
   for (let i = 0; i < a.length; i++) {
     const pa = a[i]!;
     const pb = b[i]!;
-    if (pa.startsWith(':')) out[pa.slice(1)] = decodeURIComponent(pb);
+    if (pa.startsWith(':')) out[pa.slice(1)] = safeDecode(pb);
     else if (pa !== pb) return null;
   }
   return out;
@@ -42,4 +42,13 @@ export function Link({ to, children, ...rest }: { to: string; children: ReactNod
       {children}
     </a>
   );
+}
+
+/** W44 vòng 2 (Gemini): đường dẫn có "%" lỗi (gõ tay, chép hỏng) thì giữ nguyên chữ, không làm văng màn hình. */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }

@@ -195,7 +195,9 @@ export async function resolveStubs(tx: Tx, engine: PostingEngine, branchId: stri
     .select({ l: receiptLines })
     .from(receiptLines)
     .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
-    .where(and(eq(receipts.branchId, branchId), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt), isNotNull(receiptLines.serial)));
+    .where(and(eq(receipts.branchId, branchId), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt), isNotNull(receiptLines.serial)))
+    // W44 vòng 3 (Gemini): hai lần thả file DO cùng lúc → khóa dòng xe nhận tạm; lần sau chờ rồi thấy đã chốt (không ghi GRV, nợ VinFast hai lần).
+    .for('update', { of: receiptLines });
   let fixed = 0;
   for (const { l } of stubs) {
     const d = (await tx.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, l.serial!)).orderBy(desc(dmsDeliveryOrderLines.updatedAt))).find((x) => !isCancelledDo(x.dmsStatus));
@@ -348,6 +350,8 @@ export async function receiveManual(
       if (k === 'vehicle' || k === 'battery') throw new DomainError('RECEIPT_USE_DO', `Mã ${l.productCode} là hàng VinFast theo serial: nhận theo đơn giao hàng.`);
       if (k === 'labor') throw new DomainError('RECEIPT_LABOR', `Mã ${l.productCode} là công việc xưởng, không nhập kho.`);
       const qty = new Decimal(l.qty);
+      // W44 vòng 1 (Gemini): dòng số lượng 0 không nhập gì, chỉ làm rác phiếu và sổ kho.
+      if (qty.lte(0)) throw new DomainError('VALIDATION_FAILED', `Mã ${l.productCode}: số lượng nhập phải lớn hơn 0.`);
       const unit = money(l.unitCost);
       const value = unit.mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       stock.push({ warehouseId: wh.id, itemKind: k, productCode: l.productCode, qty, value });

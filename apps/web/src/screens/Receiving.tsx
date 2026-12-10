@@ -7,7 +7,7 @@ import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
 import { Button, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, ApiError, newKey } from '../lib/api';
-import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtMoney, fmtQty, oneDot } from '../lib/format';
 import { sendOrQueue } from '../lib/offline-queue';
 import { useSession } from '../lib/session';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
@@ -204,8 +204,9 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         body: { warehouseId: wh, vehicles: ok.map((v) => ({ vin: v.vin, engineNo: v.engineNo || undefined, batterySerial: v.batterySerials[0] || undefined, productCode: v.productCode ?? undefined })) },
       });
       if (r.queued) setQueued(true);
-      else setDone(`Đã nhận ${ok.length} xe.`);
-      setList([]);
+      else setDone(`Đã nhận ${ok.length} xe.${list.length > ok.length ? ` Còn ${list.length - ok.length} dòng chưa xong số khung vẫn giữ lại bên dưới.` : ''}`);
+      // W44 vòng 8 (Gemini): dòng xe đang nhập dở / số khung lỗi không gửi đi thì giữ lại, đừng xóa mất.
+      setList(list.filter((v) => !ok.includes(v)));
       setKey(crypto.randomUUID());
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -517,7 +518,9 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       if (it.kind === 'labor') throw new Error(`${it.productCode} là công việc xưởng, không nhập kho.`);
       const r = await api<{ rows: ProductRow[] }>('/catalog/products', { query: { code: it.productCode, limit: '1', ...(wh ? { warehouseId: wh } : {}) } });
       const p = r.rows.find((x) => x.productCode === it.productCode);
-      if (p) add(p);
+      // W44 vòng 8 (Gemini): không thấy mã thì báo, đừng im lặng.
+      if (!p) throw new Error(`Không tìm thấy mã ${it.productCode} trong danh mục để nhập.`);
+      add(p);
     } catch (e) {
       setErr(e as Error);
     }
@@ -593,7 +596,7 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
                   <td className="small">{l.spec}</td>
                   <td className="num">{fmtQty(l.onHand)}</td>
                   <td>
-                    <Input aria-label={`Số lượng ${l.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 80, textAlign: 'center' }} />
+                    <Input aria-label={`Số lượng ${l.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: oneDot(e.target.value) })} style={{ width: 80, textAlign: 'center' }} />
                   </td>
                   <td>
                     <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} style={{ width: 120, textAlign: 'right' }} />

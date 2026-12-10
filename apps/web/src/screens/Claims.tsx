@@ -324,7 +324,7 @@ export function ClaimBatch({ id }: { id: string }) {
   if (!v) return <Page title="Đợt claim">{r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading />}</Page>;
   const b = v.batch;
   const editable = b.status === 'draft' || b.status === 'built';
-  const savedFiles = files ?? (b.dossier ? (JSON.parse(b.dossier) as { name: string; bytes: number }[]) : null);
+  const savedFiles = files ?? parseDossier(b.dossier);
   const setLine = (l: BatchLine, patch: { included?: boolean; invoiceNo?: string }) => run('Đã lưu.', () => api(`/claim-batches/${b.id}/lines`, { body: { lines: [{ vehicleSaleId: l.vehicleSaleId, ...patch }] } }));
   const sendFiles = (kind: 'invoice' | 'thanks', list: FileList | null) =>
     list?.length &&
@@ -484,4 +484,16 @@ export function ClaimBatch({ id }: { id: string }) {
       )}
     </Page>
   );
+}
+
+
+// W44 vòng 1 (Gemini): hồ sơ hỏng không làm trắng màn hình đợt claim.
+function parseDossier(raw: string | null | undefined): { name: string; bytes: number }[] | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return Array.isArray(v) ? (v as { name: string; bytes: number }[]) : null;
+  } catch {
+    return null;
+  }
 }

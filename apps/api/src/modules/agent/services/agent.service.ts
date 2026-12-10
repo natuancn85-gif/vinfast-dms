@@ -130,16 +130,17 @@ export async function submitCommand(
   auth: AuthService,
   p: { key: string; branchId: string; userId: string; actor: string; kind: string; params: unknown; source: 'user' | 'ai'; prompt?: string; now: Date },
 ) {
+  // W44 vòng 5: kiểm quyền trước khi trả lại lệnh trùng khóa: người đã bị bỏ quyền không đọc lại được kết quả lệnh cũ.
+  const d = def(p.kind);
+  if (!(await auth.can(p.userId, p.branchId, d.permission))) throw new DomainError('FORBIDDEN', d.writes ? 'Bạn không có quyền làm việc này.' : 'Bạn không có quyền xem việc này.', 403);
   const [old] = await db.select().from(agentCommands).where(eq(agentCommands.id, p.key));
   if (old) {
     if (old.branchId !== p.branchId || old.kind !== p.kind) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
     return { command: old, duplicate: true };
   }
-  const d = def(p.kind);
   const parsed = d.params.safeParse(p.params ?? {});
   if (!parsed.success) throw new DomainError('AGENT_PARAMS_INVALID', `Tham số lệnh không đúng: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
-  // W23: lệnh ghi cũng phải có quyền làm việc đó (vd claims.manage), không chỉ agent.use: tránh đẩy lệnh ghi lên hộp duyệt khi không thuộc bộ phận.
-  if (!(await auth.can(p.userId, p.branchId, d.permission))) throw new DomainError('FORBIDDEN', d.writes ? 'Bạn không có quyền làm việc này.' : 'Bạn không có quyền xem việc này.', 403);
+  // W23: lệnh ghi cũng phải có quyền làm việc đó (vd claims.manage), không chỉ agent.use (đã kiểm ở trên).
   // W16: hai lần gửi cùng khóa đến cùng lúc: lần sau trả lại lệnh đã có (không báo lỗi trùng khóa).
   const [ins] = await db
     .insert(agentCommands)

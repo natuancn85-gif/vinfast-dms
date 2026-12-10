@@ -12,6 +12,7 @@ import { api } from '../lib/api';
 import { fmtDate, fmtDateTime } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
+import { csvCell } from '../lib/csv';
 
 interface Meta {
   branches: { id: string; name: string }[];
@@ -54,7 +55,7 @@ function rangeOf(t: TimeValue) {
 }
 
 function exportCsv(rows: Row[], from: string, to: string) {
-  const esc = (v: string) => (/[",\n;]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const esc = csvCell;
   const head = ['Thời gian', 'Nhân viên', 'Họ tên', 'Tính năng', 'Thao tác', 'Chi nhánh', 'Địa chỉ IP', 'Thiết bị', 'Chi tiết'];
   const body = rows.map((r) => [fmtDateTime(r.at), r.username, r.fullName ?? '', r.featureLabel, r.opLabel, r.branchName ?? '', r.ip ?? '', r.device ?? '', r.detail]);
   const csv = '﻿' + [head, ...body].map((x) => x.map((v) => esc(String(v))).join(',')).join('\n');

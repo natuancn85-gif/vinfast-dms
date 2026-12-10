@@ -101,7 +101,13 @@ export async function listPriceBooks(db: Db, branchId: string) {
   });
 }
 
+/** W44 vòng 3 (Gemini): ngày hết hạn trước ngày bắt đầu = bảng giá không bao giờ áp dụng → báo lỗi ngay. */
+function assertBookDates(from: string | null | undefined, to: string | null | undefined) {
+  if (from && to && to < from) throw new DomainError('VALIDATION_FAILED', 'Ngày kết thúc bảng giá phải từ ngày bắt đầu trở đi.');
+}
+
 export async function createPriceBook(db: Db, branchId: string, dto: PriceBookIn, userId: string, actor: string) {
+  assertBookDates(dto.validFrom, dto.validTo);
   const companyId = await companyOf(db, branchId);
   await assertBranches(db, companyId, dto.branchIds ?? []);
   return db.transaction(async (tx) => {
@@ -139,6 +145,7 @@ export async function updatePriceBook(db: Db, branchId: string, id: string, dto:
   return db.transaction(async (tx) => {
     const [old] = await tx.select().from(priceBooks).where(and(eq(priceBooks.id, id), eq(priceBooks.companyId, companyId)));
     if (!old) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
+    assertBookDates(dto.validFrom !== undefined ? dto.validFrom : old.validFrom, dto.validTo !== undefined ? dto.validTo : old.validTo);
     if (userId) {
       await assertBookScope(tx, userId, await bookTargets(tx, companyId, old.branchIds));
       if (dto.branchIds) {
@@ -161,18 +168,21 @@ export async function updatePriceBook(db: Db, branchId: string, id: string, dto:
 }
 
 /** Đặt / bỏ giá từng mã trong bảng giá (giá trống = bỏ mã khỏi bảng, bán theo giá chung). */
-export async function setBookPrices(db: Db, branchId: string, id: string, lines: { productCode: string; price: string | null }[], userId: string, actor: string) {
+export async function setBookPrices(db: Db, branchId: string, id: string, input: { productCode: string; price: string | null }[], userId: string, actor: string) {
   const companyId = await companyOf(db, branchId);
   return db.transaction(async (tx) => {
     const [b] = await tx.select().from(priceBooks).where(and(eq(priceBooks.id, id), eq(priceBooks.companyId, companyId)));
     if (!b) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
     const targets = await bookTargets(tx, companyId, b.branchIds);
     await assertBookScope(tx, userId, targets);
-    const codes = [...new Set(lines.map((l) => l.productCode))];
-    const found = await tx.select({ id: items.id, code: items.productCode }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
-    const byCode = new Map(found.map((f) => [f.code, f.id]));
-    const missing = codes.filter((c) => !byCode.has(c));
+    // W44 vòng 1 (Gemini): mã dán vào khác hoa / thường với danh mục ("pt-001" và "PT-001") vẫn nhận, như tra mã ở nơi khác.
+    const ups = [...new Set(input.map((l) => l.productCode.trim().toUpperCase()))];
+    const found = await tx.select({ id: items.id, code: items.productCode }).from(items).where(and(eq(items.companyId, companyId), inArray(sql`upper(${items.productCode})`, ups)));
+    const byUp = new Map(found.map((f) => [f.code.toUpperCase(), f]));
+    const missing = ups.filter((c) => !byUp.has(c));
     if (missing.length) throw new DomainError('ITEM_NOT_FOUND', `Không có mã: ${missing.slice(0, 5).join(', ')}.`, 404);
+    const lines = input.map((l) => ({ ...l, productCode: byUp.get(l.productCode.trim().toUpperCase())!.code }));
+    const byCode = new Map(found.map((f) => [f.code, f.id]));
     await assertBookDrops(
       tx,
       branchId,

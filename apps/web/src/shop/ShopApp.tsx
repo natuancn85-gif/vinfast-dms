@@ -155,8 +155,9 @@ export function ShopApp() {
   useEffect(() => {
     if (!branchId) return;
     localStorage.setItem(BRANCH_KEY, branchId);
+    setErr(null); // W44 vòng 4 (Gemini): đổi cửa hàng thì bỏ báo lỗi của cửa hàng trước.
     setVehicles(null);
-    get<ShopVehicle[]>(`/shop/vehicles?branchId=${branchId}`)
+    get<ShopVehicle[]>(`/shop/vehicles?branchId=${encodeURIComponent(branchId)}`)
       .then(setVehicles)
       .catch((e: Error) => setErr(e.message));
   }, [branchId]);

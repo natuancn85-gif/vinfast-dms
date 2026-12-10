@@ -535,6 +535,8 @@ export async function bookGsm(db: Db, engine: PostingEngine, p: { key: string; b
     if (!g || g.branchId !== p.branchId) throw new DomainError('GSM_NOT_FOUND', `Không có hồ sơ GSM ${p.dmsGsmNo} trong file DMS của chi nhánh.`, 404);
     if (!gsmApproved(g.dmsStatus)) throw new DomainError('GSM_NOT_APPROVED', `Hồ sơ ${g.dmsGsmNo} chưa được VinFast duyệt (${g.dmsStatus}).`);
     const amount = D(g.amount);
+    // W44 vòng 5 (Gemini): file DMS ghi 0đ / số âm thì không ghi sổ (như ĐXBH): báo để người làm kiểm lại file.
+    if (amount.lte(0)) throw new DomainError('GSM_AMOUNT_INVALID', `Hồ sơ GSM ${g.dmsGsmNo} có số tiền ${amount.toFixed(0)}đ trên file DMS: kiểm lại file, chưa ghi sổ.`);
     const doc = await engine.post(
       {
         id: p.key,

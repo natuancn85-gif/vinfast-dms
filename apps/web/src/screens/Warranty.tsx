@@ -140,7 +140,7 @@ function Decision({ d }: { d: Dossier }) {
         </Field>
         <Input placeholder="Ghi chú" value={note} onChange={(e) => setNote(e.target.value)} />
         <ErrorBox error={err} />
-        <Button busy={busy} disabled={!amount} onClick={go}>
+        <Button busy={busy} disabled={/^0*$/.test(amount)} onClick={go}>
           Ghi quyết định
         </Button>
       </div>

@@ -13,7 +13,7 @@ import { ItemSearch, specOf } from '../components/ItemSearch';
 import { ScanInput } from '../components/ScanInput';
 import { Button, ErrorBox, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, ApiError } from '../lib/api';
-import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
+import { fmtDateTime, fmtMoney, fmtQty, oneDot } from '../lib/format';
 import { sendOrQueue } from '../lib/offline-queue';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
@@ -89,7 +89,7 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
   const [partQty, setPartQty] = useState<Record<string, string>>({});
   const got = (code: string) => partQty[code] ?? left[code] ?? '0';
   const partsShort = Object.keys(left).filter((c) => Number(got(c)) < Number(left[c]));
-  const partsBad = Object.keys(left).some((c) => !/^\d+$/.test(got(c)) || Number(got(c)) > Number(left[c]));
+  const partsBad = Object.keys(left).some((c) => !/^\d+(\.\d{1,3})?$/.test(got(c)) || Number(got(c)) > Number(left[c]));
   const missing = [...serials.filter((s) => !seen.includes(s)), ...partsShort];
   const takenSomething = seen.length > 0 || Object.keys(left).some((c) => Number(got(c)) > 0);
   const go = async (partial = false) => {
@@ -108,7 +108,8 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
         onDone();
       }
     } catch (e) {
-      setKey(crypto.randomUUID());
+      // W44 vòng 2 (Gemini): như phiếu chuyển — rớt mạng / máy chủ lỗi thì giữ khóa (có thể đã nhận rồi), chỉ đổi khi bị từ chối rõ (4xx).
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) setKey(crypto.randomUUID());
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -133,7 +134,7 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
         <label key={c} className="row small">
           <span className="mono">{c}</span>
           <span>thực nhận (còn chờ {fmtQty(left[c]!)})</span>
-          <Input inputMode="numeric" aria-label={`Thực nhận ${c}`} value={got(c)} onChange={(e) => setPartQty({ ...partQty, [c]: e.target.value.trim() })} style={{ width: 80 }} />
+          <Input inputMode="decimal" aria-label={`Thực nhận ${c}`} value={got(c)} onChange={(e) => setPartQty({ ...partQty, [c]: oneDot(e.target.value) })} style={{ width: 80 }} />
         </label>
       ))}
       {serials.length > 0 && <ScanInput mode="code" label="Quét xe / pin nhận được" onScan={(s) => setSeen((x) => (x.includes(s) ? x : [...x, s]))} />}
@@ -583,7 +584,8 @@ export function TransferEditor({ id }: { id?: string }) {
   const qtyOf = (l: EdLine) => (l.serialTracked ? l.serials.length : Number(l.qty) || 0);
   const totalQty = lines.reduce((s, l) => s + qtyOf(l), 0);
   const totalValue = lines.reduce((s, l) => s + qtyOf(l) * (costOf(l.productCode) ?? 0), 0);
-  const over = lines.filter((l) => !l.serialTracked && qtyOf(l) > Number(stockOf(l.productCode)?.qty ?? 0));
+  // W44 vòng 5 (Gemini): chưa tải xong tồn kho đi thì chưa báo "chuyển nhiều hơn tồn" (nút Hoàn thành chờ tải xong).
+  const over = stock.data ? lines.filter((l) => !l.serialTracked && qtyOf(l) > Number(stockOf(l.productCode)?.qty ?? 0)) : [];
   const body = () => ({
     fromWarehouseId: fromWh,
     toBranchId: toBranch,
@@ -781,7 +783,7 @@ export function TransferEditor({ id }: { id?: string }) {
             <Button kind="secondary" busy={busy} disabled={!ok} onClick={() => save(false)}>
               Lưu tạm
             </Button>
-            <Button busy={busy} disabled={!ok || over.length > 0} onClick={() => save(true)}>
+            <Button busy={busy} disabled={!ok || over.length > 0 || stock.loading} onClick={() => save(true)}>
               Hoàn thành
             </Button>
           </div>

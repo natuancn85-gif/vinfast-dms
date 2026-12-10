@@ -219,8 +219,13 @@ describe.skipIf(!TEST_DB_URL)('W10: sửa theo kiểm toán Gemini lần 2', () 
     expect((await call('thungan', 'POST', `/vehicle-sales/${id}/deliver`, ho, randomUUID())).body.sale.status).toBe('delivered');
     const inStock = async () => Number((await pool.query(`select coalesce(sum(qty),0) n from stock_ledger where serial = $1`, [VIN_A])).rows[0].n);
     expect(await inStock()).toBe(0);
-    const r = await call('quanly', 'POST', `/vehicle-sales/${id}/return-delivery`, { reason: 'giao nhầm màu' }, randomUUID());
+    // W44 vòng 6: khóa chống trùng là mã của chứng từ khác (chính đơn bán) → báo trùng khóa, không giả vờ đã nhận lại xe.
+    const reuse = await call('quanly', 'POST', `/vehicle-sales/${id}/return-delivery`, { reason: 'giao nhầm màu' }, (await pool.query(`select id from documents where doc_type = 'BX' and payload->>'vehicleSaleId' = $1`, [id])).rows[0].id);
+    expect([reuse.status, reuse.body.code, await inStock()]).toEqual([409, 'IDEMPOTENCY_CONFLICT', 0]);
+    const rk = randomUUID();
+    const r = await call('quanly', 'POST', `/vehicle-sales/${id}/return-delivery`, { reason: 'giao nhầm màu' }, rk);
     expect([r.status, r.body.sale.status, await inStock()]).toEqual([201, 'vin_matched', 1]);
+    expect((await call('quanly', 'POST', `/vehicle-sales/${id}/return-delivery`, { reason: 'giao nhầm màu' }, rk)).body.duplicate).toBe(true);
     expect(await sum('revenue_vehicle', 'BX')).toBe('0');
     expect((await call('thungan', 'POST', `/vehicle-sales/${id}/deliver`, ho, randomUUID())).body.sale.status).toBe('delivered');
     expect(await inStock()).toBe(0);

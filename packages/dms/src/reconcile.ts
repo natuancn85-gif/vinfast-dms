@@ -194,6 +194,8 @@ export function reconcileSales(pm: PmSale[], dms: DmsSale[], opt: { now: Date; a
   const pairs: { p: PmSale; d: DmsSale; rank: number; gap: number }[] = [];
   for (const p of pm.filter((x) => !x.dmsSoCode))
     for (const d of free()) {
+      // W44 vòng 1 (Gemini): đơn DMS đã hủy (VD đơn cũ cùng số khung) không ghép vào đơn đang bán, kẻo giữ mất chỗ của đơn DMS mới.
+      if (d.dmsStatus === 'Đã hủy') continue;
       if (p.vin && d.vin === p.vin) pairs.push({ p, d, rank: 0, gap: 0 });
       else if (d.customerPhone === p.customerPhone && d.model === p.model && d.createdAt && Math.abs(dayDiff(d.createdAt, p.createdAt)) <= 1)
         pairs.push({ p, d, rank: 1, gap: Math.abs(d.createdAt.getTime() - p.createdAt.getTime()) });
