@@ -260,7 +260,12 @@ export async function returnSale(
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
-    if (old) return { docNo: old.docNo, duplicate: true };
+    if (old) {
+      // W44 vòng 6 (Gemini): khóa đã dùng cho chứng từ khác (chi nhánh khác, loại khác, đơn khác) thì báo, không giả vờ đã trả hàng.
+      if (old.branchId !== p.branchId || old.docType !== 'TH' || (old.payload as { saleId?: string } | null)?.saleId !== p.saleId)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Mã chống trùng đã dùng cho thao tác khác. Tải lại trang rồi làm lại.', 409);
+      return { docNo: old.docNo, duplicate: true };
+    }
     const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');

@@ -24,6 +24,9 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
     const stock: StockLine[] = [];
     const saved: { itemKind: string; productCode: string; serial: string | null; qty: string; value: string }[] = [];
     await lockStocks(tx, wh.id, p.dto.lines.flatMap((l) => ('productCode' in l ? [l.productCode] : [])));
+    // W44 vòng 6 (Gemini): khóa theo số khung (cùng khóa với ghép số khung / nhận xe) để không vừa xuất vừa ghép cho khách cùng lúc.
+    for (const vin of [...new Set(p.dto.lines.flatMap((l) => ('serial' in l ? [l.serial.toUpperCase()] : [])))].sort())
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vin:' + vin}))`);
     const seen = new Set<string>();
     for (const l of p.dto.lines) {
       if ('serial' in l) {

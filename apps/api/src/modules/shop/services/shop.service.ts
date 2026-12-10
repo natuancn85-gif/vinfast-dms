@@ -172,8 +172,10 @@ export async function updateLead(db: Db, p: { branchId: string; id: string; user
     let saleCustomer: string | null = null;
     if (d.status === 'won') {
       if (!d.vehicleSaleId) throw new DomainError('LEAD_SALE_REQUIRED', 'Gắn đơn bán xe đã chốt.');
-      const [s] = await tx.select({ branchId: vehicleSales.branchId, customerId: vehicleSales.customerId }).from(vehicleSales).where(eq(vehicleSales.id, d.vehicleSaleId));
+      const [s] = await tx.select({ branchId: vehicleSales.branchId, customerId: vehicleSales.customerId, status: vehicleSales.status }).from(vehicleSales).where(eq(vehicleSales.id, d.vehicleSaleId));
       if (!s || s.branchId !== p.branchId) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
+      // W44 vòng 6 (Gemini): đơn đã hủy không tính là chốt được khách online.
+      if (s.status === 'cancelled') throw new DomainError('VEHICLE_SALE_CANCELLED', 'Đơn bán xe này đã hủy: gắn đơn đang còn hiệu lực.');
       saleCustomer = s.customerId;
     }
     const [r] = await tx

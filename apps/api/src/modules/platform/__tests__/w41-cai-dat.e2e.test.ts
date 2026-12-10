@@ -203,6 +203,8 @@ describe.skipIf(!TEST_DB_URL)('W41: Cài đặt: lịch sử thao tác, thiết 
     const yesterday = vnDay(new Date(Date.now() - 86400_000));
     // Không khóa được ngày hôm nay / tương lai; người không quản lý công ty không khóa được.
     expect((await call('chu41', 'PUT', '/settings/book-lock', { lockedUntil: vnDay(new Date()) })).status).toBe(400);
+    // W44 vòng 6: ngày không có thật trên lịch → 400, không thành lỗi máy chủ.
+    expect((await call('chu41', 'PUT', '/settings/book-lock', { lockedUntil: '2025-02-30' })).status).toBe(400);
     expect((await call('ql41', 'PUT', '/settings/book-lock', { lockedUntil: yesterday })).status).toBe(403);
     expect((await call('chu41', 'PUT', '/settings/book-lock', { lockedUntil: yesterday })).status).toBe(200);
     expect((await call('bh41', 'GET', '/settings/book-lock')).body.lockedUntil).toBe(yesterday);

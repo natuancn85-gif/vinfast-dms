@@ -150,6 +150,9 @@ describe.skipIf(!TEST_DB_URL)('W40: sửa theo kiểm toán Gemini vòng 1', () 
     expect((await call('quanly', 'POST', `/pos/sales/${saleId}/cancel`, { reason: 'khách hủy' }, randomUUID())).body.code).toBe('SALE_INVOICED');
     const r = await call('quanly', 'POST', `/pos/sales/${saleId}/return`, { lines: [{ productCode: 'PT-W40-A', qty: '1' }], method: 'bank', bankRef: 'FT26W40HOAN1', reason: 'khách trả' }, randomUUID());
     expect(r.body).toMatchObject({ duplicate: false });
+    // W44 vòng 6: khóa chống trùng là mã chứng từ bán (BL) của chính đơn: báo trùng khóa, không giả vờ đã trả hàng.
+    const reuse = await call('quanly', 'POST', `/pos/sales/${saleId}/return`, { lines: [{ productCode: 'PT-W40-A', qty: '1' }], method: 'cash', reason: 'khách trả' }, saleId);
+    expect([reuse.status, reuse.body.code]).toEqual([409, 'IDEMPOTENCY_CONFLICT']);
     const a = (await pool.query(`select message from alerts where code = 'RETURN_ON_INVOICED_SALE'`)).rows;
     expect(a).toHaveLength(1);
     expect(a[0].message).toContain('HD0000123');

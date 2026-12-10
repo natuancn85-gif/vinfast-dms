@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Decimal } from '@vin/shared';
 import { freshDb, TEST_DB_URL } from '../../../test-kit/db.js';
 import { PostingEngine } from '../../ledger/index.js';
-import { createTransfer, receiveTransfer } from '../services/transfer.service.js';
+import { createTransfer, receiveTransfer, searchTransfers } from '../services/transfer.service.js';
 
 const VIN = 'RPXV6AAA000000955';
 
@@ -39,5 +39,9 @@ describe.skipIf(!TEST_DB_URL)('W44 vòng 5: mã chống trùng khi nhận chuy�
     const key = randomUUID();
     expect((await receiveTransfer(env.db, engine, { ...base, key })).transfer.status).toBe('received');
     expect((await receiveTransfer(env.db, engine, { ...base, key })).duplicate).toBe(true);
+  });
+
+  it('W44 vòng 6: không có chi nhánh nào được xem kho → danh sách phiếu chuyển trống, không lỗi SQL', async () => {
+    expect(await searchTransfers(env.db, { branchIds: [] })).toEqual({ rows: [], summary: { count: 0, value: '0', qty: '0' } });
   });
 });

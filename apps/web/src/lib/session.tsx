@@ -1,7 +1,7 @@
 /** Phiên đăng nhập: người dùng, chi nhánh được làm, chi nhánh đang chọn, quyền ở chi nhánh đó. */
 import { hasPermission } from '@vin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, onUnauthorized, store } from './api';
+import { api, ApiError, onUnauthorized, store } from './api';
 import { setQueueUser } from './offline-queue';
 
 export interface BranchAccess {
@@ -71,7 +71,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // W20: tải lại trang vẫn phải đổi mật khẩu tạm (máy chủ cũng chặn mọi việc khác).
         setMustChange(!!r.mustChangePassword);
       })
-      .catch(() => (store.token = null))
+      // W44 vòng 6 (Gemini): mất mạng lúc mở app thì giữ phiên (chỉ máy chủ báo hết phiên 401 mới xóa đăng nhập).
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) store.token = null;
+      })
       .finally(() => setLoading(false));
   }, []);
 

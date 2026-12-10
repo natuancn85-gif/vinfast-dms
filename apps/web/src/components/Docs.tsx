@@ -13,7 +13,9 @@ export async function uploadDoc(file: File): Promise<string> {
   return (await api<{ ref: string }>('/photos', { method: 'POST', body: fd })).ref;
 }
 export function DocLinks({ docs }: { docs: { ref: string; name: string }[] }) {
+  const [err, setErr] = useState<Error | null>(null);
   const open = async (ref: string) => {
+    setErr(null);
     // W44 vòng 2 (Gemini): mở tab ngay lúc bấm (trình duyệt chặn cửa sổ mở sau khi chờ tải), tải xong mới gắn file vào.
     const win = window.open('', '_blank');
     try {
@@ -23,11 +25,14 @@ export function DocLinks({ docs }: { docs: { ref: string; name: string }[] }) {
       else Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener' }).click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000); // W43 (Gemini vòng 7): trả bộ nhớ sau khi tab đã mở
     } catch (e) {
+      // W44 vòng 6 (Gemini): mở tệp lỗi (hết quyền, mất mạng) thì báo tại chỗ, không để lỗi trôi mất.
       win?.close();
-      throw e;
+      setErr(e as Error);
     }
   };
   return (
+    <>
+    {err ? <ErrorBox error={err} /> : null}
     <ul className="small">
       {docs.map((d) => (
         <li key={d.ref}>
@@ -37,6 +42,7 @@ export function DocLinks({ docs }: { docs: { ref: string; name: string }[] }) {
         </li>
       ))}
     </ul>
+    </>
   );
 }
 /** W24/W27: tải tài liệu kèm (ảnh / PDF). Nút to dễ bấm. Ảnh có mã QR căn cước → báo lên để tự điền khách. */

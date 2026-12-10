@@ -11,3 +11,35 @@ describe('W44 vòng 5: số lượng dòng lệnh xưởng', () => {
     expect(Number.isNaN(Number(oneDot('1.2.3')))).toBe(false);
   });
 });
+
+describe('W44 vòng 6: mở app lúc mất mạng', () => {
+  it('lỗi mạng khi hỏi phiên → giữ đăng nhập (không xóa token); máy chủ báo 401 mới xóa', async () => {
+    const { cleanup, render, screen } = await import('@testing-library/react');
+    const { vi } = await import('vitest');
+    const { App } = await import('../App');
+    const { SessionProvider } = await import('../lib/session');
+    localStorage.setItem('vin.token', 't-giu');
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    render(
+      <SessionProvider>
+        <App />
+      </SessionProvider>,
+    );
+    await screen.findAllByText(/Đăng nhập/);
+    expect(localStorage.getItem('vin.token')).toBe('t-giu');
+    cleanup();
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ code: 'UNAUTHORIZED', message: 'hết phiên' }), { status: 401 }));
+    render(
+      <SessionProvider>
+        <App />
+      </SessionProvider>,
+    );
+    await screen.findAllByText(/Đăng nhập/);
+    expect(localStorage.getItem('vin.token')).toBeNull();
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+});

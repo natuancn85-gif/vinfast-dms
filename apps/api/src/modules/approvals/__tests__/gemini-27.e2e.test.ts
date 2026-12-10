@@ -93,6 +93,10 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 12', () => {
       )
     ).rows[0].id;
     const lead = (await pool.query(`insert into online_leads (branch_id, kind, name, phone, consent_at) values ($1, 'consult', 'Khách Web Giả G12', '0900000912', now()) returning id`, [env.hb.branchId])).rows[0].id;
+    // W44 vòng 6: đơn đã hủy không gắn chốt được.
+    await pool.query(`update vehicle_sales set status = 'cancelled' where id = $1`, [sale]);
+    expect((await call('quanly', 'POST', `/online-leads/${lead}/status`, { status: 'won', vehicleSaleId: sale })).body.code).toBe('VEHICLE_SALE_CANCELLED');
+    await pool.query(`update vehicle_sales set status = 'ordered' where id = $1`, [sale]);
     const r = await call('quanly', 'POST', `/online-leads/${lead}/status`, { status: 'won', vehicleSaleId: sale });
     expect([r.status, r.body?.message]).toEqual([201, undefined]);
     expect((await pool.query(`select customer_id from online_leads where id = $1`, [lead])).rows[0].customer_id).toBe(cus);

@@ -25,6 +25,11 @@ export async function getBookLock(db: Db, branchId: string) {
 
 export async function setBookLock(db: Db, actor: { username: string }, branchId: string, dto: { lockedUntil: string | null; reason?: string }) {
   const today = vnDay(new Date());
+  // W44 vòng 6 (Gemini): ngày phải có thật trên lịch (2026-02-30 không lọt xuống CSDL thành lỗi máy chủ).
+  if (dto.lockedUntil) {
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(dto.lockedUntil) ? new Date(`${dto.lockedUntil}T00:00:00Z`) : null;
+    if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== dto.lockedUntil) throw new DomainError('VALIDATION_FAILED', 'Ngày khóa sổ không đúng.');
+  }
   if (dto.lockedUntil && dto.lockedUntil >= today) throw new DomainError('VALIDATION_FAILED', 'Chỉ khóa sổ được những ngày đã qua (trước hôm nay).');
   if (dto.lockedUntil && Number.isNaN(Date.parse(dto.lockedUntil))) throw new DomainError('VALIDATION_FAILED', 'Ngày khóa sổ không đúng.');
   return db.transaction(async (tx) => {

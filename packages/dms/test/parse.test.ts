@@ -39,6 +39,18 @@ describe('nhận diện màn hình theo tên cột', () => {
     }
   });
 
+  it('W44 vòng 6: dòng thật bắt đầu bằng "Cộng…"/"Tổng…" mà có lỗi vẫn hiện lỗi, không bị bỏ như dòng tổng', () => {
+    const head = ['STT', 'Trạng thái', 'Số khung', 'Số LSC', 'Biển số xe', 'Loại dịch vụ', 'Ngày mở LSC', 'Tổng tiền'];
+    const row = [1, 'Phát hành', VIN1, 'N64703-WO-261206-0001', '', 'Bảo dưỡng', '06/12/2026 08:10', '350.000'];
+    for (const first of ['Cộng tác viên A', 'Tổng kho 1']) {
+      const r = parseGrid([head, row, [first, 'Phát hành', '', '', '', '', '', 'abc']], { fileName: 'LenhSuaChua_N64703.xlsx' });
+      expect(r.rows).toHaveLength(2);
+      expect(r.rows[1]!.errors.length).toBeGreaterThan(0);
+    }
+    const ok = parseGrid([head, row, ['Tổng: 15 xe', '', '', '', '', '', '', 350000]], { fileName: 'LenhSuaChua_N64703.xlsx' });
+    expect(ok.rows).toHaveLength(1);
+  });
+
   it('W10b: tiền dạng chữ có 3 số lẻ sau dấu khác loại không nhân 1.000 lần', () => {
     const head = ['STT', 'Trạng thái', 'Số khung', 'Số LSC', 'Biển số xe', 'Loại dịch vụ', 'Ngày mở LSC', 'Tổng tiền'];
     const r = parseGrid([head, [1, 'Phát hành', VIN1, 'N64703-WO-261206-0001', '', 'Bảo dưỡng', '06/12/2026 08:10', '28.500.000,000']], { fileName: 'LenhSuaChua_N64703.xlsx' });

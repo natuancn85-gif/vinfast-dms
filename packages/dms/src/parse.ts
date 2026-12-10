@@ -4,7 +4,8 @@ import { SCREENS, type FieldSpec, type ScreenDef } from './screens.js';
 import { assertXlsxSafe, XlsxUnsafeError } from './xlsx-guard.js';
 
 /** Chữ đầu của dòng tổng cuối bảng. */
-const TOTAL_ROW = /^(t[oổ]ng( c[oộ]ng| s[oố])?|c[oộ]ng)\b\s*:?/i;
+// W44 vòng 6 (Gemini): cả ô phải là nhãn tổng (có thể kèm số): "Cộng tác viên A", "Tổng kho 1" là dòng thật, không bỏ.
+const TOTAL_ROW = /^(t[oổ]ng( c[oộ]ng| s[oố])?|c[oộ]ng)\s*:?\s*[\d.,\s]*(xe|d[oò]ng|m[uụ]c)?\s*$/iu;
 
 export type Grid = Cell[][];
 

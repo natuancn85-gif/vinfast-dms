@@ -416,6 +416,8 @@ export interface TransferQuery {
   limit?: number;
 }
 export async function searchTransfers(q: Db, p: TransferQuery) {
+  // W44 vòng 6 (Gemini): không có chi nhánh nào được xem kho → danh sách trống (không sinh "in ()" lỗi SQL).
+  if (!p.branchIds.length) return { rows: [], summary: { count: 0, value: '0', qty: '0' } };
   const ids = (l: string[]) => sql.join(l.map((x) => sql`${x}::uuid`), sql`, `);
   const conds = [sql`(t.from_branch_id in (${ids(p.branchIds)}) or t.to_branch_id in (${ids(p.branchIds)}))`];
   // Phiếu tạm (kể cả phiếu tạm đã hủy) chỉ bên tạo thấy.
