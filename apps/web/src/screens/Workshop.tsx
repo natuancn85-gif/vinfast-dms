@@ -585,7 +585,7 @@ function PartsMove({ ro, kind, onDone }: { ro: RoView; kind: 'issue' | 'return';
           <span style={{ flex: 1 }}>
             <strong>{l.productCode}</strong> dùng {fmtQty(l.qty)}, đã xuất {fmtQty(String(net(l)))}
           </span>
-          <Input aria-label={`${kind === 'issue' ? 'Xuất' : 'Trả'} ${l.productCode}`} inputMode="decimal" style={{ width: 80 }} value={qty[l.productCode] ?? ''} onChange={(e) => setQty({ ...qty, [l.productCode]: e.target.value.replace(/[^\d.]/g, '') })} />
+          <Input aria-label={`${kind === 'issue' ? 'Xuất' : 'Trả'} ${l.productCode}`} inputMode="decimal" style={{ width: 80 }} value={qty[l.productCode] ?? ''} onChange={(e) => setQty({ ...qty, [l.productCode]: oneDot(e.target.value) })} />
         </div>
       ))}
       <ErrorBox error={err} />

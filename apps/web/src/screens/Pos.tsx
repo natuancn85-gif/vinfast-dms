@@ -9,7 +9,7 @@ import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '..
 import { ScanInput } from '../components/ScanInput';
 import { Button, DataTable, ErrorBox, Field, Input, Notice, Page } from '../components/ui';
 import { api, ApiError } from '../lib/api';
-import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
+import { fmtDateTime, fmtMoney, fmtQty, oneDot } from '../lib/format';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
 import { useWarehouses, whLabel } from '../lib/warehouses';
@@ -86,7 +86,7 @@ function ReturnPanel({ sale, onDone }: { sale: RetailSale; onDone: () => void })
           <span style={{ flex: 1 }}>
             {l.code} (trả được {fmtQty(String(l.max))})
           </span>
-          <Input aria-label={`Trả ${l.code}`} inputMode="decimal" style={{ width: 80 }} value={qty[l.code] ?? ''} onChange={(e) => setQty({ ...qty, [l.code]: e.target.value.replace(/[^\d.]/g, '') })} />
+          <Input aria-label={`Trả ${l.code}`} inputMode="decimal" style={{ width: 80 }} value={qty[l.code] ?? ''} onChange={(e) => setQty({ ...qty, [l.code]: oneDot(e.target.value) })} />
         </label>
       ))}
       <Input placeholder="Lý do (bắt buộc)" aria-label="Lý do trả" value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -367,7 +367,7 @@ export function Pos() {
                   {l.item.name} · {fmtMoney(l.item.retailPrice)}
                 </span>
               </div>
-              <Input aria-label={`Số lượng ${l.item.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => patch(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 70 }} />
+              <Input aria-label={`Số lượng ${l.item.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => patch(i, { qty: oneDot(e.target.value) })} style={{ width: 70 }} />
               <div style={{ width: 120 }}>
                 <MoneyInput label={`Giảm ${l.item.productCode}`} value={l.discount} disabled={!can('pos.edit_discount')} title={can('pos.edit_discount') ? '' : 'Vai trò của bạn không được giảm giá'} onChange={(v) => patch(i, { discount: v })} />
               </div>
