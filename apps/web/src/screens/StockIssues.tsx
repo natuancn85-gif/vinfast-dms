@@ -261,7 +261,7 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
                     {'serial' in l ? (
                       '1 chiếc'
                     ) : (
-                      <Input aria-label={`Số lượng xuất ${l.productCode}`} inputMode="numeric" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...l, qty: e.target.value.replace(/[^\d.]/g, '') } : x)))} />
+                      <Input aria-label={`Số lượng xuất ${l.productCode}`} inputMode="numeric" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: e.target.value.replace(/[^\d.]/g, '') } : x)))} />
                     )}
                     {'productCode' in l && Number(l.qty) > Number(l.max) && <div className="error small">Quá số tồn</div>}
                   </td>

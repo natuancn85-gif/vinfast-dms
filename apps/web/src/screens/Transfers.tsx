@@ -108,7 +108,8 @@ function Incoming({ t, onDone }: { t: Transfer; onDone: () => void }) {
         onDone();
       }
     } catch (e) {
-      setKey(crypto.randomUUID());
+      // W44 vòng 2 (Gemini): như phiếu chuyển — rớt mạng / máy chủ lỗi thì giữ khóa (có thể đã nhận rồi), chỉ đổi khi bị từ chối rõ (4xx).
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) setKey(crypto.randomUUID());
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);

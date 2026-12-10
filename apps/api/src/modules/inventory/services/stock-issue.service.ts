@@ -83,7 +83,8 @@ export async function listStockIssues(db: Db, branchId: string, kind: 'internal'
   if (!rows.length) return [];
   const meta = await db.execute<{ id: string; doc_no: string | null; wh: string; who: string | null }>(sql`
     select s.id, d.doc_no, w.name wh, u.full_name who from stock_issues s join warehouses w on w.id = s.warehouse_id
-    left join documents d on d.id = s.doc_id left join users u on u.id = s.created_by where s.branch_id = ${branchId} and s.kind = ${kind}`);
+    left join documents d on d.id = s.doc_id left join users u on u.id = s.created_by
+    where s.id in (${sql.join(rows.map((r) => sql`${r.id}::uuid`), sql`, `)})`); // W44 vòng 2 (Gemini): chỉ đọc phần phụ của 2000 phiếu đang hiện, không quét cả bảng
   const m = new Map(meta.rows.map((r) => [r.id, r]));
   const codes = [...new Set(rows.flatMap((r) => (r.lines as { productCode: string }[]).map((l) => l.productCode)))];
   // W32: dòng phiếu đủ thông tin hàng (tên, ĐVT, thông số) theo danh mục của công ty.

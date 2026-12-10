@@ -326,7 +326,7 @@ export function Products() {
               <div className="col-picker card">
                 {COLS.map(([c, l]) => (
                   <label key={c}>
-                    <input type="checkbox" checked={show(c)} onChange={(e) => setCols((cs) => (e.target.checked ? COLS.map(([k]) => k).filter((k) => k === c || cs.includes(k)) : cs.filter((x) => x !== c)))} /> {l}
+                    <input type="checkbox" checked={show(c)} onChange={(e) => setCols((cs) => (e.target.checked ? COLS.map(([k]) => k).filter((k) => k === c || cs.includes(k)) : cs.filter((x) => x !== c).length ? cs.filter((x) => x !== c) : cs))} /* W44 vòng 2: giữ ít nhất một cột */ /> {l}
                   </label>
                 ))}
               </div>

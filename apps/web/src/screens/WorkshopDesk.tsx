@@ -52,6 +52,11 @@ interface OpenRo {
 const priceOf = (l: Line) => BigInt(l.price || l.item.retailPrice || '0');
 // W43 (Gemini H4): ô số lượng trống tính là 1 (đúng số gửi lên máy chủ), không hiện 0đ.
 // W44 vòng 1 (Gemini): số lượng lẻ (1,5 lít dầu) tính đúng như máy chủ, không làm tròn số lượng trước.
+/** W44 vòng 2 (Gemini): ô số lượng giữ số lẻ (1.5 lít dầu, không thành 15), một dấu chấm, tối đa 3 số lẻ như máy chủ nhận. */
+export const decimalQty = (v: string) => {
+  const [i = '', ...rest] = v.replace(/,/g, '.').replace(/[^\d.]/g, '').split('.');
+  return rest.length ? `${i}.${rest.join('').slice(0, 3)}` : i;
+};
 const amountOf = (l: Line) => grossOf(priceOf(l).toString(), (l.qty || '1').trim());
 
 /** Tìm công việc (danh mục loại "công việc"): gõ là ra. */
@@ -312,7 +317,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
                           <button type="button" aria-label={`Bớt ${l.item.productCode}`} onClick={() => setLine(l.item.id, { qty: String(Math.max(1, (Number(l.qty) || 1) - 1)) })}>
                             −
                           </button>
-                          <Input aria-label={`Số lượng ${l.item.productCode}`} inputMode="numeric" value={l.qty} style={{ width: 52, textAlign: 'center' }} onChange={(e) => setLine(l.item.id, { qty: e.target.value.replace(/\D/g, '') })} />
+                          <Input aria-label={`Số lượng ${l.item.productCode}`} inputMode="decimal" value={l.qty} style={{ width: 52, textAlign: 'center' }} onChange={(e) => setLine(l.item.id, { qty: decimalQty(e.target.value) })} />
                           <button type="button" aria-label={`Thêm ${l.item.productCode}`} onClick={() => setLine(l.item.id, { qty: String((Number(l.qty) || 0) + 1) })}>
                             +
                           </button>

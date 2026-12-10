@@ -99,7 +99,9 @@ interface EditLine {
 
 export const WARRANTY_TEXT = { valid: 'Còn bảo hành', expired: 'Hết bảo hành', unknown: 'Chưa rõ hạn bảo hành' } as const;
 const MONEY_KEYS = new Set<string>(['unitPrice', 'discount', 'totalAmount', 'laborAmountRequested', 'partsAmountRequested', 'totalRequested']);
-const net = (l: { qtyIssued: string; qtyReturned: string }) => Number(l.qtyIssued) - Number(l.qtyReturned);
+// W44 vòng 2 (Gemini): tính theo phần nghìn rồi đổi lại, tránh 1.1 − 0.8 = 0.30000000000000004 (máy chủ chỉ nhận 3 số lẻ).
+const milli = (v: string) => Math.round(Number(v || 0) * 1000);
+const net = (l: { qtyIssued: string; qtyReturned: string }) => (milli(l.qtyIssued) - milli(l.qtyReturned)) / 1000;
 
 // ---------------------------------------------------------------- danh sách + tiếp nhận
 
@@ -542,7 +544,7 @@ function PartsMove({ ro, kind, onDone }: { ro: RoView; kind: 'issue' | 'return';
   const [wh, setWh] = useState('');
   const parts = ro.lines.filter((l) => l.lineType === 'part');
   const [qty, setQty] = useState<Record<string, string>>(() =>
-    Object.fromEntries(parts.map((l) => [l.productCode, kind === 'issue' ? String(Math.max(0, Number(l.qty) - net(l))) : ''])),
+    Object.fromEntries(parts.map((l) => [l.productCode, kind === 'issue' ? String(Math.max(0, milli(l.qty) - Math.round(net(l) * 1000)) / 1000) : ''])),
   );
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);

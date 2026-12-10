@@ -149,7 +149,7 @@ function BookForm({ book, onDone, onCancel }: { book: PriceBook | null; onDone: 
             {f.copy === 'general' && (
               <label className="row small">
                 cộng / trừ
-                <Input aria-label="Phần trăm" inputMode="numeric" value={f.pct} onChange={(e) => setF({ ...f, pct: e.target.value.replace(/[^\d-]/g, '').slice(0, 4) })} style={{ width: 70 }} />% (VD −5 = giảm 5%, làm tròn nghìn đồng)
+                <Input aria-label="Phần trăm" inputMode="numeric" value={f.pct} onChange={(e) => setF({ ...f, pct: e.target.value.replace(/[^\d-]/g, '').replace(/(?!^)-/g, '').slice(0, 4) }) /* W44 vòng 2: dấu trừ chỉ ở đầu */} style={{ width: 70 }} />% (VD −5 = giảm 5%, làm tròn nghìn đồng)
               </label>
             )}
             <label className="row">

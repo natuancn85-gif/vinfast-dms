@@ -2,7 +2,7 @@ import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, 
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { BRANCH_MEMBER, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
+import { BRANCH_MEMBER, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto, isRealYmd } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -133,7 +133,7 @@ export class InventoryController {
   async searchTransfers(@Req() req: Req, @Query() q: Record<string, string | undefined>) {
     const mine = await this.stockBranches(req);
     const list = (s?: string) => (s ?? '').split(',').filter((x) => mine.includes(x));
-    const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
+    const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) && isRealYmd(s) ? s : undefined); // W44 vòng 2: ngày không có trên lịch thì bỏ lọc
     const st = ['draft', 'in_transit', 'received', 'cancelled'] as const;
     return searchTransfers(this.db, {
       branchIds: mine,

@@ -362,6 +362,8 @@ function checkRolePerms(ctx: Ctx, perms: string[]) {
 
 export async function createRole(db: Db, a: Actor, dto: { name: string; description?: string; permissions: string[] }) {
   return db.transaction(async (tx) => {
+    // W44 vòng 2 (Gemini): hai người tạo cùng tên một lúc thì người sau chờ rồi bị báo trùng (khóa chung như updateRole).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
     const ctx = await actorCtx(tx, a);
     const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);

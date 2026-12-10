@@ -28,3 +28,10 @@ describe('W44 vòng 1: đọc file DMS', () => {
     expect(r.links).toEqual([{ saleId: 'S1', soCode: 'SO-NEW' }]);
   });
 });
+
+describe('W44 vòng 2: CSV không phải UTF-8 thì báo', () => {
+  it('byte lạ → lỗi rõ, không ra "�"', async () => {
+    const { parseDmsFile } = await import('../src/parse.js');
+    await expect(parseDmsFile('x.csv', new Uint8Array([0x4d, 0xe3, 0x0a, 0xff]))).rejects.toThrow(/UTF-8/);
+  });
+});

@@ -1,6 +1,6 @@
 import { Controller, Get, Inject, Query, Req } from '@nestjs/common';
 import type { Db } from '@vin/db';
-import { hasPermission, vnDay } from '@vin/shared';
+import { hasPermission, vnDay, isRealYmd } from '@vin/shared';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { dashboard } from '../services/dashboard.service.js';
 import { Can } from '../../../common/can.decorator.js';
@@ -31,8 +31,8 @@ export class ReportsController {
   @Can('dashboard.view')
   async dash(@Req() req: { branchId: string; user: CurrentUser }, @Query('from') from?: string, @Query('to') to?: string, @Query('all') all?: string) {
     const day = vnDay(new Date());
-    const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : `${day.slice(0, 8)}01`;
-    const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : day;
+    const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) && isRealYmd(from) ? from : `${day.slice(0, 8)}01`;
+    const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) && isRealYmd(to) ? to : day;
     if (f > t) throw new DomainError('VALIDATION_FAILED', 'Từ ngày phải trước đến ngày.');
     const ids = all === '1' ? (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'dashboard.view')).map((b) => b.branchId) : [req.branchId];
     return dashboard(this.db, { branchIds: ids, from: f, to: t });
@@ -42,7 +42,7 @@ export class ReportsController {
   @Get('invoices')
   @Can('invoice.view')
   async invoices(@Req() req: { branchId: string; user: CurrentUser }, @Query() q: Record<string, string | undefined>) {
-    const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
+    const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) && isRealYmd(s) ? s : undefined); // W44 vòng 2: ngày không có trên lịch thì bỏ lọc
     const uuid = (s?: string) => (s && /^[0-9a-f-]{36}$/i.test(s) ? s : undefined);
     const pick = <T extends string>(s: string | undefined, ok: readonly T[]) => (ok.includes(s as T) ? (s as T) : undefined);
     const many = <T extends string>(s: string | undefined, ok: readonly T[]) => (s ?? '').split(',').filter((x): x is T => ok.includes(x as T));

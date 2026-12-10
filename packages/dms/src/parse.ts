@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { code, dateTime, headerKey, isBlank, money, NormalizeError, phone, qty, status, text, vin, type Cell } from './normalize.js';
 import { SCREENS, type FieldSpec, type ScreenDef } from './screens.js';
-import { assertXlsxSafe } from './xlsx-guard.js';
+import { assertXlsxSafe, XlsxUnsafeError } from './xlsx-guard.js';
 
 /** Chữ đầu của dòng tổng cuối bảng. */
 const TOTAL_ROW = /^(t[oổ]ng( c[oộ]ng| s[oố])?|c[oộ]ng)\b\s*:?/i;
@@ -217,8 +217,17 @@ function cellValue(v: ExcelJS.CellValue): Cell {
 
 /** Đọc file DMS (.xlsx hoặc .csv) và nhận diện màn hình. */
 export async function parseDmsFile(fileName: string, buf: Uint8Array, opts: { screen?: string } = {}): Promise<ParseResult> {
-  const grid = /\.csv$/i.test(fileName) ? parseCsv(new TextDecoder('utf-8').decode(buf)) : await readXlsx(buf);
+  const grid = /\.csv$/i.test(fileName) ? parseCsv(decodeCsv(buf)) : await readXlsx(buf);
   return parseGrid(grid, { fileName, screen: opts.screen });
+}
+
+/** W44 vòng 2 (Gemini): CSV phải là UTF-8; mã khác (Windows-1258, TCVN3) thì báo, không để tiếng Việt hỏng âm thầm thành "�". */
+function decodeCsv(buf: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    throw new XlsxUnsafeError('File CSV không phải mã UTF-8: mở bằng Excel, lưu lại kiểu "CSV UTF-8" rồi thả lại.');
+  }
 }
 
 /** CSV đơn giản (có ngoặc kép). Dùng cho file dán bảng hoặc xuất CSV. */

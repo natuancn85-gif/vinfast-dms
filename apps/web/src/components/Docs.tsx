@@ -14,10 +14,18 @@ export async function uploadDoc(file: File): Promise<string> {
 }
 export function DocLinks({ docs }: { docs: { ref: string; name: string }[] }) {
   const open = async (ref: string) => {
-    const b = await api<Blob>(`/photos/${ref.slice(6)}`, { blob: true });
-    const url = URL.createObjectURL(b);
-    window.open(url, '_blank');
-    setTimeout(() => URL.revokeObjectURL(url), 60_000); // W43 (Gemini vòng 7): trả bộ nhớ sau khi tab đã mở
+    // W44 vòng 2 (Gemini): mở tab ngay lúc bấm (trình duyệt chặn cửa sổ mở sau khi chờ tải), tải xong mới gắn file vào.
+    const win = window.open('', '_blank');
+    try {
+      const b = await api<Blob>(`/photos/${ref.slice(6)}`, { blob: true });
+      const url = URL.createObjectURL(b);
+      if (win) win.location.href = url;
+      else Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener' }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000); // W43 (Gemini vòng 7): trả bộ nhớ sau khi tab đã mở
+    } catch (e) {
+      win?.close();
+      throw e;
+    }
   };
   return (
     <ul className="small">
