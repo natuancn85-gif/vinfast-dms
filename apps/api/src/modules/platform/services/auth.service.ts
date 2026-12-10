@@ -32,7 +32,7 @@ export class AuthService {
       this.limiter.fail(name, ip, !!u);
       throw new DomainError('AUTH_FAILED', 'Sai tên đăng nhập hoặc mật khẩu', 401);
     }
-    this.limiter.ok(name);
+    this.limiter.ok(name, ip);
     // W41: ngoài khung giờ được phép thì không đăng nhập được (chủ đại lý không bị giới hạn).
     if (u.accessHours?.length && !(await this.isOwner(u.id)) && !inAccessHours(u.accessHours, new Date()))
       throw new DomainError('OUTSIDE_ACCESS_HOURS', 'Ngoài khung giờ được phép làm việc của tài khoản này. Liên hệ quản lý nếu cần.', 403);

@@ -88,8 +88,9 @@ function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
   );
 }
 
-export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } = {}) {
-  const [kind, setKind] = useState<Kind>(initialKind);
+/** `initialKind` từ menu (W43: Sửa chữa / Bảo hành riêng): đã chọn rồi thì quét xe còn bảo hành KHÔNG tự đổi sang Bảo hành. */
+export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
+  const [kind, setKind] = useState<Kind>(initialKind ?? 'repair');
   const [rec, setRec] = useState<Reception | null>(null);
   const [cust, setCust] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());
@@ -115,7 +116,8 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
       setRec(r);
       setCust(r.customer);
       setPlate(r.plateNo ?? '');
-      if (r.warranty.status === 'valid' && lines.length === 0) setKind('warranty');
+      // W43 (thử nghiệm 09/12): vào từ "Sửa chữa" mà xe còn bảo hành thì trước đây tự đổi sang Bảo hành → bảo dưỡng khách trả thành 0đ.
+      if (!initialKind && r.warranty.status === 'valid' && lines.length === 0) setKind('warranty');
     } catch (e) {
       setErr(e as Error);
     }

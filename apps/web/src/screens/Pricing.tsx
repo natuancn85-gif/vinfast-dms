@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ITEM_KIND_LABEL, vnDay, type ItemKind } from '@vin/shared';
 import { CheckList, FilterGroup, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
+import { AskApproval } from '../components/AskApproval';
 import { MoneyInput } from '../components/Payments';
 import { Button, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
@@ -541,12 +542,13 @@ function Programs() {
   );
   const { view, pager } = usePager(rows, 'chương trình', JSON.stringify([text, sts, mdl, time]));
   const totalAmount = rows.reduce((a, p) => a + BigInt(p.amount || '0'), 0n);
-  const save = async () => {
+  // W43: thêm / đổi tiền, mẫu xe, ngày → chủ đại lý duyệt (máy chủ trả 403 kèm phiếu xin duyệt).
+  const save = async (approvalId?: string) => {
     if (!f) return;
     setBusy(true);
     setErr(null);
     try {
-      await api('/claim-policies', { method: 'PUT', body: { ...f, modelPrefix: f.modelPrefix || undefined, validTo: f.validTo || undefined, note: f.note || undefined } });
+      await api('/claim-policies', { method: 'PUT', noConfirm: !!approvalId, body: { ...f, modelPrefix: f.modelPrefix || undefined, validTo: f.validTo || undefined, note: f.note || undefined, approvalId } });
       setMsg(`Đã lưu chương trình ${f.code}.`);
       setF(null);
       r.reload();
@@ -593,7 +595,7 @@ function Programs() {
                 <Button kind="secondary" onClick={() => setF(null)}>
                   Bỏ qua
                 </Button>
-                <Button busy={busy} disabled={!f.code.trim() || !f.name.trim() || !f.amount || (!!f.validTo && f.validTo < f.validFrom)} onClick={save}>
+                <Button busy={busy} disabled={!f.code.trim() || !f.name.trim() || !f.amount || (!!f.validTo && f.validTo < f.validFrom)} onClick={() => void save()}>
                   Lưu chương trình
                 </Button>
               </>
@@ -639,6 +641,7 @@ function Programs() {
               <Textarea aria-label="Ghi chú chương trình" placeholder="Số thông báo VinFast, điều kiện…" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
             </Field>
             <ErrorBox error={err} />
+            <AskApproval error={err} onApproved={(id) => void save(id)} />
           </Modal>
         )}
         <ErrorBox error={r.error} onRetry={r.reload} />

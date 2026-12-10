@@ -17,7 +17,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import type { PostingEngine } from '../../ledger/index.js';
 import { audit, authSecret, type AuthService } from '../../platform/index.js';
 import { AGENT_KINDS, submitCommand } from './agent.service.js';
-import { maskNames, maskPii, maskText } from './pii-mask.js';
+import { maskNames, maskPii, maskText, VI_FOLD_FROM, VI_FOLD_TO } from './pii-mask.js';
 
 type CreateParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 type BetaMessage = Anthropic.Beta.Messages.BetaMessage;
@@ -107,7 +107,8 @@ export async function namesIn(db: Db, branchId: string, text: string) {
         union all
         select l.name from online_leads l join branches b on b.id = l.branch_id where b.company_id = (select company_id from branches where id = ${branchId})
       ) n
-      where length(trim(name)) >= 2 and strpos(lower(${text.slice(0, 50_000)}), lower(trim(name))) > 0) d
+      -- W43 (Gemini G2): so không dấu (khách gõ "NGUYEN VAN A" vẫn nhận ra "Nguyễn Văn A").
+      where length(trim(name)) >= 2 and strpos(translate(lower(${text.slice(0, 50_000)}), ${VI_FOLD_FROM}, ${VI_FOLD_TO}), translate(lower(trim(name)), ${VI_FOLD_FROM}, ${VI_FOLD_TO})) > 0) d
       order by length(trim(name)) desc limit 500`)
   ).rows as { name: string }[];
   return rows.map((r) => r.name);

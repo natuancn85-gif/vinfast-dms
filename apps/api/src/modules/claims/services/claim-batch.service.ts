@@ -27,6 +27,7 @@ import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch } from '../../cash/index.js';
 import type { PostingEngine } from '../../ledger/index.js';
 import { audit, snapshot } from '../../platform/index.js';
+import { hasBranchPermission, requireApproval } from '../../approvals/index.js';
 import {
   CLAIM_ALERTS,
   claimAlerts,
@@ -48,7 +49,7 @@ const EDITABLE = ['draft', 'built', 'rejected'] as const;
 
 export async function setClaimPolicy(
   db: Db,
-  p: { branchId: string; userId: string; actor: string; dto: { code: string; name: string; modelPrefix?: string; amount: string; validFrom: string; validTo?: string; needsThanks: boolean; note?: string } },
+  p: { branchId: string; userId: string; actor: string; dto: { code: string; name: string; modelPrefix?: string; amount: string; validFrom: string; validTo?: string; needsThanks: boolean; note?: string; approvalId?: string } },
 ) {
   const companyId = await companyOfBranch(db, p.branchId);
   if (p.dto.validTo && p.dto.validTo < p.dto.validFrom) throw new DomainError('CLAIM_POLICY_DATES', 'Ngày hết hạn phải sau ngày bắt đầu.');
@@ -66,6 +67,22 @@ export async function setClaimPolicy(
       createdBy: p.userId,
     };
     const { companyId: _c, createdBy: _b, ...set } = v;
+    // W43 (người thử 09/12): tiền giảm theo chương trình VinFast không tính vào ngưỡng ưu đãi bán xe (VinFast trả lại).
+    // Quản lý tự tạo chương trình giả rồi áp cho đơn = giảm giá không ai duyệt. Thêm mới hoặc đổi tiền / mẫu xe / ngày → chủ đại lý duyệt.
+    const [old] = await tx.select().from(claimPolicies).where(and(eq(claimPolicies.companyId, companyId), eq(claimPolicies.code, v.code))).for('update');
+    const changed = !old || old.amount !== v.amount || (old.modelPrefix ?? null) !== v.modelPrefix || old.validFrom !== v.validFrom || (old.validTo ?? null) !== v.validTo;
+    if (changed)
+      await requireApproval(tx, {
+        branchId: p.branchId,
+        userId: p.userId,
+        canApprove: await hasBranchPermission(tx, p.userId, p.branchId, 'approve.manager'),
+        approvalId: p.dto.approvalId,
+        kind: 'vf_program',
+        amount: new Decimal(v.amount),
+        summary: `Chương trình VinFast ${v.code}: giảm ${v.amount}đ mỗi xe, ${v.modelPrefix ? `mã xe ${v.modelPrefix}` : 'mọi mẫu xe'}, từ ${v.validFrom}${v.validTo ? ` đến ${v.validTo}` : ', chưa có hạn'}`,
+        code: 'VF_PROGRAM_NEEDS_OWNER',
+        message: 'Thêm hoặc đổi tiền, mẫu xe, ngày của chương trình VinFast cần quản lý duyệt.',
+      });
     const [r] = await tx.insert(claimPolicies).values(v).onConflictDoUpdate({ target: [claimPolicies.companyId, claimPolicies.code], set }).returning();
     await audit(tx, { actor: p.actor, action: 'upsert', entity: 'claim_policies', entityId: r!.id, after: set });
     return r!;

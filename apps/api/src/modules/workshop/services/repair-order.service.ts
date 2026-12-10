@@ -4,8 +4,8 @@
  * Chứng từ: XL (Nợ phụ tùng ở lệnh / Có hàng tồn), TL (ngược lại), DV (thu tiền, doanh thu xưởng, giá vốn theo Phân loại TT).
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, getTableColumns, inArray, like, sql } from 'drizzle-orm';
-import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, wtyDecisions, type Db, type Tx } from '@vin/db';
+import { and, asc, desc, eq, getTableColumns, inArray, like, notInArray, sql } from 'drizzle-orm';
+import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLines, repairOrders, roPartMoves, roTechLogs, serviceTemplates, vehicleSales, wtyBookings, wtyDecisions, wtyParts, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -130,12 +130,13 @@ async function priceLines(tx: Tx, p: { branchId: string; userId: string; lines: 
 const customerTotalOf = (lines: readonly { payType: string; amount: string }[]) => lines.filter((l) => l.payType === 'customer').reduce((s, l) => s.plus(l.amount), new Decimal(0));
 
 async function writeLines(tx: Tx, ro: Ro, priced: Awaited<ReturnType<typeof priceLines>>, keep: Map<string, Line[]>, approvedBy: string | null, wty: { approvedBy: string; reason: string } | null = null) {
-  await tx.delete(repairOrderLines).where(eq(repairOrderLines.roId, ro.id));
   const rows = priced.map((r, i) => {
     // phụ tùng đã xuất giữ lại số xuất/trả/giá vốn cho dòng cùng mã + Phân loại TT
     const k = `${r.l.lineType}|${r.l.productCode}|${r.l.payType}`;
     const prev = keep.get(k)?.shift();
     return {
+      // W43 (Gemini G3): giữ mã dòng cũ (phụ tùng bảo hành đã quét vào kho xác trỏ tới dòng này).
+      prevId: prev?.id,
       roId: ro.id,
       lineNo: i + 1,
       lineType: r.l.lineType,
@@ -160,7 +161,22 @@ async function writeLines(tx: Tx, ro: Ro, priced: Awaited<ReturnType<typeof pric
     if (stuck) throw new DomainError('RO_LINE_HAS_PARTS', `Dòng ${stuck.productCode} đã xuất ${netQty(stuck).toString()}: trả phụ tùng về kho trước khi bỏ dòng.`);
   }
   for (const r of rows) if (r.lineType === 'part' && new Decimal(r.qty).lt(D(r.qtyIssued).minus(D(r.qtyReturned)))) throw new DomainError('RO_LINE_HAS_PARTS', `Dòng ${r.productCode}: số dùng nhỏ hơn số đã xuất, trả phần thừa trước.`);
-  if (rows.length) await tx.insert(repairOrderLines).values(rows);
+  // W43 (Gemini G3): trước đây xóa hết rồi chèn lại → dòng có phụ tùng bảo hành đã quét (wty_parts) không xóa được (lỗi 500)
+  // hoặc mất liên kết. Giờ: dòng giữ lại thì cập nhật tại chỗ, chỉ xóa dòng bỏ, chèn dòng mới.
+  const keptIds = rows.map((r) => r.prevId).filter((x): x is string => !!x);
+  const gone = await tx.select({ id: repairOrderLines.id, productCode: repairOrderLines.productCode }).from(repairOrderLines)
+    .where(and(eq(repairOrderLines.roId, ro.id), keptIds.length ? notInArray(repairOrderLines.id, keptIds) : sql`true`));
+  if (gone.length) {
+    const [used] = await tx.select({ id: wtyParts.roLineId }).from(wtyParts).where(inArray(wtyParts.roLineId, gone.map((g) => g.id))).limit(1);
+    if (used) throw new DomainError('RO_LINE_HAS_WTY_PART', `Dòng ${gone.find((g) => g.id === used.id)!.productCode} đã quét phụ tùng bảo hành cũ vào kho xác: không bỏ dòng này được.`);
+    await tx.delete(repairOrderLines).where(inArray(repairOrderLines.id, gone.map((g) => g.id)));
+  }
+  // Số dòng là duy nhất theo lệnh: dời số dòng giữ lại ra chỗ tạm trước khi đánh lại.
+  if (keptIds.length) await tx.update(repairOrderLines).set({ lineNo: sql`-${repairOrderLines.lineNo}` }).where(inArray(repairOrderLines.id, keptIds));
+  for (const { prevId, ...r } of rows) {
+    if (prevId) await tx.update(repairOrderLines).set(r).where(eq(repairOrderLines.id, prevId));
+    else await tx.insert(repairOrderLines).values(r);
+  }
   const total = customerTotalOf(rows);
   await tx.update(repairOrders).set({ customerTotal: total.toFixed(0), totalAmount: total.toFixed(0) }).where(eq(repairOrders.id, ro.id));
 }

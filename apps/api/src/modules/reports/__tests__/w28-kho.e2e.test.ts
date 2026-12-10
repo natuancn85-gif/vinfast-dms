@@ -113,6 +113,10 @@ describe.skipIf(!TEST_DB_URL)('W28: kho theo KiotViet', () => {
     const gift = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'gift'`, [env.hb.branchId])).rows[0].id;
     const one = (await call('thukho', 'GET', `/catalog/products?warehouseId=${gift}&stock=in`)).body;
     expect(one.rows.map((x: any) => x.productCode)).toEqual(['MU-QUA-26']);
+    // W43 (thử nghiệm 09/12): phiếu nhập hàng tìm theo kho nhập phải thấy cả mã chưa từng vào kho đó (mã mới tạo).
+    expect((await call('thukho', 'GET', `/catalog/products?warehouseId=${gift}&q=PT-W28`)).body.rows).toEqual([]);
+    const any = (await call('thukho', 'GET', `/catalog/products?warehouseId=${gift}&anyItem=1&q=PT-W28`)).body.rows;
+    expect(any.map((x: any) => [x.productCode, Number(x.onHand)])).toEqual([['PT-W28', 0]]);
     expect((await call('thukho', 'GET', `/catalog/products?q=${VIN.slice(-5)}`)).body.rows.map((x: any) => x.productCode)).toEqual(['ESMFGIA1GNW']);
     expect((await call('thukho', 'GET', `/catalog/products?q=MAYGIA0002`)).body.rows.map((x: any) => x.productCode)).toEqual(['ESMFGIA1BAU']);
     expect((await call('thukho', 'POST', '/catalog/groups', { name: 'Gương, đèn' })).status).toBe(201);

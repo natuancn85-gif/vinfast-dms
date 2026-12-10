@@ -32,8 +32,9 @@ export class OpeningController {
   @Post('parts')
   @Can('opening.manage')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX, files: 1 } }))
-  parts(@Req() req: Req, @UploadedFile() file: Express.Multer.File | undefined, @Query('warehouseId', new ParseUUIDPipe()) warehouseId: string) {
+  parts(@Req() req: Req, @UploadedFile() file: Express.Multer.File | undefined, @Query('warehouseId', new ParseUUIDPipe({ optional: true })) warehouseId: string | undefined) {
     if (!file) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chưa chọn file' });
+    // W43 (thử nghiệm 09/12): thiếu kho thì báo câu tiếng Việt "Chọn kho nhận tồn" (trước: lỗi kỹ thuật tiếng Anh về UUID).
     return previewFile(this.db, { branchId: req.branchId, kind: 'parts', warehouseId, fileName: Buffer.from(file.originalname, 'latin1').toString('utf8'), buf: new Uint8Array(file.buffer), userId: req.user.id });
   }
 

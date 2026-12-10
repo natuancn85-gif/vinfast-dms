@@ -57,10 +57,10 @@ describe.skipIf(!TEST_DB_URL)('T16: web bán hàng (bản đầu)', () => {
     await pool?.end();
   });
 
-  const call = async (user: string | null, method: string, path: string, body?: unknown) => {
+  const call = async (user: string | null, method: string, path: string, body?: unknown, _k?: string, extra: Record<string, string> = {}) => {
     const r = await fetch(`${base}${path}`, {
       method,
-      headers: { ...(user ? { authorization: `Bearer ${tokens[user]}`, 'x-branch-id': env.hb.branchId } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      headers: { ...extra, ...(user ? { authorization: `Bearer ${tokens[user]}`, 'x-branch-id': env.hb.branchId } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
@@ -98,6 +98,16 @@ describe.skipIf(!TEST_DB_URL)('T16: web bán hàng (bản đầu)', () => {
     const n = (await pool.query(`select count(*)::int n from online_leads`)).rows[0].n;
     expect((await call(null, 'POST', '/shop/leads', { ...lead({ phone: '0900000043' }), website: 'spam' })).status).toBe(400);
     expect((await pool.query(`select count(*)::int n from online_leads`)).rows[0].n).toBe(n);
+    // W43: nhiều khách chung một mạng (wifi cửa hàng, mạng di động): khách thứ 11 vẫn được nhận; quá 40 số khác nhau/giờ thì báo thật là chưa gửi
+    const same = { 'x-forwarded-for': '198.51.100.77' };
+    for (let i = 0; i < 40; i++) {
+      const r = await call(null, 'POST', '/shop/leads', lead({ phone: `09110000${String(i).padStart(2, '0')}` }), undefined, same);
+      expect([i, r.status]).toEqual([i, 201]);
+    }
+    const over = await call(null, 'POST', '/shop/leads', lead({ phone: '0911000099' }), undefined, same);
+    expect([over.status, over.body.code]).toEqual([429, 'SHOP_SOURCE_BUSY']);
+    expect(over.body.message).not.toMatch(/đã nhận/);
+    await pool.query(`delete from online_leads where phone like '09110000%'`); // dọn để các bước sau đếm đúng
   });
 
   it('khách chưa gọi quá giờ → cảnh báo; nhận khách, gọi, hẹn, đổi thành khách; không mua phải ghi lý do', async () => {

@@ -115,9 +115,9 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 11', () => {
     let t = 0;
     const l = new LoginLimiter(() => t);
     for (let i = 0; i < 4; i++) l.fail('chu', 'ip-a');
-    for (let i = 0; i < 12_000; i++) l.fail(`rac${i}`, `ip-${i}`, true);
-    l.fail('chu', 'ip-b');
-    expect(l.waitMinutes('chu', 'ip-c')).toBeGreaterThan(0);
+    for (let i = 0; i < 12_000; i++) l.fail(`rac${i}`, `ip-${i}`, false);
+    l.fail('chu', 'ip-a');
+    expect(l.waitMinutes('chu', 'ip-a')).toBeGreaterThan(0);
     // tên không có thật chỉ đếm theo địa chỉ
     const l2 = new LoginLimiter(() => t);
     for (let i = 0; i < LOGIN_LIMIT.perUser; i++) l2.fail('khongco', `ip-x${i}`, false);

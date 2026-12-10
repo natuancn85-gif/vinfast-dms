@@ -1112,13 +1112,13 @@ export function VehicleSaleDetail({ id }: { id: string }) {
     r.reload();
     copy.reload();
   };
-  const run = async (label: string, f: () => Promise<unknown>) => {
+  const run = async (label: string | ((r: unknown) => string), f: () => Promise<unknown>) => {
     setBusy(true);
     setErr(null);
     setOk(null);
     try {
-      await f();
-      setOk(label);
+      const r = await f();
+      setOk(typeof label === 'function' ? label(r) : label);
       reload();
       return true;
     } catch (e) {
@@ -1278,10 +1278,16 @@ export function VehicleSaleDetail({ id }: { id: string }) {
           <div className="stack">
             <Textarea placeholder="Lý do hủy" value={reason} onChange={(e) => setReason(e.target.value)} />
             <label className="row">
-              <input type="checkbox" checked={refund} onChange={(e) => setRefund(e.target.checked)} /> Trả lại tiền đã thu cho khách ({fmtMoney(s.paid)})
+              <input type="checkbox" checked={refund} onChange={(e) => setRefund(e.target.checked)} /> Trả lại tiền đã thu cho khách (tới {fmtMoney(s.paid)}; phần trả bằng tiền cọc cũ / trả nợ giữ ở tiền cọc của khách)
             </label>
             <Button kind="danger" busy={busy} disabled={!reason.trim()} onClick={() =>
-                run('Đã hủy đơn.', async () => {
+                // W43 (Gemini G3): báo đúng số đã hoàn và số còn giữ ở tiền cọc của khách (tiền cọc cũ / trả nợ trước khi nhận lại xe).
+                run((r) => {
+                  const x = r as { refunded?: string; keptAsDeposit?: string } | null;
+                  if (!refund || !x) return 'Đã hủy đơn.';
+                  const kept = x.keptAsDeposit && x.keptAsDeposit !== '0' ? ` Còn ${fmtMoney(x.keptAsDeposit)} giữ ở tiền cọc của khách: trả khách bằng phiếu chi "Trả lại tiền cọc" ở Sổ quỹ.` : '';
+                  return `Đã hủy đơn, đã hoàn ${fmtMoney(x.refunded ?? '0')}.${kept}`;
+                }, async () => {
                   try {
                     return await api(`/vehicle-sales/${s.id}/cancel`, { body: { reason, refund }, idempotencyKey: cancelKey });
                   } catch (e) {

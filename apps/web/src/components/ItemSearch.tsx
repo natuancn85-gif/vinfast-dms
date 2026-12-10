@@ -15,6 +15,7 @@ export function ItemSearch({
   label,
   placeholder,
   warehouseId,
+  anyItem,
   inStock,
   kinds,
   showPrice,
@@ -25,6 +26,8 @@ export function ItemSearch({
   placeholder: string;
   /** Chỉ hàng của kho này (tồn tính theo kho này). */
   warehouseId?: string;
+  /** W43: hiện cả mã chưa từng có trong warehouseId (phiếu nhập hàng). */
+  anyItem?: boolean;
   /** Chỉ mã còn tồn. */
   inStock?: boolean;
   /** Loại hàng, cách nhau dấu phẩy: part,accessory,battery… */
@@ -43,6 +46,7 @@ export function ItemSearch({
     const t = setTimeout(() => {
       const query: Record<string, string> = { q: q.trim(), limit: '30' };
       if (warehouseId) query.warehouseId = warehouseId;
+      if (anyItem) query.anyItem = '1';
       if (inStock) query.stock = 'in';
       if (kinds) query.kinds = kinds;
       void api<{ rows: ProductRow[] }>('/catalog/products', { query }).then(
@@ -54,7 +58,7 @@ export function ItemSearch({
       live = false;
       clearTimeout(t);
     };
-  }, [q, open, warehouseId, inStock, kinds, disabled]);
+  }, [q, open, warehouseId, anyItem, inStock, kinds, disabled]);
   return (
     <div className="search-box" style={{ flex: 1 }}>
       <Input aria-label={label} placeholder={placeholder} value={q} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />

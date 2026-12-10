@@ -22,10 +22,15 @@ export const SHOP_THRESHOLDS = {
   contactHours: 4,
   /** Một số điện thoại tối đa bao nhiêu lần gửi trong 24 giờ. */
   perPhonePerDay: 3,
-  /** Một máy gửi tối đa bao nhiêu lần mỗi giờ. */
-  perSourcePerHour: 10,
+  /**
+   * Một địa chỉ mạng gửi tối đa bao nhiêu SỐ ĐIỆN THOẠI KHÁC NHAU mỗi giờ.
+   * W43 (thử nghiệm 09/12): trước là 10 lần/giờ, khách dùng chung wifi cửa hàng hoặc mạng di động (nhiều máy chung một địa chỉ)
+   * từ người thứ 11 bị bỏ mà màn hình báo "đã nhận". Nay 40 số khác nhau/giờ, và bị chặn thì báo thật là chưa gửi được.
+   */
+  perSourcePerHour: 40,
 };
 const LEAD_ALERTS = ['LEAD_NOT_CONTACTED'] as const;
+const UNKNOWN_SOURCES = new Set(['unknown', '?', '']);
 
 // ---------------------------------------------------------------- công khai
 
@@ -78,8 +83,17 @@ export async function submitLead(db: Db, p: { dto: { branchId: string; kind: 'co
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'lead:' + ph}))`);
     const [{ n: byPhone }] = (await tx.select({ n: sql<number>`count(*)::int` }).from(onlineLeads).where(and(eq(onlineLeads.phone, ph), gte(onlineLeads.createdAt, new Date(p.now.getTime() - 86_400_000))))) as [{ n: number }];
-    const [{ n: bySource }] = (await tx.select({ n: sql<number>`count(*)::int` }).from(onlineLeads).where(and(eq(onlineLeads.sourceHash, sourceHash), gte(onlineLeads.createdAt, new Date(p.now.getTime() - 3_600_000))))) as [{ n: number }];
-    if (byPhone >= SHOP_THRESHOLDS.perPhonePerDay || bySource >= SHOP_THRESHOLDS.perSourcePerHour) throw new DomainError('SHOP_TOO_MANY', 'Cửa hàng đã nhận thông tin của anh/chị, sẽ gọi lại sớm.', 429);
+    // Số này đã gửi đủ trong ngày: thông tin đã có, nói đúng là đã nhận.
+    if (byPhone >= SHOP_THRESHOLDS.perPhonePerDay) throw new DomainError('SHOP_TOO_MANY', 'Cửa hàng đã nhận thông tin của anh/chị, sẽ gọi lại sớm.', 429);
+    // Không biết địa chỉ thật thì không chặn theo địa chỉ (mọi khách sẽ chung một ô đếm).
+    if (!UNKNOWN_SOURCES.has(p.source)) {
+      const [{ n: bySource }] = (await tx
+        .select({ n: sql<number>`count(distinct ${onlineLeads.phone})::int` })
+        .from(onlineLeads)
+        .where(and(eq(onlineLeads.sourceHash, sourceHash), gte(onlineLeads.createdAt, new Date(p.now.getTime() - 3_600_000))))) as [{ n: number }];
+      if (bySource >= SHOP_THRESHOLDS.perSourcePerHour)
+        throw new DomainError('SHOP_SOURCE_BUSY', 'Chưa gửi được: mạng này đã gửi rất nhiều lần trong giờ. Anh/chị thử lại sau ít phút hoặc gọi cửa hàng.', 429);
+    }
     await tx.insert(onlineLeads).values({
       branchId: b.id,
       kind: p.dto.kind,

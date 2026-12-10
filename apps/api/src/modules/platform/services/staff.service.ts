@@ -10,7 +10,7 @@
  *  7. Chỉ sửa vai trò ở chi nhánh mình có quyền quản lý người dùng; vai trò ở chi nhánh khác giữ nguyên.
  *  8. Mọi thay đổi ghi nhật ký (trước, sau).
  */
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { branchPermissions, branches, roles, staffProfiles, userBranchRoles, userSessions, users, type Db, type Tx } from '@vin/db';
 import { ALL, beyondActor, DEFAULT_ROLES, effectivePermissions, hasPermission, isLegacyPermission, isPermission, withRequires, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -43,10 +43,12 @@ async function permsByBranch(q: Q, userId: string) {
 }
 
 /** Bối cảnh người làm: quyền ở chi nhánh đang chọn, các chi nhánh được quản lý người dùng. */
-async function actorCtx(q: Q, a: Actor) {
+async function actorCtx(q: Q, a: Actor, write?: 'user.create' | 'user.update') {
   const by = await permsByBranch(q, a.id);
   const here = [...(by.get(a.branchId) ?? [])];
-  const scope = [...by.entries()].filter(([, s]) => hasPermission([...s], 'user.view')).map(([b]) => b);
+  // W43 (Gemini G5): thao tác GHI chỉ trong chi nhánh mình có quyền ghi đó (trước: mọi chi nhánh có quyền XEM nhân viên →
+  // quản lý chỉ được xem ở chi nhánh B vẫn gán / gỡ vai trò ở B; đặt lại vai trò còn xóa vai trò ở B).
+  const scope = [...by.entries()].filter(([, s]) => hasPermission([...s], write ?? 'user.view')).map(([b]) => b);
   if (!hasPermission(here, 'user.view')) throw new DomainError('FORBIDDEN', 'Bạn không có quyền quản lý nhân viên ở chi nhánh này.', 403);
   return { perms: here, owner: here.includes(ALL), scope, by };
 }
@@ -231,7 +233,7 @@ async function saveProfile(tx: Tx, userId: string, p: StaffProfileIn) {
 export async function updateStaffProfile(db: Db, a: Actor, userId: string, p: StaffProfileIn) {
   return db.transaction(async (tx) => {
     if (userId !== a.id) {
-      const ctx = await actorCtx(tx, a);
+      const ctx = await actorCtx(tx, a, 'user.update');
       await targetOf(tx, ctx, a, userId, true);
     }
     const [old] = await tx.select().from(staffProfiles).where(eq(staffProfiles.userId, userId));
@@ -248,7 +250,7 @@ export async function updateStaffProfile(db: Db, a: Actor, userId: string, p: St
 export async function createStaff(db: Db, a: Actor, dto: { username: string; fullName: string; tempPassword: string; roles: Assign[]; profile?: StaffProfileIn }) {
   if (dto.tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
   return db.transaction(async (tx) => {
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.create');
     const want = dedupe(dto.roles);
     const rs = await checkAssignments(tx, ctx, want);
     const [old] = await tx.select({ id: users.id }).from(users).where(eq(users.username, dto.username));
@@ -297,7 +299,7 @@ export async function setStaffRoles(db: Db, a: Actor, userId: string, dto: { rol
   return db.transaction(async (tx) => {
     // Đổi quyền lần lượt (hai người cùng sửa một lúc không lách được luật "còn chủ đại lý").
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.update');
     const { u } = await targetOf(tx, ctx, a, userId);
     const want = dedupe(dto.roles);
     await checkAssignments(tx, ctx, want);
@@ -315,7 +317,7 @@ export async function setStaffRoles(db: Db, a: Actor, userId: string, dto: { rol
 export async function setStaffActive(db: Db, a: Actor, userId: string, active: boolean) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.update');
     const { u, by } = await targetOf(tx, ctx, a, userId, true);
     if (u.active === active) return { ok: true };
     await tx.update(users).set({ active }).where(eq(users.id, u.id));
@@ -330,7 +332,7 @@ export async function setStaffActive(db: Db, a: Actor, userId: string, active: b
 export async function resetStaffPassword(db: Db, a: Actor, userId: string, tempPassword: string) {
   if (tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
   return db.transaction(async (tx) => {
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.update');
     const { u } = await targetOf(tx, ctx, a, userId, true);
     await tx.update(users).set({ passwordHash: await hashPassword(tempPassword), mustChangePassword: true }).where(eq(users.id, u.id));
     await revokeAll(tx, u.id, `đặt mật khẩu tạm (${a.username})`);
@@ -373,7 +375,7 @@ export async function createRole(db: Db, a: Actor, dto: { name: string; descript
 export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: string; description?: string; permissions: string[] }) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.update');
     const [r] = await tx.select().from(roles).where(eq(roles.id, roleId)).for('update');
     if (!r) throw new DomainError('NOT_FOUND', 'Không thấy vai trò.', 404);
     if (r.permissions.includes(ALL)) throw new DomainError('FORBIDDEN', 'Vai trò chủ đại lý luôn toàn quyền, không sửa.', 403);
@@ -382,6 +384,13 @@ export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: 
       if (held) throw new DomainError('FORBIDDEN', 'Bạn đang giữ vai trò này: không tự sửa quyền của mình, nhờ chủ đại lý.', 403);
       const over = beyondActor(ctx.perms, r.permissions);
       if (over.length) throw new DomainError('ROLE_ABOVE_YOU', `Vai trò có quyền bạn không có (${permList(over)}): không sửa được.`, 403);
+      // W43 (Gemini G5): vai trò dùng chung cả công ty: đang gán cho người ở chi nhánh mình không quản lý thì sửa sẽ đổi quyền họ.
+      const [elsewhere] = await tx
+        .select({ b: userBranchRoles.branchId })
+        .from(userBranchRoles)
+        .where(and(eq(userBranchRoles.roleId, r.id), ctx.scope.length ? notInArray(userBranchRoles.branchId, ctx.scope) : sql`true`))
+        .limit(1);
+      if (elsewhere) throw new DomainError('ROLE_USED_ELSEWHERE', `Vai trò «${r.name}» đang dùng ở chi nhánh bạn không quản lý: nhờ chủ đại lý sửa, hoặc sao chép thành vai trò mới.`, 403);
     }
     const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);
@@ -437,7 +446,7 @@ async function revokeAll(tx: Tx, userId: string, by: string) {
 /** Cờ dữ liệu (xem giao dịch / khách của nhân viên khác) và khung giờ được đăng nhập. Ghi lịch sử trước, sau. */
 export async function setStaffScope(db: Db, a: Actor, userId: string, dto: { viewOthersTrans: boolean; viewOthersCustomers: boolean; accessHours: { day: number; from: string; to: string }[] | null }) {
   return db.transaction(async (tx) => {
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.update');
     const { u, by } = await targetOf(tx, ctx, a, userId, true);
     if ([...by.values()].some((p) => p.has(ALL)) && dto.accessHours?.length) throw new DomainError('VALIDATION_FAILED', 'Chủ đại lý luôn làm việc toàn thời gian: không đặt khung giờ.');
     const hours = dto.accessHours?.length ? [...dto.accessHours].sort((x, y) => x.day - y.day || x.from.localeCompare(y.from)) : null;
@@ -465,7 +474,7 @@ export async function staffSessions(db: Db, a: Actor, userId: string) {
 export async function revokeStaffSessions(db: Db, a: Actor, userId: string, sessionId?: string) {
   return db.transaction(async (tx) => {
     if (userId !== a.id) {
-      const ctx = await actorCtx(tx, a);
+      const ctx = await actorCtx(tx, a, 'user.update');
       await targetOf(tx, ctx, a, userId, true);
     }
     const where = and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt), sessionId ? eq(userSessions.id, sessionId) : undefined);

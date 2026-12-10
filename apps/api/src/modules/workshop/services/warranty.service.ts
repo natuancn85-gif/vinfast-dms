@@ -200,6 +200,9 @@ export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: st
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
     const [wc] = await tx.select().from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsWcNo, p.dto.dmsWcNo));
     if (!wc || !ro.dmsRoNo || wc.dmsRoNo !== ro.dmsRoNo) throw new DomainError('WTY_CLAIM_NOT_OF_RO', `ĐXBH ${p.dto.dmsWcNo} không thuộc lệnh này (theo file DMS).`);
+    // W43 (Gemini G3): giá vốn chuyển khỏi "chờ VinFast" chia theo dòng bảo hành của lệnh: lệnh chưa đóng thì dòng còn đổi
+    // và giá vốn chưa vào "chờ VinFast" → chốt trước khi đóng làm tài khoản này lệch.
+    if (ro.status !== 'closed') throw new DomainError('RO_NOT_CLOSED', `Lệnh ${ro.roNo} chưa đóng: đóng lệnh rồi mới chốt phần bảo hành bị từ chối / duyệt thiếu.`);
     const rejected = isRejected(wc.dmsStatus, wc.locked);
     const diff = rejected ? D(wc.totalRequested) : D(wc.totalRequested).minus(D(wc.approvedAmount));
     const done = await tx.select({ s: sql<string>`coalesce(sum(${wtyDecisions.amount}), 0)` }).from(wtyDecisions).where(eq(wtyDecisions.dmsWcNo, wc.dmsWcNo));

@@ -136,6 +136,9 @@ export const APPROVAL_LEVELS: Record<string, { managerUpTo: string | null }> = {
   vehicle_debt: { managerUpTo: '20000000' },
   /** Bán xe lấy giá ngày cũ (phần chênh). */
   price_date: { managerUpTo: '5000000' },
+  /** W43 (người thử 09/12): thêm / sửa tiền, mẫu xe, ngày của chương trình VinFast (tiền giảm mỗi xe).
+   *  Tiền giảm theo chương trình không tính vào ngưỡng ưu đãi (VinFast trả lại) → chương trình giả = giảm giá không ai duyệt. Luôn chủ đại lý. */
+  vf_program: { managerUpTo: '0' },
 };
 export type ApprovalKind = 'shift_cash_diff' | 'vehicle_discount' | 'count_diff';
 

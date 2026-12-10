@@ -551,7 +551,7 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       <div className="card stack">
         <Head tab={tab} setTab={setTab}>
           <div className="row">
-            <ItemSearch label="Tìm hàng nhập" placeholder="Tìm theo mã, tên, mã vạch, nhóm, thương hiệu, vị trí…" warehouseId={wh || undefined} kinds="part,accessory,external" showPrice onPick={add} />
+            <ItemSearch label="Tìm hàng nhập" placeholder="Tìm theo mã, tên, mã vạch, nhóm, thương hiệu, vị trí…" warehouseId={wh || undefined} anyItem kinds="part,accessory,external" showPrice onPick={add} />
             <button type="button" className="btn btn-secondary rcv-plus" title="Thêm hàng hóa mới" aria-label="Thêm hàng hóa mới" onClick={() => setAddingItem(true)}>
               +
             </button>

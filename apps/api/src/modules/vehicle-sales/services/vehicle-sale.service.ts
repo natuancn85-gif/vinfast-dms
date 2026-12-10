@@ -13,7 +13,7 @@ import { companyOfBranch, customerCard, depositLines, recordPayments, tillRows, 
 import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
-import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
+import { assertApproveDomain, assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
 import { audit, sellerOf, snapshot } from '../../platform/index.js';
 import { matchDmsOrders, priceVehicle, VEHICLE_SALE_ALERTS, VEHICLE_SALE_THRESHOLDS, vehicleSaleAlerts } from './vehicle-sale-rules.js';
 
@@ -53,7 +53,11 @@ export interface SaleExtra {
   discount: string;
   amount: string;
   vatRate: number;
+  /** W43: phần ưu đãi không nằm ở ô "giảm": quà tặng (giá bán lẻ thường) hoặc bảng giá riêng thấp hơn giá thường. Tính vào ngưỡng duyệt. */
+  hidden?: string;
 }
+/** W43 (thử nghiệm 09/12): tổng ưu đãi của hàng bán kèm + quà = giảm từng dòng + phần ẩn (quà, bảng giá thấp). */
+export const extrasOffer = (list: readonly Pick<SaleExtra, 'discount' | 'hidden'>[]) => list.reduce((a, e) => a.plus(e.discount ?? '0').plus(e.hidden ?? '0'), new Decimal(0));
 const STOCK_KINDS = ['part', 'accessory', 'external', 'battery'];
 
 /** W24: kiểm và tính tiền hàng bán kèm / quà. Bán kèm theo giá bán lẻ ngày lấy giá; quà phải là mã đánh dấu quà, 0đ. */
@@ -62,6 +66,7 @@ async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date
   const codes = [...new Set(list.map((l) => l.productCode))];
   const found = await tx.select().from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
   const prices = await pricesAt(tx, found.map((i) => i.id), { branchId, at, bookId });
+  const normal = bookId ? await pricesAt(tx, found.map((i) => i.id), { branchId, at }) : prices;
   const out: SaleExtra[] = [];
   for (const l of list) {
     const it = found.find((i) => i.productCode === l.productCode);
@@ -72,7 +77,8 @@ async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date
     if (it.tracking === 'serial') throw new DomainError('EXTRA_ITEM_INVALID', `Mã ${l.productCode} quản lý theo serial: bán ở mục pin.`);
     if (l.kind === 'gift') {
       if (!it.isGift) throw new DomainError('GIFT_ITEM_INVALID', `Mã ${l.productCode} chưa được đánh dấu là quà tặng (Danh mục → Sửa → Quà tặng).`);
-      out.push({ kind: 'gift', productCode: it.productCode, name: it.name, qty: qty.toString(), unitPrice: '0', discount: '0', amount: '0', vatRate: it.vatRate ?? 10 });
+      const worth = (normal.get(it.id) ?? new Decimal(0)).mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+      out.push({ kind: 'gift', productCode: it.productCode, name: it.name, qty: qty.toString(), unitPrice: '0', discount: '0', amount: '0', vatRate: it.vatRate ?? 10, hidden: worth.toFixed(0) });
       continue;
     }
     const price = prices.get(it.id);
@@ -80,7 +86,8 @@ async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date
     const gross = price.mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
     const discount = money(l.discount ?? '0');
     if (discount.gt(gross)) throw new DomainError('DISCOUNT_INVALID', `Mã ${l.productCode}: giảm giá lớn hơn thành tiền.`);
-    out.push({ kind: 'accessory', productCode: it.productCode, name: it.name, qty: qty.toString(), unitPrice: price.toFixed(0), discount: discount.toFixed(0), amount: gross.minus(discount).toFixed(0), vatRate: it.vatRate ?? 10 });
+    const below = Decimal.max(0, (normal.get(it.id) ?? price).minus(price).mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP));
+    out.push({ kind: 'accessory', productCode: it.productCode, name: it.name, qty: qty.toString(), unitPrice: price.toFixed(0), discount: discount.toFixed(0), amount: gross.minus(discount).toFixed(0), vatRate: it.vatRate ?? 10, hidden: below.toFixed(0) });
   }
   return { extras: out, total: out.reduce((a, e) => a.plus(e.amount), new Decimal(0)) };
 }
@@ -191,7 +198,8 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
     const vfDiscount = vfPolicy ? new Decimal(vfPolicy.amount) : new Decimal(0);
     const ex = await priceExtras(tx, companyId, p.branchId, endOfVnDay(priceDate), p.dto.extras ?? [], p.dto.priceBookId);
     // W24: giảm giá dòng bán kèm cũng tính vào ngưỡng duyệt ưu đãi (không lách duyệt bằng cách giảm ở dòng bán kèm).
-    const extrasDiscount = ex.extras.reduce((a, e) => a.plus(e.discount), new Decimal(0));
+    // W43: tính cả giá trị quà tặng và phần bảng giá riêng thấp hơn giá thường (trước chỉ tính ô giảm → dồn ưu đãi vào quà / bảng giá để tự duyệt).
+    const extrasDiscount = extrasOffer(ex.extras);
     let priced;
     try {
       priced = priceVehicle({ listPrice, batteryPrice, discount: money(p.dto.discount ?? '0'), vfDiscount, vatRate });
@@ -337,7 +345,9 @@ export async function approveVehicleSale(db: Db, p: { saleId: string; branchId: 
     const s = await lockSale(tx, p.branchId, p.saleId);
     if (!pendingApproval(s)) throw new DomainError('NOTHING_TO_APPROVE', 'Đơn không chờ duyệt.');
     if (s.createdBy === p.userId) throw new DomainError('SELF_APPROVE', 'Không tự duyệt ưu đãi của đơn mình lập.', 403);
-    const exDisc = ((s.extras ?? []) as SaleExtra[]).reduce((a, e) => a.plus(e.discount ?? '0'), new Decimal(0));
+    const exDisc = extrasOffer((s.extras ?? []) as SaleExtra[]);
+    // W43 (Gemini G1): người duyệt phải phụ trách bán xe (như mọi loại duyệt khác), không chỉ có quyền "duyệt quản lý".
+    await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: 'vehicle_discount' });
     await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'vehicle_discount', amount: new Decimal(s.discount).plus(exDisc) });
     const [r] = await tx.update(vehicleSales).set({ approvedBy: p.userId, updatedAt: new Date() }).where(eq(vehicleSales.id, s.id)).returning();
     await audit(tx, { actor: p.actor, action: 'approve_discount', entity: 'vehicle_sales', entityId: s.id, after: { discount: s.discount } });
@@ -391,11 +401,18 @@ export async function deliverVehicleSale(
       const giftWh = await branchWarehouse(tx, s.branchId, 'gift');
       await lockStocks(tx, partsWh, [...new Set(extras.map((e) => e.productCode))].sort());
       await lockStocks(tx, giftWh, [...new Set(extras.map((e) => e.productCode))].sort());
+      // W43 (Gemini G1): 2 dòng cùng mã (quà + bán kèm): dòng sau phải trừ phần dòng trước đã lấy (chưa ghi sổ) khi chọn kho.
+      const taken = new Map<string, Decimal>();
+      const left = async (wh: string, code: string) => (await qtyIn(tx, wh, code)).minus(taken.get(`${wh}|${code}`) ?? 0);
       for (const e of extras) {
         // W27: quà ưu tiên Kho quà tặng; hàng bán kèm ưu tiên Kho phụ tùng, không đủ mà Kho quà tặng đủ thì lấy Kho quà tặng.
-        const inGift = (await qtyIn(tx, giftWh, e.productCode)).gte(e.qty);
-        const inParts = (await qtyIn(tx, partsWh, e.productCode)).gte(e.qty);
+        const inGift = (await left(giftWh, e.productCode)).gte(e.qty);
+        const inParts = (await left(partsWh, e.productCode)).gte(e.qty);
         const from = e.kind === 'gift' ? (inGift ? giftWh : partsWh) : !inParts && inGift ? giftWh : partsWh;
+        // W43 (Gemini G6): issueLines đọc tồn từ sổ (chưa trừ dòng trước của cùng đơn): tự kiểm phần còn lại sau các dòng trước.
+        const rest = await left(from, e.productCode);
+        if (rest.lt(e.qty)) throw new DomainError('STOCK_NOT_ENOUGH', `Mã ${e.productCode}: kho còn ${Decimal.max(rest, 0).toString()} sau các dòng trước của đơn, không đủ ${new Decimal(e.qty).toString()}.`);
+        taken.set(`${from}|${e.productCode}`, (taken.get(`${from}|${e.productCode}`) ?? new Decimal(0)).plus(e.qty));
         const r = await issueLines(tx, from, e.productCode, new Decimal(e.qty));
         extraStock.push(...r.lines);
         const memo = e.kind === 'gift' ? `Quà tặng kèm xe: ${e.productCode}` : `Bán kèm xe: ${e.productCode}`;
@@ -470,6 +487,7 @@ export async function cancelVehicleSale(
     if (s.status === 'delivered') throw new DomainError('VEHICLE_SALE_DELIVERED', 'Xe đã giao: làm phiếu trả xe, không hủy đơn.');
     let docNo: string | null = null;
     const paid = new Decimal(s.paid);
+    let refunded = new Decimal(0);
     if (p.refund && paid.gt(0)) {
       const rows = await tx
         .select({ method: payments.method, s: sql<string>`sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end)` })
@@ -488,6 +506,7 @@ export async function cancelVehicleSale(
       // W22: hoàn qua ngân hàng là một lần chuyển khoản mới: ghi mã giao dịch chuyển trả để đối chiếu sao kê.
       if (back.some((b) => b.method === 'bank') && (p.refundBankRef ?? '').trim().length < 6)
         throw new DomainError('REFUND_BANK_REF_REQUIRED', `Hoàn ${back.find((b) => b.method === 'bank')!.amount.toFixed(0)}đ qua chuyển khoản: chuyển cho khách xong, ghi mã giao dịch chuyển trả rồi hủy đơn.`);
+      refunded = backSum;
       if (backSum.gt(0)) {
         const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: backSum, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
         const doc = await engine.post({ id: p.key, docType: 'HX', branchId: s.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: s.id, reason: p.reason } }, tx);
@@ -503,7 +522,10 @@ export async function cancelVehicleSale(
       .returning();
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'vehicle_sales', entityId: s.id, before: snapshot(s), after: { status: 'cancelled', reason: p.reason, refund: p.refund, docNo } });
     await syncVehicleSaleAlerts(tx, p.branchId, p.now);
-    return { sale: r!, refundDocNo: docNo };
+    // W43 (Gemini G3): phần đã trả không qua quầy của đơn (tiền cọc cũ, trả nợ trước khi nhận lại xe) không hoàn ở đây mà giữ ở tiền cọc
+    // của khách: báo rõ số này để màn hình không nói "đã trả lại toàn bộ".
+    const keptAsDeposit = p.refund ? Decimal.max(paid.minus(refunded), 0).toFixed(0) : '0';
+    return { sale: r!, refundDocNo: docNo, refunded: refunded.toFixed(0), keptAsDeposit };
   });
 }
 

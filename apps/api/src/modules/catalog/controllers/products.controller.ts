@@ -21,7 +21,7 @@ export class ProductsController {
     @Inject(AuthService) private readonly auth: AuthService,
   ) {}
 
-  /** GET /api/v1/catalog/products?q=&warehouseId=&kinds=&groupName=&brand=&supplier=&location=&stock=&status=&createdFrom=&createdTo=&gift=&limit=&offset= */
+  /** GET /api/v1/catalog/products?q=&warehouseId=&anyItem=1&kinds=&groupName=&brand=&supplier=&location=&stock=&status=&createdFrom=&createdTo=&gift=&limit=&offset= */
   @Get('products')
   @Can('product.view')
   async products(@Req() req: Req, @Query() q: Record<string, string | undefined>) {
@@ -30,6 +30,7 @@ export class ProductsController {
       branchId: req.branchId,
       q: q.q?.slice(0, 100),
       warehouseId: q.warehouseId && uuidRe.test(q.warehouseId) ? q.warehouseId : undefined,
+      anyItem: q.anyItem === '1',
       kinds: (q.kinds ?? '').split(',').filter((x): x is ItemKind => ITEM_KINDS.includes(x as ItemKind)),
       groupName: q.groupName?.slice(0, 80) || undefined,
       brand: q.brand?.slice(0, 80) || undefined,

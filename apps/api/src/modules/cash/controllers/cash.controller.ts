@@ -97,8 +97,11 @@ export class CashController {
   /** POST /api/v1/customers/cccd — đọc QR CCCD gắn chip (T08): tên, số, ngày sinh, địa chỉ 2 cấp; khách cũ nếu có. */
   @Post('customers/cccd')
   @Can('customer.create')
-  cccd(@Req() req: Req, @Body() body: unknown) {
-    return scanCccd(this.db, req.branchId, parseBody(cccdDto, body).qr);
+  async cccd(@Req() req: Req, @Body() body: unknown) {
+    const r = await scanCccd(this.db, req.branchId, parseBody(cccdDto, body).qr);
+    // W43 (Gemini G2): khách cũ trả về cũng theo phạm vi xem khách (tắt "xem khách nhân viên khác" thì không trả). SĐT: bộ che chung W42.
+    if (r.existing) await assertCustomerVisible(this.db, r.existing.id, await this.mineOnly(req));
+    return r;
   }
 
   /** PATCH /api/v1/customers/:id — W25: bổ sung thông tin khách (ô tùy chọn). */

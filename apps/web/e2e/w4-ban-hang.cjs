@@ -4,7 +4,7 @@
  * Dữ liệu giả cần có ở N64703: mã phụ tùng E2E_PART có giá bán và tồn; xe mã E2E_CAR có giá bán; số khung E2E_VIN trong kho.
  * Chạy: E2E_USER=chu E2E_PASS=<mật khẩu> E2E_PART=PT-E2E-01 E2E_CAR=EH9M_2026_BLK E2E_VIN=<số khung> node apps/web/e2e/w4-ban-hang.cjs
  */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.PW || 'playwright');
 
 const { WEB_URL = 'http://localhost:4173', E2E_USER, E2E_PASS, E2E_PART, E2E_CAR, E2E_VIN, SHOTS } = process.env;
 if (!E2E_USER || !E2E_PASS || !E2E_PART || !E2E_CAR || !E2E_VIN) {
@@ -14,11 +14,12 @@ if (!E2E_USER || !E2E_PASS || !E2E_PART || !E2E_CAR || !E2E_VIN) {
 const tail = String(Date.now()).slice(-6);
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
   const p = await ctx.newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
+  p.on('dialog', (d) => void d.accept()); // W41: sửa (PUT/PATCH) hỏi "Lưu thay đổi?": người thật bấm OK
   const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true, style: '.topbar{position:static!important}' });
   try {
     await p.goto(WEB_URL);
@@ -26,16 +27,16 @@ const tail = String(Date.now()).slice(-6);
     await p.getByLabel('Mật khẩu').fill(E2E_PASS);
     await p.getByRole('button', { name: 'Đăng nhập' }).click();
     const pick = p.getByRole('button', { name: /N64703/ });
-    await pick.or(p.locator('.tiles').first()).waitFor();
+    await pick.or(p.locator('nav.w-menu, .tiles')).first().waitFor({ state: 'attached' });
     if (await pick.isVisible()) await pick.click();
-    await p.locator('.tiles').first().waitFor();
+    await p.locator('nav.w-menu, .tiles').first().waitFor({ state: 'attached' });
 
     // 1. Mở ca (nếu chưa mở).
     await p.goto(`${WEB_URL}/#/cash`);
     const openBtn = p.getByRole('button', { name: 'Mở ca' });
     await openBtn.or(p.getByText(/Ca mở lúc/)).first().waitFor();
     if (await openBtn.isVisible()) {
-      await p.getByLabel('Tiền mặt đầu ca').fill('1000000');
+      await p.getByLabel('Tiền mặt đầu ca').fill('0'); // anh chốt: két chung, đầu ca 0đ (khác 0 phải quản lý duyệt)
       await openBtn.click();
     }
     await p.getByText(/Ca mở lúc/).waitFor();
@@ -53,35 +54,33 @@ const tail = String(Date.now()).slice(-6);
     await p.getByText(/Đã bán, phiếu/).waitFor();
     await p.locator('table, .table').getByText(`${E2E_PART} × 2`).first().waitFor();
 
-    // 3. Chốt đơn xe: khách mới (giả), cọc 5 triệu.
+    // 3. Đơn xe (W43: màn "Bán xe"): khách mới trong khung Thêm khách, chọn thẳng số khung, thu cọc một phần → Lưu đơn cọc.
     await p.goto(`${WEB_URL}/#/sales/vehicles/new`);
-    // W25: gõ ngay Họ tên + SĐT (khách lưu lúc Chốt đơn); CCCD, địa chỉ trong "Thêm thông tin".
-    await p.getByLabel('Họ tên').fill(`Khách Giả ${tail}`);
-    await p.getByLabel('Số điện thoại').fill(`0900${tail}`);
-    await p.getByText('Thêm thông tin (không bắt buộc)').click();
-    await p.getByLabel('Số CCCD').fill(`001099${tail}`);
-    await p.getByLabel('Địa chỉ (số nhà, đường, thôn)').fill('Thôn Một, Xã Hai, Tỉnh Bốn');
-    // Loại xe → Màu xe → Số khung (mã E2E_CAR nếu có, không thì loại đầu tiên).
-    const lines = (await p.getByLabel('Loại xe').locator('option').allTextContents()).slice(1);
-    await p.getByLabel('Loại xe').selectOption({ label: lines.find((l) => E2E_CAR.toUpperCase().startsWith(l.split(' ')[0].toUpperCase())) ?? lines[0] });
-    await p.getByLabel('Màu xe').selectOption({ index: 1 });
-    await p.getByLabel('Tiền mặt').fill('5000000');
+    await p.getByRole('button', { name: '+ Thêm khách mới' }).click();
+    await p.getByLabel(/Tên khách hàng/).fill(`Khách Giả ${tail}`);
+    await p.getByLabel(/^Điện thoại/).fill(`0900${tail}`);
+    await p.getByLabel(/^Số CCCD/).fill(`001099${tail}`);
+    await p.getByRole('button', { name: 'Xong' }).click();
+    const vinBox = p.getByLabel(/^Số khung/);
+    await vinBox.locator('option', { hasText: E2E_VIN }).waitFor({ state: 'attached' });
+    await vinBox.selectOption({ label: (await vinBox.locator('option', { hasText: E2E_VIN }).textContent()).trim() });
+    const sum = p.getByText('Thành tiền', { exact: true }).locator('..');
+    await sum.waitFor();
+    const carTotal = Number((await sum.innerText()).replace(/\D/g, ''));
+    const deposit = Math.max(1, Math.floor(carTotal / 2));
+    await p.getByLabel('Tiền mặt').fill(String(deposit));
     await shot('w4-chot-don.png');
-    await p.getByRole('button', { name: 'Chốt đơn', exact: true }).click();
+    await p.getByRole('button', { name: 'Lưu đơn cọc' }).click();
     await p.getByText('Bước 1: Khách hàng', { exact: false }).waitFor();
     await p.getByText(`Khách Giả ${tail}`).first().waitFor();
     await shot('w4-bang-chep.png');
 
-    // 4. Thu nốt, ghép số khung, giao xe.
-    const due = (await p.locator('.kv strong').nth(1).textContent()).replace(/\D/g, '');
-    await p.getByLabel('Chuyển khoản').fill(due);
-    await p.getByLabel('Mã giao dịch').fill(`FT-E2E-${tail}`);
+    // 4. Thu nốt bằng chuyển khoản, giao xe (số khung đã chọn lúc lập đơn).
+    await p.getByRole('button', { name: 'Trả hết chuyển khoản' }).click();
+    const ref = p.getByLabel(/Mã giao dịch/);
+    if (await ref.count()) await ref.first().fill(`FT-E2E-${tail}`);
     await p.getByRole('button', { name: 'Thu tiền' }).click();
-    await p.getByText('Đã thu tiền vào ca.').waitFor();
-    const box = p.getByPlaceholder(/Gõ hoặc dán mã/).first();
-    await box.fill(E2E_VIN);
-    await box.press('Enter');
-    await p.getByText(`Đã ghép xe ${E2E_VIN}.`).waitFor();
+    await p.getByText(/Đã thu tiền/).first().waitFor();
     const deliver = p.locator('.card', { has: p.getByRole('heading', { name: 'Giao xe' }) });
     await deliver.waitFor();
     for (const c of await deliver.locator('input[type=checkbox]').all()) await c.check();
@@ -119,7 +118,7 @@ const tail = String(Date.now()).slice(-6);
     if (errs.length) throw new Error('Lỗi trang: ' + errs.join('; '));
     console.log('W4 OK');
   } catch (e) {
-    await p.screenshot({ path: '/tmp/w4-loi.png', fullPage: true, style: '.topbar{position:static!important}' });
+    await p.screenshot({ path: `${SHOTS || require('node:os').tmpdir()}/w4-loi.png`, fullPage: true, style: '.topbar{position:static!important}' });
     console.error('W4 LỖI:', e.message, errs);
     process.exitCode = 1;
   } finally {

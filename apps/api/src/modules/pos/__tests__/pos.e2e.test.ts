@@ -109,6 +109,9 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
     expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '1', discount: '30000' }], [{ method: 'cash', amount: '120000' }])).body.code).toBe('DISCOUNT_NEEDS_APPROVAL');
     expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '1' }], [{ method: 'cash', amount: '50000' }])).body.code).toBe('DEBT_NEEDS_CUSTOMER');
     expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '99' }])).body.code).toBe('STOCK_NOT_ENOUGH');
+    // W43 (thử nghiệm 09/12): số lượng 0 → hóa đơn 0đ: chặn.
+    expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '0' }])).status).toBe(400);
+    expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '0.000' }])).status).toBe(400);
   });
 
   it('khách nợ → thu nợ sau; không thu quá số nợ', async () => {

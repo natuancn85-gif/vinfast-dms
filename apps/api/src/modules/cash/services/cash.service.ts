@@ -109,6 +109,10 @@ export async function assertCustomerVisible(q: Q, id: string, mineOnly?: string)
   if (c?.owner && c.owner !== mineOnly) throw new DomainError('CUSTOMER_NOT_FOUND', 'Khách hàng này do nhân viên khác phụ trách.', 404);
 }
 
+/** Chữ người gõ dùng trong ILIKE: thoát \ % _ để không thành ký tự đặc biệt (và không lỗi khi kết thúc bằng \). */
+const likeEsc = (s: string) => s.replace(/[\\%_]/g, (x) => '\\' + x);
+const likeAny = (s: string) => `%${likeEsc(s)}%`;
+
 /** `phoneOk` = có quyền xem SĐT. W43 (Gemini H1): không có quyền thì chỉ tìm được theo SĐT / CCCD đủ số — gõ một đoạn số
  * rồi thử dần sẽ dò ra số đang bị che. */
 export async function findCustomers(q: Q, branchId: string, text: string, mineOnly?: string, phoneOk = true) {
@@ -134,7 +138,8 @@ export async function findCustomers(q: Q, branchId: string, text: string, mineOn
             : // W16/W27: gõ một đoạn số (đầu, giữa hay đuôi SĐT, CCCD) cũng tìm được, như KiotViet.
               /^\d{4,11}$/.test(t) && phoneOk
               ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'} or ${customers.idNo} like ${'%' + t + '%'})`
-              : sql`(${customers.name} ilike ${'%' + t + '%'} or ${customers.companyName} ilike ${'%' + t + '%'} or ${customers.code} ilike ${t})`,
+              : // W43 (người thử 09/12): thoát \ % _ — gõ một dấu \ làm máy chủ báo lỗi hệ thống.
+                sql`(${customers.name} ilike ${likeAny(t)} or ${customers.companyName} ilike ${likeAny(t)} or ${customers.code} ilike ${likeEsc(t)})`,
       ),
     )
     .limit(20);
@@ -262,6 +267,15 @@ export async function openShift(db: Db, p: { id: string; branchId: string; userI
         .values({ branchId: p.branchId, code: 'SHIFT_OPENING_GAP', refId: s!.id, message: `${u?.name ?? 'Thu ngân'} mở ca với ${opening.toFixed(0)}đ, ca trước kết ${prev!.counted.toFixed(0)}đ (${gap.gt(0) ? '+' : '−'}${gap.abs().toFixed(0)}đ): ${p.note!.trim()}` })
         .onConflictDoNothing();
       await audit(tx, { actor: u?.name ?? p.userId, action: 'open_gap', entity: 'cash_shifts', entityId: s!.id, after: { opening: opening.toFixed(0), lastCounted: prev!.counted.toFixed(0), note: p.note!.trim() } });
+    } else if (!prev && opening.gt(0)) {
+      // W43 (Gemini G4): ca đầu tiên (chưa ca nào kết) đặt tiền lẻ ban đầu không cần duyệt (cố ý, một lần khi bắt đầu dùng),
+      // nhưng báo chủ đại lý số tiền tự khai này — tránh khai đầu ca cao để che phiếu chi.
+      const [u] = await tx.select({ name: users.fullName }).from(users).where(eq(users.id, p.userId));
+      await tx
+        .insert(alerts)
+        .values({ branchId: p.branchId, code: 'SHIFT_OPENING_GAP', refId: s!.id, message: `${u?.name ?? 'Thu ngân'} mở ca đầu tiên với ${opening.toFixed(0)}đ tiền lẻ ban đầu (chưa có ca trước để so): kiểm tiền thật trong két.` })
+        .onConflictDoNothing();
+      await audit(tx, { actor: u?.name ?? p.userId, action: 'open_first', entity: 'cash_shifts', entityId: s!.id, after: { opening: opening.toFixed(0) } });
     }
     return s!;
   });
@@ -757,6 +771,8 @@ export async function postVoucher(
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.id) });
+    // W43 (Gemini G5): khóa gửi trùng chỉ trả kết quả cũ khi đúng là phiếu thu / chi của chi nhánh này.
+    if (old && (old.branchId !== p.branchId || !['PT', 'PC', 'HX'].includes(old.docType))) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     if (old) return { docNo: old.docNo, duplicate: true };
     const now = p.now ?? new Date();
     const amt = money(p.amount);
@@ -982,6 +998,9 @@ export async function assertNotMethodFixed(tx: Q, rows: { id: string }[], hint: 
 /** Hủy phiếu thu/chi/nộp ngân hàng/trả cọc (chứng từ đảo). Tiền đảo ghi vào ca đang mở của người hủy. */
 export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: string; docId: string; branchId: string; userId: string; actor: string; reason: string }) {
   return db.transaction(async (tx) => {
+    // W43 (Gemini G2): hủy phiếu, sửa hình thức, đối chiếu sao kê cùng một khóa theo chi nhánh: chạy cùng lúc thì lần lượt,
+    // lần sau thấy kết quả lần trước (trước: hủy + sửa hình thức cùng lúc → tiền mặt rời két 2 lần; khớp sao kê dòng vừa sửa / hủy).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bank-reconcile:' + p.branchId}))`);
     const [d] = await tx.select().from(documents).where(eq(documents.id, p.docId));
     if (!d || d.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu.', 404);
     const kind = (d.payload as { kind?: string } | null)?.kind;
@@ -1012,6 +1031,9 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
  */
 export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: string; paymentId: string; branchId: string; userId: string; actor: string; method: 'cash' | 'bank'; bankRef?: string; reason: string }) {
   return db.transaction(async (tx) => {
+    // W43 (Gemini G2): hủy phiếu, sửa hình thức, đối chiếu sao kê cùng một khóa theo chi nhánh: chạy cùng lúc thì lần lượt,
+    // lần sau thấy kết quả lần trước (trước: hủy + sửa hình thức cùng lúc → tiền mặt rời két 2 lần; khớp sao kê dòng vừa sửa / hủy).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bank-reconcile:' + p.branchId}))`);
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.key) });
     if (old) return { docNo: old.docNo, duplicate: true };
     const [pay] = await tx.select().from(payments).where(eq(payments.id, p.paymentId)).for('update');
@@ -1024,7 +1046,8 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     // W14: phiếu nộp tiền ngân hàng (luôn là tiền mặt ra két → vào ngân hàng) và dòng hủy không sửa hình thức: sai thì hủy phiếu.
     if (pay.source === 'deposit_bank' || pay.source === 'cancel') throw new DomainError('PAYMENT_NOT_FIXABLE', 'Dòng này không sửa hình thức được: hủy phiếu rồi lập lại.');
     if (pay.reconciledAt) throw new DomainError('PAYMENT_RECONCILED', 'Dòng này đã khớp sao kê ngân hàng, không sửa được.');
-    const [pdoc] = pay.docId ? await tx.select({ status: documents.status }).from(documents).where(eq(documents.id, pay.docId)) : [];
+    // W43 (Gemini G2): khóa chứng từ gốc như lúc hủy (bộ ghi sổ khóa documents) → hủy đơn quầy / đơn xe cùng lúc thì chờ nhau.
+    const [pdoc] = pay.docId ? await tx.select({ status: documents.status }).from(documents).where(eq(documents.id, pay.docId)).for('update') : [];
     if (pdoc?.status === 'cancelled') throw new DomainError('DOC_CANCELLED', 'Phiếu của dòng này đã hủy, không sửa hình thức được.');
     // W40 (Gemini vòng 11): đơn đã hoàn tiền cho khách (trả hàng) thì không sửa hình thức khoản thu gốc nữa —
     // tiền hoàn đã tính theo hình thức cũ; sửa sau đó làm tiền mặt rời két hai lần.
@@ -1042,8 +1065,10 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     const bankRef = p.bankRef?.trim() || null;
     if (p.method === 'bank' && !bankRef) throw new DomainError('BANK_REF_REQUIRED', 'Ghi mã giao dịch ngân hàng.');
     // W40 (Gemini vòng 6): thu tiền mặt → chuyển khoản làm tiền mặt rời két; người thu / chủ ca không tự sửa dòng của mình.
-    if (pay.direction === 'in' && pay.method === 'cash' && (shift.userId === p.userId || pay.createdBy === p.userId) && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
-      throw new DomainError('PAYMENT_FIX_SELF', 'Không tự sửa khoản thu tiền mặt của mình sang chuyển khoản. Nhờ quản lý khác sửa.', 403);
+    // W43 (Gemini G2): chiều ngược lại cũng vậy: chi chuyển khoản → chi tiền mặt làm tiền mặt rời két (tự sửa = tự rút tiền).
+    const cashLeaves = (pay.direction === 'in' && pay.method === 'cash') || (pay.direction === 'out' && p.method === 'cash');
+    if (cashLeaves && (shift.userId === p.userId || pay.createdBy === p.userId) && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
+      throw new DomainError('PAYMENT_FIX_SELF', pay.direction === 'in' ? 'Không tự sửa khoản thu tiền mặt của mình sang chuyển khoản. Nhờ quản lý khác sửa.' : 'Không tự sửa khoản chi của mình sang tiền mặt (tiền rời két). Nhờ quản lý khác sửa.', 403);
     // W13: cả dòng chi sửa sang chuyển khoản cũng kiểm mã (trước chỉ kiểm dòng thu).
     if (p.method === 'bank') await assertBankRefFree(tx, p.branchId, bankRef!, pay.direction === 'in' ? { customerId: pay.customerId, now: new Date() } : undefined);
     const amt = new Decimal(pay.amount);
@@ -1259,7 +1284,7 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
   if (o.mineOnly) conds.push(sql`(c.owner_user_id is null or c.owner_user_id = ${o.mineOnly}::uuid)`);
   if (o.owner) conds.push(o.owner === '-' ? sql`c.owner_user_id is null` : sql`c.owner_user_id = ${o.owner}::uuid`);
   if (o.gender) conds.push(sql`c.gender = ${o.gender}`);
-  if (o.area) conds.push(sql`c.area ilike ${'%' + o.area + '%'}`);
+  if (o.area) conds.push(sql`c.area ilike ${likeAny(o.area)}`);
   if (o.from) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date >= ${o.from}::date`);
   if (o.to) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date <= ${o.to}::date`);
   const rows = await q.execute<Record<string, string | null>>(sql`

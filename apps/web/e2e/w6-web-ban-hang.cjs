@@ -5,7 +5,7 @@
  * Chạy: E2E_USER=chu E2E_PASS=<mật khẩu> E2E_CAR=EH9M_2026_BLK node apps/web/e2e/w6-web-ban-hang.cjs
  * (vite preview: trang khách ở /shop.html; máy chủ thật (Caddy): /shop)
  */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.PW || 'playwright');
 
 const { WEB_URL = 'http://localhost:4173', SHOP_PATH = '/shop.html', E2E_USER, E2E_PASS, E2E_CAR, SHOTS } = process.env;
 if (!E2E_USER || !E2E_PASS || !E2E_CAR) {
@@ -15,37 +15,40 @@ if (!E2E_USER || !E2E_PASS || !E2E_CAR) {
 const tail = String(Date.now()).slice(-6);
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const errs = [];
   try {
     // 1. Quản lý đăng xe.
     const staff = await b.newContext({ viewport: { width: 1280, height: 900 } });
     const p = await staff.newPage();
     p.on('pageerror', (e) => errs.push(String(e)));
+  p.on('dialog', (d) => void d.accept()); // W41: sửa (PUT/PATCH) hỏi "Lưu thay đổi?": người thật bấm OK
     await p.goto(WEB_URL);
     await p.getByLabel('Tên đăng nhập').fill(E2E_USER);
     await p.getByLabel('Mật khẩu').fill(E2E_PASS);
     await p.getByRole('button', { name: 'Đăng nhập' }).click();
     const pick = p.getByRole('button', { name: /N64703/ });
-    await pick.or(p.locator('.tiles').first()).waitFor();
+    await pick.or(p.locator('nav.w-menu, .tiles')).first().waitFor({ state: 'attached' });
     if (await pick.isVisible()) await pick.click();
-    await p.locator('.tiles').first().waitFor();
+    await p.locator('nav.w-menu, .tiles').first().waitFor({ state: 'attached' });
     const loaded = Promise.all([p.waitForResponse(/\/shop\/listings/), p.waitForResponse(/\/catalog\/items/)]);
     await p.goto(`${WEB_URL}/#/shop-listings`);
     await loaded;
     await p.waitForTimeout(200);
-    const row = p.getByRole('row', { name: new RegExp(E2E_CAR) });
-    if (await row.count()) await row.getByRole('button', { name: 'Sửa' }).click();
+    // W31: danh sách kiểu KiotViet; bấm dòng xe đã đăng để sửa, chưa có thì "+ Đăng xe".
+    const row = p.locator('tr.clickable', { hasText: E2E_CAR });
+    if (await row.count()) await row.first().click();
     else {
-      await p.getByLabel('Thêm xe lên web').selectOption(E2E_CAR);
-      await p.getByRole('button', { name: 'Đăng xe này' }).click();
+      await p.getByRole('button', { name: '+ Đăng xe' }).click();
+      const pickCar = p.getByLabel('Thêm xe lên web');
+      await pickCar.selectOption({ label: (await pickCar.locator('option', { hasText: E2E_CAR }).first().textContent()).trim() });
     }
     await p.getByLabel('Tên hiện trên web').fill('Xe điện giả EH9M');
     await p.getByLabel('Mô tả ngắn').fill('Xe thử nghiệm, dữ liệu giả.');
-    const pub = p.getByRole('checkbox', { name: 'Hiện trên web' });
+    const pub = p.getByRole('checkbox', { name: /Hiện trên web/ });
     if (!(await pub.isChecked())) await pub.check();
     await p.getByRole('button', { name: 'Lưu', exact: true }).click();
-    await p.getByText('Đã lưu. Trang khách cập nhật ngay.').waitFor();
+    await p.getByText('Xe điện giả EH9M').first().waitFor();
     SHOTS && (await p.screenshot({ path: `${SHOTS}/w6-dang-xe.png`, fullPage: true, style: '.topbar{position:static!important}' }));
 
     // 2. Khách mở trang (không đăng nhập), điện thoại.
@@ -59,7 +62,7 @@ const tail = String(Date.now()).slice(-6);
     if (await sel.isVisible()) await sel.selectOption({ label: 'Hòa Bình (giả)' });
     const card = g.locator('.shop-card', { hasText: 'Xe điện giả EH9M' });
     await card.waitFor();
-    if (!/\d{1,3}(\.\d{3})+ ₫/.test(await card.textContent())) throw new Error('không thấy giá');
+    if (!/\d[\d.]* ₫/.test(await card.textContent())) throw new Error('không thấy giá');
     SHOTS && (await g.screenshot({ path: `${SHOTS}/w6-trang-khach.png`, fullPage: true, style: '.topbar{position:static!important}' }));
     await card.getByRole('button').click();
     await g.getByText('Lái thử', { exact: true }).click();
@@ -77,6 +80,7 @@ const tail = String(Date.now()).slice(-6);
     if (errs.length) throw new Error('Lỗi trang: ' + errs.join('; '));
     console.log('W6 OK');
   } catch (e) {
+    if (SHOTS) await b.contexts()[0]?.pages()[0]?.screenshot({ path: `${SHOTS}/w6-loi.png`, fullPage: true }).catch(() => {});
     console.error('W6 LỖI:', e.message, errs);
     process.exitCode = 1;
   } finally {

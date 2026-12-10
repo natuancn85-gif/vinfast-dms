@@ -93,11 +93,13 @@ export const WAREHOUSE_PURPOSES = ['main', 'gift', 'showroom', 'consignment', 's
 export const createWarehouseDto = z.object({ name: z.string().trim().min(2).max(60), kind: z.enum(WAREHOUSE_PURPOSES) });
 
 // ---------------------------------------------------------------- T04 kho: chuyển kho, kiểm kê
-const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
+const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số không âm, tối đa 3 chữ số lẻ');
+/** W43 (thử nghiệm 09/12): số lượng bán / chuyển / xuất phải lớn hơn 0 (trước nhận 0 → hóa đơn 0đ). */
+const qtyPos = qtyStr.refine((v) => Number(v) > 0, 'Số lượng phải lớn hơn 0');
 export const docRefDto = z.object({ ref: z.string().trim().min(3).max(200), name: z.string().trim().max(120) });
 export const transferLineDto = z.union([
   z.object({ serial: z.string().trim().min(3).max(40) }),
-  z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr }),
+  z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyPos }),
 ]);
 export const createTransferDto = z
   .object({
@@ -180,7 +182,7 @@ export type CreatePurchase = z.infer<typeof createPurchaseDto>;
 
 // ---------------------------------------------------------------- T09 quỹ, bán quầy
 const moneyStr9 = z.string().regex(/^\d{1,15}$/, 'Số tiền là số đồng, không dấu chấm, không số lẻ');
-const qtyStr9 = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
+const qtyStr9 = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ').refine((v) => Number(v) > 0, 'Số lượng phải lớn hơn 0');
 export const createCustomerDto = z.object({
   name: z.string().trim().min(1).max(200),
   phone: z.string().trim().max(20).optional(),
@@ -312,7 +314,7 @@ export const createVehicleSaleDto = z.object({
   payments: z.array(vehiclePayDto).max(5).default([]),
   /** W24: hàng bán kèm (accessory: có giá) và quà tặng (gift: 0đ, mã phải đánh dấu quà). */
   extras: z
-    .array(z.object({ kind: z.enum(['accessory', 'gift']), productCode: z.string().trim().min(1).max(60), qty: qtyStr, discount: moneyStr9.optional() }))
+    .array(z.object({ kind: z.enum(['accessory', 'gift']), productCode: z.string().trim().min(1).max(60), qty: qtyPos, discount: moneyStr9.optional() }))
     .max(30)
     .default([]),
   /** W24: tài liệu chương trình VinFast (ảnh / PDF đã tải lên). */
@@ -424,6 +426,8 @@ export const claimPolicyDto = z.object({
   /** Có cần chứng từ tri ân khách (ảnh/giấy khách ký) trong hồ sơ không. */
   needsThanks: z.boolean().default(true),
   note: z.string().trim().max(300).optional(),
+  /** W43: phiếu chủ đại lý đã duyệt (thêm / đổi tiền, mẫu xe, ngày). */
+  approvalId: z.string().uuid().optional(),
 });
 
 export const claimBatchCreateDto = z.object({

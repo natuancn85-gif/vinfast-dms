@@ -103,6 +103,13 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     customerId = c.body.id;
     expect((await call('tvbhgia', 'POST', '/customers/cccd', { qr: QR })).body.existing.id).toBe(customerId);
     expect((await call('tvbhgia', 'GET', '/customers?q=001099000001')).body.map((x: any) => x.id)).toEqual([customerId]);
+    // W43 (người thử 09/12): gõ \ (hoặc % _) vào ô tìm khách: không lỗi máy chủ, % _ không thành ký tự đại diện.
+    for (const q of ['\\', 'ab\\', '%', '_', '\\\\']) {
+      const r = await call('tvbhgia', 'GET', `/customers?q=${encodeURIComponent(q)}`);
+      expect([q, r.status]).toEqual([q, 200]);
+      expect(r.body).toEqual([]);
+    }
+    expect((await call('tvbhgia', 'GET', `/customers/list?q=${encodeURIComponent('\\')}`)).status).toBe(200);
   });
 
   it('chốt đơn: giá xe + pin MAX − ưu đãi, thu cọc vào ca; gửi lại không tạo 2 đơn', async () => {

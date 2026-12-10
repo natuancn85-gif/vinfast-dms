@@ -24,6 +24,7 @@ export const APPROVAL_REQUEST_KINDS = {
   ro_debt: 'Đóng lệnh xưởng cho khách nợ',
   vehicle_debt: 'Giao xe khi khách chưa trả đủ',
   price_date: 'Bán xe lấy giá ngày cũ',
+  vf_program: 'Thêm / sửa chương trình giảm giá VinFast',
   shift_open_gap: 'Mở ca với tiền đầu ca khác cuối ca trước',
 } as const;
 
@@ -43,6 +44,7 @@ export const APPROVAL_DOMAIN_PERMISSION: Record<string, Permission> = {
   vehicle_debt: 'vehicle_sale.view',
   vehicle_discount: 'vehicle_sale.view',
   price_date: 'vehicle_sale.view',
+  vf_program: 'claim.view',
   ro_price: 'cashbook.view',
   ro_debt: 'cashbook.view',
   count_diff: 'count.view',

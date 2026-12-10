@@ -15,7 +15,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
-import { recordVfBankPayment } from '../../cash/index.js';
+import { recordPayments, recordVfBankPayment } from '../../cash/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
 import { draftAnswer, parseReconPaste, RECON_ALERTS, RECON_THRESHOLDS, ReconPasteError, reconcile, type PmItem } from './recon-rules.js';
 
@@ -194,6 +194,8 @@ async function bookWarrantyIn(tx: Tx, engine: PostingEngine, p: { key: string; b
     if (!wc) throw new DomainError('WTY_CLAIM_NOT_FOUND', `Không có ĐXBH ${p.dmsWcNo} trong file DMS.`, 404);
     const [ro] = wc.dmsRoNo ? await tx.select().from(repairOrders).where(eq(repairOrders.dmsRoNo, wc.dmsRoNo)) : [];
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('WTY_CLAIM_NO_RO', `ĐXBH ${p.dmsWcNo} chưa gắn được với lệnh sửa chữa nào của chi nhánh.`);
+    // W43 (Gemini G3): như chốt bảo hành ở xưởng: lệnh phải đóng (giá vốn bảo hành đã vào "chờ VinFast", dòng không đổi nữa).
+    if (ro.status !== 'closed') throw new DomainError('RO_NOT_CLOSED', `Lệnh ${ro.roNo} chưa đóng: đóng lệnh rồi mới ghi sổ ĐXBH ${p.dmsWcNo}.`);
     if (isWcRejected(wc.dmsStatus, wc.locked) || wc.approvedAmount === null || D(wc.approvedAmount).lte(0)) throw new DomainError('WTY_NOT_APPROVED', `ĐXBH ${p.dmsWcNo} chưa được VinFast duyệt (${wc.dmsStatus}).`);
     // W40 (Gemini vòng 6): khóa theo LỆNH (hai ĐXBH của cùng lệnh ghi sổ cùng lúc không cùng đọc "đã chuyển 0đ").
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book-ro:' + ro.id}))`);
@@ -276,6 +278,11 @@ export async function recordVfPayment(
       const today = vnDay(p.now);
       const oldest = vnDay(new Date(p.now.getTime() - 92 * 86_400_000));
       if (p.dto.txnDate > today || p.dto.txnDate < oldest) throw new DomainError('VF_TXN_DATE', 'Ngày giao dịch không được sau hôm nay hay cũ hơn 3 tháng.');
+      // W43 (Gemini G5): sổ công nợ VinFast tính theo ngày giao dịch: ngày nằm trong kỳ đã khóa sổ thì không ghi (bộ ghi sổ chỉ kiểm ngày ghi).
+      const lk = await tx.execute<{ until: string | null }>(sql`select to_char(c.books_locked_until, 'YYYY-MM-DD') until from branches b join companies c on c.id = b.company_id where b.id = ${p.branchId}`);
+      const until = lk.rows[0]?.until;
+      if (until && p.dto.txnDate <= until)
+        throw new DomainError('BOOKS_LOCKED', `Đã khóa sổ đến hết ngày ${until.split('-').reverse().join('/')}: không ghi được giao dịch VinFast ngày ${p.dto.txnDate.split('-').reverse().join('/')}.`, 409);
     }
     for (const l of lines) {
       if (kind === 'in' && l.account === 'ap_vf') throw new DomainError('VF_PAYMENT_ACCOUNT', 'Tiền VinFast trả chỉ gắn vào khoản VinFast nợ (DC, bảo hành, GSM, khác).');
@@ -303,6 +310,10 @@ export async function recordVfPayment(
     const doc = await engine.post({ id: p.key, docType: 'TV', branchId: p.branchId, createdBy: p.userId, stock: [], money: m, payload: { kind, bankRef: p.dto.bankRef ?? null, txnDate: p.dto.txnDate ?? null, note: p.dto.note ?? null } }, tx);
     if (kind !== 'offset' && p.dto.method === 'bank')
       await recordVfBankPayment(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, direction: kind === 'in' ? 'in' : 'out', amount: kind === 'in' ? ar : ap, bankRef: p.dto.bankRef!, note: kind === 'in' ? 'VinFast trả tiền' : 'Trả tiền VinFast' });
+    // W43 (Gemini G5): tiền mặt với VinFast qua ca thu ngân như phiếu thu / chi: phải mở ca, chi thì két phải đủ (trước: trừ sổ quỹ
+    // thẳng, két ca không đổi → sổ quỹ và kết ca lệch, chi được khi két 0đ).
+    if (kind !== 'offset' && p.dto.method === 'cash')
+      await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: kind === 'in' ? 'in' : 'out', method: 'cash', amount: kind === 'in' ? ar : ap, source: 'vf_payment', note: kind === 'in' ? 'VinFast trả tiền' : 'Trả tiền VinFast' }] });
     await audit(tx, { actor: p.actor, action: 'vf_payment', entity: 'documents', entityId: doc.doc.id, after: { kind, lines } });
     return { docNo: doc.doc.docNo, duplicate: doc.duplicate };
   });

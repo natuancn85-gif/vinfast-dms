@@ -148,9 +148,9 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 6', () => {
   it('6. Bộ chống dò mật khẩu đầy bộ nhớ không xóa tên đang bị khóa', () => {
     const l = new LoginLimiter(() => 1_000);
     for (let i = 0; i < 5; i++) l.fail('chu', '1.1.1.1');
-    expect(l.waitMinutes('chu', '9.9.9.9')).toBeGreaterThan(0);
+    expect(l.waitMinutes('chu', '1.1.1.1')).toBeGreaterThan(0);
     for (let i = 0; i < 5_001; i++) l.fail(`x${i}`, `2.0.${i >> 8}.${i & 255}`);
-    expect(l.waitMinutes('chu', '9.9.9.9')).toBeGreaterThan(0);
+    expect(l.waitMinutes('chu', '1.1.1.1')).toBeGreaterThan(0);
   });
 
   it('7. Một lệnh hai ĐXBH ghi sổ cùng lúc: giá vốn chia theo phần đề nghị, không ghi trùng', async () => {

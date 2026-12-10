@@ -14,6 +14,8 @@ export interface ProductQuery {
   branchId: string;
   q?: string;
   warehouseId?: string;
+  /** W43: tính tồn theo warehouseId nhưng vẫn hiện mã chưa từng vào kho đó (phiếu nhập hàng: mã mới tạo). */
+  anyItem?: boolean;
   kinds?: ItemKind[];
   groupName?: string;
   brand?: string;
@@ -43,7 +45,7 @@ export async function listProducts(db: Db, p: ProductQuery) {
   else if (p.status === 'inactive') conds.push(sql`not i.active`);
   if (p.kinds?.length) conds.push(sql`i.kind::text in (${sql.join(p.kinds.map((k) => sql`${k}`), sql`, `)})`);
   // Chọn một kho: chỉ hàng đã từng có trong kho đó (như chọn chi nhánh trên KiotViet). Tất cả các kho: mọi mã.
-  if (p.warehouseId) conds.push(sql`exists (select 1 from stock_ledger z where z.warehouse_id = ${p.warehouseId}::uuid and z.product_code = i.product_code)`);
+  if (p.warehouseId && !p.anyItem) conds.push(sql`exists (select 1 from stock_ledger z where z.warehouse_id = ${p.warehouseId}::uuid and z.product_code = i.product_code)`);
   if (p.gift === '1') conds.push(sql`i.is_gift`);
   if (p.gift === '0') conds.push(sql`not i.is_gift`);
   if (p.groupName) conds.push(p.groupName === '-' ? sql`i.group_name is null` : sql`i.group_name = ${p.groupName}`);

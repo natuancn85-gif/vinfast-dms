@@ -75,6 +75,19 @@ export function Counts({ mode }: { mode?: 'new' } = {}) {
     const ls = w.all.find((x) => x.id === c.warehouseId)?.locations ?? [];
     return c.locationIds.map((id) => ls.find((l) => l.id === id)?.code ?? '').filter(Boolean).join(', ');
   };
+  // W31: danh sách phiếu như KiotViet: lọc bên trái, tìm, dòng tổng, nút "+ Kiểm kho" góc trên.
+  const all = list.data ?? [];
+  const rows = all.filter(
+    (c) =>
+      (!fStatus.length || fStatus.includes(c.status)) &&
+      (!fWh.length || fWh.includes(c.warehouseId)) &&
+      (!fKind.length || fKind.includes(c.kind)) &&
+      inTime(c.createdAt, time) &&
+      matchText(text, [KIND[c.kind], whName(c.warehouseId), STATUS[c.status], shelfCodes(c)]),
+  );
+  const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, fStatus, fWh, fKind, time]));
+  // W43 (người thử 09/12): mọi hook phải gọi TRƯỚC lệnh return sớm. Trước đây usePager nằm sau,
+  // từ danh sách bấm "+ Kiểm kho" (cùng khung) làm React lệch số hook → trắng cả app.
   if (mode === 'new')
     return (
       <Page title="Kiểm kho">
@@ -147,17 +160,6 @@ export function Counts({ mode }: { mode?: 'new' } = {}) {
       </div>
       </Page>
     );
-  // W31: danh sách phiếu như KiotViet: lọc bên trái, tìm, dòng tổng, nút "+ Kiểm kho" góc trên.
-  const all = list.data ?? [];
-  const rows = all.filter(
-    (c) =>
-      (!fStatus.length || fStatus.includes(c.status)) &&
-      (!fWh.length || fWh.includes(c.warehouseId)) &&
-      (!fKind.length || fKind.includes(c.kind)) &&
-      inTime(c.createdAt, time) &&
-      matchText(text, [KIND[c.kind], whName(c.warehouseId), STATUS[c.status], shelfCodes(c)]),
-  );
-  const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, fStatus, fWh, fKind, time]));
   return (
     <Page title="Kiểm kho">
       <ListLayout

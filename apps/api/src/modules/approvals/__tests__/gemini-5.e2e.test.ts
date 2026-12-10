@@ -110,13 +110,13 @@ describe.skipIf(!TEST_DB_URL)('W13: sửa theo kiểm toán Gemini lần 5', () 
     expect((await call('quanly', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).body.status).toBe('approved');
     const ok = await call('thungan2', 'POST', '/cash/shifts', { ...body, approvalId: ask.body.id }, randomUUID());
     expect(ok.status).toBe(201);
-    const al = (await pool.query(`select message from alerts where code = 'SHIFT_OPENING_GAP'`)).rows;
+    const al = (await pool.query(`select message from alerts where code = 'SHIFT_OPENING_GAP' and message not like '%ca đầu tiên%'`)).rows;
     expect(al).toHaveLength(1);
     expect(al[0].message).toContain('bỏ 400k tiền lẻ vào két');
     // Đóng lại (tiền nộp kế toán), mở từ 0đ: không cần lý do, không thêm cảnh báo.
     expect((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '400000' })).status).toBe(201);
     expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
-    expect((await pool.query(`select count(*)::int n from alerts where code = 'SHIFT_OPENING_GAP'`)).rows[0].n).toBe(1);
+    expect((await pool.query(`select count(*)::int n from alerts where code = 'SHIFT_OPENING_GAP' and message not like '%ca đầu tiên%'`)).rows[0].n).toBe(1);
   });
 
   it('2. Quản lý hạ giá quá 10% so với giá cao nhất 30 ngày cần chủ; hạ rồi nâng lại vẫn tính', async () => {

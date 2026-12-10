@@ -3,7 +3,7 @@
  * Chạy sau chay-het.cjs (để màn hình có số liệu): E2E_USER=chu E2E_PASS=<mật khẩu> node apps/web/e2e/chup-huong-dan.cjs
  * Ảnh chụp trong các kịch bản (SHOTS=…) cũng chép vào cùng thư mục, xem docs/huong-dan/README.md.
  */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.PW || 'playwright');
 const { join } = require('node:path');
 
 const { WEB_URL = 'http://localhost:4173', E2E_USER, E2E_PASS, OUT = join(__dirname, '../../../docs/huong-dan/anh') } = process.env;
@@ -30,7 +30,7 @@ const SCREENS = [
 ];
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const login = async (viewport) => {
     const ctx = await b.newContext({ viewport, deviceScaleFactor: 1 });
     const p = await ctx.newPage();
@@ -39,9 +39,9 @@ const SCREENS = [
     await p.getByLabel('Mật khẩu').fill(E2E_PASS);
     await p.getByRole('button', { name: 'Đăng nhập' }).click();
     const pick = p.getByRole('button', { name: /N64703/ });
-    await pick.or(p.locator('.tiles').first()).waitFor();
+    await pick.or(p.locator('nav.w-menu, .tiles')).first().waitFor({ state: 'attached' });
     if (await pick.isVisible()) await pick.click();
-    await p.locator('.tiles').first().waitFor();
+    await p.locator('nav.w-menu, .tiles').first().waitFor({ state: 'attached' });
     return p;
   };
   const pages = { pc: await login({ width: 1280, height: 860 }), dt: await login({ width: 390, height: 844 }) };

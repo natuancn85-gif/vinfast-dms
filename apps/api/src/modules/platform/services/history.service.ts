@@ -11,6 +11,7 @@ import { accessHoursText, ALL, AUDIT_ACTION_LABELS, AUDIT_FEATURES, AUDIT_OPS, a
 import { DomainError } from '../../../common/domain-error.js';
 import type { AuthService, CurrentUser } from './auth.service.js';
 import { audit } from './audit.service.js';
+import { maskPhone } from './field-perms.js';
 
 export interface HistoryQuery {
   from: string;
@@ -71,7 +72,9 @@ async function scopeOf(db: Db, auth: AuthService, user: CurrentUser) {
   const owner = mine.some((b) => b.permissions.includes(ALL));
   if (!mine.length) throw new DomainError('FORBIDDEN', 'Bạn không có quyền xem lịch sử thao tác.', 403);
   const all = owner ? (await db.execute<{ id: string; name: string }>(sql`select id, name from branches order by name`)).rows : mine.map((b) => ({ id: b.branchId, name: b.name }));
-  return { owner, branches: all };
+  // W43 (Gemini G5): SĐT khách trong nội dung thay đổi: chỉ hiện khi có quyền xem SĐT ở mọi chi nhánh xem được lịch sử.
+  const phoneOk = owner || mine.every((b) => hasPermission(b.permissions, 'customer.phone'));
+  return { owner, branches: all, phoneOk };
 }
 
 export async function historyMeta(db: Db, auth: AuthService, user: CurrentUser) {
@@ -158,7 +161,9 @@ export async function listHistory(db: Db, auth: AuthService, user: CurrentUser, 
   const scanned = r.rows.slice(0, MAX_SCAN);
   const text = q.q ? fold(q.q) : null;
   const out: HistoryRow[] = [];
-  for (const x of scanned) {
+  for (const x0 of scanned) {
+    // SĐT nhà cung cấp / nhân viên không phải SĐT khách: giữ nguyên.
+    const x = s.phoneOk || x0.entity === 'suppliers' || x0.entity === 'users' ? x0 : { ...x0, before: maskPhoneKeys(x0.before), after: maskPhoneKeys(x0.after) };
     const feature = auditFeature(x.action, x.entity, x.doc_type);
     const op = auditOp(x.action, x.entity);
     if (q.features?.length && !q.features.includes(feature)) continue;
@@ -298,6 +303,15 @@ function fullVal(k: string, v: unknown, roleNames: Map<string, string>, branchNa
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return new Date(v).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
   if (typeof v === 'object' && v !== null && !Array.isArray(v)) return JSON.stringify(v);
   return val(k, v, roleNames, branchNames);
+}
+
+/** W43 (Gemini G5): che SĐT khách trong bản ghi trước / sau (lịch sử thao tác không qua bộ che chung). */
+const AUDIT_PHONE_KEYS = new Set(['phone', 'subPhone', 'sub_phone', 'customerPhone', 'driverPhone']);
+function maskPhoneKeys(v: unknown): unknown {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+  const o = { ...(v as Record<string, unknown>) };
+  for (const k of Object.keys(o)) if (AUDIT_PHONE_KEYS.has(k) && typeof o[k] === 'string') o[k] = maskPhone(o[k] as string);
+  return o;
 }
 
 function changeRows(x: Raw, roleNames: Map<string, string>, branchNames: Map<string, string>): { field: string; before: string; after: string }[] {
