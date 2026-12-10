@@ -12,6 +12,11 @@ export const CASH_THRESHOLDS = { shiftDiff: new Decimal(50_000), discountPct: ne
  * 'per_person' = mỗi thu ngân một két — so với ca trước của chính người đó. Anh chốt két chung (07/12/2026).
  */
 export const TILL_MODE = 'shared' as 'shared' | 'per_person';
+/**
+ * W40 (anh chốt 08/12/2026): mỗi ca bắt đầu từ 0đ — tiền mặt đếm cuối ca rời két, chờ NỘP KẾ TOÁN (kế toán duyệt nộp vào quỹ tiền mặt
+ * hoặc ngân hàng theo cách nộp của chi nhánh). Nhiều người mở ca cùng lúc trên két chung vẫn được (bán xe, ít giao dịch).
+ */
+export const SHIFT_START_ZERO = true;
 
 /** Tách thuế khỏi số tiền đã gồm thuế. */
 export function splitVat(amount: Decimal, vatRate: number): { net: Decimal; vat: Decimal } {

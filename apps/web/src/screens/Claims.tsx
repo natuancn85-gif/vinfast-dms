@@ -3,7 +3,7 @@
  * đánh dấu đã Gửi đến VF trên DMS), hồ sơ GSM (bước cần làm, ghi sổ VinFast nợ).
  */
 import { vnDay } from '@vin/shared';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { MoneyInput } from '../components/Payments';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Textarea } from '../components/ui';
 import { api, download } from '../lib/api';
@@ -301,7 +301,8 @@ export function ClaimBatch({ id }: { id: string }) {
   const [upload, setUpload] = useState<Upload | null>(null);
   const [dcNo, setDcNo] = useState('');
   const [reason, setReason] = useState('');
-  const [sentKey] = useState(() => crypto.randomUUID());
+  // W43 (Gemini H4): khóa mới mỗi khi trạng thái đợt đổi (mở lại rồi gửi lại không dùng khóa của phiếu đã hủy).
+  const sentKey = useMemo(() => crypto.randomUUID(), [r.data?.batch.status]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [ok, setOk] = useState<string | null>(null);

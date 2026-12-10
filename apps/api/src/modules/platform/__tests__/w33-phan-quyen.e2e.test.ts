@@ -78,14 +78,16 @@ describe.skipIf(!TEST_DB_URL)('W33: phân quyền nhân viên', () => {
     expect((await call('quanly', 'PUT', `/staff/users/${ids.banhang}/roles`, { roles: [{ branchId: env.hb.branchId, roleId: role.owner }] })).body.code).toBe('ROLE_ABOVE_YOU');
     expect((await call('quanly', 'PUT', `/staff/users/${ids.banhang}/roles`, { roles: [{ branchId: env.hb.branchId, roleId: role.hr }] })).body.code).toBe('ROLE_ABOVE_YOU');
     // Gán vai trò thấp hơn: được; chi nhánh mình không quản lý: không được.
-    expect((await call('quanly', 'PUT', `/staff/users/${ids.banhang}/roles`, { roles: [{ branchId: env.hb.branchId, roleId: role.sales }, { branchId: env.hb.branchId, roleId: role.cashier }] })).status).toBe(200);
+    // W42 (R1): mỗi chi nhánh một vai trò.
+    expect((await call('quanly', 'PUT', `/staff/users/${ids.banhang}/roles`, { roles: [{ branchId: env.hb.branchId, roleId: role.sales }, { branchId: env.hb.branchId, roleId: role.cashier }] })).body.code).toBe('ONE_ROLE_PER_BRANCH');
+    expect((await call('quanly', 'PUT', `/staff/users/${ids.banhang}/roles`, { roles: [{ branchId: env.hb.branchId, roleId: role.cashier }] })).status).toBe(200);
     expect((await call('quanly', 'PUT', `/staff/users/${ids.banhang}/roles`, { roles: [{ branchId: env.kb.branchId, roleId: role.sales }] })).status).toBe(403);
   });
 
   it('vai trò: tick quyền phải đủ điều kiện, không bật quyền mình không có, không sửa vai trò mình đang giữ', async () => {
-    const bad = await call('quanly', 'POST', '/staff/roles', { name: 'Kế toán kho (giả)', permissions: ['price.manage'] });
+    const bad = await call('quanly', 'POST', '/staff/roles', { name: 'Kế toán kho (giả)', permissions: ['pricebook.update'] }); // W42: ô mới gửi thẳng thì phải đủ ô đi kèm
     expect(bad.body.code).toBe('PERMISSION_REQUIRES');
-    expect(bad.body.message).toMatch(/Đặt giá bán/);
+    expect(bad.body.message).toMatch(/Hàng hóa: xem/); // W42: quyền cũ quy đổi sang ô mới, bảng giá cần xem hàng hóa
     expect((await call('quanly', 'POST', '/staff/roles', { name: 'Vượt (giả)', permissions: ['approve.owner', 'approve.manager', 'alerts.view', 'docs.view'] })).body.code).toBe('ROLE_ABOVE_YOU');
     const ok = await call('quanly', 'POST', '/staff/roles', { name: 'Kế toán kho (giả)', permissions: ['price.manage', 'catalog.manage', 'cost.view', 'stock.view'] });
     expect(ok.status).toBe(201);

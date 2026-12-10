@@ -246,6 +246,34 @@
       "when": 1796708115318,
       "tag": "0034_w39_ncc_loai_thu_chi",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796729286538,
+      "tag": "0035_w40_nop_tien_ca",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796748568761,
+      "tag": "0036_w41_cai_dat",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796748569507,
+      "tag": "0037_w41_nhat_ky_chi_ghi",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796782710341,
+      "tag": "0038_w43_quyen_rieng",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { hasPermission } from '@vin/shared';
+import { BRANCH_MEMBER, hasPermission } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
@@ -32,7 +32,7 @@ export class ApprovalsController {
 
   /** POST /api/v1/approvals/requests (Idempotency-Key) — nhân viên xin duyệt (thông tin lấy từ lỗi 403 `approval`). */
   @Post()
-  @Can('docs.view')
+  @Can(BRANCH_MEMBER)
   create(@Req() req: Req, @Body() body: unknown) {
     const dto = parseBody(requestDto, body);
     return createApprovalRequest(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, kind: dto.kind, amount: dto.amount ?? undefined, summary: dto.summary });
@@ -47,7 +47,7 @@ export class ApprovalsController {
 
   /** GET /api/v1/approvals/requests/:id — người xin xem đã được duyệt chưa. */
   @Get(':id')
-  @Can('docs.view')
+  @Can(BRANCH_MEMBER)
   async get(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return getApprovalRequest(this.db, req.branchId, id, req.user.id, await this.can(req, 'approve.manager'));
   }

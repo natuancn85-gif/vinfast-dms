@@ -156,7 +156,8 @@ describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
     const m = await call('thukho', 'POST', '/receiving/manual', { warehouseId: wh, supplier: 'NCC giả W31', lines: [{ productCode: 'PT-W30-A', qty: '2', unitCost: '90000' }] }, randomUUID());
     expect(m.status).toBe(201);
     const rc = (await call('thukho', 'GET', '/receiving/receipts')).body;
-    expect(rc[0]).toMatchObject({ kind: 'manual', supplier: 'NCC giả W31', qty: '2.000', value: '180000' });
+    // W42: thủ kho không tick «giá nhập» → không thấy giá trị phiếu nhập.
+    expect(rc[0]).toMatchObject({ kind: 'manual', supplier: 'NCC giả W31', qty: '2.000', value: null });
     expect(rc[0].lines[0]).toMatchObject({ productCode: 'PT-W30-A', name: 'Gương giả W30', qty: '2.000' });
     const byCode = (await call('chu', 'GET', '/catalog/products?code=W30-A')).body.rows;
     expect(byCode.map((r: any) => [r.productCode, r.lastCost])).toEqual([['PT-W30-A', '90000']]);

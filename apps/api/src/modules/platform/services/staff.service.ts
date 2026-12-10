@@ -10,11 +10,11 @@
  *  7. Chỉ sửa vai trò ở chi nhánh mình có quyền quản lý người dùng; vai trò ở chi nhánh khác giữ nguyên.
  *  8. Mọi thay đổi ghi nhật ký (trước, sau).
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
-import { branches, roles, staffProfiles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
-import { ALL, beyondActor, DEFAULT_ROLES, hasPermission, isPermission, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel } from '@vin/shared';
+import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
+import { branchPermissions, branches, roles, staffProfiles, userBranchRoles, userSessions, users, type Db, type Tx } from '@vin/db';
+import { ALL, beyondActor, DEFAULT_ROLES, effectivePermissions, hasPermission, isLegacyPermission, isPermission, withRequires, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { audit } from './audit.service.js';
+import { audit, snapshot } from './audit.service.js';
 import { hashPassword, MIN_PASSWORD_LENGTH } from './password.js';
 
 type Q = Db | Tx;
@@ -29,7 +29,7 @@ const BUILT_IN = new Set(DEFAULT_ROLES.map((r) => r.code));
 /** Quyền của một người ở từng chi nhánh (gộp các vai trò). */
 async function permsByBranch(q: Q, userId: string) {
   const rows = await q
-    .select({ branchId: userBranchRoles.branchId, perms: roles.permissions })
+    .select({ branchId: userBranchRoles.branchId, perms: branchPermissions })
     .from(userBranchRoles)
     .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
     .where(eq(userBranchRoles.userId, userId));
@@ -43,11 +43,13 @@ async function permsByBranch(q: Q, userId: string) {
 }
 
 /** Bối cảnh người làm: quyền ở chi nhánh đang chọn, các chi nhánh được quản lý người dùng. */
-async function actorCtx(q: Q, a: Actor) {
+async function actorCtx(q: Q, a: Actor, write?: 'user.create' | 'user.update') {
   const by = await permsByBranch(q, a.id);
   const here = [...(by.get(a.branchId) ?? [])];
-  const scope = [...by.entries()].filter(([, s]) => hasPermission([...s], 'users.manage')).map(([b]) => b);
-  if (!hasPermission(here, 'users.manage')) throw new DomainError('FORBIDDEN', 'Bạn không có quyền quản lý nhân viên ở chi nhánh này.', 403);
+  // W43 (Gemini G5): thao tác GHI chỉ trong chi nhánh mình có quyền ghi đó (trước: mọi chi nhánh có quyền XEM nhân viên →
+  // quản lý chỉ được xem ở chi nhánh B vẫn gán / gỡ vai trò ở B; đặt lại vai trò còn xóa vai trò ở B).
+  const scope = [...by.entries()].filter(([, s]) => hasPermission([...s], write ?? 'user.view')).map(([b]) => b);
+  if (!hasPermission(here, 'user.view')) throw new DomainError('FORBIDDEN', 'Bạn không có quyền quản lý nhân viên ở chi nhánh này.', 403);
   return { perms: here, owner: here.includes(ALL), scope, by };
 }
 type Ctx = Awaited<ReturnType<typeof actorCtx>>;
@@ -65,7 +67,7 @@ function editBlock(ctx: Ctx, a: Actor, target: { id: string; by: Map<string, Set
     const mine = [...(ctx.by.get(b) ?? [])];
     if (!t.length || mine.includes(ALL)) continue;
     if (t.includes(ALL)) return 'Người này là chủ đại lý: chỉ chủ đại lý khác sửa được.';
-    if (t.includes('users.manage')) return 'Người này cũng quản lý nhân viên (ngang quyền bạn): chỉ chủ đại lý sửa được.';
+    if (hasPermission(t, 'user.update')) return 'Người này cũng quản lý nhân viên (ngang quyền bạn): chỉ chủ đại lý sửa được.';
     const over = beyondActor(mine, t);
     if (over.length) return `Người này có quyền bạn không có (${permList(over)}): chỉ người có quyền cao hơn sửa được.`;
   }
@@ -93,8 +95,8 @@ export async function staffMeta(q: Q, a: Actor) {
 
 export async function listRoles(q: Q, a: Actor) {
   const ctx = await actorCtx(q, a);
-  const rows = await q.execute<{ id: string; code: string; name: string; permissions: string[]; users: number }>(sql`
-    select r.id, r.code, r.name, r.permissions, (select count(distinct ubr.user_id)::int from user_branch_roles ubr join users u on u.id = ubr.user_id where ubr.role_id = r.id and u.active) users
+  const rows = await q.execute<{ id: string; code: string; name: string; description: string | null; permissions: string[]; users: number }>(sql`
+    select r.id, r.code, r.name, r.description, r.permissions, (select count(distinct ubr.user_id)::int from user_branch_roles ubr join users u on u.id = ubr.user_id where ubr.role_id = r.id and u.active) users
     from roles r order by case when '*' = any(r.permissions) then 0 else 1 end, r.created_at`);
   const mine = new Set((await q.select({ r: userBranchRoles.roleId }).from(userBranchRoles).where(eq(userBranchRoles.userId, a.id))).map((x) => x.r));
   return rows.rows.map((r) => {
@@ -124,13 +126,18 @@ export async function listStaff(q: Q, a: Actor) {
     active: boolean;
     must_change_password: boolean;
     created_at: string;
-    roles: { branchId: string; branchName: string; roleId: string; roleName: string }[];
+    view_others_trans: boolean;
+    view_others_customers: boolean;
+    access_hours: { day: number; from: string; to: string }[] | null;
+    last_seen: string | null;
+    roles: { branchId: string; branchName: string; roleId: string; roleName: string; extra: string[] }[];
     profile: Record<string, string | null> | null;
   }>(sql`
-    select u.id, u.username, u.full_name, u.active, u.must_change_password, u.created_at,
+    select u.id, u.username, u.full_name, u.active, u.must_change_password, u.created_at, u.view_others_trans, u.view_others_customers, u.access_hours,
+      (select max(s.last_seen_at) from user_sessions s where s.user_id = u.id) last_seen,
       (select json_build_object('code', p.code, 'phone', p.phone, 'email', p.email, 'birthDate', p.birth_date, 'gender', p.gender, 'address', p.address, 'title', p.title, 'startDate', p.start_date, 'note', p.note)
         from staff_profiles p where p.user_id = u.id) profile,
-      coalesce(json_agg(json_build_object('branchId', b.id, 'branchName', b.name, 'roleId', r.id, 'roleName', r.name) order by b.name, r.name) filter (where r.id is not null), '[]') roles
+      coalesce(json_agg(json_build_object('branchId', b.id, 'branchName', b.name, 'roleId', r.id, 'roleName', r.name, 'extra', ubr.extra_permissions) order by b.name, r.name) filter (where r.id is not null), '[]') roles
     from users u
     join user_branch_roles ubr on ubr.user_id = u.id
     join branches b on b.id = ubr.branch_id
@@ -151,6 +158,10 @@ export async function listStaff(q: Q, a: Actor) {
       active: u.active,
       mustChangePassword: u.must_change_password,
       createdAt: new Date(u.created_at).toISOString(),
+      viewOthersTrans: u.view_others_trans,
+      viewOthersCustomers: u.view_others_customers,
+      accessHours: u.access_hours ?? [],
+      lastSeenAt: u.last_seen ? new Date(u.last_seen).toISOString() : null,
       roles: u.roles,
       profile: u.profile ?? {},
       perms,
@@ -163,7 +174,9 @@ export async function listStaff(q: Q, a: Actor) {
 
 // ---------------------------------------------------------------- ghi
 
-async function checkAssignments(tx: Tx, ctx: Ctx, want: { branchId: string; roleId: string }[]) {
+type Assign = { branchId: string; roleId: string; extra?: string[] };
+
+async function checkAssignments(tx: Tx, ctx: Ctx, want: Assign[]) {
   const outside = want.filter((x) => !ctx.scope.includes(x.branchId));
   if (outside.length) throw new DomainError('FORBIDDEN', 'Chỉ gán vai trò ở chi nhánh bạn quản lý nhân viên.', 403);
   const ids = [...new Set(want.map((x) => x.roleId))];
@@ -174,8 +187,20 @@ async function checkAssignments(tx: Tx, ctx: Ctx, want: { branchId: string; role
     const r = rs.find((y) => y.id === x.roleId)!;
     const over = beyondActor([...(ctx.by.get(x.branchId) ?? [])], r.permissions);
     if (over.length) throw new DomainError('ROLE_ABOVE_YOU', `Không gán được vai trò «${r.name}»: có quyền bạn không được cấp (${permList(over)}).`, 403);
+    x.extra = extraOf(r.permissions, x.extra ?? []);
+    const overX = beyondActor([...(ctx.by.get(x.branchId) ?? [])], x.extra);
+    if (overX.length) throw new DomainError('ROLE_ABOVE_YOU', `Không tick thêm được quyền bạn không được cấp: ${permList(overX)}.`, 403);
   }
   return rs;
+}
+
+/** W43: quyền tick riêng hợp lệ, kèm ô bắt buộc (VD tick "sửa" thì kèm "xem"), bỏ những ô vai trò đã có. */
+function extraOf(rolePerms: readonly string[], extra: readonly string[]): string[] {
+  const bad = extra.filter((p) => !isPermission(p));
+  if (bad.length) throw new DomainError('VALIDATION_FAILED', `Quyền không có trong danh sách: ${bad.join(', ')}.`);
+  if (!extra.length || rolePerms.includes(ALL)) return [];
+  const have = new Set(effectivePermissions(rolePerms));
+  return withRequires(extra as Permission[]).filter((p) => !have.has(p)).sort();
 }
 
 export interface StaffProfileIn {
@@ -208,57 +233,81 @@ async function saveProfile(tx: Tx, userId: string, p: StaffProfileIn) {
 export async function updateStaffProfile(db: Db, a: Actor, userId: string, p: StaffProfileIn) {
   return db.transaction(async (tx) => {
     if (userId !== a.id) {
-      const ctx = await actorCtx(tx, a);
-      await targetOf(tx, ctx, a, userId);
+      const ctx = await actorCtx(tx, a, 'user.update');
+      await targetOf(tx, ctx, a, userId, true);
     }
+    const [old] = await tx.select().from(staffProfiles).where(eq(staffProfiles.userId, userId));
+    const [oldU] = await tx.select({ fullName: users.fullName }).from(users).where(eq(users.id, userId));
     await saveProfile(tx, userId, p);
-    await audit(tx, { actor: a.username, action: 'staff_profile', entity: 'users', entityId: userId, after: { ...p, phone: p.phone ? '***' : p.phone } });
+    const before = { ...snapshot(old), fullName: oldU?.fullName };
+    // Chỉ ghi các trường có gửi lên (so được trước / sau).
+    const after = Object.fromEntries(Object.entries({ ...p, phone: p.phone ? `${p.phone.slice(0, 4)}***${p.phone.slice(-3)}` : p.phone }).filter(([, v]) => v !== undefined));
+    await audit(tx, { actor: a.username, action: 'staff_profile', entity: 'users', entityId: userId, before: Object.fromEntries(Object.keys(after).map((k) => [k, (before as Record<string, unknown>)[k] ?? null])), after });
     return { ok: true };
   });
 }
 
-export async function createStaff(db: Db, a: Actor, dto: { username: string; fullName: string; tempPassword: string; roles: { branchId: string; roleId: string }[]; profile?: StaffProfileIn }) {
+export async function createStaff(db: Db, a: Actor, dto: { username: string; fullName: string; tempPassword: string; roles: Assign[]; profile?: StaffProfileIn }) {
   if (dto.tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
   return db.transaction(async (tx) => {
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.create');
     const want = dedupe(dto.roles);
     const rs = await checkAssignments(tx, ctx, want);
     const [old] = await tx.select({ id: users.id }).from(users).where(eq(users.username, dto.username));
     if (old) throw new DomainError('USERNAME_TAKEN', `Tên đăng nhập ${dto.username} đã có. Chọn tên khác.`, 409);
     const [u] = await tx.insert(users).values({ username: dto.username, fullName: dto.fullName, passwordHash: await hashPassword(dto.tempPassword), mustChangePassword: true }).returning();
-    for (const x of want) await tx.insert(userBranchRoles).values({ userId: u!.id, branchId: x.branchId, roleId: x.roleId });
+    for (const x of want) await tx.insert(userBranchRoles).values({ userId: u!.id, branchId: x.branchId, roleId: x.roleId, extraPermissions: x.extra ?? [] });
     await saveProfile(tx, u!.id, { ...(dto.profile ?? {}), fullName: undefined });
-    await audit(tx, { actor: a.username, action: 'staff_create', entity: 'users', entityId: u!.id, after: { username: u!.username, fullName: u!.fullName, roles: want.map((x) => ({ branchId: x.branchId, role: rs.find((r) => r.id === x.roleId)!.code })) } });
+    await audit(tx, { actor: a.username, action: 'staff_create', entity: 'users', entityId: u!.id, after: { username: u!.username, fullName: u!.fullName, roles: want.map((x) => ({ branchId: x.branchId, role: rs.find((r) => r.id === x.roleId)!.code, extra: x.extra ?? [] })) } });
     return { id: u!.id, username: u!.username };
   });
 }
 
-const dedupe = (xs: { branchId: string; roleId: string }[]) => [...new Map(xs.map((x) => [`${x.branchId}|${x.roleId}`, x])).values()];
+/** W42 (R1): mỗi chi nhánh đúng một vai trò; muốn thêm quyền thì sửa vai trò hoặc tạo vai trò mới. */
+const dedupe = (xs: Assign[]) => {
+  const out = [...new Map(xs.map((x) => [`${x.branchId}|${x.roleId}`, x])).values()];
+  const seen = new Set<string>();
+  for (const x of out) {
+    if (seen.has(x.branchId)) throw new DomainError('ONE_ROLE_PER_BRANCH', 'Mỗi chi nhánh chỉ chọn một vai trò: muốn thêm quyền thì sửa vai trò hoặc tạo vai trò mới.');
+    seen.add(x.branchId);
+  }
+  return out;
+};
 
-async function targetOf(tx: Tx, ctx: Ctx, a: Actor, userId: string) {
+/**
+ * `account`: việc tác động cả TÀI KHOẢN (khóa, đặt lại mật khẩu, khung giờ, phạm vi dữ liệu, thu hồi thiết bị, tên) —
+ * W43 (Gemini vòng 11): người này còn làm ở chi nhánh mình không quản lý → chỉ chủ đại lý sửa
+ * (trước đây quản lý chi nhánh A đặt lại được mật khẩu người làm quản lý ở chi nhánh B).
+ */
+async function targetOf(tx: Tx, ctx: Ctx, a: Actor, userId: string, account = false) {
   const [u] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
   if (!u) throw new DomainError('NOT_FOUND', 'Không thấy nhân viên.', 404);
   const by = await permsByBranch(tx, u.id);
   if (![...by.keys()].some((b) => ctx.scope.includes(b))) throw new DomainError('NOT_FOUND', 'Không thấy nhân viên ở chi nhánh bạn quản lý.', 404);
   const block = editBlock(ctx, a, { id: u.id, by });
   if (block) throw new DomainError('STAFF_LOCKED', block, 403);
+  if (account && !ctx.owner)
+    for (const b of by.keys()) {
+      if (!ctx.scope.includes(b))
+        throw new DomainError('STAFF_OTHER_BRANCH', 'Người này còn làm ở chi nhánh bạn không quản lý: khóa, mật khẩu, khung giờ là cài đặt chung của tài khoản, nhờ chủ đại lý sửa.', 403);
+    }
   return { u, by };
 }
 
 /** Đặt lại vai trò của nhân viên ở các chi nhánh mình quản lý (chi nhánh khác giữ nguyên). */
-export async function setStaffRoles(db: Db, a: Actor, userId: string, dto: { roles: { branchId: string; roleId: string }[] }) {
+export async function setStaffRoles(db: Db, a: Actor, userId: string, dto: { roles: Assign[] }) {
   return db.transaction(async (tx) => {
     // Đổi quyền lần lượt (hai người cùng sửa một lúc không lách được luật "còn chủ đại lý").
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.update');
     const { u } = await targetOf(tx, ctx, a, userId);
     const want = dedupe(dto.roles);
     await checkAssignments(tx, ctx, want);
-    const before = await tx.select({ branchId: userBranchRoles.branchId, roleId: userBranchRoles.roleId }).from(userBranchRoles).where(eq(userBranchRoles.userId, u.id));
+    const before = await tx.select({ branchId: userBranchRoles.branchId, roleId: userBranchRoles.roleId, extra: userBranchRoles.extraPermissions }).from(userBranchRoles).where(eq(userBranchRoles.userId, u.id));
     const keepOutside = before.filter((x) => !ctx.scope.includes(x.branchId));
     if (!want.length && !keepOutside.length) throw new DomainError('VALIDATION_FAILED', 'Nhân viên phải còn ít nhất một vai trò. Nghỉ việc thì bấm Khóa tài khoản.');
     await tx.delete(userBranchRoles).where(and(eq(userBranchRoles.userId, u.id), inArray(userBranchRoles.branchId, ctx.scope)));
-    for (const x of want) await tx.insert(userBranchRoles).values({ userId: u.id, branchId: x.branchId, roleId: x.roleId });
+    for (const x of want) await tx.insert(userBranchRoles).values({ userId: u.id, branchId: x.branchId, roleId: x.roleId, extraPermissions: x.extra ?? [] });
     await assertOwnersLeft(tx, ctx.scope);
     await audit(tx, { actor: a.username, action: 'staff_roles', entity: 'users', entityId: u.id, before: { roles: before }, after: { roles: [...keepOutside, ...want] } });
     return { ok: true };
@@ -268,11 +317,12 @@ export async function setStaffRoles(db: Db, a: Actor, userId: string, dto: { rol
 export async function setStaffActive(db: Db, a: Actor, userId: string, active: boolean) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
-    const ctx = await actorCtx(tx, a);
-    const { u, by } = await targetOf(tx, ctx, a, userId);
+    const ctx = await actorCtx(tx, a, 'user.update');
+    const { u, by } = await targetOf(tx, ctx, a, userId, true);
     if (u.active === active) return { ok: true };
     await tx.update(users).set({ active }).where(eq(users.id, u.id));
     if (!active) await assertOwnersLeft(tx, [...by.keys()]);
+    if (!active) await revokeAll(tx, u.id, `khóa tài khoản (${a.username})`);
     await audit(tx, { actor: a.username, action: active ? 'staff_unlock' : 'staff_lock', entity: 'users', entityId: u.id, before: { active: u.active }, after: { active } });
     return { ok: true };
   });
@@ -282,12 +332,21 @@ export async function setStaffActive(db: Db, a: Actor, userId: string, active: b
 export async function resetStaffPassword(db: Db, a: Actor, userId: string, tempPassword: string) {
   if (tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
   return db.transaction(async (tx) => {
-    const ctx = await actorCtx(tx, a);
-    const { u } = await targetOf(tx, ctx, a, userId);
+    const ctx = await actorCtx(tx, a, 'user.update');
+    const { u } = await targetOf(tx, ctx, a, userId, true);
     await tx.update(users).set({ passwordHash: await hashPassword(tempPassword), mustChangePassword: true }).where(eq(users.id, u.id));
+    await revokeAll(tx, u.id, `đặt mật khẩu tạm (${a.username})`);
     await audit(tx, { actor: a.username, action: 'staff_password_reset', entity: 'users', entityId: u.id });
     return { ok: true };
   });
+}
+
+/** W42: quyền gửi lên (có thể còn mã cũ) → mã mới, bỏ trùng. */
+function normalizePerms(input: string[]) {
+  const bad = input.filter((p) => p !== ALL && !isPermission(p) && !isLegacyPermission(p));
+  if (bad.length) throw new DomainError('VALIDATION_FAILED', `Quyền không có: ${bad.join(', ')}.`);
+  // Gửi quyền cũ (công cụ cũ, bản sao vai trò cũ): quy đổi rồi tự bật kèm quyền cần có, như bấm tick trên form.
+  return input.some(isLegacyPermission) ? [...(input.includes(ALL) ? [ALL] : []), ...withRequires(input)] : effectivePermissions(input);
 }
 
 function checkRolePerms(ctx: Ctx, perms: string[]) {
@@ -300,23 +359,23 @@ function checkRolePerms(ctx: Ctx, perms: string[]) {
   if (miss.length) throw new DomainError('PERMISSION_REQUIRES', `Chưa đủ điều kiện: ${miss.map((m) => `«${permLabel(m.perm)}» cần bật «${m.needs.map(permLabel).join('», «')}»`).join('; ')}.`);
 }
 
-export async function createRole(db: Db, a: Actor, dto: { name: string; permissions: string[] }) {
+export async function createRole(db: Db, a: Actor, dto: { name: string; description?: string; permissions: string[] }) {
   return db.transaction(async (tx) => {
     const ctx = await actorCtx(tx, a);
-    const perms = [...new Set(dto.permissions)];
+    const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);
     const [dup] = await tx.select({ id: roles.id }).from(roles).where(sql`lower(${roles.name}) = lower(${dto.name})`);
     if (dup) throw new DomainError('ROLE_NAME_TAKEN', `Đã có vai trò «${dto.name}».`, 409);
-    const [r] = await tx.insert(roles).values({ code: `custom_${Date.now().toString(36)}`, name: dto.name, permissions: perms }).returning();
-    await audit(tx, { actor: a.username, action: 'role_create', entity: 'roles', entityId: r!.id, after: { name: r!.name, permissions: perms } });
+    const [r] = await tx.insert(roles).values({ code: `custom_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: dto.name, description: dto.description || null, permissions: perms }).returning();
+    await audit(tx, { actor: a.username, action: 'role_create', entity: 'roles', entityId: r!.id, after: { name: r!.name, description: r!.description, permissions: perms } });
     return r!;
   });
 }
 
-export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: string; permissions: string[] }) {
+export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: string; description?: string; permissions: string[] }) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('staff-roles'))`);
-    const ctx = await actorCtx(tx, a);
+    const ctx = await actorCtx(tx, a, 'user.update');
     const [r] = await tx.select().from(roles).where(eq(roles.id, roleId)).for('update');
     if (!r) throw new DomainError('NOT_FOUND', 'Không thấy vai trò.', 404);
     if (r.permissions.includes(ALL)) throw new DomainError('FORBIDDEN', 'Vai trò chủ đại lý luôn toàn quyền, không sửa.', 403);
@@ -325,13 +384,21 @@ export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: 
       if (held) throw new DomainError('FORBIDDEN', 'Bạn đang giữ vai trò này: không tự sửa quyền của mình, nhờ chủ đại lý.', 403);
       const over = beyondActor(ctx.perms, r.permissions);
       if (over.length) throw new DomainError('ROLE_ABOVE_YOU', `Vai trò có quyền bạn không có (${permList(over)}): không sửa được.`, 403);
+      // W43 (Gemini G5): vai trò dùng chung cả công ty: đang gán cho người ở chi nhánh mình không quản lý thì sửa sẽ đổi quyền họ.
+      const [elsewhere] = await tx
+        .select({ b: userBranchRoles.branchId })
+        .from(userBranchRoles)
+        .where(and(eq(userBranchRoles.roleId, r.id), ctx.scope.length ? notInArray(userBranchRoles.branchId, ctx.scope) : sql`true`))
+        .limit(1);
+      if (elsewhere) throw new DomainError('ROLE_USED_ELSEWHERE', `Vai trò «${r.name}» đang dùng ở chi nhánh bạn không quản lý: nhờ chủ đại lý sửa, hoặc sao chép thành vai trò mới.`, 403);
     }
-    const perms = [...new Set(dto.permissions)];
+    const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);
     const [dup] = await tx.select({ id: roles.id }).from(roles).where(and(sql`lower(${roles.name}) = lower(${dto.name})`, sql`${roles.id} <> ${r.id}`));
     if (dup) throw new DomainError('ROLE_NAME_TAKEN', `Đã có vai trò «${dto.name}».`, 409);
-    await tx.update(roles).set({ name: dto.name, permissions: perms }).where(eq(roles.id, r.id));
-    await audit(tx, { actor: a.username, action: 'role_update', entity: 'roles', entityId: r.id, before: { name: r.name, permissions: r.permissions }, after: { name: dto.name, permissions: perms } });
+    const description = dto.description === undefined ? r.description : dto.description || null;
+    await tx.update(roles).set({ name: dto.name, description, permissions: perms }).where(eq(roles.id, r.id));
+    await audit(tx, { actor: a.username, action: 'role_update', entity: 'roles', entityId: r.id, before: { name: r.name, description: r.description, permissions: r.permissions }, after: { name: dto.name, description, permissions: perms } });
     return { ok: true };
   });
 }
@@ -342,7 +409,7 @@ export async function staffLog(q: Q, a: Actor) {
   const r = await q.execute<{ id: string; at: string; actor: string; action: string; entity: string; entity_id: string | null; before: unknown; after: unknown; target: string | null }>(sql`
     select l.id, l.at, l.actor, l.action, l.entity, l.entity_id, l.before, l.after,
       coalesce((select u.full_name from users u where u.id::text = l.entity_id::text), (select r.name from roles r where r.id::text = l.entity_id::text)) target
-    from audit_log l where l.action in ('staff_create','staff_roles','staff_lock','staff_unlock','staff_password_reset','role_create','role_update','user_create','user_reset')
+    from audit_log l where l.action in ('staff_create','staff_roles','staff_lock','staff_unlock','staff_password_reset','staff_scope','staff_sessions_revoke','role_create','role_update','user_create','user_reset')
     order by l.at desc limit 300`);
   return r.rows.map((x) => ({ id: x.id, at: new Date(x.at).toISOString(), actor: x.actor, action: x.action, entity: x.entity, target: x.target, before: x.before, after: x.after }));
 }
@@ -368,4 +435,52 @@ export async function branchStaff(q: Q, branchId: string) {
     select distinct u.id, u.full_name as name, u.username from users u join user_branch_roles ubr on ubr.user_id = u.id
     where ubr.branch_id = ${branchId} and u.active order by 2`);
   return r.rows;
+}
+
+// ---------------------------------------------------------------- W41: phạm vi dữ liệu, khung giờ, thiết bị đăng nhập
+
+async function revokeAll(tx: Tx, userId: string, by: string) {
+  await tx.update(userSessions).set({ revokedAt: new Date(), revokedBy: by }).where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)));
+}
+
+/** Cờ dữ liệu (xem giao dịch / khách của nhân viên khác) và khung giờ được đăng nhập. Ghi lịch sử trước, sau. */
+export async function setStaffScope(db: Db, a: Actor, userId: string, dto: { viewOthersTrans: boolean; viewOthersCustomers: boolean; accessHours: { day: number; from: string; to: string }[] | null }) {
+  return db.transaction(async (tx) => {
+    const ctx = await actorCtx(tx, a, 'user.update');
+    const { u, by } = await targetOf(tx, ctx, a, userId, true);
+    if ([...by.values()].some((p) => p.has(ALL)) && dto.accessHours?.length) throw new DomainError('VALIDATION_FAILED', 'Chủ đại lý luôn làm việc toàn thời gian: không đặt khung giờ.');
+    const hours = dto.accessHours?.length ? [...dto.accessHours].sort((x, y) => x.day - y.day || x.from.localeCompare(y.from)) : null;
+    const before = { viewOthersTrans: u.viewOthersTrans, viewOthersCustomers: u.viewOthersCustomers, accessHours: u.accessHours };
+    const after = { viewOthersTrans: dto.viewOthersTrans, viewOthersCustomers: dto.viewOthersCustomers, accessHours: hours };
+    await tx.update(users).set(after).where(eq(users.id, u.id));
+    await audit(tx, { actor: a.username, action: 'staff_scope', entity: 'users', entityId: u.id, before, after });
+    return { ok: true };
+  });
+}
+
+/** Thiết bị (phiên) đã đăng nhập của nhân viên, mới nhất trước. */
+export async function staffSessions(db: Db, a: Actor, userId: string) {
+  return db.transaction(async (tx) => {
+    if (userId !== a.id) {
+      const ctx = await actorCtx(tx, a);
+      await targetOf(tx, ctx, a, userId);
+    }
+    const rows = await tx.select().from(userSessions).where(eq(userSessions.userId, userId)).orderBy(desc(userSessions.createdAt)).limit(50);
+    return rows.map((r) => ({ id: r.id, ip: r.ip, userAgent: r.userAgent, createdAt: r.createdAt.toISOString(), lastSeenAt: r.lastSeenAt.toISOString(), revokedAt: r.revokedAt?.toISOString() ?? null, revokedBy: r.revokedBy }));
+  });
+}
+
+/** Đăng xuất một thiết bị (hoặc mọi thiết bị) của nhân viên: token của phiên đó hết hiệu lực ngay. */
+export async function revokeStaffSessions(db: Db, a: Actor, userId: string, sessionId?: string) {
+  return db.transaction(async (tx) => {
+    if (userId !== a.id) {
+      const ctx = await actorCtx(tx, a, 'user.update');
+      await targetOf(tx, ctx, a, userId, true);
+    }
+    const where = and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt), sessionId ? eq(userSessions.id, sessionId) : undefined);
+    const done = await tx.update(userSessions).set({ revokedAt: new Date(), revokedBy: a.username }).where(where).returning({ id: userSessions.id });
+    if (sessionId && !done.length) throw new DomainError('NOT_FOUND', 'Thiết bị này đã đăng xuất rồi.', 404);
+    await audit(tx, { actor: a.username, action: 'staff_sessions_revoke', entity: 'users', entityId: userId, after: { sessions: done.map((d) => d.id) } });
+    return { ok: true, count: done.length };
+  });
 }

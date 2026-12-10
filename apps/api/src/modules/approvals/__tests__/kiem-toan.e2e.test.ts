@@ -183,12 +183,12 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
 
   it('9. Thiếu nhỏ mỗi ca cộng dồn trong tháng: quá ngưỡng thì phải duyệt', async () => {
     const st: string[] = [];
-    // W16 két chung: mở ca đúng số người trước để lại (lệch tiền đầu ca cần duyệt), mỗi ca thiếu 49.000.
+    // W40: mỗi ca mở từ 0đ, thu 100.000 tiền mặt, đếm thiếu 49.000.
     for (let i = 0; i < 5; i++) {
-      const last = Math.round(Number((await pool.query(`select counted_cash c from cash_shifts where branch_id = $1 and counted_cash is not null order by closed_at desc limit 1`, [env.hb.branchId])).rows[0]?.c ?? 2000000));
-      const r = await call('thungan2', 'POST', '/cash/shifts', { openingCash: String(last) }, randomUUID());
+      const r = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
       expect(r.status).toBe(201);
-      st.push((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: String(last - 49000) })).body.status);
+      expect((await call('thungan2', 'POST', '/cash/vouchers', { kind: 'other_in', method: 'cash', amount: '100000', note: 'thu tiền thử' }, randomUUID())).status).toBe(201);
+      st.push((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '51000' })).body.status);
     }
     // 49.000 × 4 = 196.000 (dưới 200.000) tự đóng; ca thứ 5 cộng dồn 245.000 → chờ duyệt.
     expect(st).toEqual(['closed', 'closed', 'closed', 'closed', 'pending_approval']);
@@ -239,9 +239,8 @@ describe.skipIf(!TEST_DB_URL)('W9: sửa theo kiểm toán', () => {
   });
 
   it('14. Kết ca đúng lúc đang thu tiền: khoản thu hoặc vào ca trước khi kết, hoặc bị từ chối', async () => {
-    // W15 két chung: tiền đầu ca = số đếm lúc kết ca gần nhất ở chi nhánh.
-    const last = (await pool.query(`select counted_cash::text c from cash_shifts where branch_id = $1 and counted_cash is not null order by closed_at desc limit 1`, [env.hb.branchId])).rows[0]?.c ?? '0';
-    const opening = Math.round(Number(last));
+    // W40: mỗi ca mở từ 0đ.
+    const opening = 0;
     expect((await call('thungan3', 'POST', '/cash/shifts', { openingCash: String(opening) }, randomUUID())).status).toBe(201);
     const [sale, close] = await Promise.all([
       call('thungan3', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'cash', amount: '100000' }] }, randomUUID()),

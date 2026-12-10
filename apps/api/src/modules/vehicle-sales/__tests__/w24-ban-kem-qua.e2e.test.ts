@@ -21,6 +21,7 @@ describe.skipIf(!TEST_DB_URL)('W24: bán xe kèm phụ kiện, quà tặng, tài
   let cust = '';
   const VIN = 'RPXW24AAA00000001';
   const VIN2 = 'RPXW24AAA00000002';
+  const VIN3 = 'RPXW24AAA00000003';
 
   beforeAll(async () => {
     env = await freshDb();
@@ -28,9 +29,12 @@ describe.skipIf(!TEST_DB_URL)('W24: bán xe kèm phụ kiện, quà tặng, tài
     process.env.DATABASE_URL = TEST_DB_URL;
     process.env.AUTH_SECRET = 's'.repeat(40);
     const h = await hashPassword('matkhau-gia-1');
+    // W43 (Gemini G1): vai trò tự đặt có quyền duyệt nhưng không phụ trách bán xe.
+    await pool.query(`insert into roles (code, name, permissions) values ('ql_xuong24', 'Quản lý xưởng (giả)', array['approve.manager','docs.view','workshop.ro.manage','alerts.view'])`);
     for (const [user, role] of [
       ['banhang', 'sales'],
       ['quanly', 'manager'],
+      ['qlxuong', 'ql_xuong24'],
     ] as const) {
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
       await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, env.hb.branchId, role]);
@@ -56,19 +60,20 @@ describe.skipIf(!TEST_DB_URL)('W24: bán xe kèm phụ kiện, quà tặng, tài
       stock: [
         { warehouseId: showroom, itemKind: 'vehicle', productCode: 'EVO_2026_RED', serial: VIN, qty: new Decimal(1), value: new Decimal(16_000_000) },
         { warehouseId: showroom, itemKind: 'vehicle', productCode: 'EVO_2026_RED', serial: VIN2, qty: new Decimal(1), value: new Decimal(16_000_000) },
+        { warehouseId: showroom, itemKind: 'vehicle', productCode: 'EVO_2026_RED', serial: VIN3, qty: new Decimal(1), value: new Decimal(16_000_000) },
         { warehouseId: wh, itemKind: 'accessory', productCode: 'GUONG-01', qty: new Decimal(10), value: new Decimal(1_000_000) },
         { warehouseId: wh, itemKind: 'external', productCode: 'MU-QUA', qty: new Decimal(10), value: new Decimal(900_000) },
         { warehouseId: wh, itemKind: 'external', productCode: 'AO-MUA', qty: new Decimal(10), value: new Decimal(400_000) },
       ],
     });
-    await pool.query(`insert into serial_units (company_id, serial, kind, product_code, engine_no, color) values ($1, $2, 'vehicle', 'EVO_2026_RED', 'MAYGIA0001', 'Đỏ'), ($1, $3, 'vehicle', 'EVO_2026_RED', 'MAYGIA0002', 'Đen')`, [company, VIN, VIN2]);
+    await pool.query(`insert into serial_units (company_id, serial, kind, product_code, engine_no, color) values ($1, $2, 'vehicle', 'EVO_2026_RED', 'MAYGIA0001', 'Đỏ'), ($1, $3, 'vehicle', 'EVO_2026_RED', 'MAYGIA0002', 'Đen'), ($1, $4, 'vehicle', 'EVO_2026_RED', 'MAYGIA0003', 'Đỏ')`, [company, VIN, VIN2, VIN3]);
     const { AppModule } = await import('../../../app.module.js');
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();
     app.setGlobalPrefix('api/v1');
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
-    for (const n of ['banhang', 'quanly']) {
+    for (const n of ['banhang', 'quanly', 'qlxuong']) {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
@@ -151,5 +156,48 @@ describe.skipIf(!TEST_DB_URL)('W24: bán xe kèm phụ kiện, quà tặng, tài
     expect([await acct('dealer_expense'), await acct('cogs'), await acct('revenue_retail')]).toEqual(['90000', '16200000', '-318182']);
     expect(await acct('revenue_vehicle')).toBe('-18181818');
     expect(await acct('customer_deposit')).toBe('0');
+  });
+  it('W43: quà tặng tính vào ưu đãi — quản lý không tự duyệt được quà 6.000.000đ (vượt ngưỡng quản lý 5.000.000đ)', async () => {
+    const s = await call('quanly', 'POST', '/vehicle-sales', { customerId: cust, productCode: 'EVO_2026_RED', model: 'Evo', color: 'Đỏ', batteryService: 'Thuê pin', extras: [{ kind: 'gift', productCode: 'MU-QUA', qty: '40' }] }, randomUUID());
+    expect(s.status).toBe(201);
+    expect([s.body.sale.needsApproval, s.body.sale.approvedBy]).toEqual([true, null]);
+    expect(s.body.sale.extras[0].hidden).toBe('6000000');
+    // W43 (Gemini G3): hộp duyệt cũng tính quà: 6.000.000đ, cấp chủ đại lý (trước: 0đ, cấp quản lý).
+    const box = ((await call('quanly', 'GET', '/approvals')).body as any[]).find((i) => i.kind === 'vehicle_discount' && i.id === s.body.sale.id);
+    expect([box?.amount, box?.level]).toEqual(['6000000', 'owner']);
+    expect((await call('quanly', 'POST', `/vehicle-sales/${s.body.sale.id}/cancel`, { reason: 'thử quà', refund: false }, randomUUID())).status).toBe(201);
+  });
+  it('W43 (Gemini G1): duyệt ưu đãi xe phải phụ trách bán xe; 2 dòng quà cùng mã lấy đủ từ 2 kho', async () => {
+    const gift = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'gift'`, [env.hb.branchId])).rows[0].id;
+    // Kho quà tặng còn 1 mũ, Kho phụ tùng còn nhiều: 2 dòng quà 1 mũ → dòng sau lấy Kho phụ tùng (trước: cả hai chọn Kho quà tặng → báo không đủ).
+    await new PostingEngine(env.db).post({ id: randomUUID(), docType: 'OB', branchId: env.hb.branchId, createdBy: null, money: [], stock: [{ warehouseId: gift, itemKind: 'external', productCode: 'MU-QUA', qty: new Decimal(1), value: new Decimal(90_000) }] });
+    const s = await call('banhang', 'POST', '/vehicle-sales', { customerId: cust, productCode: 'EVO_2026_RED', model: 'Evo', color: 'Đỏ', batteryService: 'Thuê pin', extras: [{ kind: 'gift', productCode: 'MU-QUA', qty: '1' }, { kind: 'gift', productCode: 'MU-QUA', qty: '1' }, { kind: 'gift', productCode: 'MU-QUA', qty: '7' }] }, randomUUID());
+    expect(s.status).toBe(201);
+    const id = s.body.sale.id;
+    expect([s.body.sale.needsApproval, s.body.sale.approvedBy]).toEqual([true, null]);
+    expect((await call('qlxuong', 'POST', `/vehicle-sales/${id}/approve`, {})).body.code).toBe('APPROVE_NOT_YOUR_AREA');
+    expect((await call('quanly', 'POST', `/vehicle-sales/${id}/approve`, {})).status).toBe(201);
+    expect((await call('banhang', 'POST', `/vehicle-sales/${id}/vin`, { vin: VIN3 })).status).toBe(201);
+    expect((await call('quanly', 'POST', `/vehicle-sales/${id}/payments`, { payments: [{ method: 'bank', amount: '20000000', ref: 'FT24W24G01' }] }, randomUUID())).status).toBe(201);
+    const before = await onHand('MU-QUA');
+    const d = await call('quanly', 'POST', `/vehicle-sales/${id}/deliver`, { checklist: ['Giấy tờ xe'], photos: [], signature: 'chu-ky-gia.png' }, randomUUID());
+    expect([d.status, d.body.code]).toEqual([201, undefined]);
+    expect(before - (await onHand('MU-QUA'))).toBe(8);
+    expect((await pool.query(`select coalesce(sum(qty),0)::int q from stock_ledger where warehouse_id = $1 and product_code = 'MU-QUA'`, [gift])).rows[0].q).toBe(0);
+  });
+  it('W43 (Gemini G6): 2 dòng cùng mã mà kho chỉ đủ cho dòng đầu → giao xe báo thiếu, không xuất âm kho', async () => {
+    const VIN4 = 'RPXW24AAA00000004';
+    const showroom = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'showroom'`, [env.hb.branchId])).rows[0].id;
+    await new PostingEngine(env.db).post({ id: randomUUID(), docType: 'OB', branchId: env.hb.branchId, createdBy: null, money: [], stock: [{ warehouseId: showroom, itemKind: 'vehicle', productCode: 'EVO_2026_RED', serial: VIN4, qty: new Decimal(1), value: new Decimal(16_000_000) }] });
+    await pool.query(`insert into serial_units (company_id, serial, kind, product_code, engine_no, color) select company_id, $1, 'vehicle', 'EVO_2026_RED', 'MAYGIA0004', 'Đỏ' from branches where id = $2`, [VIN4, env.hb.branchId]);
+    expect(await onHand('MU-QUA')).toBe(1);
+    const s = await call('quanly', 'POST', '/vehicle-sales', { customerId: cust, productCode: 'EVO_2026_RED', model: 'Evo', color: 'Đỏ', batteryService: 'Thuê pin', vin: VIN4, extras: [{ kind: 'gift', productCode: 'MU-QUA', qty: '1' }, { kind: 'accessory', productCode: 'MU-QUA', qty: '1' }] }, randomUUID());
+    expect(s.status).toBe(201);
+    const id = s.body.sale.id;
+    if (s.body.sale.needsApproval) expect((await call('chu', 'POST', `/vehicle-sales/${id}/approve`, {})).status).toBe(201);
+    expect((await call('quanly', 'POST', `/vehicle-sales/${id}/payments`, { payments: [{ method: 'bank', amount: '20000000', ref: 'FT24W24G06' }] }, randomUUID())).status).toBe(201);
+    const d = await call('quanly', 'POST', `/vehicle-sales/${id}/deliver`, { checklist: ['Giấy tờ xe'], photos: [], signature: 'chu-ky-gia.png' }, randomUUID());
+    expect([d.status, d.body.code]).toEqual([400, 'STOCK_NOT_ENOUGH']);
+    expect(await onHand('MU-QUA')).toBe(1);
   });
 });

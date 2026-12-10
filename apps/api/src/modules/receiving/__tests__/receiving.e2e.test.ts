@@ -84,7 +84,7 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
 
   it('quét số khung: biết DO, số máy, pin; số máy khác DMS → không nhận', async () => {
     const s = (await call('thukhogia', 'GET', `/receiving/vehicles/${V1.toLowerCase()}`)).body;
-    expect([s.status, s.dmsDoNo, s.engineNo, s.batterySerials, s.unitCost]).toEqual(['on_do', DO_XE, 'ENGGIA00001', ['PINGIA00001'], '28500000']);
+    expect([s.status, s.dmsDoNo, s.engineNo, s.batterySerials, s.unitCost]).toEqual(['on_do', DO_XE, 'ENGGIA00001', ['PINGIA00001'], null]); // W42: thủ kho không tick «giá nhập»
     const bad = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin: V1, engineNo: 'KHAC' }] }, randomUUID());
     expect(bad.body.code).toBe('VEH_SERIAL_MISMATCH');
   });

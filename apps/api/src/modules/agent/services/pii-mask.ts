@@ -14,7 +14,8 @@ const EMAIL_KEYS = /email/i;
 
 // Đầu số di động / bàn VN: 0 + 9 số, hoặc +84 / 84 + đầu số 3,5,7,8,9 + 8 số. Không dính vào chữ (số khung, mã DMS).
 // W16: thêm máy bàn 11 số (02xx xxx xxxx, +84 2xx…) và số có ngoặc "(0912) 345678".
-const PHONE_RE = /(?<![\w])(?:0(?:[\s.-]?\d){9,10}|\+?84(?:[\s.-]?\d){9,10})(?![\w])/g;
+// W43 (Gemini G2): cả SĐT ngăn bằng / hoặc _ (0912/345/678).
+const PHONE_RE = /(?<![\p{L}\d])(?:0(?:[\s./_-]?\d){9,10}|\+?84(?:[\s./_-]?\d){9,10})(?![\p{L}\d])/gu;
 const PAREN_DIGITS_RE = /\((\d{2,5})\)/g;
 // CCCD: 12 số, bắt đầu bằng 0 (mã tỉnh 001–096); W14: kể cả viết cách / chấm / gạch ("001 090 000 001").
 const CCCD_RE = /(?<![\w])0\d{2}(?:[\s.-]?\d){9}(?![\w])/g;
@@ -27,18 +28,38 @@ const MARKED_NAME_RE = /«[^»]*»/g;
 
 // W15: tên người gõ tự do sau từ xưng hô ("khách Nguyễn Văn An", "chị Lan"): 1–4 chữ viết hoa đầu liền nhau.
 // W17: kể cả tên viết IN HOA như trên CCCD ("khách NGUYỄN VĂN AN", "KHÁCH NGUYỄN VĂN AN").
-const NAME_CTX_RE = /(?<![\p{L}])(khách hàng|khách|anh|chị|ông|bà|cô|chú|em|Khách hàng|Khách|Anh|Chị|Ông|Bà|Cô|Chú|Em|KHÁCH HÀNG|KHÁCH|ANH|CHỊ|ÔNG|BÀ|CÔ|CHÚ|EM)(\s+)\p{Lu}\p{L}*(?:\s+\p{Lu}\p{L}*){0,3}(?![\p{L}])/gu;
+// W40 (Gemini vòng 9): tên Việt có thể 5–6 chữ (Nguyễn Thị Thanh Hương …) → che tới 6 chữ viết hoa.
+const NAME_CTX_RE = /(?<![\p{L}])(khách hàng|khách|anh|chị|ông|bà|cô|chú|em|Khách hàng|Khách|Anh|Chị|Ông|Bà|Cô|Chú|Em|KHÁCH HÀNG|KHÁCH|ANH|CHỊ|ÔNG|BÀ|CÔ|CHÚ|EM)(\s+)\p{Lu}\p{L}*(?:\s+\p{Lu}\p{L}*){0,5}(?![\p{L}])/gu;
 // W17: cụm 2–5 chữ IN HOA toàn bộ liền nhau có dấu tiếng Việt / dạng họ tên ("TRẦN THỊ BÌNH"): coi là họ tên, che. Không che mã (có số), từ 1 chữ.
 const UPPER_NAME_RE = /(?<![\p{L}\d])\p{Lu}{1,7}(?:\s+\p{Lu}{1,7}){1,4}(?![\p{L}\d])/gu;
 const VI_UPPER = /[ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ]/u;
 
-/** Che các tên khách (đã biết, lấy từ danh bạ khách của công ty) có trong câu. */
+/** Chữ có dấu tiếng Việt → không dấu, giữ nguyên độ dài (mỗi ký tự thành đúng một ký tự) để thay đúng vị trí trên câu gốc. */
+const VI_FROM = 'àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ';
+const VI_TO = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+const VI_MAP = new Map([...VI_FROM].map((c, i) => [c, VI_TO[i]!] as const));
+/** Thường hóa + bỏ dấu, cùng độ dài với chuỗi gốc. Cũng dùng trong SQL (translate) ở ai.service. */
+export const viFold = (s: string) => s.split('').map((c) => { const l = c.toLowerCase(); return l.length === 1 ? (VI_MAP.get(l) ?? l) : c; }).join('');
+export const VI_FOLD_FROM = VI_FROM;
+export const VI_FOLD_TO = VI_TO;
+
+/** Che các tên khách (đã biết, lấy từ danh bạ khách của công ty) có trong câu. W43 (Gemini G2): gõ không dấu / in hoa cũng che. */
 export function maskNames(s: string, names: readonly string[]): string {
   let out = s;
   for (const n of [...names].sort((a, b) => b.length - a.length)) {
-    const t = n.trim();
-    if (t.length < 4) continue;
-    out = out.replace(new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), '[tên khách đã che]');
+    const t = viFold(n.trim());
+    // W40 (Gemini vòng 11): tên ngắn (2–3 chữ, VD "An", "Bình") cũng che, nhưng chỉ khi đứng thành chữ riêng.
+    if (t.length < 2) continue;
+    const esc = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'gu');
+    const folded = viFold(out);
+    let res = '';
+    let last = 0;
+    for (const m of folded.matchAll(re)) {
+      res += out.slice(last, m.index) + '[tên khách đã che]';
+      last = m.index! + m[0].length;
+    }
+    out = res + out.slice(last);
   }
   return out;
 }

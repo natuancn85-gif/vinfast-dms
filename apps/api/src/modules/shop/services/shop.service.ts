@@ -13,7 +13,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch, createCustomer } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 
 type Q = Db | Tx;
 
@@ -22,10 +22,15 @@ export const SHOP_THRESHOLDS = {
   contactHours: 4,
   /** Một số điện thoại tối đa bao nhiêu lần gửi trong 24 giờ. */
   perPhonePerDay: 3,
-  /** Một máy gửi tối đa bao nhiêu lần mỗi giờ. */
-  perSourcePerHour: 10,
+  /**
+   * Một địa chỉ mạng gửi tối đa bao nhiêu SỐ ĐIỆN THOẠI KHÁC NHAU mỗi giờ.
+   * W43 (thử nghiệm 09/12): trước là 10 lần/giờ, khách dùng chung wifi cửa hàng hoặc mạng di động (nhiều máy chung một địa chỉ)
+   * từ người thứ 11 bị bỏ mà màn hình báo "đã nhận". Nay 40 số khác nhau/giờ, và bị chặn thì báo thật là chưa gửi được.
+   */
+  perSourcePerHour: 40,
 };
 const LEAD_ALERTS = ['LEAD_NOT_CONTACTED'] as const;
+const UNKNOWN_SOURCES = new Set(['unknown', '?', '']);
 
 // ---------------------------------------------------------------- công khai
 
@@ -40,7 +45,8 @@ export async function publicVehicles(q: Q, branchId: string, now: Date) {
     .select({ l: shopListings, itemId: items.id, kind: items.kind })
     .from(shopListings)
     .innerJoin(items, and(eq(items.companyId, shopListings.companyId), eq(items.productCode, shopListings.productCode)))
-    .where(and(eq(shopListings.companyId, companyId), eq(shopListings.published, true)))
+    // W40 (Gemini vòng 4): mã đã ngừng kinh doanh (khóa ở Hàng hóa) không hiện trên web dù quên tắt đăng.
+    .where(and(eq(shopListings.companyId, companyId), eq(shopListings.published, true), eq(items.active, true)))
     .orderBy(asc(shopListings.sortOrder), asc(shopListings.title));
   if (!list.length) return [];
   const prices = await pricesAt(q, list.map((x) => x.itemId), { branchId, at: now });
@@ -69,15 +75,25 @@ export async function publicVehicles(q: Q, branchId: string, now: Date) {
 export async function submitLead(db: Db, p: { dto: { branchId: string; kind: 'consult' | 'test_ride' | 'hold'; name: string; phone: string; productCode?: string; preferredAt?: string; note?: string; website?: string }; source: string; now: Date }) {
   if (p.dto.website) return { ok: true }; // máy tự động: trả như thường, không lưu
   const ph = phoneDigits(p.dto.phone);
-  if (!ph || !/^0\d{9}$/.test(ph)) throw new DomainError('SHOP_PHONE_INVALID', 'Số điện thoại chưa đúng (10 số, bắt đầu bằng 0).');
+  // W40 (Gemini vòng 16): nhận cả số máy bàn 11 số (02x...), như khách hàng ở quầy.
+  if (!ph || !/^(0\d{9}|02\d{9})$/.test(ph)) throw new DomainError('SHOP_PHONE_INVALID', 'Số điện thoại chưa đúng (di động 10 số hoặc máy bàn 11 số, bắt đầu bằng 0).');
   const [b] = await db.select({ id: branches.id }).from(branches).where(eq(branches.id, p.dto.branchId));
   if (!b) throw new DomainError('BRANCH_UNKNOWN', 'Không tìm thấy cửa hàng.', 404);
   const sourceHash = createHash('sha256').update(`lead:${p.source}`).digest('hex').slice(0, 32);
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'lead:' + ph}))`);
     const [{ n: byPhone }] = (await tx.select({ n: sql<number>`count(*)::int` }).from(onlineLeads).where(and(eq(onlineLeads.phone, ph), gte(onlineLeads.createdAt, new Date(p.now.getTime() - 86_400_000))))) as [{ n: number }];
-    const [{ n: bySource }] = (await tx.select({ n: sql<number>`count(*)::int` }).from(onlineLeads).where(and(eq(onlineLeads.sourceHash, sourceHash), gte(onlineLeads.createdAt, new Date(p.now.getTime() - 3_600_000))))) as [{ n: number }];
-    if (byPhone >= SHOP_THRESHOLDS.perPhonePerDay || bySource >= SHOP_THRESHOLDS.perSourcePerHour) throw new DomainError('SHOP_TOO_MANY', 'Cửa hàng đã nhận thông tin của anh/chị, sẽ gọi lại sớm.', 429);
+    // Số này đã gửi đủ trong ngày: thông tin đã có, nói đúng là đã nhận.
+    if (byPhone >= SHOP_THRESHOLDS.perPhonePerDay) throw new DomainError('SHOP_TOO_MANY', 'Cửa hàng đã nhận thông tin của anh/chị, sẽ gọi lại sớm.', 429);
+    // Không biết địa chỉ thật thì không chặn theo địa chỉ (mọi khách sẽ chung một ô đếm).
+    if (!UNKNOWN_SOURCES.has(p.source)) {
+      const [{ n: bySource }] = (await tx
+        .select({ n: sql<number>`count(distinct ${onlineLeads.phone})::int` })
+        .from(onlineLeads)
+        .where(and(eq(onlineLeads.sourceHash, sourceHash), gte(onlineLeads.createdAt, new Date(p.now.getTime() - 3_600_000))))) as [{ n: number }];
+      if (bySource >= SHOP_THRESHOLDS.perSourcePerHour)
+        throw new DomainError('SHOP_SOURCE_BUSY', 'Chưa gửi được: mạng này đã gửi rất nhiều lần trong giờ. Anh/chị thử lại sau ít phút hoặc gọi cửa hàng.', 429);
+    }
     await tx.insert(onlineLeads).values({
       branchId: b.id,
       kind: p.dto.kind,
@@ -153,10 +169,12 @@ export async function updateLead(db: Db, p: { branchId: string; id: string; user
     const d = p.dto;
     if (d.status === 'appointment' && !d.appointmentAt) throw new DomainError('LEAD_APPOINTMENT_TIME', 'Ghi giờ hẹn.');
     if (d.status === 'lost' && !d.reason) throw new DomainError('LEAD_LOST_REASON', 'Ghi lý do không mua.');
+    let saleCustomer: string | null = null;
     if (d.status === 'won') {
       if (!d.vehicleSaleId) throw new DomainError('LEAD_SALE_REQUIRED', 'Gắn đơn bán xe đã chốt.');
       const [s] = await tx.select({ branchId: vehicleSales.branchId, customerId: vehicleSales.customerId }).from(vehicleSales).where(eq(vehicleSales.id, d.vehicleSaleId));
       if (!s || s.branchId !== p.branchId) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
+      saleCustomer = s.customerId;
     }
     const [r] = await tx
       .update(onlineLeads)
@@ -167,22 +185,26 @@ export async function updateLead(db: Db, p: { branchId: string; id: string; user
         appointmentAt: d.appointmentAt ? new Date(d.appointmentAt) : l.appointmentAt,
         closedReason: d.reason ?? l.closedReason,
         vehicleSaleId: d.vehicleSaleId ?? l.vehicleSaleId,
+        // W40 (Gemini vòng 12): chốt khách web thì gắn luôn khách của đơn xe (khỏi bấm "chuyển thành khách" riêng).
+        customerId: l.customerId ?? saleCustomer,
       })
       .where(eq(onlineLeads.id, l.id))
       .returning();
-    await audit(tx, { actor: p.actor, action: 'lead_status', entity: 'online_leads', entityId: l.id, after: d });
+    await audit(tx, { actor: p.actor, action: 'lead_status', entity: 'online_leads', entityId: l.id, before: snapshot(l), after: d });
     await syncLeadAlerts(tx, p.branchId, p.now);
     return r!;
   });
 }
 
 /** Đổi thành khách: tìm khách cùng số điện thoại, chưa có thì tạo. */
-export async function convertLead(db: Db, p: { branchId: string; id: string; actor: string }) {
+export async function convertLead(db: Db, p: { branchId: string; id: string; actor: string; canCreateCustomer?: boolean }) {
   const companyId = await companyOfBranch(db, p.branchId);
   const [l] = await db.select().from(onlineLeads).where(eq(onlineLeads.id, p.id));
   if (!l || l.branchId !== p.branchId) throw new DomainError('LEAD_NOT_FOUND', 'Không tìm thấy khách online.', 404);
   if (l.customerId) return { customerId: l.customerId, created: false };
   const [c] = await db.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, l.phone)));
+  // W42: chưa có khách trùng SĐT thì phải tạo khách mới → cần ô "Khách hàng: tạo".
+  if (!c && p.canCreateCustomer === false) throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được tạo khách hàng mới (ô «Khách hàng: tạo»).', 403);
   const customerId = c?.id ?? (await createCustomer(db, p.branchId, { name: l.name, phone: l.phone }, p.actor)).id;
   await db.update(onlineLeads).set({ customerId }).where(eq(onlineLeads.id, l.id));
   return { customerId, created: !c };

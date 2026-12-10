@@ -19,7 +19,7 @@ export class ReportsController {
 
   /** GET /api/v1/reports/daily?day=YYYY-MM-DD — báo cuối ngày để so với KiotViet khi chạy song song. */
   @Get('daily')
-  @Can('money.view')
+  @Can('report.daily')
   daily(@Req() req: { branchId: string }, @Query('day') day?: string) {
     if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
     return dailyReport(this.db, req.branchId, day ?? vnDay(new Date()));
@@ -28,19 +28,19 @@ export class ReportsController {
   /** GET /api/v1/reports/morning — báo sáng (T14): hôm qua, cảnh báo, việc chờ duyệt, công nợ VinFast; `text` để chép gửi. */
   /** GET /api/v1/reports/dashboard?from=&to=&all=1 — W26: Tổng quan (all=1: mọi chi nhánh người dùng được xem tiền). */
   @Get('dashboard')
-  @Can('money.view')
+  @Can('dashboard.view')
   async dash(@Req() req: { branchId: string; user: CurrentUser }, @Query('from') from?: string, @Query('to') to?: string, @Query('all') all?: string) {
     const day = vnDay(new Date());
     const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : `${day.slice(0, 8)}01`;
     const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : day;
     if (f > t) throw new DomainError('VALIDATION_FAILED', 'Từ ngày phải trước đến ngày.');
-    const ids = all === '1' ? (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'money.view')).map((b) => b.branchId) : [req.branchId];
+    const ids = all === '1' ? (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'dashboard.view')).map((b) => b.branchId) : [req.branchId];
     return dashboard(this.db, { branchIds: ids, from: f, to: t });
   }
 
   /** GET /api/v1/reports/invoices — W27: mọi hóa đơn (xe, bán đồ, sửa chữa) của chi nhánh, tìm theo mọi thông tin trên hóa đơn. */
   @Get('invoices')
-  @Can('sales.manage')
+  @Can('invoice.view')
   async invoices(@Req() req: { branchId: string; user: CurrentUser }, @Query() q: Record<string, string | undefined>) {
     const day = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
     const uuid = (s?: string) => (s && /^[0-9a-f-]{36}$/i.test(s) ? s : undefined);
@@ -49,7 +49,7 @@ export class ReportsController {
     // W29: lọc nhiều chi nhánh như KiotViet: chỉ những chi nhánh tài khoản này được xem hóa đơn.
     let branchIds: string[] | undefined;
     if (q.branches) {
-      const mine = (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'sales.manage')).map((b) => b.branchId);
+      const mine = (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'invoice.view')).map((b) => b.branchId);
       branchIds = q.branches.split(',').filter((b) => mine.includes(b));
       if (!branchIds.length) throw new DomainError('FORBIDDEN', 'Không có quyền xem hóa đơn của chi nhánh này.', 403);
     }
@@ -60,7 +60,8 @@ export class ReportsController {
       groups: many(q.groups, ['done', 'open', 'cancelled'] as const),
       returned: pick(q.returned, ['yes', 'no'] as const),
       methods: many(q.methods, ['cash', 'bank', 'debt'] as const),
-      creatorId: uuid(q.creatorId),
+      // W41: tắt cờ "xem giao dịch nhân viên khác" → chỉ hóa đơn mình tạo.
+      creatorId: (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? uuid(q.creatorId) : req.user.id,
       q: q.q?.slice(0, 100),
       from: day(q.from),
       to: day(q.to),
@@ -80,13 +81,13 @@ export class ReportsController {
   }
 
   @Get('invoices/sellers')
-  @Can('sales.manage')
+  @Can('invoice.view')
   sellers(@Req() req: { branchId: string }) {
     return invoiceSellers(this.db, req.branchId);
   }
 
   @Get('morning')
-  @Can('money.view')
+  @Can('report.morning')
   morning(@Req() req: { branchId: string }) {
     return morningBrief(this.db, req.branchId, new Date());
   }

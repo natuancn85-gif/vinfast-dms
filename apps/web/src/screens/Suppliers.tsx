@@ -48,12 +48,13 @@ export function SupplierForm({ sup, groups, onClose, onSaved }: { sup: Supplier 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const bad = f.name.trim().length < 2 || !phoneOk(f.phone) || !emailOk(f.email) || (!!f.idNo.trim() && !/^\d{12}$/.test(f.idNo.trim()));
+  const bad = f.name.trim().length < 2 || (!f.phone.includes('*') && !phoneOk(f.phone)) || !emailOk(f.email) || (!!f.idNo.trim() && !/^\d{12}$/.test(f.idNo.trim()));
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const body = { ...f, phone: f.phone.replace(/[\s.]/g, ''), code: f.code.trim() || undefined };
+      // W42: số đang bị che (vai trò không được xem SĐT NCC) thì không gửi lại, máy chủ giữ số cũ.
+      const body = { ...f, phone: f.phone.includes('*') ? undefined : f.phone.replace(/[\s.]/g, ''), code: f.code.trim() || undefined };
       const s = await api<Supplier>(sup ? `/suppliers/${sup.id}` : '/suppliers', { method: sup ? 'PUT' : 'POST', body });
       onSaved(s);
     } catch (e) {
@@ -88,7 +89,7 @@ export function SupplierForm({ sup, groups, onClose, onSaved }: { sup: Supplier 
             <Input aria-label="Tên NCC" autoFocus value={f.name} maxLength={200} onChange={set('name')} />
           </KvRow>
           <KvRow label="Điện thoại" hint={phoneOk(f.phone) ? undefined : <span className="error">Số điện thoại 10–11 số.</span>}>
-            <Input aria-label="Điện thoại NCC" inputMode="tel" value={f.phone} maxLength={15} onChange={set('phone')} />
+            <Input aria-label="Điện thoại NCC" inputMode="tel" value={f.phone} maxLength={15} disabled={f.phone.includes('*')} title={f.phone.includes('*') ? 'Vai trò của bạn không được xem, sửa số điện thoại NCC' : ''} onChange={set('phone')} />
           </KvRow>
           <KvRow label="Email" hint={emailOk(f.email) ? undefined : <span className="error">Email chưa đúng.</span>}>
             <Input aria-label="Email NCC" type="email" value={f.email} maxLength={120} onChange={set('email')} />
@@ -323,7 +324,7 @@ export function Suppliers() {
           </>
         }
         search={<SearchBar label="Tìm nhà cung cấp" placeholder="Mã, tên, SĐT, MST, công ty, địa chỉ…" value={text} onChange={setText} />}
-        actions={can('purchase.manage') && <Button onClick={() => (setMsg(null), setForm('new'))}>+ Nhà cung cấp</Button>}
+        actions={can('supplier.create') && <Button onClick={() => (setMsg(null), setForm('new'))}>+ Nhà cung cấp</Button>}
       >
         {msg && <Notice tone="ok">{msg}</Notice>}
         <ErrorBox error={r.error} onRetry={r.reload} />
@@ -375,7 +376,7 @@ export function Suppliers() {
                     {open === s.id && (
                       <tr className="row-detail">
                         <td colSpan={8}>
-                          <Detail s={s} canEdit={can('purchase.manage')} canPay={can('cash.collect')} onEdit={() => setForm(s)} onChanged={done} />
+                          <Detail s={s} canEdit={can('supplier.update')} canPay={can('cashbook.create')} onEdit={() => setForm(s)} onChanged={done} />
                         </td>
                       </tr>
                     )}

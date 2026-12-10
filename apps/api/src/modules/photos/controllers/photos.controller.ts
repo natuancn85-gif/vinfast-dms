@@ -1,3 +1,4 @@
+import { BRANCH_MEMBER } from '@vin/shared';
 import { Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Db } from '@vin/db';
@@ -17,7 +18,7 @@ export class PhotosController {
 
   /** POST /api/v1/photos (multipart, ô `file`) */
   @Post()
-  @Can('docs.view')
+  @Can(BRANCH_MEMBER)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PHOTO_BYTES + 1, files: 1 } }))
   upload(@Req() req: Req, @UploadedFile() file: Express.Multer.File | undefined) {
     if (!file) throw new DomainError('PHOTO_EMPTY', 'Chưa có ảnh.');
@@ -26,7 +27,7 @@ export class PhotosController {
 
   /** GET /api/v1/photos/:id — chỉ ảnh của chi nhánh đang chọn. */
   @Get(':id')
-  @Can('docs.view')
+  @Can(BRANCH_MEMBER)
   async get(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Res) {
     const p = await readPhoto(this.db, req.branchId, id);
     res.setHeader('Content-Type', p.mime);

@@ -5,7 +5,7 @@
  * ảnh thử E2E_PHOTO (file png/jpg bất kỳ).
  * Chạy: E2E_USER=chu E2E_PASS=<mật khẩu> E2E_VIN=<số khung> E2E_LABOR=CV-E2E-01 E2E_PART=PT-E2E-01 E2E_PHOTO=/tmp/anh.png node apps/web/e2e/w5-xuong.cjs
  */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.PW || 'playwright');
 
 const { WEB_URL = 'http://localhost:4173', E2E_USER, E2E_PASS, E2E_VIN, E2E_LABOR, E2E_PART, E2E_PHOTO, SHOTS } = process.env;
 if (!E2E_USER || !E2E_PASS || !E2E_VIN || !E2E_LABOR || !E2E_PART || !E2E_PHOTO) {
@@ -14,11 +14,12 @@ if (!E2E_USER || !E2E_PASS || !E2E_VIN || !E2E_LABOR || !E2E_PART || !E2E_PHOTO)
 }
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
   const p = await ctx.newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
+  p.on('dialog', (d) => void d.accept()); // W41: sửa (PUT/PATCH) hỏi "Lưu thay đổi?": người thật bấm OK
   const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true, style: '.topbar{position:static!important}' });
   const scan = async (v) => {
     const box = p.getByPlaceholder(/Gõ hoặc dán mã/).first();
@@ -37,45 +38,40 @@ if (!E2E_USER || !E2E_PASS || !E2E_VIN || !E2E_LABOR || !E2E_PART || !E2E_PHOTO)
     await p.getByLabel('Mật khẩu').fill(E2E_PASS);
     await p.getByRole('button', { name: 'Đăng nhập' }).click();
     const pick = p.getByRole('button', { name: /N64703/ });
-    await pick.or(p.locator('.tiles').first()).waitFor();
+    await pick.or(p.locator('nav.w-menu, .tiles')).first().waitFor({ state: 'attached' });
     if (await pick.isVisible()) await pick.click();
-    await p.locator('.tiles').first().waitFor();
+    await p.locator('nav.w-menu, .tiles').first().waitFor({ state: 'attached' });
 
     // 0. Mở ca thu ngân (đóng lệnh thu tiền vào ca).
     await p.goto(`${WEB_URL}/#/cash`);
     const openBtn = p.getByRole('button', { name: 'Mở ca' });
     await openBtn.or(p.getByText(/Ca mở lúc/)).first().waitFor();
     if (await openBtn.isVisible()) {
-      await p.getByLabel('Tiền mặt đầu ca').fill('500000');
+      await p.getByLabel('Tiền mặt đầu ca').fill('0'); // anh chốt: két chung, đầu ca 0đ (khác 0 phải quản lý duyệt)
       await openBtn.click();
     }
     await p.getByText(/Ca mở lúc/).waitFor();
 
-    // 1. Tiếp nhận: quét số khung → khách cũ, hạn bảo hành.
-    await p.goto(`${WEB_URL}/#/workshop/new`);
+    // 1. Tiếp nhận (W43: menu Sửa chữa → /workshop/new/sua-chua): quét số khung → khách cũ, hạn bảo hành; thêm công việc + phụ tùng.
+    await p.goto(`${WEB_URL}/#/workshop/new/sua-chua`);
     await scan(E2E_VIN);
-    await p.getByText(/Còn bảo hành|Hết bảo hành|Chưa rõ hạn/).first().waitFor();
-    await p.getByRole('button', { name: 'Đổi' }).or(p.getByRole('button', { name: 'Khách mới' })).first().waitFor();
-    await p.getByLabel('Số km hiện tại').fill('1200');
-    await p.getByLabel('Loại dịch vụ').fill('Bảo dưỡng');
+    await p.getByRole('button', { name: 'Đổi khách' }).waitFor();
+    await p.getByLabel(/Số km/).first().fill('1200');
+    await p.getByPlaceholder(/Tìm công việc/).fill(E2E_LABOR);
+    await p.getByRole('button', { name: new RegExp(E2E_LABOR) }).first().click();
+    await p.getByPlaceholder(/Tìm phụ tùng/).fill(E2E_PART);
+    await p.getByRole('button', { name: new RegExp(E2E_PART) }).first().click();
+    await p.getByRole('heading', { name: 'Phiếu sửa chữa' }).waitFor(); // xe còn bảo hành vẫn giữ Sửa chữa (khách trả)
     await shot('w5-tiep-nhan.png');
-    await p.getByRole('button', { name: 'Lập lệnh' }).click();
-    await p.locator('.status-steps').waitFor();
-    const roNo = (await p.getByRole('heading', { name: /^Lệnh / }).textContent()).replace('Lệnh ', '');
 
-    // 2. Thêm dòng, khách đồng ý.
-    await addItem('labor', E2E_LABOR);
-    await addItem('part', E2E_PART);
-    await p.getByRole('button', { name: 'Lưu dòng lệnh' }).click();
-    await p.getByText('Đã lưu dòng lệnh.').waitFor();
-    await p.getByRole('button', { name: 'Khách đồng ý, cho làm' }).click();
-    await p.getByText(/Khách đồng ý: lệnh chuyển/).waitFor();
+    // 2. Lưu lệnh (xe còn ở xưởng): phụ tùng xuất kho ngay khi lưu.
+    await p.getByRole('button', { name: 'Lưu lệnh (đang sửa)' }).click();
+    const saved = p.getByText(/Đã lưu lệnh RO-/);
+    await saved.waitFor();
+    const roNo = (await saved.textContent()).match(/RO-[\w-]+/)[0];
+    await p.getByRole('link', { name: roNo }).click();
+    await p.getByRole('heading', { name: `Lệnh ${roNo}` }).waitFor();
     const roUrl = p.url();
-
-    // 3. Xuất phụ tùng.
-    await p.getByRole('button', { name: 'Xuất 1 dòng' }).click();
-    await p.getByText('Đã xuất phụ tùng theo lệnh.').waitFor();
-    await p.getByText('Lần ngồi 1').waitFor();
     await shot('w5-lenh.png');
 
     // 4. KTV: bắt đầu → ảnh → xong.
@@ -92,8 +88,7 @@ if (!E2E_USER || !E2E_PASS || !E2E_VIN || !E2E_LABOR || !E2E_PART || !E2E_PHOTO)
     await p.goto(roUrl);
     await p.getByRole('button', { name: 'Xong việc', exact: true }).click();
     await p.getByText('Đã xong việc, báo khách lấy xe.').waitFor();
-    const total = (await p.locator('.kv strong').first().textContent()).replace(/\D/g, '');
-    await p.getByLabel('Tiền mặt').fill(total);
+    await p.getByRole('button', { name: 'Trả hết tiền mặt' }).click();
     await p.getByRole('button', { name: 'Đóng lệnh' }).click();
     await p.getByText('Đã đóng lệnh, thu tiền vào ca.').waitFor();
     await p.getByText(/Lần ngồi 2/).waitFor();
@@ -108,7 +103,7 @@ if (!E2E_USER || !E2E_PASS || !E2E_VIN || !E2E_LABOR || !E2E_PART || !E2E_PHOTO)
     if (errs.length) throw new Error('Lỗi trang: ' + errs.join('; '));
     console.log('W5 OK');
   } catch (e) {
-    await p.screenshot({ path: '/tmp/w5-loi.png', fullPage: true, style: '.topbar{position:static!important}' });
+    await p.screenshot({ path: `${SHOTS || require('node:os').tmpdir()}/w5-loi.png`, fullPage: true, style: '.topbar{position:static!important}' });
     console.error('W5 LỖI:', e.message, errs);
     process.exitCode = 1;
   } finally {

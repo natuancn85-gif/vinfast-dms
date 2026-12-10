@@ -93,9 +93,10 @@ describe.skipIf(!TEST_DB_URL)('T13: sổ công nợ VinFast, đối soát', () =
     expect(p.body.warranty.map((w: any) => w.dmsWcNo)).toEqual(['WCGIA01']);
     expect((await call('ketoangia', 'POST', '/vf-ledger/warranty/WCGIA02/book', undefined, randomUUID())).body.code).toBe('WTY_NOT_APPROVED');
     const b = await call('ketoangia', 'POST', '/vf-ledger/warranty/WCGIA01/book', undefined, randomUUID());
-    expect([b.status, b.body.booking.cost]).toEqual([201, '320000']);
+    // W40 (Gemini vòng 7): giá vốn 400.000đ chia theo tổng đề nghị cả hai ĐXBH (1.000.000 + 500.000 bị từ chối) → 400.000 × 800.000 / 1.500.000.
+    expect([b.status, b.body.booking.cost]).toEqual([201, '213333']);
     expect((await call('ketoangia', 'POST', '/vf-ledger/warranty/WCGIA01/book', undefined, randomUUID())).body.duplicate).toBe(true);
-    expect([await acct('ar_vf_warranty'), await acct('revenue_service'), await acct('cogs'), await acct('wty_pending')]).toEqual(['800000', '-800000', '320000', '80000']);
+    expect([await acct('ar_vf_warranty'), await acct('revenue_service'), await acct('cogs'), await acct('wty_pending')]).toEqual(['800000', '-800000', '213333', '186667']);
     expect((await call('ketoangia', 'GET', '/vf-ledger/pending')).body.warranty).toEqual([]);
   });
 

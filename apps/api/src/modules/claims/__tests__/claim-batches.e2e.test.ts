@@ -44,6 +44,8 @@ describe.skipIf(!TEST_DB_URL)('T12B: claim DC, GSM', () => {
     for (const [user, role] of [
       ['ketoangia', 'accountant'],
       ['tvbhgia', 'sales'],
+      ['quanlygia', 'manager'],
+      ['chugia', 'owner'],
     ]) {
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
       await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, env.hb.branchId, role]);
@@ -71,7 +73,7 @@ describe.skipIf(!TEST_DB_URL)('T12B: claim DC, GSM', () => {
     app.setGlobalPrefix('api/v1');
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
-    for (const n of ['ketoangia', 'tvbhgia']) {
+    for (const n of ['ketoangia', 'tvbhgia', 'quanlygia', 'chugia']) {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
@@ -114,8 +116,27 @@ describe.skipIf(!TEST_DB_URL)('T12B: claim DC, GSM', () => {
 
   it('chính sách + file Danh sách đơn hàng claim: đơn đã tạo trên DMS không vào đợt; báo đơn lâu chưa claim', async () => {
     expect((await call('tvbhgia', 'GET', '/claim-batches')).status).toBe(403);
-    const p = await call('ketoangia', 'PUT', '/claim-policies', { code: 'HT-EH9M-12', name: 'Hỗ trợ EH9M tháng 12 (giả)', modelPrefix: 'eh9m', amount: '1500000', validFrom: '2026-01-01', needsThanks: true });
+    const pol = { code: 'HT-EH9M-12', name: 'Hỗ trợ EH9M tháng 12 (giả)', modelPrefix: 'eh9m', amount: '1500000', validFrom: '2026-01-01', needsThanks: true };
+    // W43 (người thử 09/12): tiền chương trình VinFast không tính vào ngưỡng ưu đãi → quản lý / kế toán tạo chương trình giả = tự giảm giá.
+    // Thêm mới, đổi tiền / mẫu xe / ngày: chủ đại lý duyệt.
+    for (const who of ['ketoangia', 'quanlygia']) {
+      const no = await call(who, 'PUT', '/claim-policies', pol);
+      expect([who, no.status, no.body.code, no.body.approval?.level]).toEqual([who, 403, 'VF_PROGRAM_NEEDS_OWNER', 'owner']);
+    }
+    const p = await call('chugia', 'PUT', '/claim-policies', pol);
     expect([p.status, p.body.modelPrefix]).toEqual([200, 'EH9M']);
+    // Chỉ sửa tên, ghi chú: không cần duyệt. Đổi tiền: lại cần.
+    expect((await call('quanlygia', 'PUT', '/claim-policies', { ...pol, name: 'Hỗ trợ EH9M T12 (giả)', note: 'số TB giả' })).status).toBe(200);
+    expect((await call('quanlygia', 'PUT', '/claim-policies', { ...pol, amount: '9000000' })).body.code).toBe('VF_PROGRAM_NEEDS_OWNER');
+    const up = { ...pol, code: 'HT-EH9M-12B', amount: '900000' };
+    const need = await call('quanlygia', 'PUT', '/claim-policies', up);
+    expect(need.body.code).toBe('VF_PROGRAM_NEEDS_OWNER');
+    const ask = await call('quanlygia', 'POST', '/approvals/requests', need.body.approval, randomUUID());
+    expect((await call('quanlygia', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).status).toBe(403);
+    expect((await call('chugia', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).status).toBeLessThan(300);
+    // Duyệt 900.000 không dùng được cho 9.000.000; dùng đúng thì lưu được.
+    expect((await call('quanlygia', 'PUT', '/claim-policies', { ...up, amount: '9000000', approvalId: ask.body.id })).body.code).toBe('APPROVAL_INVALID');
+    expect((await call('quanlygia', 'PUT', '/claim-policies', { ...up, approvalId: ask.body.id })).status).toBe(200);
     const now = new Date();
     const old = new Date(now.getTime() - 20 * 86_400_000);
     await dropDms('claim_orders', [

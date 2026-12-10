@@ -4,7 +4,7 @@
  * công việc, thu tiền. "Lưu lệnh (đang sửa)" = xe còn ở xưởng; "Xong, thu tiền" = đóng lệnh, xuất phụ tùng, thu tiền một lần.
  */
 import { PAY_TYPE_LABEL, type PayType } from '@vin/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AskApproval } from '../components/AskApproval';
 import { customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { MoneyInput, missingRef, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
@@ -50,7 +50,8 @@ interface OpenRo {
 }
 
 const priceOf = (l: Line) => BigInt(l.price || l.item.retailPrice || '0');
-const amountOf = (l: Line) => priceOf(l) * BigInt(Math.max(0, Math.round(Number(l.qty) || 0)));
+// W43 (Gemini H4): ô số lượng trống tính là 1 (đúng số gửi lên máy chủ), không hiện 0đ.
+const amountOf = (l: Line) => priceOf(l) * BigInt(Math.max(0, Math.round(Number(l.qty || '1') || 0)));
 
 /** Tìm công việc (danh mục loại "công việc"): gõ là ra. */
 function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
@@ -87,8 +88,9 @@ function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
   );
 }
 
-export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } = {}) {
-  const [kind, setKind] = useState<Kind>(initialKind);
+/** `initialKind` từ menu (W43: Sửa chữa / Bảo hành riêng): đã chọn rồi thì quét xe còn bảo hành KHÔNG tự đổi sang Bảo hành. */
+export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
+  const [kind, setKind] = useState<Kind>(initialKind ?? 'repair');
   const [rec, setRec] = useState<Reception | null>(null);
   const [cust, setCust] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());
@@ -114,7 +116,8 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
       setRec(r);
       setCust(r.customer);
       setPlate(r.plateNo ?? '');
-      if (r.warranty.status === 'valid' && lines.length === 0) setKind('warranty');
+      // W43 (thử nghiệm 09/12): vào từ "Sửa chữa" mà xe còn bảo hành thì trước đây tự đổi sang Bảo hành → bảo dưỡng khách trả thành 0đ.
+      if (!initialKind && r.warranty.status === 'valid' && lines.length === 0) setKind('warranty');
     } catch (e) {
       setErr(e as Error);
     }
@@ -150,8 +153,10 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
     setKey(crypto.randomUUID());
   };
 
+  const lastFinish = useRef(false);
   const submit = async (finish: boolean, approvalId?: string) => {
     if (!rec) return;
+    lastFinish.current = finish;
     setBusy(true);
     setErr(null);
     setDone(null);
@@ -163,7 +168,7 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
         setAdding(false);
       }
       if (!c) throw new Error('Phải có khách: tìm khách cũ hoặc thêm khách mới.');
-      const r = await api<{ id: string; roNo: string; status: RoStatus }>('/workshop/quick', {
+      const r = await api<{ id: string; roNo: string; status: RoStatus; next?: string }>('/workshop/quick', {
         body: {
           kind,
           finish,
@@ -178,6 +183,8 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
         },
         idempotencyKey: key,
       });
+      // W40: lệnh bảo hành có phụ tùng dừng ở "xong" chờ quét xác cũ → mở lệnh để quét rồi thu tiền.
+      if (r.next) return navigate(`/workshop/${r.id}`);
       setDone(finish ? `Xong lệnh ${r.roNo}: đã xuất phụ tùng, thu tiền, đóng lệnh.` : `Đã lưu lệnh ${r.roNo}: xe đang sửa (xem ở danh sách bên dưới).`);
       reset();
       open.reload();
@@ -192,27 +199,31 @@ export function WorkshopDesk({ initialKind = 'repair' }: { initialKind?: Kind } 
   };
 
   return (
-    <Page title={kind === 'warranty' ? 'Bảo hành' : 'Sửa chữa'}>
+    <Page
+      title={kind === 'warranty' ? 'Phiếu bảo hành' : 'Phiếu sửa chữa'}
+      actions={
+        // W43 (anh dặn): góc trên chọn Sửa chữa / Bảo hành, chuyển qua lại được, giữ nguyên xe và hàng đã nhập.
+        <div className="seg" role="group" aria-label="Loại phiếu">
+          <button type="button" className={`seg__btn${kind === 'repair' ? ' on' : ''}`} aria-pressed={kind === 'repair'} onClick={() => pickKind('repair')}>
+            Sửa chữa
+          </button>
+          <button type="button" className={`seg__btn${kind === 'warranty' ? ' on' : ''}`} aria-pressed={kind === 'warranty'} onClick={() => pickKind('warranty')}>
+            Bảo hành
+          </button>
+        </div>
+      }
+    >
       <div className="row">
         <Link to="/workshop">← Danh sách sửa chữa, bảo hành</Link>
       </div>
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
-      <AskApproval error={err} onApproved={(id) => void submit(false, id)} />
+      {/* W43 (Gemini H4): duyệt xong làm lại đúng việc đang bấm (Xong, thu tiền / Lưu), không tự đổi thành Lưu. */}
+      <AskApproval error={err} onApproved={(id) => void submit(lastFinish.current, id)} />
       <div className="sale-grid">
         <div className="sale-main">
           <section className="card stack">
-            <div className="row">
-              <h2 style={{ flex: 1 }}>Xe</h2>
-              <div className="chips" style={{ margin: 0 }}>
-                <button type="button" className={`chip${kind === 'repair' ? ' on' : ''}`} onClick={() => pickKind('repair')}>
-                  Sửa chữa
-                </button>
-                <button type="button" className={`chip${kind === 'warranty' ? ' on' : ''}`} onClick={() => pickKind('warranty')}>
-                  Bảo hành
-                </button>
-              </div>
-            </div>
+            <h2>Xe</h2>
             <ScanInput mode="raw" continuous={false} label="Quét số khung hoặc gõ biển số" onScan={lookup} />
             {rec && (
               <>

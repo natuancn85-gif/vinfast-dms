@@ -9,12 +9,14 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
-import { dmsGsmClaims, dmsWarrantyClaims, gsmBookings, repairOrderLines, repairOrders, vfReconLines, vfRecons, wtyBookings, type Db, type Tx } from '@vin/db';
+import { dmsGsmClaims, dmsWarrantyClaims, gsmBookings, repairOrderLines, repairOrders, vfReconLines, vfRecons, wtyBookings, wtyDecisions, type Db, type Tx } from '@vin/db';
 import { Decimal, formatDate, MONEY_ACCOUNTS, money, vnDay, vnToUtc, VF_AR_ACCOUNTS } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
+import { recordPayments, recordVfBankPayment } from '../../cash/index.js';
+import { hasBranchPermission } from '../../approvals/index.js';
 import { draftAnswer, parseReconPaste, RECON_ALERTS, RECON_THRESHOLDS, ReconPasteError, reconcile, type PmItem } from './recon-rules.js';
 
 type Q = Db | Tx;
@@ -140,8 +142,14 @@ export async function pendingBookings(q: Q, branchId: string) {
     .where(and(eq(dmsGsmClaims.branchId, branchId), sql`not exists (select 1 from ${gsmBookings} b where b.dms_gsm_no = ${dmsGsmClaims.dmsGsmNo})`));
   // W21: đã ghi sổ mà sau đó VinFast khóa / từ chối / đổi số duyệt → ghi lại theo DMS.
   const booked = await q.select({ b: wtyBookings, wc: dmsWarrantyClaims }).from(wtyBookings).leftJoin(dmsWarrantyClaims, eq(dmsWarrantyClaims.dmsWcNo, wtyBookings.dmsWcNo)).where(eq(wtyBookings.branchId, branchId));
+  // W43 (Gemini H5): số ghi sổ đã chặn trần (đề nghị − phần khách / đại lý đã chịu) → so với trần đó, không thì "Ghi lại theo DMS"
+  // ra đúng số cũ, mục đổi số không bao giờ hết.
+  const wdone = new Map(
+    (await q.select({ w: wtyDecisions.dmsWcNo, s: sql<string>`coalesce(sum(${wtyDecisions.amount}), 0)` }).from(wtyDecisions).where(eq(wtyDecisions.branchId, branchId)).groupBy(wtyDecisions.dmsWcNo)).map((x) => [x.w, x.s]),
+  );
+  const cap = (wc: typeof dmsWarrantyClaims.$inferSelect) => Decimal.min(D(wc.approvedAmount), D(wc.totalRequested).minus(wdone.get(wc.dmsWcNo) ?? '0'));
   const changed = booked
-    .filter(({ b, wc }) => wc && (isWcRejected(wc.dmsStatus, wc.locked) || !D(wc.approvedAmount).eq(D(b.approved))))
+    .filter(({ b, wc }) => wc && (isWcRejected(wc.dmsStatus, wc.locked) || !cap(wc).eq(D(b.approved))))
     .map(({ b, wc }) => ({ dmsWcNo: b.dmsWcNo, booked: b.approved, approved: isWcRejected(wc!.dmsStatus, wc!.locked) ? '0' : (wc!.approvedAmount ?? '0'), dmsStatus: wc!.dmsStatus }));
   return {
     changed,
@@ -174,7 +182,11 @@ export async function exportLedger(q: Q, branchId: string, from: Date, to: Date)
  * TẠM: số duyệt coi là trước thuế (WCS ghi "trước VAT"); kế toán chốt khi có file T13.
  */
 export async function bookWarranty(db: Db, engine: PostingEngine, p: { key: string; branchId: string; dmsWcNo: string; userId: string; actor: string }) {
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => bookWarrantyIn(tx, engine, p));
+}
+
+async function bookWarrantyIn(tx: Tx, engine: PostingEngine, p: { key: string; branchId: string; dmsWcNo: string; userId: string; actor: string }) {
+  {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book:' + p.dmsWcNo}))`);
     const [done] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
     if (done) return { booking: done, duplicate: true };
@@ -182,12 +194,26 @@ export async function bookWarranty(db: Db, engine: PostingEngine, p: { key: stri
     if (!wc) throw new DomainError('WTY_CLAIM_NOT_FOUND', `Không có ĐXBH ${p.dmsWcNo} trong file DMS.`, 404);
     const [ro] = wc.dmsRoNo ? await tx.select().from(repairOrders).where(eq(repairOrders.dmsRoNo, wc.dmsRoNo)) : [];
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('WTY_CLAIM_NO_RO', `ĐXBH ${p.dmsWcNo} chưa gắn được với lệnh sửa chữa nào của chi nhánh.`);
+    // W43 (Gemini G3): như chốt bảo hành ở xưởng: lệnh phải đóng (giá vốn bảo hành đã vào "chờ VinFast", dòng không đổi nữa).
+    if (ro.status !== 'closed') throw new DomainError('RO_NOT_CLOSED', `Lệnh ${ro.roNo} chưa đóng: đóng lệnh rồi mới ghi sổ ĐXBH ${p.dmsWcNo}.`);
     if (isWcRejected(wc.dmsStatus, wc.locked) || wc.approvedAmount === null || D(wc.approvedAmount).lte(0)) throw new DomainError('WTY_NOT_APPROVED', `ĐXBH ${p.dmsWcNo} chưa được VinFast duyệt (${wc.dmsStatus}).`);
-    const approved = D(wc.approvedAmount);
+    // W40 (Gemini vòng 6): khóa theo LỆNH (hai ĐXBH của cùng lệnh ghi sổ cùng lúc không cùng đọc "đã chuyển 0đ").
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book-ro:' + ro.id}))`);
+    // W40 (Gemini vòng 8): phần ĐXBH đã "quyết" (khách trả / đại lý chịu) trước khi VinFast duyệt thêm thì không ghi VinFast nợ lần nữa.
+    const [wdone] = await tx.select({ s: sql<string>`coalesce(sum(${wtyDecisions.amount}), 0)` }).from(wtyDecisions).where(eq(wtyDecisions.dmsWcNo, wc.dmsWcNo));
+    const approved = Decimal.min(D(wc.approvedAmount), D(wc.totalRequested).minus(wdone!.s));
+    if (approved.lte(0)) throw new DomainError('WTY_ALREADY_DECIDED', `ĐXBH ${p.dmsWcNo}: toàn bộ số đề nghị đã quyết cho khách trả / đại lý chịu, không ghi VinFast nợ thêm.`);
     const wl = await tx.select().from(repairOrderLines).where(and(eq(repairOrderLines.roId, ro.id), eq(repairOrderLines.payType, 'warranty')));
     const wCost = wl.reduce((s, l) => s.plus(l.cost), new Decimal(0));
-    const req = D(wc.totalRequested);
-    const cost = req.isZero() ? new Decimal(0) : Decimal.min(wCost, wCost.mul(approved).div(req)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    // W40 (Gemini vòng 6–7): chia giá vốn lệnh theo phần đề nghị của ĐXBH này trên tổng đề nghị MỌI ĐXBH của lệnh (cả ĐXBH bị từ chối:
+    // phần đó do "quyết phần bảo hành bị từ chối" chuyển), cùng cách chia với decideWarranty để tổng không vượt giá vốn lệnh.
+    const sibs = await tx.select({ req: dmsWarrantyClaims.totalRequested }).from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsRoNo, wc.dmsRoNo!));
+    const req = sibs.reduce((a, x) => a.plus(D(x.req)), new Decimal(0));
+    // W40 (Gemini vòng 4): một lệnh có nhiều ĐXBH → mỗi ĐXBH chỉ chuyển phần giá vốn còn lại (không chuyển trùng toàn bộ giá vốn lệnh).
+    const [booked] = await tx.select({ s: sql<string>`coalesce(sum(${wtyBookings.cost}), 0)` }).from(wtyBookings).where(eq(wtyBookings.roId, ro.id));
+    const [decided] = await tx.select({ s: sql<string>`coalesce(sum(${wtyDecisions.cost}), 0)` }).from(wtyDecisions).where(eq(wtyDecisions.roId, ro.id));
+    const left = Decimal.max(0, wCost.minus(booked!.s).minus(decided!.s));
+    const cost = req.isZero() ? new Decimal(0) : Decimal.min(left, wCost.mul(approved).div(req)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
     const m: MoneyLine[] = [
       { account: 'ar_vf_warranty', partner: VF, amount: approved, dmsRef: wc.dmsWcNo, memo: `Bảo hành ${wc.dmsWcNo} (${ro.roNo}) VinFast duyệt` },
       { account: 'revenue_service', amount: approved.neg(), dmsRef: wc.dmsWcNo, memo: `Bảo hành ${wc.dmsWcNo}` },
@@ -197,7 +223,7 @@ export async function bookWarranty(db: Db, engine: PostingEngine, p: { key: stri
     const [r] = await tx.insert(wtyBookings).values({ dmsWcNo: wc.dmsWcNo, branchId: p.branchId, roId: ro.id, approved: approved.toFixed(0), cost: cost.toFixed(0), docId: doc.doc.id, bookedBy: p.userId }).returning();
     await audit(tx, { actor: p.actor, action: 'book', entity: 'wty_bookings', entityId: wc.dmsWcNo, after: { docNo: doc.doc.docNo, approved: approved.toFixed(0), cost: cost.toFixed(0) } });
     return { booking: r!, duplicate: false, docNo: doc.doc.docNo };
-  });
+  }
 }
 
 /**
@@ -205,10 +231,14 @@ export async function bookWarranty(db: Db, engine: PostingEngine, p: { key: stri
  * (không còn duyệt thì chỉ hủy). VinFast đã trả tiền khoản này thì không hủy được.
  */
 export async function rebookWarranty(db: Db, engine: PostingEngine, p: { key: string; branchId: string; dmsWcNo: string; userId: string; actor: string; reason: string }) {
-  const r = await db.transaction(async (tx) => {
+  // W40 (Gemini vòng 5): hủy chứng từ cũ và ghi lại trong CÙNG một giao dịch — rớt mạng giữa chừng không mất khoản VinFast nợ.
+  return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book:' + p.dmsWcNo}))`);
     const [again] = (await tx.execute(sql`select 1 from documents where id = ${p.key}`)).rows;
-    if (again) return { duplicate: true, rebook: false };
+    if (again) {
+      const [b] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
+      return { duplicate: true, booking: b ?? null };
+    }
     const [done] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
     if (!done || done.branchId !== p.branchId) throw new DomainError('WTY_NOT_BOOKED', `ĐXBH ${p.dmsWcNo} chưa ghi sổ.`, 404);
     const [wc] = await tx.select().from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsWcNo, p.dmsWcNo));
@@ -223,11 +253,10 @@ export async function rebookWarranty(db: Db, engine: PostingEngine, p: { key: st
     await engine.cancel({ id: p.key, docId: done.docId, reason: `Ghi lại ĐXBH ${p.dmsWcNo} theo DMS: ${p.reason}`, by: p.userId }, tx);
     await tx.delete(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
     await audit(tx, { actor: p.actor, action: 'rebook', entity: 'wty_bookings', entityId: p.dmsWcNo, before: done, after: { reason: p.reason, approvedNow: nowOk ? wc!.approvedAmount : '0' } });
-    return { duplicate: false, rebook: !!nowOk };
+    if (!nowOk) return { duplicate: false, booking: null };
+    const b = await bookWarrantyIn(tx, engine, { key: randomUUID(), branchId: p.branchId, dmsWcNo: p.dmsWcNo, userId: p.userId, actor: p.actor });
+    return { duplicate: false, booking: b.booking, docNo: b.docNo };
   });
-  if (!r.rebook) return { duplicate: r.duplicate, booking: null };
-  const b = await bookWarranty(db, engine, { key: randomUUID(), branchId: p.branchId, dmsWcNo: p.dmsWcNo, userId: p.userId, actor: p.actor });
-  return { duplicate: false, booking: b.booking, docNo: b.docNo };
 }
 
 // ---------------------------------------------------------------- tiền với VinFast
@@ -249,6 +278,11 @@ export async function recordVfPayment(
       const today = vnDay(p.now);
       const oldest = vnDay(new Date(p.now.getTime() - 92 * 86_400_000));
       if (p.dto.txnDate > today || p.dto.txnDate < oldest) throw new DomainError('VF_TXN_DATE', 'Ngày giao dịch không được sau hôm nay hay cũ hơn 3 tháng.');
+      // W43 (Gemini G5): sổ công nợ VinFast tính theo ngày giao dịch: ngày nằm trong kỳ đã khóa sổ thì không ghi (bộ ghi sổ chỉ kiểm ngày ghi).
+      const lk = await tx.execute<{ until: string | null }>(sql`select to_char(c.books_locked_until, 'YYYY-MM-DD') until from branches b join companies c on c.id = b.company_id where b.id = ${p.branchId}`);
+      const until = lk.rows[0]?.until;
+      if (until && p.dto.txnDate <= until)
+        throw new DomainError('BOOKS_LOCKED', `Đã khóa sổ đến hết ngày ${until.split('-').reverse().join('/')}: không ghi được giao dịch VinFast ngày ${p.dto.txnDate.split('-').reverse().join('/')}.`, 409);
     }
     for (const l of lines) {
       if (kind === 'in' && l.account === 'ap_vf') throw new DomainError('VF_PAYMENT_ACCOUNT', 'Tiền VinFast trả chỉ gắn vào khoản VinFast nợ (DC, bảo hành, GSM, khác).');
@@ -274,6 +308,12 @@ export async function recordVfPayment(
     if (kind === 'in') m.push({ account: p.dto.method, amount: ar, memo: `VinFast trả tiền${p.dto.bankRef ? ` (${p.dto.bankRef})` : ''}` });
     if (kind === 'out') m.push({ account: p.dto.method, amount: ap.neg(), memo: `Trả tiền VinFast${p.dto.bankRef ? ` (${p.dto.bankRef})` : ''}` });
     const doc = await engine.post({ id: p.key, docType: 'TV', branchId: p.branchId, createdBy: p.userId, stock: [], money: m, payload: { kind, bankRef: p.dto.bankRef ?? null, txnDate: p.dto.txnDate ?? null, note: p.dto.note ?? null } }, tx);
+    if (kind !== 'offset' && p.dto.method === 'bank')
+      await recordVfBankPayment(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, direction: kind === 'in' ? 'in' : 'out', amount: kind === 'in' ? ar : ap, bankRef: p.dto.bankRef!, note: kind === 'in' ? 'VinFast trả tiền' : 'Trả tiền VinFast' });
+    // W43 (Gemini G5): tiền mặt với VinFast qua ca thu ngân như phiếu thu / chi: phải mở ca, chi thì két phải đủ (trước: trừ sổ quỹ
+    // thẳng, két ca không đổi → sổ quỹ và kết ca lệch, chi được khi két 0đ).
+    if (kind !== 'offset' && p.dto.method === 'cash')
+      await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: kind === 'in' ? 'in' : 'out', method: 'cash', amount: kind === 'in' ? ar : ap, source: 'vf_payment', note: kind === 'in' ? 'VinFast trả tiền' : 'Trả tiền VinFast' }] });
     await audit(tx, { actor: p.actor, action: 'vf_payment', entity: 'documents', entityId: doc.doc.id, after: { kind, lines } });
     return { docNo: doc.doc.docNo, duplicate: doc.duplicate };
   });
@@ -317,6 +357,8 @@ export async function pasteRecon(db: Db, p: { branchId: string; userId: string; 
   }
   const period = p.dto.period.padStart(7, '0');
   return db.transaction(async (tx) => {
+    // W40 (Gemini vòng 9): hai người dán cùng kỳ cùng lúc: người sau chờ, không ra 2 lần đối soát cùng "đang mở".
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vf-recon:' + p.branchId + ':' + period + ':' + p.dto.group}))`);
     const r = reconcile(parsed.lines, await pmItems(tx, p.branchId, period), p.dto.group);
     await tx.update(vfRecons).set({ status: 'superseded' }).where(and(eq(vfRecons.branchId, p.branchId), eq(vfRecons.period, period), eq(vfRecons.group, p.dto.group), inArray(vfRecons.status, ['open', 'answered'])));
     const [rec] = await tx
@@ -351,6 +393,9 @@ export async function markReconAnswered(db: Db, p: { branchId: string; id: strin
     const [rec] = await tx.select().from(vfRecons).where(eq(vfRecons.id, p.id)).for('update');
     if (!rec || rec.branchId !== p.branchId) throw new DomainError('RECON_NOT_FOUND', 'Không tìm thấy lần đối soát.', 404);
     if (rec.status !== 'open') throw new DomainError('RECON_NOT_OPEN', rec.status === 'superseded' ? 'Đã có lần dán mới hơn cho kỳ này.' : 'Lần đối soát này đã trả lời.');
+    // W40 (Gemini vòng 9): sổ đại lý thấy lệch mà vẫn bấm Đồng ý với VinFast = chấp nhận mất tiền: chỉ quản lý được ghi.
+    if (p.agree && !rec.agreeAll && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.manager')))
+      throw new DomainError('RECON_AGREE_NEEDS_MANAGER', 'Sổ đại lý đang lệch với VinFast: bấm Đồng ý cần quản lý làm (hoặc trả lời Không đồng ý).', 403);
     await tx.update(vfRecons).set({ status: 'answered', answeredAt: p.now, answeredBy: p.userId, answeredAgree: p.agree }).where(eq(vfRecons.id, rec.id));
     await audit(tx, { actor: p.actor, action: 'answered', entity: 'vf_recons', entityId: rec.id, after: { agree: p.agree, agreeAll: rec.agreeAll } });
     await syncReconAlerts(tx, p.branchId, p.now);

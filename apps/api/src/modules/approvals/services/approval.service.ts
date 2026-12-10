@@ -5,8 +5,8 @@
  * Người có quyền duyệt tự làm: ghi một dòng `self = true` để chủ đại lý xem lại.
  */
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
-import { Decimal, hasPermission, needsOwner } from '@vin/shared';
+import { branchPermissions, approvalRequests, roles, userBranchRoles, users, type Db, type Tx } from '@vin/db';
+import { Decimal, hasPermission, needsOwner, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 
@@ -19,10 +19,12 @@ export const APPROVAL_REQUEST_KINDS = {
   deposit_refund: 'Trả lại tiền cọc / trả trước cho khách',
   pos_sale: 'Bán quầy: giảm giá vượt ngưỡng hoặc cho khách nợ',
   pos_return: 'Khách trả lại hàng bán quầy',
+  supplier_pay: 'Phiếu chi trả nợ nhà cung cấp',
   ro_price: 'Lệnh xưởng: giảm giá, giá công gõ tay, dòng nội bộ',
   ro_debt: 'Đóng lệnh xưởng cho khách nợ',
   vehicle_debt: 'Giao xe khi khách chưa trả đủ',
   price_date: 'Bán xe lấy giá ngày cũ',
+  vf_program: 'Thêm / sửa chương trình giảm giá VinFast',
   shift_open_gap: 'Mở ca với tiền đầu ca khác cuối ca trước',
 } as const;
 
@@ -30,20 +32,22 @@ export const APPROVAL_REQUEST_KINDS = {
  * W14: quyền chuyên môn người duyệt phải có cho từng loại việc (ngoài `approve.manager` / `approve.owner`).
  * Vai trò tự đặt có `approve.manager` (vd. quản lý xưởng) không duyệt được việc ngoài phần mình.
  */
-export const APPROVAL_DOMAIN_PERMISSION: Record<string, string> = {
-  expense: 'money.view',
-  deposit_bank: 'money.view',
-  deposit_refund: 'money.view',
-  shift_cash_diff: 'money.view',
-  shift_open_gap: 'money.view',
-  pos_sale: 'sales.manage',
-  pos_return: 'sales.manage',
-  vehicle_debt: 'sales.manage',
-  vehicle_discount: 'sales.manage',
-  price_date: 'sales.manage',
-  ro_price: 'money.view',
-  ro_debt: 'money.view',
-  count_diff: 'stock.count',
+export const APPROVAL_DOMAIN_PERMISSION: Record<string, Permission> = {
+  expense: 'cashbook.view',
+  deposit_bank: 'cashbook.view',
+  deposit_refund: 'cashbook.view',
+  shift_cash_diff: 'shift.view',
+  shift_open_gap: 'shift.view',
+  pos_sale: 'invoice.view',
+  pos_return: 'invoice.view',
+  supplier_pay: 'cashbook.view',
+  vehicle_debt: 'vehicle_sale.view',
+  vehicle_discount: 'vehicle_sale.view',
+  price_date: 'vehicle_sale.view',
+  vf_program: 'claim.view',
+  ro_price: 'cashbook.view',
+  ro_debt: 'cashbook.view',
+  count_diff: 'count.view',
 };
 
 /** Người duyệt có quyền chuyên môn của loại việc. */
@@ -57,7 +61,7 @@ export type ApprovalRequestKind = keyof typeof APPROVAL_REQUEST_KINDS;
 /** Người dùng có quyền ở chi nhánh (đọc trong giao dịch, không tin vào máy khách). */
 export async function hasBranchPermission(q: Q, userId: string, branchId: string, perm: string) {
   const rows = await q
-    .select({ perms: roles.permissions })
+    .select({ perms: branchPermissions })
     .from(userBranchRoles)
     .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
     .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));

@@ -45,27 +45,27 @@ export class VfLedgerController {
 
   /** GET /vf-ledger?period=11/2026 — số đầu kỳ, phát sinh, cuối kỳ từng tài khoản + chi tiết. */
   @Get('vf-ledger')
-  @Can('money.view')
+  @Can('vf_ledger.view')
   ledger(@Req() req: Req, @Query('period') period?: string) {
     const [from, to, p] = range(period);
     return vfLedger(this.db, req.branchId, from, to).then((v) => ({ period: p, ...v }));
   }
 
   @Get('vf-ledger/open')
-  @Can('money.view')
+  @Can('vf_ledger.view')
   open(@Req() req: Req) {
     return openItems(this.db, req.branchId, new Date());
   }
 
   @Get('vf-ledger/pending')
-  @Can('money.view')
+  @Can('vf_ledger.view')
   pending(@Req() req: Req) {
     return pendingBookings(this.db, req.branchId);
   }
 
   /** GET /vf-ledger/export?period= — Excel chung để nhập sang phần mềm kế toán (Q7). */
   @Get('vf-ledger/export')
-  @Can('money.view')
+  @Can('vf_ledger.export')
   async export(@Req() req: Req, @Res({ passthrough: true }) res: { setHeader: (k: string, v: string) => void }, @Query('period') period?: string) {
     const [from, to, p] = range(period);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -75,14 +75,14 @@ export class VfLedgerController {
 
   /** POST /vf-ledger/warranty/:dmsWcNo/book (Idempotency-Key) — ĐXBH VinFast đã duyệt: ghi VinFast nợ (BV). */
   @Post('vf-ledger/warranty/:no/book')
-  @Can('vf.ledger.manage')
+  @Can('vf_ledger.update')
   bookWty(@Req() req: Req, @Param('no') no: string) {
     return bookWarranty(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, dmsWcNo: no, userId: req.user.id, actor: req.user.username });
   }
 
   /** POST /vf-ledger/warranty/:dmsWcNo/rebook (Idempotency-Key) — W21: VinFast khóa / đổi số duyệt sau khi đã ghi sổ: hủy BV cũ, ghi lại theo DMS. */
   @Post('vf-ledger/warranty/:no/rebook')
-  @Can('vf.ledger.manage')
+  @Can('vf_ledger.update')
   rebookWty(@Req() req: Req, @Param('no') no: string, @Body() body: unknown) {
     const { reason } = parseBody(z.object({ reason: z.string().trim().min(5).max(500) }), body);
     return rebookWarranty(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, dmsWcNo: no, userId: req.user.id, actor: req.user.username, reason });
@@ -90,34 +90,34 @@ export class VfLedgerController {
 
   /** POST /vf-payments (Idempotency-Key) — VinFast trả tiền / trả VinFast / bù trừ (TV). */
   @Post('vf-payments')
-  @Can('vf.ledger.manage')
+  @Can('vf_ledger.update')
   pay(@Req() req: Req, @Body() body: unknown) {
     return recordVfPayment(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, now: new Date(), dto: parseBody(vfPaymentDto, body) });
   }
 
   /** POST /vf-recons — dán bảng Đối soát công nợ phải thu (DMS) → so từng dòng, soạn câu trả lời. */
   @Post('vf-recons')
-  @Can('vf.ledger.manage')
+  @Can('vf_ledger.update')
   paste(@Req() req: Req, @Body() body: unknown) {
     return pasteRecon(this.db, { branchId: req.branchId, userId: req.user.id, actor: req.user.username, now: new Date(), dto: parseBody(vfReconDto, body) });
   }
 
   @Get('vf-recons')
-  @Can('money.view')
+  @Can('vf_ledger.view')
   async recons(@Req() req: Req) {
     await this.db.transaction((tx) => syncReconAlerts(tx, req.branchId, new Date()));
     return listRecons(this.db, req.branchId);
   }
 
   @Get('vf-recons/:id')
-  @Can('money.view')
+  @Can('vf_ledger.view')
   recon(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return reconView(this.db, req.branchId, id);
   }
 
   /** POST /vf-recons/:id/answered {agree} — người làm đã bấm Đồng ý / Không đồng ý trên DMS. */
   @Post('vf-recons/:id/answered')
-  @Can('vf.ledger.manage')
+  @Can('vf_ledger.update')
   answered(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(z.object({ agree: z.boolean() }), body);
     return markReconAnswered(this.db, { branchId: req.branchId, id, agree: dto.agree, userId: req.user.id, actor: req.user.username, now: new Date() });

@@ -16,13 +16,39 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   mustChangePassword: boolean('must_change_password').notNull().default(true),
   active: boolean('active').notNull().default(true),
+  /** W41 (cờ dữ liệu như KiotViet): xem, sửa giao dịch và báo cáo của nhân viên khác. Tắt = chỉ thấy chứng từ mình tạo. */
+  viewOthersTrans: boolean('view_others_trans').notNull().default(true),
+  /** W41: xem khách hàng nhân viên khác phụ trách. Tắt = chỉ thấy khách mình phụ trách hoặc chưa ai phụ trách. */
+  viewOthersCustomers: boolean('view_others_customers').notNull().default(true),
+  /** W41: khung giờ được đăng nhập, giờ VN: [{ day: 0..6 (0 = Chủ nhật), from: 'HH:MM', to: 'HH:MM' }]. Trống = toàn thời gian. */
+  accessHours: jsonb('access_hours').$type<{ day: number; from: string; to: string }[]>(),
   createdAt: created(),
 });
+
+/** W41: phiên đăng nhập (thiết bị). Đăng xuất / thu hồi = điền revoked_at: token của phiên đó hết hiệu lực ngay. */
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+    createdAt: created(),
+    lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
+    revokedAt: ts('revoked_at'),
+    revokedBy: text('revoked_by'),
+  },
+  (t) => [index('user_sessions_user_idx').on(t.userId, t.createdAt)],
+);
 
 export const roles = pgTable('roles', {
   id: uuid('id').primaryKey().defaultRandom(),
   code: text('code').notNull().unique(),
   name: text('name').notNull(),
+  /** W41: mô tả vai trò (hiện ở danh sách vai trò). */
+  description: text('description'),
   /** Khóa quyền (`@vin/shared` PERMISSIONS) hoặc '*'. */
   permissions: text('permissions').array().notNull().default(sql`'{}'::text[]`),
   createdAt: created(),
@@ -41,9 +67,14 @@ export const userBranchRoles = pgTable(
     roleId: uuid('role_id')
       .notNull()
       .references(() => roles.id),
+    /** W43 (anh dặn): quyền tick riêng cho người này ở chi nhánh này, cộng thêm vào quyền của vai trò. */
+    extraPermissions: text('extra_permissions').array().notNull().default(sql`'{}'::text[]`),
   },
   (t) => [primaryKey({ columns: [t.userId, t.branchId, t.roleId] })],
 );
+
+/** W43: quyền thực của một người ở một chi nhánh = quyền vai trò + quyền tick riêng. Dùng khi join user_branch_roles với roles. */
+export const branchPermissions = sql<string[]>`(${roles.permissions} || ${userBranchRoles.extraPermissions})`;
 
 // ================================================================ Chứng từ
 

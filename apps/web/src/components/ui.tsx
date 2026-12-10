@@ -38,7 +38,8 @@ export const Textarea = (p: TextareaHTMLAttributes<HTMLTextAreaElement>) => <tex
 export const Select = (p: SelectHTMLAttributes<HTMLSelectElement>) => <select className="input" {...p} />;
 
 export function ErrorBox({ error, onRetry }: { error: ApiError | Error | string | null | undefined; onRetry?: () => void }) {
-  if (!error) return null;
+  // W43: người dùng bấm "Hủy" ở câu hỏi xác nhận thì không báo lỗi.
+  if (!error || (typeof error === 'object' && 'code' in error && error.code === 'CANCELLED_BY_USER')) return null;
   const msg = typeof error === 'string' ? error : error.message;
   return (
     <div className="box box-error" role="alert">

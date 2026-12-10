@@ -3,7 +3,7 @@
  * thủ kho xuất / nhận trả phụ tùng theo lệnh, KTV bắt đầu / xong việc (ảnh), đóng lệnh thu tiền, bảng chép DMS 2 lần ngồi.
  */
 import { PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { AskApproval } from '../components/AskApproval';
@@ -615,7 +615,8 @@ export function RepairOrder({ id }: { id: string }) {
   const { can } = useSession();
   const r = useApi<RoView>(`/workshop/repair-orders/${id}`);
   const [pays, setPays] = useState<PayRow[]>([]);
-  const [closeKey] = useState(() => crypto.randomUUID());
+  // W43 (Gemini H4): khóa mới mỗi khi trạng thái lệnh đổi (mở lại rồi đóng lại không dùng khóa của phiếu đã hủy).
+  const closeKey = useMemo(() => crypto.randomUUID(), [r.data?.status]);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -638,7 +639,7 @@ export function RepairOrder({ id }: { id: string }) {
     }
   };
   if (!ro) return <Page title="Lệnh sửa chữa">{r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading />}</Page>;
-  const manage = can('workshop.ro.manage');
+  const manage = can('ro.update');
   const editable = manage && (ro.status === 'draft' || ro.status === 'quoted' || ro.status === 'in_progress');
   const post = (path: string, body?: unknown) => api(`/workshop/repair-orders/${ro.id}${path}`, { method: 'POST', body });
   const closeRo = (approvalId?: string) => run('Đã đóng lệnh, thu tiền vào ca.', () => api(`/workshop/repair-orders/${ro.id}/close`, { body: { payments: pays, approvalId }, idempotencyKey: closeKey }));
@@ -718,7 +719,7 @@ export function RepairOrder({ id }: { id: string }) {
         </div>
       )}
 
-      {ro.status === 'in_progress' && can('workshop.parts.issue') && (
+      {ro.status === 'in_progress' && can('ro.parts') && (
         <>
           <PartsMove key={`i${tick}`} ro={ro} kind="issue" onDone={(m) => (setOk(m), reload())} />
           <PartsMove key={`r${tick}`} ro={ro} kind="return" onDone={(m) => (setOk(m), reload())} />
@@ -731,7 +732,7 @@ export function RepairOrder({ id }: { id: string }) {
         </Button>
       )}
 
-      {(ro.status === 'in_progress' || ro.status === 'done') && can('cash.collect') && (
+      {(ro.status === 'in_progress' || ro.status === 'done') && can('ro.close') && (
         <div className="card stack">
           <h2>Đóng lệnh, thu tiền</h2>
           <p>
@@ -760,7 +761,7 @@ export function RepairOrder({ id }: { id: string }) {
         </details>
       )}
 
-      {ro.status === 'closed' && can('docs.cancel') && (
+      {ro.status === 'closed' && can('ro.reopen') && (
         <details className="card">
           <summary>Mở lại lệnh đã đóng</summary>
           <div className="stack">
@@ -773,7 +774,7 @@ export function RepairOrder({ id }: { id: string }) {
         </details>
       )}
 
-      {manage && ro.status !== 'closed' && ro.status !== 'cancelled' && (
+      {can('ro.cancel') && ro.status !== 'closed' && ro.status !== 'cancelled' && (
         <details className="card">
           <summary>Hủy lệnh</summary>
           <div className="stack">

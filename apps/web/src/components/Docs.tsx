@@ -15,7 +15,9 @@ export async function uploadDoc(file: File): Promise<string> {
 export function DocLinks({ docs }: { docs: { ref: string; name: string }[] }) {
   const open = async (ref: string) => {
     const b = await api<Blob>(`/photos/${ref.slice(6)}`, { blob: true });
-    window.open(URL.createObjectURL(b), '_blank');
+    const url = URL.createObjectURL(b);
+    window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000); // W43 (Gemini vòng 7): trả bộ nhớ sau khi tab đã mở
   };
   return (
     <ul className="small">
