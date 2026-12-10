@@ -243,7 +243,7 @@ describe.skipIf(!TEST_DB_URL)('T12B: claim DC, GSM', () => {
   it('GSM: đã duyệt mới ghi sổ VinFast nợ; chỉ ghi một lần; nhắc xuất hóa đơn', async () => {
     await pool.query(
       `insert into dms_gsm_claims (dms_gsm_no, branch_id, dms_status, payment_period, amount) values
-        ('GSMGIA01', $1, 'Đã duyệt', '11/2026', 2200000), ('GSMGIA02', $1, 'Chờ duyệt', '11/2026', 1100000)`,
+        ('GSMGIA01', $1, 'Đã duyệt', '11/2026', 2200000), ('GSMGIA02', $1, 'Chờ duyệt', '11/2026', 1100000), ('GSMGIA03', $1, 'Đã duyệt', '11/2026', 0)`,
       [env.hb.branchId],
     );
     const l = await call('ketoangia', 'GET', '/gsm-claims');
@@ -258,5 +258,7 @@ describe.skipIf(!TEST_DB_URL)('T12B: claim DC, GSM', () => {
     expect([b.status, b.body.duplicate]).toEqual([201, false]);
     expect((await call('ketoangia', 'POST', '/gsm-claims/GSMGIA01/book', undefined, randomUUID())).body.duplicate).toBe(true);
     expect([await acct('ar_vf_gsm'), await acct('dealer_expense')]).toEqual(['2200000', '-2200000']);
+    // W44 vòng 5 (Gemini): hồ sơ 0đ trên file DMS không ghi sổ.
+    expect((await call('ketoangia', 'POST', '/gsm-claims/GSMGIA03/book', undefined, randomUUID())).body.code).toBe('GSM_AMOUNT_INVALID');
   });
 });

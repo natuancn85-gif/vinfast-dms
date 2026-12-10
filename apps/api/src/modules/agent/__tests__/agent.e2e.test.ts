@@ -114,4 +114,13 @@ describe.skipIf(!TEST_DB_URL)('T15C: trợ lý, lệnh nội bộ có duyệt', 
     expect([a.body.status, a.body.code, a.body.error]).toEqual(['executed', undefined, null]);
     expect((await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = 'ar_vf_gsm'`)).rows[0].s).toBe('1090000');
   });
+
+  it('W44 vòng 5: gửi lại khóa lệnh của người khác mà không có quyền thì bị chặn, không đọc được kết quả cũ', async () => {
+    const key = randomUUID();
+    expect((await call('ketoangia', 'POST', '/agent/commands', { kind: 'vf.receivables' }, key)).status).toBe(201);
+    const r = await call('trolygia', 'POST', '/agent/commands', { kind: 'vf.receivables' }, key);
+    expect(r.status).toBe(403);
+    expect(r.body.command).toBeUndefined();
+    expect((await call('ketoangia', 'POST', '/agent/commands', { kind: 'vf.receivables' }, key)).body.duplicate).toBe(true);
+  });
 });

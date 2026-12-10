@@ -260,7 +260,10 @@ export async function receiveTransfer(
       if (t.receiveKey === p.key) return { transfer: t, duplicate: true };
       throw new DomainError('TRANSFER_ALREADY_RECEIVED', 'Phiếu đã nhận rồi.', 409);
     }
-    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+    const [again] = await tx.select({ id: documents.id, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+    // W44 vòng 5 (Gemini): khóa đã dùng cho chứng từ KHÁC (không phải lần nhận phiếu này) → báo, không giả vờ "đã nhận".
+    const mine = (again?.payload as { transferId?: string; step?: string } | null) ?? null;
+    if (again && (mine?.transferId !== t.id || mine?.step !== 'receive')) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Mã chống trùng đã dùng cho thao tác khác. Tải lại trang rồi làm lại.', 409);
     if (again) return { transfer: t, duplicate: true };
     if (t.status !== 'in_transit') throw new DomainError('TRANSFER_NOT_IN_TRANSIT', 'Phiếu không ở trạng thái đang chuyển.');
     const lines = t.lines as TransferLineSaved[];

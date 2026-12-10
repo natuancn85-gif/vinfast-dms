@@ -101,6 +101,11 @@ export const WARRANTY_TEXT = { valid: 'Còn bảo hành', expired: 'Hết bảo 
 const MONEY_KEYS = new Set<string>(['unitPrice', 'discount', 'totalAmount', 'laborAmountRequested', 'partsAmountRequested', 'totalRequested']);
 // W44 vòng 2 (Gemini): tính theo phần nghìn rồi đổi lại, tránh 1.1 − 0.8 = 0.30000000000000004 (máy chủ chỉ nhận 3 số lẻ).
 const milli = (v: string) => Math.round(Number(v || 0) * 1000);
+/** W44 vòng 5 (Gemini): ô số lượng dòng lệnh chỉ một dấu chấm, tối đa 3 số lẻ ("1.2.3" không thành NaN). */
+export const oneDot = (v: string) => {
+  const [i = '', ...rest] = v.replace(/,/g, '.').replace(/[^\d.]/g, '').split('.');
+  return rest.length ? `${i}.${rest.join('').slice(0, 3)}` : i;
+};
 const net = (l: { qtyIssued: string; qtyReturned: string }) => (milli(l.qtyIssued) - milli(l.qtyReturned)) / 1000;
 
 // ---------------------------------------------------------------- danh sách + tiếp nhận
@@ -510,7 +515,7 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
           <span>
             <strong>{r.productCode}</strong> <span className="small muted">{r.name}</span>
           </span>
-          <Input aria-label={`Số lượng ${r.productCode}`} inputMode="decimal" value={r.qty} onChange={(e) => patch(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} />
+          <Input aria-label={`Số lượng ${r.productCode}`} inputMode="decimal" value={r.qty} onChange={(e) => patch(i, { qty: oneDot(e.target.value) })} />
           <Select aria-label={`Phân loại TT ${r.productCode}`} value={r.payType} onChange={(e) => patch(i, { payType: e.target.value as PayType })}>
             {Object.entries(PAY_TYPE_LABEL).map(([k, v]) => (
               <option key={k} value={k}>

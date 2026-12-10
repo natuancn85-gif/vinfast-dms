@@ -110,6 +110,12 @@ describe.skipIf(!TEST_DB_URL)('W25: bán xe theo dòng xe, màu, chương trình
     expect(green).toEqual([{ vin: VIN, productCode: 'ESMFGIA1GNW', engineNo: 'MAYGIA0001', color: 'Marble Green', batterySerial: null, warehouse: expect.any(String) }]);
     const progs = (await call('banhang', 'GET', '/vehicle-sales/vf-programs?productCode=ESMFGIA1GNW')).body;
     expect(progs.map((x: any) => [x.code, x.amount])).toEqual([['CT-FELIZ', '2000000']]);
+    // W44 vòng 5 (Gemini): ngày không có trên lịch → lấy hôm nay, không lỗi hệ thống.
+    for (const bad of ['2026-02-30', '2026-13-01']) {
+      const r = await call('banhang', 'GET', `/vehicle-sales/vf-programs?productCode=ESMFGIA1GNW&date=${bad}`);
+      expect(r.status).toBe(200);
+      expect(r.body.map((x: any) => x.code)).toEqual(['CT-FELIZ']);
+    }
   });
 
   it('giá = giá gốc − chương trình VinFast − cửa hàng giảm; chọn số khung lúc chốt; DMS khai giá gốc; claim đúng chương trình', async () => {

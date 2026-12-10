@@ -197,7 +197,14 @@ function PriceBooks() {
       return [GENERAL];
     }
   });
-  useEffect(() => localStorage.setItem(BOOKS_KEY, JSON.stringify(shown)), [shown]);
+  // W44 vòng 5: trình duyệt chặn / đầy bộ nhớ thì bỏ qua, không làm hỏng màn hình.
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOOKS_KEY, JSON.stringify(shown));
+    } catch {
+      /* bỏ qua */
+    }
+  }, [shown]);
   const [form, setForm] = useState<PriceBook | 'new' | null>(null);
   const [text, setText] = useState('');
   const [codeF, setCodeF] = useState('');

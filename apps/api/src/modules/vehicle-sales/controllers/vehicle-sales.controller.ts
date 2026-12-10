@@ -61,7 +61,12 @@ export class VehicleSalesController {
   @Get('vf-programs')
   @Can('vehicle_sale.view')
   vfPrograms(@Req() req: Req, @Query('productCode') productCode = '', @Query('date') date?: string) {
-    const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : vnDay(new Date());
+    // W44 vòng 5 (Gemini): ngày phải có trên lịch (2026-02-30 trước đây làm CSDL báo lỗi hệ thống); sai thì lấy hôm nay.
+    const real = (s: string) => {
+      const d = new Date(`${s}T00:00:00Z`);
+      return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+    };
+    const day = date && real(date) ? date : vnDay(new Date());
     return vfProgramsFor(this.db, req.branchId, productCode.trim(), day);
   }
 

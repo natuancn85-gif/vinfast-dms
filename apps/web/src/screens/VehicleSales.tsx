@@ -529,7 +529,13 @@ export function NewVehicleSale() {
   const carPrice = BigInt(car?.retailPrice ?? '0');
   const batPrice = buy ? BigInt(battery?.retailPrice ?? '0') : 0n;
   const extrasGross = extras.reduce((a, r) => a + grossOf(r.item.retailPrice, r.qty), 0n);
-  const extrasDisc = extras.reduce((a, r) => a + BigInt(r.discount || '0'), 0n);
+  // W44 vòng 5 (Gemini): giảm của một dòng không quá tiền dòng đó (không kéo giảm sang dòng khác).
+  const ownDisc = (r: (typeof extras)[number]) => {
+    const g = grossOf(r.item.retailPrice, r.qty);
+    const d = BigInt(r.discount || '0');
+    return d > g ? g : d;
+  };
+  const extrasDisc = extras.reduce((a, r) => a + ownDisc(r), 0n);
   const gross = carPrice + batPrice + extrasGross;
   const shopDisc = BigInt(discount || '0') + extrasDisc;
   const disc = vfDisc + shopDisc;
@@ -601,7 +607,7 @@ export function NewVehicleSale() {
       let rest = BigInt(discount || '0');
       const lines = extras.map((r) => {
         const g = grossOf(r.item.retailPrice, r.qty);
-        const own = BigInt(r.discount || '0');
+        const own = ownDisc(r);
         const extra = rest > g - own ? (g - own > 0n ? g - own : 0n) : rest;
         rest -= extra;
         const d = own + extra;

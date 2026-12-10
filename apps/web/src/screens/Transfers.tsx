@@ -584,7 +584,8 @@ export function TransferEditor({ id }: { id?: string }) {
   const qtyOf = (l: EdLine) => (l.serialTracked ? l.serials.length : Number(l.qty) || 0);
   const totalQty = lines.reduce((s, l) => s + qtyOf(l), 0);
   const totalValue = lines.reduce((s, l) => s + qtyOf(l) * (costOf(l.productCode) ?? 0), 0);
-  const over = lines.filter((l) => !l.serialTracked && qtyOf(l) > Number(stockOf(l.productCode)?.qty ?? 0));
+  // W44 vòng 5 (Gemini): chưa tải xong tồn kho đi thì chưa báo "chuyển nhiều hơn tồn" (nút Hoàn thành chờ tải xong).
+  const over = stock.data ? lines.filter((l) => !l.serialTracked && qtyOf(l) > Number(stockOf(l.productCode)?.qty ?? 0)) : [];
   const body = () => ({
     fromWarehouseId: fromWh,
     toBranchId: toBranch,
@@ -782,7 +783,7 @@ export function TransferEditor({ id }: { id?: string }) {
             <Button kind="secondary" busy={busy} disabled={!ok} onClick={() => save(false)}>
               Lưu tạm
             </Button>
-            <Button busy={busy} disabled={!ok || over.length > 0} onClick={() => save(true)}>
+            <Button busy={busy} disabled={!ok || over.length > 0 || stock.loading} onClick={() => save(true)}>
               Hoàn thành
             </Button>
           </div>

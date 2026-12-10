@@ -163,7 +163,14 @@ export function Invoices() {
   });
   const [size, setSize] = useState(15);
   const [page, setPage] = useState(0);
-  useEffect(() => localStorage.setItem(COLS_KEY, JSON.stringify(cols)), [cols]);
+  // W44 vòng 5: trình duyệt chặn / đầy bộ nhớ thì bỏ qua, không làm hỏng màn hình.
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLS_KEY, JSON.stringify(cols));
+    } catch {
+      /* bỏ qua */
+    }
+  }, [cols]);
   const show = (c: Col) => cols.includes(c);
   const branchIds = brs.length ? brs : branch ? [branch.branchId] : [];
   const range = timeMode === 'custom' ? { from, to } : period === 'all' ? {} : periodRange(period);
