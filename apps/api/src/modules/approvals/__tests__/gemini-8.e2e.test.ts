@@ -106,11 +106,11 @@ describe.skipIf(!TEST_DB_URL)('W16: sửa theo kiểm toán Gemini lần 8', () 
 
   const uid = async (u: string) => (await pool.query(`select id from users where username = $1`, [u])).rows[0].id;
 
-  it('1. Két chung: mở ca NHIỀU tiền hơn người trước để lại cũng cần quản lý xác nhận', async () => {
+  it('1. Két chung: mở ca có tiền (khác 0đ, W40) cũng cần quản lý xác nhận', async () => {
     expect((await call('thungan', 'POST', '/cash/shifts/close', { countedCash: '10000000' })).body.status).toBe('closed');
-    const r = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '12000000', note: 'bỏ thêm tiền lẻ' }, randomUUID());
+    const r = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '2000000', note: 'bỏ thêm tiền lẻ' }, randomUUID());
     expect([r.body.code, r.body.approval?.summary]).toEqual(['SHIFT_OPEN_GAP_NEEDS_APPROVAL', expect.stringContaining('thêm 2000000đ')]);
-    expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '10000000' }, randomUUID())).status).toBe(201);
+    expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
   });
 
   it('3. Mã của phiếu đã hủy không chặn nhầm khách khác; một mã cho nhiều phiếu của cùng khách thì báo kế toán', async () => {

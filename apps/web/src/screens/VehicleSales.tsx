@@ -193,8 +193,15 @@ interface ExtraRow {
   qty: string;
   discount: string;
 }
+/** W40 (Gemini vòng 13): giá × số lượng (cho phép 3 chữ số lẻ), làm tròn nửa lên như máy chủ — không làm tròn số lượng trước. */
+const grossOf = (price: string | null, qty: string): bigint => {
+  const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec((qty || '').trim());
+  if (!m) return 0n;
+  const milli = BigInt(m[1]!) * 1000n + BigInt(((m[2] ?? '') + '000').slice(0, 3));
+  return (BigInt(price ?? '0') * milli + 500n) / 1000n;
+};
 const lineAmount = (r: ExtraRow) => {
-  const gross = BigInt(r.item.retailPrice ?? '0') * BigInt(Math.max(0, Math.round(Number(r.qty) || 0)));
+  const gross = grossOf(r.item.retailPrice, r.qty);
   const d = BigInt(r.discount || '0');
   return gross > d ? gross - d : 0n;
 };
@@ -213,7 +220,7 @@ export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInSto
     let live = true;
     const t = setTimeout(() => {
       void api<CatalogItem[]>('/catalog/items', { query: { q: q.trim(), limit: '40', onHand, ...(kinds ? { kinds } : {}), ...(gift ? { gift: '1' } : {}), ...(bookId ? { priceBookId: bookId } : {}) } }).then(
-        (r) => live && (setFound(onlyInStock ? r.filter((x) => Number(x.onHand ?? '0') > 0) : r), setErr(null)),
+        (r) => live && (setFound(onlyInStock ? r.filter((x) => x.inStock ?? Number(x.onHand ?? '0') > 0) : r), setErr(null)),
         (e: Error) => live && setErr(e),
       );
     }, 200);
@@ -229,7 +236,7 @@ export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInSto
         <ul className="search-drop" role="listbox">
           {found.length === 0 && <li className="muted small">{err ? err.message : q ? 'Không thấy mã nào' : onlyInStock ? 'Kho không còn hàng' : 'Chưa có hàng trong danh mục'}</li>}
           {found.map((x) => {
-            const n = Number(x.onHand ?? '0');
+            const n = x.onHand === undefined && x.inStock !== undefined ? Number(x.inStock) : Number(x.onHand ?? '0');
             return (
               <li key={x.id}>
                 <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onPick(x), setQ(''), setOpen(false))}>
@@ -238,7 +245,7 @@ export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInSto
                     {x.productCode}
                     {x.isGift ? ' · hàng quà tặng' : ''}
                   </span>
-                  <span className={n > 0 ? 'sd-qty' : 'sd-qty sd-out'}>Tồn {fmtQty(x.onHand ?? '0')}</span>
+                  <span className={n > 0 ? 'sd-qty' : 'sd-qty sd-out'}>{x.onHand === undefined && x.inStock !== undefined ? (x.inStock ? 'Còn hàng' : 'Hết hàng') : `Tồn ${fmtQty(x.onHand ?? '0')}`}</span>
                   {!gift && <span className="sd-price">{x.retailPrice ? fmtMoney(x.retailPrice) : 'chưa có giá'}</span>}
                 </button>
               </li>
@@ -421,7 +428,7 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
  */
 export function NewVehicleSale() {
   const [q] = useState(() => queryOf(currentPath()));
-  const { user } = useSession();
+  const { user, can } = useSession();
   const w = useWarehouses();
   // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
   const sellers = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
@@ -435,7 +442,7 @@ export function NewVehicleSale() {
     if (id) void api<Customer>(`/customers/${encodeURIComponent(id)}`).then(setCust, () => undefined);
   }, [q]);
   const cars = useApi<CatalogItem[]>('/catalog/items', { kind: 'vehicle', limit: '200' });
-  const stock = useApi<StockCar[]>('/vehicle-sales/stock');
+  const stock = useApi<StockCar[]>(can('vehicle_sale.view') ? '/vehicle-sales/stock' : null);
   const [model, setModel] = useState('');
   const [modelQ, setModelQ] = useState('');
   const [color, setColor] = useState('');
@@ -520,7 +527,7 @@ export function NewVehicleSale() {
   const buy = !!car && service === 'Mua pin';
   const carPrice = BigInt(car?.retailPrice ?? '0');
   const batPrice = buy ? BigInt(battery?.retailPrice ?? '0') : 0n;
-  const extrasGross = extras.reduce((a, r) => a + BigInt(r.item.retailPrice ?? '0') * BigInt(Math.round(Number(r.qty) || 0)), 0n);
+  const extrasGross = extras.reduce((a, r) => a + grossOf(r.item.retailPrice, r.qty), 0n);
   const extrasDisc = extras.reduce((a, r) => a + BigInt(r.discount || '0'), 0n);
   const gross = carPrice + batPrice + extrasGross;
   const shopDisc = BigInt(discount || '0') + extrasDisc;
@@ -592,7 +599,7 @@ export function NewVehicleSale() {
       // Bán đồ: giảm giá cửa hàng chia lần lượt vào các dòng (hóa đơn bán đồ giảm theo dòng).
       let rest = BigInt(discount || '0');
       const lines = extras.map((r) => {
-        const g = BigInt(r.item.retailPrice ?? '0') * BigInt(Math.round(Number(r.qty) || 0));
+        const g = grossOf(r.item.retailPrice, r.qty);
         const own = BigInt(r.discount || '0');
         const extra = rest > g - own ? (g - own > 0n ? g - own : 0n) : rest;
         rest -= extra;
@@ -628,7 +635,7 @@ export function NewVehicleSale() {
               <td>
                 {r.item.name}
                 <div className="small muted">
-                  {r.item.productCode} · tồn {fmtQty(r.item.onHand ?? '0')}
+                  {r.item.productCode} · {r.item.onHand === undefined && r.item.inStock !== undefined ? (r.item.inStock ? 'còn hàng' : 'hết hàng') : `tồn ${fmtQty(r.item.onHand ?? '0')}`}
                 </div>
               </td>
               <td className="num">
@@ -645,7 +652,7 @@ export function NewVehicleSale() {
               {!gift && <td className="num">{r.item.retailPrice ? fmtMoney(r.item.retailPrice) : <span className="error">chưa có giá</span>}</td>}
               {!gift && (
                 <td className="num" style={{ width: 120 }}>
-                  <MoneyInput label={`Giảm ${r.item.productCode}`} value={r.discount} onChange={(v) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, discount: v } : x)))} />
+                  <MoneyInput label={`Giảm ${r.item.productCode}`} value={r.discount} disabled={!can('pos.edit_discount')} title={can('pos.edit_discount') ? '' : 'Vai trò của bạn không được giảm giá'} onChange={(v) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, discount: v } : x)))} />
                 </td>
               )}
               {!gift && <td className="num">{fmtMoney(lineAmount(r).toString())}</td>}
@@ -665,7 +672,7 @@ export function NewVehicleSale() {
   const vehicleOk = selling === 'vehicle' && hasCustomer && !(buy && !battery) && !missingRef(pays) && !missingPrice;
 
   return (
-    <Page title="Bán hàng">
+    <Page title="Bán xe">
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
       <AskApproval error={err} onApproved={(id) => void submit(id)} />
@@ -772,7 +779,7 @@ export function NewVehicleSale() {
             {!!books.data?.some((b) => b.usable) && (
               <label className="row small">
                 Bảng giá
-                <select aria-label="Bảng giá" value={bookId} onChange={(e) => void pickBook(e.target.value)}>
+                <select aria-label="Bảng giá" value={bookId} disabled={!can('pos.edit_price')} title={can('pos.edit_price') ? '' : 'Vai trò của bạn không được đổi bảng giá'} onChange={(e) => void pickBook(e.target.value)}>
                   <option value="">Bảng giá chung</option>
                   {books.data.filter((b) => b.usable).map((b) => (
                     <option key={b.id} value={b.id}>
@@ -837,7 +844,7 @@ export function NewVehicleSale() {
           </div>
           <label className="row small" style={{ gap: 8 }}>
             <span className="muted">Người bán</span>
-            <Select aria-label="Người bán" value={seller} onChange={(e) => setSeller(e.target.value)} style={{ flex: 1 }}>
+            <Select aria-label="Người bán" value={seller} disabled={!can('pos.edit_seller')} title={can('pos.edit_seller') ? '' : 'Vai trò của bạn không được đổi người bán'} onChange={(e) => setSeller(e.target.value)} style={{ flex: 1 }}>
               <option value="">{(sellers.data ?? []).find((x) => x.id === user?.id)?.name ?? user?.username} (tôi)</option>
               {(sellers.data ?? [])
                 .filter((x) => x.id !== user?.id)
@@ -893,7 +900,7 @@ export function NewVehicleSale() {
                 <td>
                   Giảm giá cửa hàng
                   <div style={{ marginTop: 4 }}>
-                    <MoneyInput label="Giảm giá cửa hàng" value={discount} onChange={setDiscount} />
+                    <MoneyInput label="Giảm giá cửa hàng" value={discount} disabled={!can('pos.edit_discount')} title={can('pos.edit_discount') ? '' : 'Vai trò của bạn không được giảm giá'} onChange={setDiscount} />
                   </div>
                   {extrasDisc > 0n && <span className="small muted">+ giảm trên từng dòng {fmtMoney(extrasDisc.toString())}</span>}
                 </td>
@@ -1105,13 +1112,13 @@ export function VehicleSaleDetail({ id }: { id: string }) {
     r.reload();
     copy.reload();
   };
-  const run = async (label: string, f: () => Promise<unknown>) => {
+  const run = async (label: string | ((r: unknown) => string), f: () => Promise<unknown>) => {
     setBusy(true);
     setErr(null);
     setOk(null);
     try {
-      await f();
-      setOk(label);
+      const r = await f();
+      setOk(typeof label === 'function' ? label(r) : label);
       reload();
       return true;
     } catch (e) {
@@ -1236,7 +1243,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
       )}
       <ErrorBox error={copy.error} />
 
-      {open && can('cash.collect') && s.due !== '0' && (
+      {open && can('vehicle_sale.collect') && s.due !== '0' && (
         <div className="card stack">
           <h2>Thu thêm</h2>
           <PaymentsInput value={pays} onChange={setPays} customerId={s.customerId} due={s.due} />
@@ -1255,7 +1262,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
         </div>
       )}
 
-      {s.status === 'ordered' && (
+      {s.status === 'ordered' && can('vehicle_sale.update') && (
         <div className="card stack">
           <h2>Ghép số khung</h2>
           <VinPick sale={s} onPick={(vin) => void run(`Đã ghép xe ${vin}.`, () => api(`/vehicle-sales/${s.id}/vin`, { body: { vin } }))} />
@@ -1265,16 +1272,22 @@ export function VehicleSaleDetail({ id }: { id: string }) {
 
       {s.status === 'vin_matched' && !s.pendingApproval && <Deliver sale={s} onDone={() => (setOk('Đã giao xe, xuất kho.'), reload())} />}
 
-      {open && can('docs.cancel') && (
+      {open && can('vehicle_sale.cancel') && (
         <details className="card">
           <summary>Hủy đơn</summary>
           <div className="stack">
             <Textarea placeholder="Lý do hủy" value={reason} onChange={(e) => setReason(e.target.value)} />
             <label className="row">
-              <input type="checkbox" checked={refund} onChange={(e) => setRefund(e.target.checked)} /> Trả lại tiền đã thu cho khách ({fmtMoney(s.paid)})
+              <input type="checkbox" checked={refund} onChange={(e) => setRefund(e.target.checked)} /> Trả lại tiền đã thu cho khách (tới {fmtMoney(s.paid)}; phần trả bằng tiền cọc cũ / trả nợ giữ ở tiền cọc của khách)
             </label>
             <Button kind="danger" busy={busy} disabled={!reason.trim()} onClick={() =>
-                run('Đã hủy đơn.', async () => {
+                // W43 (Gemini G3): báo đúng số đã hoàn và số còn giữ ở tiền cọc của khách (tiền cọc cũ / trả nợ trước khi nhận lại xe).
+                run((r) => {
+                  const x = r as { refunded?: string; keptAsDeposit?: string } | null;
+                  if (!refund || !x) return 'Đã hủy đơn.';
+                  const kept = x.keptAsDeposit && x.keptAsDeposit !== '0' ? ` Còn ${fmtMoney(x.keptAsDeposit)} giữ ở tiền cọc của khách: trả khách bằng phiếu chi "Trả lại tiền cọc" ở Sổ quỹ.` : '';
+                  return `Đã hủy đơn, đã hoàn ${fmtMoney(x.refunded ?? '0')}.${kept}`;
+                }, async () => {
                   try {
                     return await api(`/vehicle-sales/${s.id}/cancel`, { body: { reason, refund }, idempotencyKey: cancelKey });
                   } catch (e) {
@@ -1292,7 +1305,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
         </details>
       )}
 
-      {s.status === 'delivered' && can('docs.cancel') && (
+      {s.status === 'delivered' && can('vehicle_sale.cancel') && (
         <details className="card">
           <summary>Nhận lại xe đã giao</summary>
           <div className="stack">

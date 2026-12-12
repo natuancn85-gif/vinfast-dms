@@ -24,40 +24,40 @@ export class WarrantyController {
 
   /** GET /api/v1/workshop/warranty/vehicles/:vin?odometer= — xe còn hạn bảo hành không. */
   @Get('warranty/vehicles/:vin')
-  @Can('workshop.ro.manage')
+  @Can('ro.view')
   async vehicle(@Req() req: Req, @Param('vin') vin: string, @Query('odometer') odometer?: string) {
     return vehicleWarranty(this.db, await companyOfBranch(this.db, req.branchId), vin, odometer && /^\d+$/.test(odometer) ? Number(odometer) : null, new Date());
   }
 
   @Get('warranty/policies')
-  @Can('workshop.ro.manage')
+  @Can('ro.view')
   policies(@Req() req: Req) {
     return listPolicies(this.db, req.branchId);
   }
 
   @Post('warranty/policies')
-  @Can('catalog.manage')
+  @Can('service_catalog.update')
   policy(@Req() req: Req, @Body() body: unknown) {
     return setPolicy(this.db, req.branchId, parseBody(wtyPolicyDto, body), req.user.username);
   }
 
   /** PUT /api/v1/workshop/warranty/items/:productCode — đánh dấu hạng mục không được bảo hành. */
   @Put('warranty/items/:productCode')
-  @Can('catalog.manage')
+  @Can('service_catalog.update')
   excluded(@Req() req: Req, @Param('productCode') code: string, @Body() body: unknown) {
     return setExcluded(this.db, req.branchId, code.toUpperCase(), parseBody(excludedDto, body).excluded, req.user.username);
   }
 
   /** POST /api/v1/workshop/repair-orders/:id/warranty-parts (Idempotency-Key) — KTV quét phụ tùng cũ vào kho xác. */
   @Post('repair-orders/:id/warranty-parts')
-  @Can('workshop.tech')
+  @Can('ro.tech')
   part(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return recordWtyPart(this.db, this.engine, { key: idempotencyKey(req.headers), roId: id, branchId: req.branchId, userId: req.user.id, dto: parseBody(wtyPartDto, body) });
   }
 
   /** GET /api/v1/workshop/repair-orders/:id/warranty-claim — hồ sơ ĐXBH tự gom + bảng chép, còn thiếu gì. */
   @Get('repair-orders/:id/warranty-claim')
-  @Can('workshop.ro.manage')
+  @Can('ro.view')
   claim(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return claimDossier(this.db, req.branchId, id);
   }

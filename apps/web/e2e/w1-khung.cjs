@@ -4,7 +4,7 @@
  * một người dùng mới tạo bằng `pnpm --filter @vin/api nguoi-dung` (mật khẩu tạm, chưa đổi).
  * Chạy: WEB_URL=http://localhost:4173 E2E_USER=chu E2E_PASS=<mật khẩu tạm> E2E_NEWPASS=<mật khẩu mới> node apps/web/e2e/w1-khung.cjs
  */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.PW || 'playwright');
 const path = require('node:path');
 
 const { WEB_URL = 'http://localhost:4173', E2E_USER, E2E_PASS, E2E_NEWPASS, SHOTS } = process.env;
@@ -15,7 +15,7 @@ if (!E2E_USER || !E2E_PASS || !E2E_NEWPASS) {
 const fx = (f) => path.join(__dirname, '../../../packages/dms/fixtures', f);
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const p = await b.newPage({ viewport: { width: 390, height: 844 } });
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));

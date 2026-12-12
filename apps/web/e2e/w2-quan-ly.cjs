@@ -4,7 +4,7 @@
  * Cần ít nhất một cảnh báo đang mở ở chi nhánh N64703 (dữ liệu giả).
  * Chạy: WEB_URL=http://localhost:4173 E2E_USER=chu E2E_PASS=<mật khẩu> node apps/web/e2e/w2-quan-ly.cjs
  */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.PW || 'playwright');
 
 const { WEB_URL = 'http://localhost:4173', E2E_USER, E2E_PASS } = process.env;
 if (!E2E_USER || !E2E_PASS) {
@@ -13,10 +13,11 @@ if (!E2E_USER || !E2E_PASS) {
 }
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const p = await b.newPage({ viewport: { width: 390, height: 844 } });
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
+  p.on('dialog', (d) => void d.accept()); // W41: sửa (PUT/PATCH) hỏi "Lưu thay đổi?": người thật bấm OK
   try {
     await p.goto(WEB_URL);
     await p.getByLabel('Tên đăng nhập').fill(E2E_USER);
@@ -24,7 +25,7 @@ if (!E2E_USER || !E2E_PASS) {
     await p.getByRole('button', { name: 'Đăng nhập' }).click();
     // Nhiều chi nhánh: màn chọn chi nhánh; một chi nhánh: vào thẳng trang đầu.
     const pick = p.getByRole('button', { name: /N64703/ });
-    await pick.or(p.locator('.tiles').first()).waitFor();
+    await pick.or(p.locator('nav.w-menu, .tiles')).first().waitFor({ state: 'attached' });
     if (await pick.isVisible()) await pick.click();
     await p.goto(`${WEB_URL}/#/alerts`);
     const first = p.locator('.alert-list a').first();

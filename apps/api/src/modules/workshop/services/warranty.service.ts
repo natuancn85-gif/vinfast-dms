@@ -16,6 +16,7 @@ import {
   vehicleSales,
   warehouses,
   warrantyPolicies,
+  wtyBookings,
   wtyDecisions,
   wtyParts,
   type Db,
@@ -141,7 +142,9 @@ export async function claimDossier(q: Q, branchId: string, roId: string) {
     photos: photos.length,
     faultCodes: parts.length,
   });
-  const [wc] = ro.dmsRoNo ? await q.select().from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsRoNo, ro.dmsRoNo)).limit(1) : [];
+  // W40 (Gemini vòng 7): một lệnh có thể có nhiều ĐXBH → trả đủ danh sách (dms = ĐXBH đầu theo số, giữ như cũ).
+  const wcs = ro.dmsRoNo ? await q.select().from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsRoNo, ro.dmsRoNo)).orderBy(asc(dmsWarrantyClaims.dmsWcNo)) : [];
+  const wc = wcs[0];
   return {
     roId: ro.id,
     roNo: ro.roNo,
@@ -155,6 +158,7 @@ export async function claimDossier(q: Q, branchId: string, roId: string) {
     totals: [f('laborAmountRequested', laborAmt.toFixed(0)), f('partsAmountRequested', partsAmt.toFixed(0)), f('totalRequested', laborAmt.plus(partsAmt).toFixed(0))],
     photos,
     dms: wc ? { dmsWcNo: wc.dmsWcNo, dmsStatus: wc.dmsStatus, approvedAmount: wc.approvedAmount, dmsWcsNo: wc.dmsWcsNo } : null,
+    dmsAll: wcs.map((x) => ({ dmsWcNo: x.dmsWcNo, dmsStatus: x.dmsStatus, requested: x.totalRequested, approvedAmount: x.approvedAmount, dmsWcsNo: x.dmsWcsNo })),
   };
 }
 
@@ -196,6 +200,9 @@ export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: st
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
     const [wc] = await tx.select().from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsWcNo, p.dto.dmsWcNo));
     if (!wc || !ro.dmsRoNo || wc.dmsRoNo !== ro.dmsRoNo) throw new DomainError('WTY_CLAIM_NOT_OF_RO', `ĐXBH ${p.dto.dmsWcNo} không thuộc lệnh này (theo file DMS).`);
+    // W43 (Gemini G3): giá vốn chuyển khỏi "chờ VinFast" chia theo dòng bảo hành của lệnh: lệnh chưa đóng thì dòng còn đổi
+    // và giá vốn chưa vào "chờ VinFast" → chốt trước khi đóng làm tài khoản này lệch.
+    if (ro.status !== 'closed') throw new DomainError('RO_NOT_CLOSED', `Lệnh ${ro.roNo} chưa đóng: đóng lệnh rồi mới chốt phần bảo hành bị từ chối / duyệt thiếu.`);
     const rejected = isRejected(wc.dmsStatus, wc.locked);
     const diff = rejected ? D(wc.totalRequested) : D(wc.totalRequested).minus(D(wc.approvedAmount));
     const done = await tx.select({ s: sql<string>`coalesce(sum(${wtyDecisions.amount}), 0)` }).from(wtyDecisions).where(eq(wtyDecisions.dmsWcNo, wc.dmsWcNo));
@@ -207,7 +214,15 @@ export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: st
 
     const wl = await tx.select().from(repairOrderLines).where(and(eq(repairOrderLines.roId, ro.id), eq(repairOrderLines.payType, 'warranty')));
     const wCost = wl.reduce((s, l) => s.plus(l.cost), new Decimal(0));
-    const cost = D(wc.totalRequested).isZero() ? new Decimal(0) : wCost.mul(amount).div(wc.totalRequested).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    // W40 (Gemini vòng 7): cùng cách chia với lúc ghi sổ ĐXBH được duyệt (mẫu số = tổng đề nghị mọi ĐXBH của lệnh), khóa theo lệnh,
+    // và không chuyển quá phần giá vốn lệnh còn lại (đã ghi sổ duyệt + đã quyết trước đó).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book-ro:' + ro.id}))`);
+    const sibs = await tx.select({ req: dmsWarrantyClaims.totalRequested }).from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsRoNo, ro.dmsRoNo));
+    const den = sibs.reduce((a, x) => a.plus(D(x.req)), new Decimal(0));
+    const [bk] = await tx.select({ s: sql<string>`coalesce(sum(${wtyBookings.cost}), 0)` }).from(wtyBookings).where(eq(wtyBookings.roId, ro.id));
+    const [dc] = await tx.select({ s: sql<string>`coalesce(sum(${wtyDecisions.cost}), 0)` }).from(wtyDecisions).where(eq(wtyDecisions.roId, ro.id));
+    const costLeft = Decimal.max(0, wCost.minus(bk!.s).minus(dc!.s));
+    const cost = den.isZero() ? new Decimal(0) : Decimal.min(costLeft, wCost.mul(amount).div(den)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
     const m: MoneyLine[] = [];
     if (p.dto.bearer === 'customer') {
       const vatRate = wl[0]?.vatRate ?? 10;

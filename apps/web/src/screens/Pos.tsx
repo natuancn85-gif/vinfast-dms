@@ -30,6 +30,8 @@ export interface CatalogItem {
   dmsName?: string | null;
   /** W26: tồn ở kho chi nhánh khi tìm với `onHand`. */
   onHand?: string;
+  /** W42: vai trò không được xem số tồn: máy chủ chỉ báo còn / hết hàng. */
+  inStock?: boolean;
 }
 interface Line {
   item: CatalogItem;
@@ -167,7 +169,7 @@ function TodaySales({ tick }: { tick: number }) {
     if (!window.confirm(`Gỡ số hóa đơn ${s.invoiceNo} (hóa đơn đã hủy bên nơi xuất)?`)) return;
     setErr(null);
     try {
-      await api(`/pos/sales/${s.id}/invoice`, { method: 'PATCH', body: { invoiceNo: null } });
+      await api(`/pos/sales/${s.id}/invoice`, { method: 'PATCH', body: { invoiceNo: null }, noConfirm: true });
       r.reload();
     } catch (e) {
       setErr(e as Error);
@@ -229,20 +231,28 @@ function TodaySales({ tick }: { tick: number }) {
                       <Button kind="secondary" onClick={() => invoice(s)}>
                         Ghi số HĐ
                       </Button>
+                    ) : s.invoiceNo ? (
+                      s.invoiceNo
                     ) : (
-                      (s.invoiceNo ?? 'Đã bán')
+                      // W43 (Gemini H2): quên tick "Khách lấy hóa đơn" mà khách xin sau → vẫn ghi được số HĐ.
+                      <>
+                        Đã bán
+                        <Button kind="ghost" onClick={() => invoice(s)}>
+                          + Ghi số HĐ
+                        </Button>
+                      </>
                     )}
-                    {s.invoiceNo && can('docs.cancel') && (
+                    {s.invoiceNo && can('invoice.cancel') && (
                       <Button kind="ghost" onClick={() => clearInvoice(s)}>
                         Gỡ HĐ
                       </Button>
                     )}
-                    {can('cash.collect') && (
+                    {can('return.create') && (
                       <Button kind="ghost" onClick={() => setReturning(returning === s.id ? null : s.id)}>
                         Trả lại
                       </Button>
                     )}
-                    {can('docs.cancel') && (
+                    {can('invoice.cancel') && (
                       <Button kind="ghost" onClick={() => cancel(s)}>
                         Hủy
                       </Button>
@@ -260,6 +270,7 @@ function TodaySales({ tick }: { tick: number }) {
 
 export function Pos() {
   const w = useWarehouses();
+  const { can } = useSession();
   const [wh, setWh] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [cust, setCust] = useState<Customer | null>(null);
@@ -358,7 +369,7 @@ export function Pos() {
               </div>
               <Input aria-label={`Số lượng ${l.item.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => patch(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 70 }} />
               <div style={{ width: 120 }}>
-                <MoneyInput label={`Giảm ${l.item.productCode}`} value={l.discount} onChange={(v) => patch(i, { discount: v })} />
+                <MoneyInput label={`Giảm ${l.item.productCode}`} value={l.discount} disabled={!can('pos.edit_discount')} title={can('pos.edit_discount') ? '' : 'Vai trò của bạn không được giảm giá'} onChange={(v) => patch(i, { discount: v })} />
               </div>
               <span className="num" style={{ width: 110 }}>
                 {fmtMoney(lineAmount(l))}

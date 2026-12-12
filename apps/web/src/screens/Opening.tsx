@@ -148,6 +148,7 @@ function FileStep({ kind, onPreview }: { kind: 'parts' | 'customers'; onPreview:
   const [err, setErr] = useState<Error | null>(null);
   const warehouse = whId || wh.main?.id || '';
   const send = async (f: File) => {
+    if (kind === 'parts' && !warehouse) return setErr(new Error('Chờ tải danh sách kho rồi chọn file lại.'));
     setBusy(true);
     setErr(null);
     try {

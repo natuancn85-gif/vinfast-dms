@@ -59,7 +59,23 @@ export interface ApiOptions {
   blob?: boolean;
   /** Gửi theo chi nhánh khác chi nhánh đang chọn (hàng đợi gửi lại lệnh tạo lúc trước). */
   branchId?: string;
+  /** W43: không hỏi lại (màn đã tự hỏi, hoặc hàng đợi gửi lại). */
+  noConfirm?: boolean;
 }
+
+/**
+ * W43 (anh dặn): xóa, hủy, sửa thông tin đều hỏi lại trước khi gửi; thông tin trước / sau được ghi vào Lịch sử thao tác.
+ * Không hỏi khi lưu tự động (đếm kiểm kho, phiếu chuyển tạm) và khi chạy test.
+ */
+const NO_ASK = [/\/inventory\/counts\/[^/]+\/entries$/, /^\/inventory\/transfers\/[^/]+$/, /^\/auth\//, /^\/settings\/history/];
+export function confirmText(method: string, path: string): string | null {
+  if (NO_ASK.some((r) => r.test(path))) return null;
+  if (method === 'DELETE') return 'XÓA thông tin này?\n\nKhông lấy lại được. Thông tin trước khi xóa được ghi vào Lịch sử thao tác.';
+  if (/\/(cancel|void|revoke|remove|cancel-draft)(\/|$)/.test(path)) return 'Xác nhận HỦY?\n\nThao tác này không hoàn tác được. Thông tin trước khi hủy được ghi vào Lịch sử thao tác.';
+  if (method === 'PUT' || method === 'PATCH') return 'Lưu thay đổi?\n\nThông tin trước và sau khi sửa được ghi vào Lịch sử thao tác.';
+  return null;
+}
+export const CANCELLED_BY_USER = 'CANCELLED_BY_USER';
 
 export const newKey = (): string => crypto.randomUUID();
 
@@ -71,6 +87,9 @@ export function apiUrl(path: string, query?: ApiOptions['query']): string {
 }
 
 export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
+  const method = opts.method ?? (opts.body !== undefined ? 'POST' : 'GET');
+  const ask = !opts.noConfirm && import.meta.env.MODE !== 'test' ? confirmText(method, path.split('?')[0]!) : null;
+  if (ask && typeof window !== 'undefined' && !window.confirm(ask)) throw new ApiError(CANCELLED_BY_USER, 'Đã không thực hiện.', 0);
   const headers: Record<string, string> = { Accept: 'application/json' };
   const token = store.token;
   if (token) headers.Authorization = `Bearer ${token}`;

@@ -2,7 +2,7 @@ import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, 
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
+import { BRANCH_MEMBER, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -34,26 +34,26 @@ export class InventoryController {
   private async canSeeCost(req: Req) {
     const bs = await this.auth.branchesOf(req.user.id);
     const b = bs.find((x) => x.branchId === req.branchId);
-    return !!b && hasPermission(b.permissions, 'cost.view');
+    return !!b && hasPermission(b.permissions, 'product.cost');
   }
 
   /** GET /api/v1/inventory/warehouses — kho cả công ty (kho chi nhánh đang chọn trước), kèm kệ. */
   @Get('warehouses')
-  @Can('stock.view')
+  @Can(BRANCH_MEMBER)
   async warehouses(@Req() req: Req) {
     return companyWarehouses(this.db, await companyOf(this.db, req.branchId), req.branchId);
   }
 
   /** GET /api/v1/inventory/warehouse-types — W35: danh sách kho chung mọi chi nhánh (Kho phụ tùng, Kho xe, Kho quà tặng…). */
   @Get('warehouse-types')
-  @Can('stock.view')
+  @Can(BRANCH_MEMBER)
   async warehouseTypes(@Req() req: Req) {
     return warehouseTypes(this.db, await companyOf(this.db, req.branchId));
   }
 
   /** POST /api/v1/inventory/warehouses { name, kind } — W35: thêm kho ở mọi chi nhánh cùng lúc (chủ). */
   @Post('warehouses')
-  @Can('org.manage')
+  @Can('branch.update')
   async addWarehouse(@Req() req: Req, @Body() body: unknown) {
     const dto = parseBody(createWarehouseDto, body);
     const companyId = await companyOf(this.db, req.branchId);
@@ -66,14 +66,14 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/counts?status= — phiên kiểm kê của chi nhánh. */
   @Get('counts')
-  @Can('stock.count')
+  @Can('count.view')
   counts(@Req() req: Req, @Query('status') status?: string) {
     return listCounts(this.db, req.branchId, status);
   }
 
   /** GET /api/v1/inventory/stock?warehouseId=&q= — tồn theo mã, kèm số khung/serial; giá trị chỉ khi có quyền xem giá vốn. */
   @Get('stock')
-  @Can('stock.view')
+  @Can('stock.view', 'transfer.create', 'transfer.update')
   async stock(@Req() req: Req, @Query('warehouseId', ParseUUIDPipe) warehouseId: string, @Query('q') q?: string) {
     const wh = await warehouseOf(this.db, warehouseId);
     if (wh.companyId !== (await companyOf(this.db, req.branchId))) throw new DomainError('WAREHOUSE_UNKNOWN', 'Không tìm thấy kho.', 404);
@@ -91,7 +91,7 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/item-card?productCode=&warehouse= — W36: thẻ kho một mã ở chi nhánh đang chọn (mọi kho), mới nhất trước. */
   @Get('item-card')
-  @Can('stock.view')
+  @Can('product.view', 'stock.view')
   async itemCard(@Req() req: Req, @Query('productCode') productCode: string, @Query('warehouse') warehouse?: string, @Query('limit') limit?: string) {
     const code = String(productCode ?? '').trim();
     if (!code) throw new DomainError('VALIDATION_FAILED', 'Thiếu mã hàng.');
@@ -100,7 +100,7 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/item-stock?productCode= — W36: tồn một mã ở mọi chi nhánh, từng kho. */
   @Get('item-stock')
-  @Can('stock.view')
+  @Can('product.view', 'stock.view')
   async itemStock(@Req() req: Req, @Query('productCode') productCode: string) {
     const code = String(productCode ?? '').trim();
     if (!code) throw new DomainError('VALIDATION_FAILED', 'Thiếu mã hàng.');
@@ -109,26 +109,27 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/serials/:serial — thẻ xe/pin: thông tin DMS, đang ở kho nào, lịch sử. */
   @Get('serials/:serial')
-  @Can('stock.view')
+  @Can('stock.view', 'ro.view', 'vehicle_sale.view')
   async serial(@Req() req: Req, @Param('serial') serial: string) {
     return serialCard(this.db, await companyOf(this.db, req.branchId), serial.trim().toUpperCase());
   }
 
   /** GET /api/v1/inventory/transfers?status= */
   @Get('transfers')
-  @Can('stock.view')
+  @Can('transfer.view')
   transfers(@Req() req: Req, @Query('status') status?: string) {
     return listTransfers(this.db, req.branchId, status === 'in_transit' || status === 'received' ? status : undefined);
   }
 
-  /** Chi nhánh tài khoản được xem kho (lọc Chuyển đi / Nhận về). */
+  /** Chi nhánh tài khoản được xem phiếu chuyển (lọc Chuyển đi / Nhận về). W42: theo ô "Chuyển hàng: xem", luôn có chi nhánh đang chọn. */
   private async stockBranches(req: Req) {
-    return (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'stock.view')).map((b) => b.branchId);
+    const ids = (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'transfer.view')).map((b) => b.branchId);
+    return ids.includes(req.branchId) ? ids : [req.branchId, ...ids];
   }
 
   /** GET /api/v1/inventory/transfers/search — W30: trang Chuyển hàng (lọc như KiotViet). */
   @Get('transfers/search')
-  @Can('stock.view')
+  @Can('transfer.view')
   async searchTransfers(@Req() req: Req, @Query() q: Record<string, string | undefined>) {
     const mine = await this.stockBranches(req);
     const list = (s?: string) => (s ?? '').split(',').filter((x) => mine.includes(x));
@@ -151,7 +152,7 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/transfers/stock?branchId=&kind=&codes= — W30: tồn ở kho cùng loại của chi nhánh nhận. */
   @Get('transfers/stock')
-  @Can('stock.transfer')
+  @Can('transfer.create', 'transfer.update')
   async transferStock(@Req() req: Req, @Query('branchId') branchId?: string, @Query('kind') kind?: string, @Query('codes') codes?: string) {
     const id = branchId && /^[0-9a-f-]{36}$/i.test(branchId) ? branchId : req.branchId;
     const ok = await this.db.execute(sql`select 1 from branches a join branches b on b.company_id = a.company_id where a.id = ${req.branchId}::uuid and b.id = ${id}::uuid`);
@@ -162,35 +163,37 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/transfers/:id — W30: chi tiết phiếu chuyển. */
   @Get('transfers/:id')
-  @Can('stock.view')
+  @Can('transfer.view')
   async transfer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return transferDetail(this.db, id, await this.stockBranches(req));
   }
 
   /** PUT /api/v1/inventory/transfers/:id — W30: sửa phiếu tạm. */
   @Put('transfers/:id')
-  @Can('stock.transfer')
+  @Can('transfer.update')
   async editDraft(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return updateDraft(this.db, { id, branchId: req.branchId, dto: await this.crossBranch(req, parseBody(createTransferDto, body)), actor: req.user.username });
   }
 
   /** POST /api/v1/inventory/transfers/:id/complete (Idempotency-Key) — W30: phiếu tạm → Hoàn thành (xuất kho). */
   @Post('transfers/:id/complete')
-  @Can('stock.transfer')
-  complete(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return completeDraft(this.db, this.engine, { id, key: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createTransferDto, body), userId: req.user.id, actor: req.user.username, now: new Date() });
+  @Can('transfer.complete')
+  async complete(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    // W40 (Gemini vòng 8): hoàn thành phiếu tạm cũng chặn chuyển trong cùng chi nhánh (như lập / sửa phiếu).
+    const dto = await this.crossBranch(req, parseBody(createTransferDto, body));
+    return completeDraft(this.db, this.engine, { id, key: idempotencyKey(req.headers), branchId: req.branchId, dto, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** POST /api/v1/inventory/transfers/:id/cancel — W30: hủy phiếu tạm. */
   @Post('transfers/:id/cancel')
-  @Can('stock.transfer')
+  @Can('transfer.cancel')
   cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return cancelDraft(this.db, { id, branchId: req.branchId, actor: req.user.username });
   }
 
   /** POST /api/v1/inventory/transfers (Idempotency-Key) — tạo phiếu chuyển và xuất kho. */
   @Post('transfers')
-  @Can('stock.transfer')
+  @Can('transfer.create')
   async createTransfer(@Req() req: Req, @Body() body: unknown) {
     const dto = await this.crossBranch(req, parseBody(createTransferDto, body));
     return createTransfer(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto, userId: req.user.id, actor: req.user.username, now: new Date() });
@@ -209,7 +212,7 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/branch-users?branchId= — W28: tài khoản ở chi nhánh nhận (chọn người nhận). */
   @Get('branch-users')
-  @Can('stock.transfer')
+  @Can('transfer.create', 'transfer.update')
   async branchUsers(@Req() req: Req, @Query('branchId') branchId?: string) {
     const id = branchId && /^[0-9a-f-]{36}$/i.test(branchId) ? branchId : req.branchId;
     const ok = await this.db.execute(sql`select 1 from branches a join branches b on b.company_id = a.company_id where a.id = ${req.branchId}::uuid and b.id = ${id}::uuid`);
@@ -219,31 +222,35 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/issues?kind=internal|scrap&q= — W28: phiếu xuất dùng nội bộ / xuất hủy. */
   @Get('issues')
-  @Can('stock.view')
+  @Can('issue.view')
   issues(@Req() req: Req, @Query('kind') kind?: string, @Query('q') q?: string) {
     return listStockIssues(this.db, req.branchId, kind === 'scrap' ? 'scrap' : 'internal', q);
   }
 
   /** POST /api/v1/inventory/issues (Idempotency-Key) — W28: tạo phiếu xuất dùng nội bộ / xuất hủy, trừ kho ngay. */
   @Post('issues')
-  @Can('stock.transfer')
+  @Can('issue.internal', 'issue.scrap')
   async createIssue(@Req() req: Req, @Body() body: unknown) {
     const bs = await this.auth.branchesOf(req.user.id);
     const b = bs.find((x) => x.branchId === req.branchId);
-    const canScrap = !!b && hasPermission(b.permissions, 'approve.manager');
-    return createStockIssue(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(stockIssueDto, body), canScrap, userId: req.user.id, actor: req.user.username, now: new Date() });
+    const dto = parseBody(stockIssueDto, body);
+    // W42: mỗi loại phiếu một ô tick (Xuất dùng nội bộ / Xuất hủy).
+    if (!b || !hasPermission(b.permissions, dto.kind === 'scrap' ? 'issue.scrap' : 'issue.internal'))
+      throw new DomainError('FORBIDDEN', dto.kind === 'scrap' ? 'Vai trò của bạn chưa được tick "Xuất hủy".' : 'Vai trò của bạn chưa được tick "Xuất dùng nội bộ".', 403);
+    const canScrap = hasPermission(b.permissions, 'approve.manager');
+    return createStockIssue(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, dto, canScrap, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** POST /api/v1/inventory/tidy (Idempotency-Key) — W26: xếp xe về Kho xe, quà về Kho quà tặng (phiếu chuyển). */
   @Post('tidy')
-  @Can('stock.transfer')
+  @Can('stock.tidy')
   tidy(@Req() req: Req) {
     return tidyWarehouses(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** POST /api/v1/inventory/transfers/:id/receive (Idempotency-Key) — bên nhận quét nhận. */
   @Post('transfers/:id/receive')
-  @Can('stock.transfer')
+  @Can('transfer.receive')
   receive(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const b = parseBody(receiveDto, body ?? {});
     return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, partial: b.partial, parts: b.parts, userId: req.user.id, actor: req.user.username, now: new Date() });
@@ -251,37 +258,43 @@ export class InventoryController {
 
   /** GET /api/v1/inventory/counts/due?warehouseId= — hôm nay đếm kệ nào, mã nào. */
   @Get('counts/due')
-  @Can('stock.count')
+  @Can('count.view')
   due(@Req() req: Req, @Query('warehouseId', ParseUUIDPipe) warehouseId: string) {
     return countsDue(this.db, req.branchId, warehouseId, new Date());
   }
 
   /** POST /api/v1/inventory/counts (Idempotency-Key) — mở phiên kiểm kê. */
   @Post('counts')
-  @Can('stock.count')
+  @Can('count.create')
   open(@Req() req: Req, @Body() body: unknown) {
     return openCount(this.db, { id: idempotencyKey(req.headers), branchId: req.branchId, dto: parseBody(createCountDto, body), userId: req.user.id, now: new Date() });
   }
 
   @Get('counts/:id')
-  @Can('stock.count')
-  detail(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return countDetail(this.db, id, req.branchId);
+  @Can('count.view')
+  async detail(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    const d = await countDetail(this.db, id, req.branchId);
+    // W42: không tick "Kiểm kho: xem tồn kho" = kiểm mù: không thấy số trên sổ, chỉ thấy số mình đã đếm.
+    if (await this.auth.can(req.user.id, req.branchId, 'count.view_stock')) return { ...d, blind: false };
+    return { ...d, blind: true, lines: d.lines.filter((l) => l.counted !== null).map((l) => ({ ...l, expected: null })) };
   }
 
   /** PUT /api/v1/inventory/counts/:id/entries — ghi số đếm / danh sách xe đã quét. */
   @Put('counts/:id/entries')
-  @Can('stock.count')
+  @Can('count.create')
   record(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return recordCount(this.db, { id, branchId: req.branchId, entry: parseBody(countEntryDto, body) });
   }
 
   /** POST /api/v1/inventory/counts/:id/submit — gửi; lệch thì chờ quản lý duyệt. */
   @Post('counts/:id/submit')
-  @Can('stock.count')
-  submit(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: { blank?: unknown }) {
+  @Can('count.complete')
+  async submit(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: { blank?: unknown }) {
     const blank = body?.blank === 'zero' || body?.blank === 'skip' ? body.blank : undefined;
-    return submitCount(this.db, { id, branchId: req.branchId, now: new Date(), actor: req.user.username, blank });
+    const r = await submitCount(this.db, { id, branchId: req.branchId, now: new Date(), actor: req.user.username, blank });
+    // W42: kiểm mù: kết quả gửi chỉ báo có lệch, không lộ số trên sổ.
+    if (await this.auth.can(req.user.id, req.branchId, 'count.view_stock')) return r;
+    return { ...r, diffs: r.diffs.map((x) => ({ ...x, expected: null, diff: null })) };
   }
 
   /** POST /api/v1/inventory/counts/:id/decision — quản lý duyệt (ghi Điều chỉnh kho) hoặc không duyệt. */

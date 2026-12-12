@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Post, Req } from '@nestjs/common';
 import { changePasswordDto as changeDto, loginDto } from '@vin/shared';
 import { Public } from '../../../common/can.decorator.js';
 import { parseBody as parse } from '../../../common/parse-body.js';
+import { clientIp } from '../../../common/request-context.js';
 import { AuthService, type CurrentUser } from '../services/auth.service.js';
 
 
@@ -14,13 +15,14 @@ export class AuthController {
   @Post('login')
   login(@Body() body: unknown, @Req() req: { ip?: string; headers: Record<string, string | string[] | undefined> }) {
     const b = parse(loginDto, body);
-    // W34: qua Cloudflare Tunnel, địa chỉ thật nằm ở cf-connecting-ip.
-    // Qua máy chủ web (vite preview) thì lấy x-forwarded-for.
-    const h = (k: string) => {
-      const v = req.headers[k];
-      return (Array.isArray(v) ? v[0] : v)?.split(',')[0]?.trim() || undefined;
-    };
-    return this.auth.login(b.username, b.password, h('cf-connecting-ip') ?? h('x-forwarded-for') ?? req.ip ?? '?');
+    // W34: qua Cloudflare Tunnel, địa chỉ thật nằm ở cf-connecting-ip; qua máy chủ web (vite preview) ở x-forwarded-for.
+    return this.auth.login(b.username, b.password, clientIp(req));
+  }
+
+  /** POST /api/v1/auth/logout — W41: phiên này hết hiệu lực, ghi Lịch sử thao tác. */
+  @Post('logout')
+  logout(@Req() req: { user: CurrentUser }) {
+    return this.auth.logout(req.user);
   }
 
   /** GET /api/v1/auth/me — người dùng và chi nhánh, quyền. */

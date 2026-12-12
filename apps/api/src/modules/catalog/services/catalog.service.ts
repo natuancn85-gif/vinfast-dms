@@ -1,7 +1,7 @@
 /** T03 — danh mục hàng hóa, bảng giá: đọc, thêm, sửa. Ghi nhật ký mọi thay đổi trong cùng giao dịch. */
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { auditLog, branches, itemGroups, itemPrices, items, priceBookItems, priceBooks, type Db, type Tx } from '@vin/db';
-import { money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type BulkPrice, type Money, type SetPrice, type UpdateItem } from '@vin/shared';
+import { Decimal, money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind, type BulkPrice, type Money, type SetPrice, type UpdateItem } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
@@ -17,7 +17,7 @@ export async function companyOf(q: Q, branchId: string): Promise<string> {
   return b.companyId;
 }
 
-async function priceRows(q: Q, itemIds: string[], kind: PriceKind) {
+export async function priceRows(q: Q, itemIds: string[], kind: PriceKind) {
   if (!itemIds.length) return new Map<string, (PriceRow & { id: string })[]>();
   const rows = await q.select().from(itemPrices).where(and(inArray(itemPrices.itemId, itemIds), eq(itemPrices.kind, kind)));
   const m = new Map<string, (PriceRow & { id: string })[]>();
@@ -191,10 +191,16 @@ async function homeKind(tx: Q, companyId: string, name: string) {
   return r.rows[0].kind;
 }
 
+/** W43 (Gemini vòng 8): định mức tồn ít nhất không được lớn hơn nhiều nhất (lọc "dưới / trên định mức" sai). */
+function assertStockRange(min: string | null | undefined, max: string | null | undefined) {
+  if (min && max && new Decimal(min).gt(max)) throw new DomainError('STOCK_RANGE', `Tồn ít nhất (${min}) lớn hơn tồn nhiều nhất (${max}).`);
+}
+
 export async function createItem(db: Db, branchId: string, dto: CreateItem, actor: string, userId: string | null = null) {
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
     await assertVatChange(tx, branchId, userId, null, dto.vatRate);
+    assertStockRange(dto.minStock, dto.maxStock);
     const [dup] = await tx
       .select({ id: items.id })
       .from(items)
@@ -255,6 +261,7 @@ export async function updateItem(db: Db, branchId: string, id: string, dto: Upda
     for (const k of ['groupName', 'brand', 'location', 'supplier', 'note'] as const) if (dto[k] !== undefined) set[k] = dto[k] || null;
     if (dto.minStock !== undefined) set.minStock = dto.minStock;
     if (dto.maxStock !== undefined) set.maxStock = dto.maxStock;
+    assertStockRange(dto.minStock !== undefined ? dto.minStock : before.minStock, dto.maxStock !== undefined ? dto.maxStock : before.maxStock);
     if (dto.groupName) await ensureGroup(tx, companyId, dto.groupName);
     if (dto.barcodes !== undefined) {
       set.barcodes = [...new Set(dto.barcodes)];
@@ -315,7 +322,7 @@ async function assertCompanyPrice(tx: Q, companyId: string, userId: string | nul
   if (!userId) return;
   const all = await tx.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId));
   const missing = [];
-  for (const b of all) if (!(await hasBranchPermission(tx, userId, b.id, 'price.manage'))) missing.push(b.name);
+  for (const b of all) if (!(await hasBranchPermission(tx, userId, b.id, 'pricebook.update'))) missing.push(b.name);
   if (missing.length) throw new DomainError('PRICE_COMPANY_FORBIDDEN', `Bạn không có quyền đặt giá ở ${missing.join(', ')}: chọn "chỉ chi nhánh này" hoặc nhờ chủ đại lý đặt giá chung.`, 403);
 }
 

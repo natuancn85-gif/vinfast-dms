@@ -98,12 +98,20 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
     expect([await acct('revenue_retail'), await acct('vat_output'), await acct('cogs')]).toEqual(['-181818', '-18182', '120000']);
   });
 
+  it('W43 (Gemini H2): hai dòng cùng mã cộng lại quá tồn → chặn (trước đây mỗi dòng đọc tồn riêng, kho âm)', async () => {
+    const r = await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'NGOAI-MU-01', qty: '3' }, { productCode: 'NGOAI-MU-01', qty: '3' }], payments: [{ method: 'cash', amount: '900000' }] }, randomUUID());
+    expect(r.body.code).toBe('STOCK_NOT_ENOUGH');
+  });
+
   it('chặn: xe không bán ở quầy, giảm quá 10% cần quản lý, khách nợ phải có khách, thiếu hàng', async () => {
     const sale = (lines: unknown, payments: unknown = [], extra = {}) => call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines, payments, ...extra }, randomUUID());
     expect((await sale([{ productCode: 'EH9M_2026_BLK', qty: '1' }])).body.code).toBe('POS_ITEM_NOT_RETAIL');
     expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '1', discount: '30000' }], [{ method: 'cash', amount: '120000' }])).body.code).toBe('DISCOUNT_NEEDS_APPROVAL');
     expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '1' }], [{ method: 'cash', amount: '50000' }])).body.code).toBe('DEBT_NEEDS_CUSTOMER');
     expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '99' }])).body.code).toBe('STOCK_NOT_ENOUGH');
+    // W43 (thử nghiệm 09/12): số lượng 0 → hóa đơn 0đ: chặn.
+    expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '0' }])).status).toBe(400);
+    expect((await sale([{ productCode: 'NGOAI-MU-01', qty: '0.000' }])).status).toBe(400);
   });
 
   it('khách nợ → thu nợ sau; không thu quá số nợ', async () => {

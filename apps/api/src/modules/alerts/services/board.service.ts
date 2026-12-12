@@ -5,8 +5,8 @@
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
-import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, needsOwner, vnDay, type AlertArea } from '@vin/shared';
+import { branchPermissions, agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, hasPermission, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { APPROVAL_DOMAIN_PERMISSION, hasBranchPermission, pendingApprovalRequests } from '../../approvals/index.js';
 import { countDiffValue } from '../../inventory/index.js';
 import { DomainError } from '../../../common/domain-error.js';
@@ -174,7 +174,8 @@ export async function snoozeAlert(db: Db, p: { branchId: string; id: string; use
  */
 /** W16: cảnh báo về chính quyết định của quản lý (cho đếm lại ca lệch): chỉ chủ đại lý đóng. */
 /** W21: tiền mặt sửa thành chuyển khoản là việc của quản lý (docs.cancel) → quản lý không tự đóng cảnh báo về việc mình làm. */
-const OWNER_CLOSES = new Set(['SHIFT_REOPENED', 'PAYMENT_FIXED_TO_BANK']);
+// W43 (Gemini H1): mở ca lệch tiền — người duyệt (quản lý) không tự đóng cảnh báo của chính việc mình duyệt.
+const OWNER_CLOSES = new Set(['SHIFT_REOPENED', 'PAYMENT_FIXED_TO_BANK', 'SHIFT_OPENING_GAP']);
 
 export async function resolveAlert(db: Db, p: { branchId: string; id: string; userId: string; username: string; text: string; now: Date }) {
   return db.transaction(async (tx) => {
@@ -210,7 +211,12 @@ export async function approvalsInbox(q: Q, branchId: string, now: Date) {
     .groupBy(stockCounts.id);
   const items = [
     ...shifts.map(({ s, who }) => ({ kind: 'shift_cash_diff' as const, id: s.id, title: `Ca của ${who} lệch tiền mặt ${new Decimal(s.diff ?? 0).toFixed(0)}đ`, amount: s.diff, level: levelFor('shift_cash_diff', new Decimal(s.diff ?? 0)), since: s.closedAt ?? s.openedAt, action: `POST /cash/shifts/${s.id}/approve` })),
-    ...sales.map((s) => ({ kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${new Decimal(s.discount).toFixed(0)}đ đơn xe ${s.model}`, amount: s.discount, level: levelFor('vehicle_discount', new Decimal(s.discount)), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` })),
+    // W40 (Gemini vòng 5): ưu đãi gồm cả giảm giá dòng bán kèm (cùng cách tính với nút Duyệt) để hộp duyệt chỉ đúng cấp.
+    ...sales.map((s) => {
+      // W43 (Gemini G3): cả giá trị quà tặng / bán dưới giá (hidden), như extrasOffer ở đơn xe.
+      const d = new Decimal(s.discount).plus(((s.extras ?? []) as { discount?: string; hidden?: string }[]).reduce((a, e) => a.plus(e.discount ?? '0').plus(e.hidden ?? '0'), new Decimal(0)));
+      return { kind: 'vehicle_discount' as const, id: s.id, title: `Ưu đãi ${d.toFixed(0)}đ đơn xe ${s.model}`, amount: d.toFixed(0), level: levelFor('vehicle_discount', d), since: s.createdAt, action: `POST /vehicle-sales/${s.id}/approve` };
+    }),
     ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, approvalKind: a.kind, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: levelFor(a.kind, a.amount ? new Decimal(a.amount) : null), since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
     ...(await Promise.all(
       counts.map(async ({ c, diffLines }) => {
@@ -241,7 +247,7 @@ export async function branchUsers(q: Q, branchId: string) {
 }
 
 export async function rolesOf(q: Q, userId: string, branchId: string) {
-  const r = await q.select({ code: roles.code, perms: roles.permissions }).from(userBranchRoles).innerJoin(roles, eq(roles.id, userBranchRoles.roleId)).where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
+  const r = await q.select({ code: roles.code, perms: branchPermissions }).from(userBranchRoles).innerJoin(roles, eq(roles.id, userBranchRoles.roleId)).where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
   return { codes: r.map((x) => x.code), perms: [...new Set(r.flatMap((x) => x.perms))] };
 }
 
@@ -252,10 +258,10 @@ export async function myWork(q: Q, p: { branchId: string; userId: string; now: D
   const isOwner = codes.includes('owner') || perms.includes('*');
   const mine = all.filter((a) => a.assignedTo === p.userId || (!a.assignedTo && (isOwner || a.owners.some((o) => codes.includes(o)))));
   // W17: duyệt mức chủ theo QUYỀN approve.owner (vai trò tự đặt như "Phó giám đốc"), không chỉ theo mã vai trò 'owner'.
-  const canOwner = isOwner || perms.includes('approve.owner');
-  const canApprove = canOwner || perms.includes('approve.manager');
+  const canOwner = isOwner || hasPermission(perms, 'approve.owner');
+  const canApprove = canOwner || hasPermission(perms, 'approve.manager');
   // W15: chỉ việc thuộc phần mình phụ trách (quyền chuyên môn của loại việc).
-  const inArea = (kind: string) => isOwner || !APPROVAL_DOMAIN_PERMISSION[kind] || perms.includes(APPROVAL_DOMAIN_PERMISSION[kind]!);
+  const inArea = (kind: string) => isOwner || !APPROVAL_DOMAIN_PERMISSION[kind] || hasPermission(perms, APPROVAL_DOMAIN_PERMISSION[kind]!);
   const approvals = canApprove ? (await approvalsInbox(q, p.branchId, p.now)).filter((x) => (canOwner || x.level === 'manager') && inArea(('approvalKind' in x ? x.approvalKind : undefined) ?? x.kind)) : [];
   // W12: lệnh trợ lý chờ duyệt (ghi sổ bảo hành, GSM, đợt claim) — người khác xin.
   // W17: theo quyền của chính loại lệnh (kế toán có claims.manage thấy, quản lý không có thì không), kể cả lệnh chạy dở chờ duyệt lại.
@@ -273,7 +279,7 @@ export async function myWork(q: Q, p: { branchId: string; userId: string; now: D
       )
       .orderBy(asc(agentCommands.createdAt))
   )
-    .filter((c) => isOwner || (AGENT_APPROVE_PERMISSION[c.kind] ? perms.includes(AGENT_APPROVE_PERMISSION[c.kind]!) : perms.includes('approve.manager')))
+    .filter((c) => isOwner || (AGENT_APPROVE_PERMISSION[c.kind] ? hasPermission(perms, AGENT_APPROVE_PERMISSION[c.kind]!) : hasPermission(perms, 'approve.manager')))
     .map((c) => ({ id: c.id, kind: c.kind, prompt: c.prompt, createdAt: c.createdAt, retry: !!c.decidedBy }));
   return { roles: codes, alerts: mine, summary: summarize(mine), approvals, agentCommands: agent };
 }

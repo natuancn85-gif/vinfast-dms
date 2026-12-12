@@ -90,7 +90,7 @@ function Cell({ table, rule, target, canEdit, onSaved, hint }: { hint?: string; 
 
 export function Commissions() {
   const { can } = useSession();
-  const canEdit = can('users.manage');
+  const canEdit = can('commission.update');
   const tables = useApi<Table[]>('/commissions/tables');
   const [mode, setMode] = useState<'items' | 'staff'>('items');
   const [pick, setPick] = useState<string[]>([]);

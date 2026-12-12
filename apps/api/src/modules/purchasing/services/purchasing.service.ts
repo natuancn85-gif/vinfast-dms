@@ -10,7 +10,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOf, itemInfoOf, itemKindsOf } from '../../catalog/index.js';
 import { partsOnHand } from '../../inventory/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
 import { matchPurchaseOrders, PURCHASING_ALERTS, purchasingAlerts, suggest, type PoTrack } from './purchasing-rules.js';
 
 type Q = Db | Tx;
@@ -138,7 +138,7 @@ export async function cancelOrder(db: Db, p: { id: string; branchId: string; rea
     if (o.status === 'matched') throw new DomainError('PURCHASE_MATCHED', `Phiếu đã có PO ${o.dmsPoNo} trên DMS: hủy trên DMS.`);
     if (o.status === 'cancelled') return o;
     const [r] = await tx.update(purchaseOrders).set({ status: 'cancelled', note: [o.note, `Hủy: ${p.reason}`].filter(Boolean).join(' · ') }).where(eq(purchaseOrders.id, o.id)).returning();
-    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'purchase_orders', entityId: o.id, after: { reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'purchase_orders', entityId: o.id, before: snapshot(o), after: { status: 'cancelled', reason: p.reason } });
     await syncPurchasingAlerts(tx, p.branchId, p.now);
     return r!;
   });

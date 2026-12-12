@@ -89,7 +89,7 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
       }
       try {
         // Lệnh gửi theo chi nhánh lúc tạo, không theo chi nhánh đang chọn.
-        await api(c.path, { method: c.method, body: c.body, idempotencyKey: c.key, branchId: c.branchId });
+        await api(c.path, { method: c.method, body: c.body, idempotencyKey: c.key, branchId: c.branchId, noConfirm: true });
         // W23: chỉ bỏ đúng bản vừa gửi. Trong lúc gửi mà có bản mới hơn cùng khóa thì giữ bản mới để gửi tiếp.
         save(load().filter((x) => !(x.key === c.key && x.at === c.at && JSON.stringify(x.body) === JSON.stringify(c.body))));
         sent++;

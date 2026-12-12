@@ -7,6 +7,7 @@
  * người bán), ô tìm chung + tìm nâng cao (mã hóa đơn, khách, hàng, số khung / biển số, mã giao dịch), dòng tổng, bảng hóa đơn.
  */
 import { useEffect, useState } from 'react';
+import { hasPermission } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Page, Select } from '../components/ui';
 import { useSession } from '../lib/session';
 import type { BankAccount } from '../components/Payments';
@@ -133,7 +134,7 @@ function Checks<T extends string>({ value, onChange, opts }: { value: T[]; onCha
 
 export function Invoices() {
   const { branch, branches } = useSession();
-  const myBranches = branches.filter((b) => b.permissions.includes('*') || b.permissions.includes('sales.manage'));
+  const myBranches = branches.filter((b) => hasPermission(b.permissions, 'invoice.view'));
   const [brs, setBrs] = useState<string[]>([]);
   const [timeMode, setTimeMode] = useState<'preset' | 'custom'>('preset');
   const [period, setPeriod] = useState<(typeof PERIODS)[number][0]>('month');

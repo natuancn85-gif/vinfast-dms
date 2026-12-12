@@ -130,10 +130,29 @@ describe.skipIf(!TEST_DB_URL)('T11: bảo hành W1', () => {
     expect(d2.parts[0].map((f: any) => f.value)).toEqual(['PT-BMS', 'BMS-MOI-01', 'BMS-CU-01', 'E12']);
     const scrap = (await pool.query(`select w.kind::text k, sum(s.qty)::text q from stock_ledger s join warehouses w on w.id = s.warehouse_id where s.serial = 'BMS-CU-01' group by 1`)).rows;
     expect(scrap).toEqual([{ k: 'scrap', q: '1.000' }]);
+    // W43 (Gemini G3): sửa dòng lệnh sau khi đã quét phụ tùng cũ → giữ nguyên dòng (trước: lỗi 500 do khóa ngoại); bỏ dòng đó thì báo rõ.
+    const wl = (q: string) => [
+      { lineType: 'labor', productCode: 'CV-THAY', qty: '1', payType: 'warranty' },
+      { lineType: 'part', productCode: 'PT-BMS', qty: q, payType: 'warranty' },
+    ];
+    const ed = await call('covngia', 'PUT', `/workshop/repair-orders/${roId}/lines`, { lines: wl('1') });
+    expect(ed.status).toBe(200);
+    const after = (await pool.query(`select l.id from wty_parts w join repair_order_lines l on l.id = w.ro_line_id where w.ro_id = $1`, [roId])).rows;
+    expect(after.map((x: any) => x.id)).toEqual([line.id]);
+    expect((await call('covngia', 'PUT', `/workshop/repair-orders/${roId}/lines`, { lines: wl('1').slice(0, 1) })).body.code).toMatch(/RO_LINE_HAS_(PARTS|WTY_PART)/);
   });
 
   it('đóng lệnh bảo hành: giá vốn chờ VinFast; chưa có ĐXBH → nhắc; duyệt thiếu → quản lý quyết đại lý chịu', async () => {
     await call('quanlygia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
+    // W43 (Gemini G3): lệnh chưa đóng → không chốt phần bị từ chối (giá vốn chưa vào "chờ VinFast", dòng còn đổi).
+    await pool.query(`update repair_orders set dms_ro_no = 'LSCGIA1' where id = $1`, [roId]);
+    await pool.query(
+      `insert into dms_warranty_claims (dms_wc_no, branch_id, dms_status, dms_ro_no, vin, total_requested, approved_amount) values ('WCGIA0', $1, 'Từ chối', 'LSCGIA1', $2, 500000, 0)`,
+      [env.hb.branchId, VIN_OK],
+    );
+    const early = await call('quanlygia', 'POST', '/workshop/warranty/decisions', { roId, dmsWcNo: 'WCGIA0', bearer: 'dealer', amount: '100000' }, randomUUID());
+    expect([early.status, early.body.code]).toEqual([400, 'RO_NOT_CLOSED']);
+    await pool.query(`delete from dms_warranty_claims where dms_wc_no = 'WCGIA0'`);
     const c = await call('quanlygia', 'POST', `/workshop/repair-orders/${roId}/close`, { payments: [] }, randomUUID());
     expect([c.status, c.body.ro.customerTotal]).toEqual([201, '0']);
     expect(await acct('wty_pending')).toBe('600000');

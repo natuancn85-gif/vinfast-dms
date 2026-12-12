@@ -93,11 +93,13 @@ export const WAREHOUSE_PURPOSES = ['main', 'gift', 'showroom', 'consignment', 's
 export const createWarehouseDto = z.object({ name: z.string().trim().min(2).max(60), kind: z.enum(WAREHOUSE_PURPOSES) });
 
 // ---------------------------------------------------------------- T04 kho: chuyển kho, kiểm kê
-const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
+const qtyStr = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số không âm, tối đa 3 chữ số lẻ');
+/** W43 (thử nghiệm 09/12): số lượng bán / chuyển / xuất phải lớn hơn 0 (trước nhận 0 → hóa đơn 0đ). */
+const qtyPos = qtyStr.refine((v) => Number(v) > 0, 'Số lượng phải lớn hơn 0');
 export const docRefDto = z.object({ ref: z.string().trim().min(3).max(200), name: z.string().trim().max(120) });
 export const transferLineDto = z.union([
   z.object({ serial: z.string().trim().min(3).max(40) }),
-  z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr }),
+  z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyPos }),
 ]);
 export const createTransferDto = z
   .object({
@@ -134,7 +136,8 @@ export const countEntryDto = z.object({
   /** Quét xe/pin: danh sách serial thấy thực tế (gửi lại cả danh sách mỗi lần). */
   serials: z.array(z.string().trim().min(3).max(40)).max(2000).optional(),
   /** Phụ tùng: số đếm từng mã (theo kệ nếu có). */
-  counts: z.array(z.object({ productCode: z.string().trim().min(1).max(60), locationId: z.string().uuid().nullable().optional(), qty: qtyStr })).max(2000).optional(),
+  // W43 (Gemini H3): qty null = xóa số đã đếm (ô bị xóa trắng).
+  counts: z.array(z.object({ productCode: z.string().trim().min(1).max(60), locationId: z.string().uuid().nullable().optional(), qty: qtyStr.nullable() })).max(2000).optional(),
 });
 export const decideCountDto = z.object({ approve: z.boolean(), note: z.string().trim().max(300).optional() });
 export type CreateTransfer = z.infer<typeof createTransferDto>;
@@ -179,7 +182,7 @@ export type CreatePurchase = z.infer<typeof createPurchaseDto>;
 
 // ---------------------------------------------------------------- T09 quỹ, bán quầy
 const moneyStr9 = z.string().regex(/^\d{1,15}$/, 'Số tiền là số đồng, không dấu chấm, không số lẻ');
-const qtyStr9 = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ');
+const qtyStr9 = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là số dương, tối đa 3 chữ số lẻ').refine((v) => Number(v) > 0, 'Số lượng phải lớn hơn 0');
 export const createCustomerDto = z.object({
   name: z.string().trim().min(1).max(200),
   phone: z.string().trim().max(20).optional(),
@@ -239,10 +242,14 @@ export const voucherDto = z.object({
   note: z.string().trim().max(300).optional(),
   /** Mã giao dịch: bắt buộc khi chuyển khoản và khi nộp tiền vào ngân hàng. */
   bankRef: bankRef.optional(),
+  /** W40 (Gemini vòng 14): tài khoản ngân hàng (chuyển khoản / nộp ngân hàng); trống = tài khoản mặc định. */
+  bankAccountId: z.string().uuid().optional(),
   approvalId,
 });
 /** Đối chiếu sao kê ngân hàng: dán các dòng sao kê (ngày, số tiền có dấu, mã/nội dung). */
 export const bankReconcileDto = z.object({
+  /** W40: sao kê của tài khoản nào (có thì chỉ khớp với dòng của tài khoản đó; dòng cũ chưa gắn tài khoản vẫn khớp). */
+  bankAccountId: z.string().uuid().optional(),
   lines: z.array(z.object({ date: z.string().trim().max(30).optional(), amount: z.string().regex(/^-?\d{1,15}$/), text: z.string().trim().max(500) })).min(1).max(2000),
 });
 /** Sửa hình thức một dòng thu/chi (nhầm tiền mặt ↔ chuyển khoản). */
@@ -307,7 +314,7 @@ export const createVehicleSaleDto = z.object({
   payments: z.array(vehiclePayDto).max(5).default([]),
   /** W24: hàng bán kèm (accessory: có giá) và quà tặng (gift: 0đ, mã phải đánh dấu quà). */
   extras: z
-    .array(z.object({ kind: z.enum(['accessory', 'gift']), productCode: z.string().trim().min(1).max(60), qty: qtyStr, discount: moneyStr9.optional() }))
+    .array(z.object({ kind: z.enum(['accessory', 'gift']), productCode: z.string().trim().min(1).max(60), qty: qtyPos, discount: moneyStr9.optional() }))
     .max(30)
     .default([]),
   /** W24: tài liệu chương trình VinFast (ảnh / PDF đã tải lên). */
@@ -419,6 +426,8 @@ export const claimPolicyDto = z.object({
   /** Có cần chứng từ tri ân khách (ảnh/giấy khách ký) trong hồ sơ không. */
   needsThanks: z.boolean().default(true),
   note: z.string().trim().max(300).optional(),
+  /** W43: phiếu chủ đại lý đã duyệt (thêm / đổi tiền, mẫu xe, ngày). */
+  approvalId: z.string().uuid().optional(),
 });
 
 export const claimBatchCreateDto = z.object({
@@ -524,7 +533,8 @@ export const bankAccountDto = z.object({
 });
 
 // ---------------------------------------------------------------- W33 phân quyền nhân viên
-const roleAssign = z.array(z.object({ branchId: z.string().uuid(), roleId: z.string().uuid() })).max(100);
+/** W43: `extra` = quyền tick riêng cho nhân viên ở chi nhánh đó, ngoài quyền của vai trò. */
+const roleAssign = z.array(z.object({ branchId: z.string().uuid(), roleId: z.string().uuid(), extra: z.array(z.string().max(60)).max(200).optional() })).max(100);
 export const staffCreateDto = z.object({
   username: z
     .string()
@@ -554,7 +564,20 @@ export const staffProfileDto = z.object({
 export const staffRolesDto = z.object({ roles: roleAssign });
 export const staffActiveDto = z.object({ active: z.boolean() });
 export const staffPasswordDto = z.object({ tempPassword: z.string().min(8).max(200) });
-export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), permissions: z.array(z.string().max(60)).max(100) });
+export const roleSaveDto = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(300).optional(), permissions: z.array(z.string().max(60)).max(200) });
+
+// ---------------------------------------------------------------- W41 Cài đặt: phạm vi người dùng, thiết bị, khóa sổ
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ dạng HH:MM');
+export const accessWindowDto = z.object({ day: z.number().int().min(0).max(6), from: hhmm, to: hhmm }).refine((w) => w.from !== w.to, 'Giờ bắt đầu và kết thúc phải khác nhau');
+export const staffScopeDto = z.object({
+  viewOthersTrans: z.boolean(),
+  viewOthersCustomers: z.boolean(),
+  /** null / [] = toàn thời gian. */
+  accessHours: z.array(accessWindowDto).max(50).nullable(),
+});
+export type StaffScopeIn = z.infer<typeof staffScopeDto>;
+export const sessionRevokeDto = z.object({ sessionId: z.string().uuid().optional() });
+export const bookLockDto = z.object({ lockedUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), reason: z.string().trim().max(300).optional() });
 
 // ---------------------------------------------------------------- W39 nhà cung cấp, loại thu chi (theo cấu trúc KiotViet)
 const optText = (n: number) => z.string().trim().max(n).optional();

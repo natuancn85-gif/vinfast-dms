@@ -3,12 +3,15 @@
  * Xuất hủy cần quyền quản lý (hàng mất giá trị). Mỗi phiếu là một chứng từ ghi sổ; Idempotency-Key = id phiếu.
  */
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { stockIssues, type Db } from '@vin/db';
+import { stockIssues, vehicleSales, type Db } from '@vin/db';
 import { Decimal, type StockIssueIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { issueLines, lockStocks, warehouseOf, whereIsSerial } from './stock.service.js';
+
+/** W40: giá trị (giá vốn) một phiếu xuất dùng nội bộ nhân viên kho tự làm được. */
+export const INTERNAL_ISSUE_STAFF_LIMIT = new Decimal(1_000_000);
 
 export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: string; branchId: string; dto: StockIssueIn; canScrap: boolean; userId: string; actor: string; now: Date }) {
   if (p.dto.kind === 'scrap' && !p.canScrap) throw new DomainError('FORBIDDEN', 'Xuất hủy cần quản lý làm.', 403);
@@ -29,6 +32,9 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
         seen.add(serial);
         const at = await whereIsSerial(tx, serial);
         if (!at || at.warehouseId !== wh.id) throw new DomainError('SERIAL_NOT_IN_WAREHOUSE', `${serial} không có trong ${wh.name}.`);
+        // W40 (Gemini vòng 3): xe đã ghép số khung cho đơn khách (chưa giao) không được xuất hủy / xuất dùng nội bộ.
+        const [held] = await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, serial), eq(vehicleSales.status, 'vin_matched')));
+        if (held) throw new DomainError('VIN_RESERVED', `${serial} đã ghép cho đơn bán xe của khách. Bỏ ghép số khung ở đơn trước khi xuất.`);
         stock.push({ warehouseId: wh.id, itemKind: at.itemKind, productCode: at.productCode, serial, qty: new Decimal(-1), value: at.value.neg() });
         saved.push({ itemKind: at.itemKind, productCode: at.productCode, serial, qty: '1', value: at.value.toFixed(0) });
       } else {
@@ -40,11 +46,31 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
       }
     }
     const value = saved.reduce((s, x) => s.plus(x.value), new Decimal(0));
+    // W40 (Gemini vòng 8): xuất dùng nội bộ là hàng ra khỏi kho thành chi phí → nhân viên chỉ tự làm phiếu nhỏ, không có xe / pin;
+    // lớn hơn thì quản lý làm (như xuất hủy).
+    // W40 (Gemini vòng 9, 10): hạn mức tính CỘNG DỒN trong ngày của CẢ CHI NHÁNH (chia nhỏ nhiều phiếu hay nhờ người khác
+    // xuất hộ đều không lách được). Quá hạn mức thì quản lý làm.
+    if (p.dto.kind === 'internal' && !p.canScrap) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'issue-internal:' + p.branchId}))`);
+      const [today] = (
+        await tx.execute<{ s: string }>(sql`
+          select coalesce(sum((x->>'value')::numeric), 0)::text s from stock_issues i, jsonb_array_elements(i.lines) x
+          where i.branch_id = ${p.branchId} and i.kind = 'internal'
+            and (i.created_at at time zone 'Asia/Ho_Chi_Minh')::date = (${p.now.toISOString()}::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date`)
+      ).rows;
+      // W40 (Gemini vòng 11): hàng giá vốn 0đ (quà VinFast, tồn đầu giá 0) không lọt hạn mức: cần quản lý.
+      if (value.plus(today?.s ?? '0').gt(INTERNAL_ISSUE_STAFF_LIMIT) || saved.some((x) => x.serial || new Decimal(x.value).isZero()))
+        throw new DomainError('INTERNAL_ISSUE_NEEDS_MANAGER', `Xuất dùng nội bộ trong ngày của chi nhánh quá ${INTERNAL_ISSUE_STAFF_LIMIT.toFixed(0)}đ (cộng các phiếu đã làm) hoặc có xe / pin theo số khung, hàng giá vốn 0đ: cần quản lý làm.`, 403);
+    }
     const [row] = await tx
       .insert(stockIssues)
       .values({ id: p.id, branchId: p.branchId, warehouseId: wh.id, kind: p.dto.kind, reason: p.dto.reason, lines: saved, docs: p.dto.docs ?? [], createdBy: p.userId, createdAt: p.now })
       .returning();
-    const doc = await engine.post({ id: p.id, docType: p.dto.kind === 'scrap' ? 'XH' : 'XN', branchId: p.branchId, createdBy: p.userId, stock, money: [], payload: { stockIssueId: p.id, reason: p.dto.reason, value: value.toFixed(0) } }, tx);
+    const doc = await engine.post({ id: p.id, docType: p.dto.kind === 'scrap' ? 'XH' : 'XN', branchId: p.branchId, createdBy: p.userId, stock,
+        // W40 (kiểm toán Gemini vòng 2): giá trị hàng tồn trên sổ tiền giảm theo (trước đây chỉ sổ kho giảm, sổ tiền giữ nguyên);
+        // hàng hủy / dùng nội bộ là chi phí đại lý chịu.
+        money: value.isZero() ? [] : [{ account: 'inventory', amount: value.neg(), memo: p.dto.reason }, { account: 'dealer_expense', amount: value, memo: p.dto.reason }],
+        payload: { stockIssueId: p.id, reason: p.dto.reason, value: value.toFixed(0) } }, tx);
     const [done] = await tx.update(stockIssues).set({ docId: doc.doc.id }).where(eq(stockIssues.id, row!.id)).returning();
     await audit(tx, { actor: p.actor, action: 'create', entity: 'stock_issues', entityId: p.id, after: { docNo: doc.doc.docNo, kind: p.dto.kind, lines: saved.length, value: value.toFixed(0), reason: p.dto.reason } });
     return { issue: done!, duplicate: false, docNo: doc.doc.docNo, value: value.toFixed(0) };

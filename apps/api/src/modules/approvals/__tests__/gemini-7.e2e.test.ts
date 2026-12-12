@@ -103,29 +103,30 @@ describe.skipIf(!TEST_DB_URL)('W15: sửa theo kiểm toán Gemini lần 7', () 
 
 
 
-  const lastCount = async () => String(Math.round(Number((await pool.query(`select counted_cash c from cash_shifts where branch_id = $1 and counted_cash is not null order by closed_at desc limit 1`, [env.hb.branchId])).rows[0]?.c ?? 0)));
+  // W40 (anh chốt 08/12/2026): tiền cuối ca nộp kế toán, ca sau luôn mở từ 0đ.
+  const lastCount = async () => '0';
 
   it('10 + 4. W20: thu ngân đếm mù (không thấy số phải có), quản lý thấy; két chung: so với người kết ca trước', async () => {
     expect((await call('thungan', 'GET', '/cash/shifts/mine')).body.expectedCash).toBeNull();
     expect((await call('quanly', 'GET', '/cash/shifts/mine')).body.expectedCash).toBe('10000000');
     expect((await call('thungan', 'POST', '/cash/shifts/close', { countedCash: '10000000' })).body.status).toBe('closed');
-    // 4. Két chung (anh chốt): người sau so với số người trước để lại; mở ít hơn phải ghi lý do và chủ duyệt (quá 2 triệu).
-    const r = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID());
-    expect([r.body.code, r.body.lastCounted]).toEqual(['SHIFT_OPENING_GAP', '10000000']);
-    const r2 = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0', note: 'không thấy tiền' }, randomUUID());
+    // 4. W40: tiền người trước nộp kế toán → người sau mở 0đ; mở có tiền phải ghi lý do và duyệt (quá 2 triệu: chủ).
+    const r = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '10000000' }, randomUUID());
+    expect([r.body.code, r.body.lastCounted]).toEqual(['SHIFT_OPENING_GAP', '0']);
+    const r2 = await call('thungan2', 'POST', '/cash/shifts', { openingCash: '10000000', note: 'bỏ tiền vào két' }, randomUUID());
     expect([r2.body.code, r2.body.approval.level]).toEqual(['SHIFT_OPEN_GAP_NEEDS_APPROVAL', 'owner']);
-    expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '10000000' }, randomUUID())).status).toBe(201);
+    expect((await call('thungan2', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
   });
 
   it('1. Cho đếm lại ca lệch lớn: theo mức duyệt (quá 2 triệu cần chủ), để lại cảnh báo đỏ', async () => {
     const closed = await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '5000000' });
-    expect([closed.body.status, closed.body.diff]).toEqual(['pending_approval', '-5000000']);
+    expect([closed.body.status, closed.body.diff]).toEqual(['pending_approval', '5000000']);
     expect((await call('quanly', 'POST', `/cash/shifts/${closed.body.id}/recount`, { reason: 'đếm nhầm' })).body.code).toBe('NEEDS_OWNER_APPROVAL');
     expect((await call('chu', 'POST', `/cash/shifts/${closed.body.id}/recount`, { reason: 'đếm lại cho chắc' })).body.status).toBe('open');
     const al = (await pool.query(`select message from alerts where code = 'SHIFT_REOPENED' and resolved_at is null`)).rows;
     expect(al).toHaveLength(1);
-    expect(al[0].message).toContain('-5000000');
-    expect((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '10000000' })).body.status).toBe('closed');
+    expect(al[0].message).toContain('5000000');
+    expect((await call('thungan2', 'POST', '/cash/shifts/close', { countedCash: '0' })).body.status).toBe('closed');
   });
 
   it('2 + 6. Mã chuyển khoản thêm gạch / dấu cách vẫn là trùng; mã trùng số phiếu nộp ngân hàng bị chặn', async () => {

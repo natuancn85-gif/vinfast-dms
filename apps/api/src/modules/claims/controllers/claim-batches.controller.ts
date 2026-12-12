@@ -52,13 +52,13 @@ export class ClaimBatchesController {
 
   // ---- chính sách
   @Get('claim-policies')
-  @Can('claims.manage')
+  @Can('claim.view', 'vehicle_sale.view')
   policies(@Req() req: Req) {
     return listClaimPolicies(this.db, req.branchId);
   }
 
   @Put('claim-policies')
-  @Can('claims.manage')
+  @Can('claim.policy')
   setPolicy(@Req() req: Req, @Body() body: unknown) {
     return setClaimPolicy(this.db, { branchId: req.branchId, userId: req.user.id, actor: req.user.username, dto: parseBody(claimPolicyDto, body) });
   }
@@ -66,40 +66,40 @@ export class ClaimBatchesController {
   // ---- đợt claim
   /** GET /claim-batches/eligible?upTo= — xe sẽ được tick sẵn nếu mở đợt bây giờ. */
   @Get('claim-batches/eligible')
-  @Can('claims.manage')
+  @Can('claim.view')
   async eligible(@Req() req: Req, @Query('upTo') upTo?: string) {
     const day = upTo && /^\d{4}-\d{2}-\d{2}$/.test(upTo) ? upTo : vnDay(new Date());
     return (await eligibleSales(this.db, req.branchId, day)).map(({ sale, co }) => ({ vehicleSaleId: sale.id, vin: sale.vin, model: sale.model, dmsSoCode: sale.dmsSoCode, dmsInvoicedAt: sale.dmsInvoicedAt, dmsClaimStatus: co?.claimStatus ?? null }));
   }
 
   @Get('claim-batches')
-  @Can('claims.manage')
+  @Can('claim.view')
   list(@Req() req: Req) {
     return listClaimBatches(this.db, req.branchId);
   }
 
   /** POST /claim-batches (Idempotency-Key) — mở đợt claim tuần, tick sẵn xe đủ điều kiện. */
   @Post('claim-batches')
-  @Can('claims.manage')
+  @Can('claim.create')
   create(@Req() req: Req, @Body() body: unknown) {
     return createClaimBatch(this.db, { key: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, dto: parseBody(claimBatchCreateDto, body ?? {}), now: new Date() });
   }
 
   @Get('claim-batches/:id')
-  @Can('claims.manage')
+  @Can('claim.view')
   view(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return batchView(this.db, req.branchId, id);
   }
 
   @Post('claim-batches/:id/lines')
-  @Can('claims.manage')
+  @Can('claim.create')
   lines(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return setBatchLines(this.db, { branchId: req.branchId, batchId: id, actor: req.user.username, lines: parseBody(claimBatchLinesDto, body).lines });
   }
 
   /** POST /claim-batches/:id/dossier — tạo bộ hồ sơ; trả danh sách file để tải. */
   @Post('claim-batches/:id/dossier')
-  @Can('claims.manage')
+  @Can('claim.create')
   async build(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     const now = new Date();
     const files = await renderDossier(await dossierInputs(this.db, req.branchId, id), await this.branchName(req.branchId), now);
@@ -110,7 +110,7 @@ export class ClaimBatchesController {
 
   /** GET /claim-batches/:id/dossier/:name — tải một file của bộ hồ sơ (dựng lại từ dữ liệu hiện tại). */
   @Get('claim-batches/:id/dossier/:name')
-  @Can('claims.manage')
+  @Can('claim.view')
   async file(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string, @Res({ passthrough: true }) res: Res) {
     const v = await dossierInputs(this.db, req.branchId, id);
     if (v.batch.status === 'draft' || v.batch.status === 'cancelled') throw new DomainError('CLAIM_BATCH_NOT_BUILT', 'Đợt chưa tạo bộ hồ sơ.');
@@ -123,21 +123,21 @@ export class ClaimBatchesController {
 
   /** POST /claim-batches/:id/sent (Idempotency-Key) — người làm đã Gửi đến VF trên DMS: ghi VinFast nợ (CL). */
   @Post('claim-batches/:id/sent')
-  @Can('claims.manage')
+  @Can('claim.send')
   sent(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(claimBatchSentDto, body ?? {});
     return markBatchSent(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, batchId: id, userId: req.user.id, actor: req.user.username, dmsDcNo: dto.dmsDcNo, now: new Date() });
   }
 
   @Post('claim-batches/:id/reopen')
-  @Can('claims.manage')
+  @Can('claim.cancel')
   reopen(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(claimBatchReopenDto, body);
     return reopenBatch(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, batchId: id, userId: req.user.id, actor: req.user.username, reason: dto.reason, now: new Date() });
   }
 
   @Post('claim-batches/:id/cancel')
-  @Can('claims.manage')
+  @Can('claim.cancel')
   cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(claimBatchReopenDto, body);
     return cancelBatch(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, batchId: id, userId: req.user.id, actor: req.user.username, reason: dto.reason, now: new Date() });
@@ -146,7 +146,7 @@ export class ClaimBatchesController {
   // ---- file hóa đơn, tri ân
   /** POST /claim-files?kind=invoice|thanks (nhiều file PDF, trường `files`) — tự gắn theo số hóa đơn / số khung trong tên file. */
   @Post('claim-files')
-  @Can('claims.manage')
+  @Can('claim.create')
   @UseInterceptors(FilesInterceptor('files', 200, { limits: { fileSize: MAX } }))
   upload(@Req() req: Req, @UploadedFiles() files: Express.Multer.File[] | undefined, @Query('kind') kind: string) {
     if (kind !== 'invoice' && kind !== 'thanks') throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'kind phải là invoice hoặc thanks' });
@@ -155,7 +155,7 @@ export class ClaimBatchesController {
   }
 
   @Post('claim-files/:id/link')
-  @Can('claims.manage')
+  @Can('claim.create')
   link(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(z.object({ batchId: z.string().uuid(), vehicleSaleId: z.string().uuid() }), body);
     return linkClaimFile(this.db, { branchId: req.branchId, fileId: id, batchId: dto.batchId, vehicleSaleId: dto.vehicleSaleId, actor: req.user.username });
@@ -163,14 +163,14 @@ export class ClaimBatchesController {
 
   // ---- GSM
   @Get('gsm-claims')
-  @Can('claims.manage')
+  @Can('claim.view')
   gsm(@Req() req: Req) {
     return listGsm(this.db, req.branchId);
   }
 
   /** POST /gsm-claims/:no/book (Idempotency-Key) — GSM VinFast đã duyệt: ghi VinFast nợ (GS). */
   @Post('gsm-claims/:no/book')
-  @Can('claims.manage')
+  @Can('claim.create')
   book(@Req() req: Req, @Param('no') no: string) {
     return bookGsm(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, dmsGsmNo: no, userId: req.user.id, actor: req.user.username });
   }

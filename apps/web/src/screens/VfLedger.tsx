@@ -249,7 +249,7 @@ function OpenItems({ q = '', openForm = 0 }: { q?: string; openForm?: number }) 
   return (
     <div className="stack">
       {form && <PaymentForm preset={form} onClose={() => setForm(null)} onDone={() => (r.reload(), setPicked([]))} />}
-      {can('vf.ledger.manage') && <Button onClick={() => setForm(r.data!.filter((i) => picked.includes(k(i))))}>{picked.length ? `Ghi tiền cho ${picked.length} khoản đã chọn` : 'Ghi tiền với VinFast'}</Button>}
+      {can('vf_ledger.update') && <Button onClick={() => setForm(r.data!.filter((i) => picked.includes(k(i))))}>{picked.length ? `Ghi tiền cho ${picked.length} khoản đã chọn` : 'Ghi tiền với VinFast'}</Button>}
       <DataTable
         rows={r.data.filter((i) => matchText(q, [i.ref, i.name, ACCOUNT_LABEL[i.account], ...i.docNos]))}
         rowKey={k}
@@ -290,7 +290,7 @@ function PendingBook() {
   };
   if (r.error) return <ErrorBox error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
-  const manage = can('vf.ledger.manage');
+  const manage = can('vf_ledger.update');
   return (
     <div className="stack">
       {ok && <Notice tone="ok">{ok}</Notice>}
@@ -353,7 +353,7 @@ function PendingBook() {
           { key: 'n', label: 'GSM', render: (g) => g.dmsGsmNo },
           { key: 's', label: 'Trạng thái DMS', render: (g) => g.dmsStatus },
           { key: 'a', label: 'Số tiền', align: 'right', render: (g) => fmtMoney(g.amount) },
-          { key: 'b', label: '', render: (g) => can('claims.manage') && <Button onClick={() => book(`/gsm-claims/${encodeURIComponent(g.dmsGsmNo)}/book`, g.dmsGsmNo)}>Ghi sổ</Button> },
+          { key: 'b', label: '', render: (g) => can('claim.create') && <Button onClick={() => book(`/gsm-claims/${encodeURIComponent(g.dmsGsmNo)}/book`, g.dmsGsmNo)}>Ghi sổ</Button> },
         ]}
       />
     </div>
@@ -445,7 +445,7 @@ function ReconDetail({ id, onBack }: { id: string; onBack: () => void }) {
         ]}
       />
       <ErrorBox error={err} />
-      {recon.status === 'open' && can('vf.ledger.manage') && (
+      {recon.status === 'open' && can('vf_ledger.update') && (
         <div className="row">
           <Button onClick={() => answered(true)}>Đã bấm Đồng ý trên DMS</Button>
           <Button kind="secondary" onClick={() => answered(false)}>
@@ -486,7 +486,7 @@ function Recons() {
   if (open) return <ReconDetail id={open} onBack={() => (setOpen(null), r.reload())} />;
   return (
     <div className="stack">
-      {can('vf.ledger.manage') && (
+      {can('vf_ledger.update') && (
         <div className="card stack">
           <h2>Dán bảng đối soát từ DMS</h2>
           <p className="muted">Trên DMS mở Đối soát công nợ phải thu, bôi đen cả bảng, chép, dán vào đây.</p>
@@ -551,7 +551,7 @@ export function VfLedger() {
           </FilterGroup>
         }
         search={<SearchBar label="Tìm công nợ VinFast" placeholder="Theo mã DMS, mã khoản, số chứng từ, bước đang chờ…" value={q} onChange={setQ} />}
-        actions={can('vf.ledger.manage') && <Button onClick={() => (setTab('open'), setPay((n) => n + 1))}>+ Ghi tiền với VinFast</Button>}
+        actions={can('vf_ledger.update') && <Button onClick={() => (setTab('open'), setPay((n) => n + 1))}>+ Ghi tiền với VinFast</Button>}
       >
         {tab === 'owed' && <Owed q={q} />}
         {tab === 'open' && <OpenItems q={q} openForm={pay} />}

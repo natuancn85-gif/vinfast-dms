@@ -26,9 +26,18 @@ export async function dailyReport(db: Db, branchId: string, day: string) {
   const pay = await db
     .select({ dir: payments.direction, method: payments.method, v: sql<string>`sum(${payments.amount})` })
     .from(payments)
-    .where(and(eq(payments.branchId, branchId), gte(payments.createdAt, from), lt(payments.createdAt, to)))
+    // W40 (Gemini vòng 4): nộp tiền mặt vào ngân hàng là chuyển nội bộ, không tính là chi tiền mặt / thu chuyển khoản.
+    .where(and(eq(payments.branchId, branchId), gte(payments.createdAt, from), lt(payments.createdAt, to), sql`coalesce(${payments.source}, '') not in ('deposit_bank', 'vf_payment')`))
     .groupBy(payments.direction, payments.method);
-  const p = (dir: string, method: string) => s(pay.find((x) => x.dir === dir && x.method === method)?.v);
+  // W40 (Gemini vòng 5): tiền VinFast trả / trả tiền VinFast (chứng từ TV, kể cả bản hủy) không có dòng payments → lấy từ sổ tiền.
+  const vf = await db
+    .select({ a: moneyLedger.account, inn: sql<string>`coalesce(sum(greatest(${moneyLedger.amount}, 0)), 0)`, out: sql<string>`coalesce(sum(greatest(-${moneyLedger.amount}, 0)), 0)` })
+    .from(moneyLedger)
+    .innerJoin(documents, eq(documents.id, moneyLedger.docId))
+    .where(and(inDay, sql`${moneyLedger.account} in ('cash','bank')`, sql`(${documents.docType} = 'TV' or ${documents.reversesId} in (select id from documents where doc_type = 'TV'))`))
+    .groupBy(moneyLedger.account);
+  const v = (dir: 'in' | 'out', method: string) => s(vf.find((x) => x.a === method)?.[dir === 'in' ? 'inn' : 'out']);
+  const p = (dir: 'in' | 'out', method: string) => s(pay.find((x) => x.dir === dir && x.method === method)?.v).plus(v(dir, method));
   const [stock] = await db
     .select({ v: sql<string>`coalesce(sum(${stockLedger.value}), 0)` })
     .from(stockLedger)

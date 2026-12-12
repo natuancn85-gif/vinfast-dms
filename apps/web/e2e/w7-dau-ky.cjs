@@ -4,7 +4,7 @@
  * nên chạy lại bao nhiêu lần cũng được). Kiểm thêm ô ngày bắt đầu dùng hiện đúng.
  * Chạy: E2E_USER=chu E2E_PASS=<mật khẩu> node apps/web/e2e/w7-dau-ky.cjs
  */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.PW || 'playwright');
 const { join } = require('node:path');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -37,10 +37,11 @@ async function xlsx(path, rows) {
     ['KHW702', 'Khách Giả W7 Hai', '0900007002', '', 0],
   ]);
 
-  const b = await chromium.launch();
+  const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
+  p.on('dialog', (d) => void d.accept()); // W41: sửa (PUT/PATCH) hỏi "Lưu thay đổi?": người thật bấm OK
   const shot = (n) => SHOTS && p.screenshot({ path: `${SHOTS}/${n}`, fullPage: true, style: '.topbar{position:static!important}' });
   try {
     await p.goto(WEB_URL);
@@ -48,9 +49,9 @@ async function xlsx(path, rows) {
     await p.getByLabel('Mật khẩu').fill(E2E_PASS);
     await p.getByRole('button', { name: 'Đăng nhập' }).click();
     const pick = p.getByRole('button', { name: /N64703/ });
-    await pick.or(p.locator('.tiles').first()).waitFor();
+    await pick.or(p.locator('nav.w-menu, .tiles')).first().waitFor({ state: 'attached' });
     if (await pick.isVisible()) await pick.click();
-    await p.locator('.tiles').first().waitFor();
+    await p.locator('nav.w-menu, .tiles').first().waitFor({ state: 'attached' });
 
     await p.goto(`${WEB_URL}/#/opening`);
     await p.getByRole('heading', { name: '5. Ngày bắt đầu dùng phần mềm' }).waitFor();
@@ -61,6 +62,7 @@ async function xlsx(path, rows) {
     if (await partsCard.getByText('Đã xong').isVisible()) console.log('  (phụ tùng đầu kỳ đã ghi trước đó, bỏ qua bước 1)');
     else {
       await partsCard.getByRole('button', { name: 'Làm bước này' }).click();
+      await partsCard.locator('select option').first().waitFor({ state: 'attached' }); // chờ danh sách kho nhận tồn
       await p.getByLabel('File Hàng hóa KiotViet').setInputFiles(parts);
       await p.getByTestId('opening-preview').waitFor();
       await p.getByText(/Còn 1 dòng lỗi/).waitFor();
@@ -90,6 +92,7 @@ async function xlsx(path, rows) {
     if (errs.length) throw new Error(errs.join('\n'));
     console.log('W7 OK');
   } catch (e) {
+    if (SHOTS) await p.screenshot({ path: `${SHOTS}/w7-dau-ky-loi.png`, fullPage: true }).catch(() => {});
     console.error('W7 LỖI:', e.message, errs);
     process.exitCode = 1;
   } finally {

@@ -12,7 +12,7 @@ export class ReceivablesController {
 
   /** GET /api/v1/vf-receivables — Bảng tiền VinFast còn nợ chi nhánh đang chọn (tiền dạng chuỗi đồng). */
   @Get()
-  @Can('money.view')
+  @Can('vf_ledger.view', 'claim.view')
   async list(@Req() req: { branchId: string }) {
     const r = await loadReceivables(this.db, req.branchId, new Date());
     return {

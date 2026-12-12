@@ -161,6 +161,11 @@ describe.skipIf(!TEST_DB_URL)('T04: kho, chuyển kho, kiểm kê, so tồn DMS'
     await call('thukhogia', 'POST', '/inventory/counts', { warehouseId: wh['N64703:main'], kind: 'cycle', locationIds: [loc.A1] }, { key: id });
     const bad = await call('thukhogia', 'PUT', `/inventory/counts/${id}/entries`, { counts: [{ productCode: PART, locationId: loc.B1, qty: '1' }] });
     expect(bad.body.code).toBe('LOCATION_NOT_IN_COUNT');
+    // W43 (Gemini H3): mã không có trong danh mục không vào phiếu; ô xóa trắng (null) bỏ số đã đếm.
+    expect((await call('thukhogia', 'PUT', `/inventory/counts/${id}/entries`, { counts: [{ productCode: 'MA-RAC-G43', locationId: loc.A1, qty: '1' }] })).body.code).toBe('ITEM_NOT_FOUND');
+    await call('thukhogia', 'PUT', `/inventory/counts/${id}/entries`, { counts: [{ productCode: PART, locationId: loc.A1, qty: '9' }] });
+    const cleared = (await call('thukhogia', 'PUT', `/inventory/counts/${id}/entries`, { counts: [{ productCode: PART, locationId: loc.A1, qty: null }] })).body;
+    expect(cleared.find((l: any) => l.productCode === PART).countedQty).toBeNull();
     await call('thukhogia', 'PUT', `/inventory/counts/${id}/entries`, { counts: [{ productCode: PART, locationId: loc.A1, qty: '5' }] });
     await call('thukhogia', 'POST', `/inventory/counts/${id}/submit`);
     await call('chugia', 'POST', `/inventory/counts/${id}/decision`, { approve: true });

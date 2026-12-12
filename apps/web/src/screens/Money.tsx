@@ -119,7 +119,7 @@ function CashBook() {
       }
       search={<SearchBar label="Tìm phiếu" placeholder="Mã phiếu, người nộp / nhận, SĐT, mã giao dịch, số tiền, người lập, diễn giải…" value={text} onChange={setText} />}
       actions={
-        can('cash.collect') && (
+        can('cashbook.create') && (
           <>
             <Button onClick={() => setOpen('thu')}>+ Phiếu thu</Button>
             <Button onClick={() => setOpen('chi')}>+ Phiếu chi</Button>

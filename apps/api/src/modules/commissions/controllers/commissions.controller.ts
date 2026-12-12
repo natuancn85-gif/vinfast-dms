@@ -37,52 +37,52 @@ export class CommissionsController {
   constructor(@Inject(DB) private readonly db: Db) {}
 
   @Get('tables')
-  @Can('money.view')
+  @Can('commission.view')
   tables(@Req() req: Req) {
     return listTables(this.db, req.branchId);
   }
 
   @Post('tables')
-  @Can('users.manage')
+  @Can('commission.update')
   create(@Req() req: Req, @Body() body: unknown) {
     return saveTable(this.db, actor(req), null, parseBody(tableDto, body));
   }
 
   @Put('tables/:id')
-  @Can('users.manage')
+  @Can('commission.update')
   update(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return saveTable(this.db, actor(req), id, parseBody(tableDto, body));
   }
 
   /** GET /commissions/rules?tables=id1,id2 */
   @Get('rules')
-  @Can('money.view')
+  @Can('commission.view')
   rules(@Req() req: Req, @Query('tables') tables = '') {
     const ids = tables.split(',').filter((x) => /^[0-9a-f-]{36}$/i.test(x));
     return tableRules(this.db, req.branchId, ids);
   }
 
   @Put('tables/:id/rules')
-  @Can('users.manage')
+  @Can('commission.update')
   saveRules(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return saveRules(this.db, actor(req), id, parseBody(rulesDto, body).rules);
   }
 
   @Get('staff')
-  @Can('money.view')
+  @Can('commission.view')
   staff(@Req() req: Req) {
     return staffTables(this.db, req.branchId);
   }
 
   @Put('staff/:userId')
-  @Can('users.manage')
+  @Can('commission.update')
   setStaff(@Req() req: Req, @Param('userId', ParseUUIDPipe) userId: string, @Body() body: unknown) {
     return setStaffTable(this.db, actor(req), userId, parseBody(staffDto, body).tableId);
   }
 
   /** GET /commissions/report?from=YYYY-MM-DD&to=YYYY-MM-DD */
   @Get('report')
-  @Can('money.view')
+  @Can('report.commission')
   report(@Req() req: Req, @Query('from') from?: string, @Query('to') to?: string) {
     const today = vnDay(new Date());
     const f = from ?? `${today.slice(0, 8)}01`;

@@ -7,6 +7,8 @@ export interface TokenClaims {
   exp: number; // giây
   /** W21: dấu của mật khẩu lúc đăng nhập; đổi / đặt lại mật khẩu → token cũ hết hiệu lực ngay. */
   pv: string;
+  /** W41: phiên đăng nhập (user_sessions.id): đăng xuất / thu hồi thiết bị → token hết hiệu lực ngay. Token cũ không có. */
+  sid?: string;
 }
 
 export const passwordStamp = (passwordHash: string) => createHash('sha256').update(passwordHash).digest('base64url').slice(0, 16);

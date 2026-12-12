@@ -80,7 +80,8 @@ export async function issueLines(q: Q, warehouseId: string, productCode: string,
 export async function warehouseStock(q: Q, warehouseId: string, o: { text?: string; withValue: boolean }) {
   const conds = [eq(stockLedger.warehouseId, warehouseId)];
   const t = o.text?.trim();
-  if (t) conds.push(sql`(${stockLedger.productCode} ilike ${'%' + t + '%'} or ${stockLedger.serial} ilike ${'%' + t + '%'})`);
+  const like = `%${(t ?? '').replace(/[\\%_]/g, (x) => '\\' + x)}%`; // W43: thoát \ % _ (gõ \ từng làm máy chủ lỗi)
+  if (t) conds.push(sql`(${stockLedger.productCode} ilike ${like} or ${stockLedger.serial} ilike ${like})`);
   const rows = await q
     .select({ productCode: stockLedger.productCode, itemKind: stockLedger.itemKind, serial: stockLedger.serial, qty: sql<string>`sum(${stockLedger.qty})`, value: sql<string>`sum(${stockLedger.value})` })
     .from(stockLedger)

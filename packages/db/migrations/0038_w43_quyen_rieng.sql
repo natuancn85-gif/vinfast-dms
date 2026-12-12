@@ -1,0 +1,1 @@
+ALTER TABLE "user_branch_roles" ADD COLUMN "extra_permissions" text[] DEFAULT '{}'::text[] NOT NULL;

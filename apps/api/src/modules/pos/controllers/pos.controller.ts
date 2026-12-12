@@ -8,7 +8,7 @@ import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
-import { AuthService, type CurrentUser } from '../../platform/index.js';
+import { assertSaleFields, AuthService, type CurrentUser } from '../../platform/index.js';
 import { cancelSale, createSale, returnSale, saleDetail, salesOfDay, setInvoice } from '../services/pos.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
@@ -26,9 +26,10 @@ export class PosController {
 
   /** POST /api/v1/pos/sales (Idempotency-Key) — bán, thu tiền vào ca. */
   @Post()
-  @Can('sales.manage')
+  @Can('invoice.create')
   async create(@Req() req: Req, @Body() body: unknown) {
     const dto = parseBody(createSaleDto, body);
+    assertSaleFields(await this.auth.permsAt(req.user.id, req.branchId), { userId: req.user.id, priceBookId: dto.priceBookId, discounts: dto.lines.map((l) => l.discount), sellerId: dto.sellerId });
     return createSale(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.can(req, 'approve.manager'), dto, now: new Date() });
   }
 
@@ -39,14 +40,14 @@ export class PosController {
 
   /** POST /api/v1/pos/sales/:id/return (Idempotency-Key) — khách trả lại một phần; nhân viên cần quản lý duyệt. */
   @Post(':id/return')
-  @Can('cash.collect')
+  @Can('return.create')
   async returnLines(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const dto = parseBody(saleReturnDto, body);
     return returnSale(this.db, this.engine, { key: idempotencyKey(req.headers), saleId: id, branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.can(req, 'approve.manager'), dto, now: new Date() });
   }
 
   @Get()
-  @Can('sales.manage')
+  @Can('invoice.view')
   list(@Req() req: Req, @Query('day') day?: string) {
     if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
     return salesOfDay(this.db, req.branchId, day ?? vnDay(new Date()));
@@ -54,24 +55,24 @@ export class PosController {
 
   /** GET /api/v1/pos/sales/:id — W27: chi tiết hóa đơn bán đồ. */
   @Get(':id')
-  @Can('sales.manage')
+  @Can('invoice.view')
   detail(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     return saleDetail(this.db, req.branchId, id);
   }
 
   /** POST /api/v1/pos/sales/:id/cancel (Idempotency-Key) — hủy = chứng từ đảo, trả tiền ra ca người hủy. */
   @Post(':id/cancel')
-  @Can('docs.cancel')
+  @Can('invoice.cancel')
   cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return cancelSale(this.db, this.engine, { saleId: id, key: idempotencyKey(req.headers), branchId: req.branchId, ...(({ reason, refundBankRef }) => ({ reason, refundBankRef }))(parseBody(cancelDto, body)), userId: req.user.id, actor: req.user.username });
   }
 
   /** PATCH /api/v1/pos/sales/:id/invoice — ghi số hóa đơn điện tử. */
   @Patch(':id/invoice')
-  @Can('sales.manage')
+  @Can('invoice.update_extra')
   async invoice(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { invoiceNo } = parseBody(invoiceDto, body);
-    const canManage = await this.can(req, 'docs.cancel');
+    const canManage = await this.can(req, 'invoice.cancel');
     if (invoiceNo === null && !canManage) throw new DomainError('FORBIDDEN', 'Chỉ quản lý gỡ được số hóa đơn.', 403);
     return setInvoice(this.db, { saleId: id, branchId: req.branchId, invoiceNo, canManage, actor: req.user.username });
   }

@@ -3,3 +3,4 @@ export { matchPartsStock, matchWarehouseScooters, PART_ALERTS, VEHICLE_ALERTS } 
 export { branchWarehouse, ensureGiftWarehouses, issueLines, lockStocks, partsOnHand, qtyIn, serialCard, vehiclesInStock, warehouseOf, whereIsSerial } from './services/stock.service.js';
 export { createTransfer, receiveTransfer, tidyWarehouses } from './services/transfer.service.js';
 export { countDiffValue, decideCount, openCount, recordCount, submitCount } from './services/count.service.js';
+export { splitValue } from './services/inventory-rules.js';

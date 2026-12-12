@@ -25,7 +25,8 @@ export async function dashboard(db: Db, p: { branchIds: string[]; from: string; 
   const cash = (await db.execute<{ cash: string; bank: string }>(sql`
     select coalesce(sum(case when direction = 'in' then amount else -amount end) filter (where method = 'cash'), 0)::text cash,
            coalesce(sum(case when direction = 'in' then amount else -amount end) filter (where method = 'bank'), 0)::text bank
-    from payments where branch_id in (${ids}) and source not in ('method_fix', 'deposit_bank') and ${inRange(sql`created_at`)}`)).rows[0]!;
+    from payments where branch_id in (${ids}) and source not in ('deposit_bank', 'vf_payment') and ${inRange(sql`created_at`)}`)).rows[0]!;
+  // W40 (Gemini vòng 9): tính cả dòng sửa hình thức (dòng đảo hình thức cũ + dòng hình thức mới) để tiền mặt / chuyển khoản đúng như sổ quỹ.
 
   const daily = await db.execute<{ day: string; veh: string; goods: string; ws: string }>(sql`
     with d as (select generate_series(${p.from}::date, ${p.to}::date, '1 day')::date as day)
@@ -50,7 +51,8 @@ export async function dashboard(db: Db, p: { branchIds: string[]; from: string; 
       select salesperson_id as uid, count(*) as vehicles, sum(total - extras_total) as veh, sum(extras_total) as goods
       from vehicle_sales where branch_id in (${ids}) and status <> 'cancelled' and ${inRange(sql`created_at`)} group by salesperson_id),
     r as (
-      select created_by as uid, sum(total) as goods from retail_sales where branch_id in (${ids}) and status = 'posted' and ${inRange(sql`created_at`)} group by created_by)
+      -- W40 (Gemini vòng 4): doanh số theo người bán (seller_id, như hoa hồng); chưa chọn người bán thì tính cho người lập.
+      select coalesce(seller_id, created_by) as uid, sum(total) as goods from retail_sales where branch_id in (${ids}) and status = 'posted' and ${inRange(sql`created_at`)} group by 1)
     select u.id, u.full_name as name, coalesce(v.vehicles, 0)::text vehicles, coalesce(v.veh, 0)::text veh, (coalesce(v.goods, 0) + coalesce(r.goods, 0))::text goods
     from users u left join v on v.uid = u.id left join r on r.uid = u.id
     where v.uid is not null or r.uid is not null

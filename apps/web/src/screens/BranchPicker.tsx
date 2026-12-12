@@ -14,7 +14,7 @@ export function BranchPicker() {
             {b.name} ({b.dealerCode})
           </Button>
         ))}
-        <Button kind="ghost" onClick={logout}>
+        <Button kind="ghost" onClick={() => logout()}>
           {vi.auth.logout}
         </Button>
       </div>

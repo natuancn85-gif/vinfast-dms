@@ -21,7 +21,9 @@ async function rowsOfBatch(tx: Tx, screen: string, batchId: string): Promise<{ k
     return { kind: 'retail', rows: r.map((x) => ({ productCode: x.productCode, productName: x.productName, category: null, uom: null, price: moneyFromDb(x.retailPrice) })) };
   }
   const r = await tx.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.lastBatchId, batchId));
-  return { kind: 'wholesale', rows: r.map((x) => ({ productCode: x.productCode, productName: x.productName, category: x.category, uom: x.uom, price: moneyFromDb(x.wholesalePrice) })) };
+  // W40 (Gemini vòng 12): dòng DO có số khung mà ngành hàng trống → là xe (tạo mã theo số khung, không theo số lượng).
+  return { kind: 'wholesale', rows: r.map((x) => ({ productCode: x.productCode, productName: x.productName,
+      category: x.category || (x.vin ? 'Xe máy điện' : null), uom: x.uom, price: moneyFromDb(x.wholesalePrice) })) };
 }
 
 export async function matchCatalog(e: DmsUpsertedEvent): Promise<DmsMatchResult> {

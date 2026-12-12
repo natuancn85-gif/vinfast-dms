@@ -12,7 +12,7 @@ export class DmsGatewayController {
 
   /** GET /api/v1/dms-imports — 50 file DMS thả gần nhất của chi nhánh (màn hình "Việc DMS hôm nay"). */
   @Get()
-  @Can('dms.import')
+  @Can('dms.view')
   recent(@Req() req: { branchId: string }) {
     return this.imports.recent(req.branchId);
   }

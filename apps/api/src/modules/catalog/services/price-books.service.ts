@@ -4,11 +4,13 @@
  * Tạo bảng có thể lấy sẵn giá chung ± % (VD bán buôn = giá lẻ − 5%). Bán hàng chọn bảng giá: mã có trong bảng lấy giá bảng.
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { items, priceBookItems, priceBooks, type Db } from '@vin/db';
+import { items, priceBookItems, priceBooks, type Db, type Tx } from '@vin/db';
 import { Decimal } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
-import { companyOf, pricesAt } from './catalog.service.js';
+import { hasBranchPermission } from '../../approvals/index.js';
+import { companyOf, priceRows, pricesAt } from './catalog.service.js';
+import { dropPct, priceDropRef, PRICE_DROP_OWNER_PCT } from './catalog-rules.js';
 
 export interface PriceBookIn {
   name: string;
@@ -19,6 +21,48 @@ export interface PriceBookIn {
   note?: string | null;
   /** Chỉ khi tạo: lấy giá chung của mọi mã đang bán, cộng / trừ % (làm tròn nghìn đồng). */
   copyPct?: number;
+}
+
+/**
+ * W40 (kiểm toán Gemini vòng 1): bảng giá riêng thấp hơn giá chung quá 10% = hạ giá → chỉ chủ đại lý (như đặt giá thường, W13).
+ * Trước đây tạo bảng "copyPct −50" hoặc đặt giá bảng rất thấp rồi bán theo bảng là né được cả chặn hạ giá lẫn duyệt giảm giá.
+ */
+async function assertBookDrops(tx: Tx, branchId: string, userId: string, lines: { itemId: string; code: string; price: Decimal }[], targets: string[] = [branchId]) {
+  if (!lines.length) return;
+  // W40 (Gemini vòng 5): so cả với giá riêng chi nhánh (mã chỉ có giá chi nhánh cũng bị kiểm), lấy giá cao hơn làm mốc; giá 0đ luôn cần chủ.
+  const ids = lines.map((l) => l.itemId);
+  const gen = await pricesAt(tx, ids, { branchId: null, at: new Date() });
+  // W40 (Gemini vòng 6): mốc = giá cao nhất giữa giá chung và giá riêng của MỌI chi nhánh bảng áp dụng.
+  const owns = await Promise.all([...new Set([branchId, ...targets])].map((b) => pricesAt(tx, ids, { branchId: b, at: new Date() })));
+  // W43 (Gemini H7): mốc tính cả giá cao nhất 30 ngày (như sửa giá chung) — hạ giá chung 10% rồi lập bảng giá hạ thêm 10%
+  // không còn lọt (trước đây bảng giá chỉ so với giá đang bán).
+  const now = new Date();
+  const hist = await priceRows(tx, ids, 'retail');
+  const scopes = [null, ...new Set([branchId, ...targets])];
+  const ref = (id: string) =>
+    [gen.get(id), ...owns.map((o) => o.get(id)), ...scopes.map((b) => priceDropRef(hist.get(id) ?? [], b, now))].reduce<Decimal | null>((m, v) => (v ? (m ? Decimal.max(m, v) : v) : m), null);
+  const big = lines.filter((l) => l.price.lte(0) || dropPct(ref(l.itemId), l.price) > PRICE_DROP_OWNER_PCT);
+  if (!big.length || (await hasBranchPermission(tx, userId, branchId, 'approve.owner'))) return;
+  throw new DomainError(
+    'PRICE_DROP_NEEDS_OWNER',
+    `Giá bảng bằng 0đ hoặc thấp hơn giá đang bán quá ${PRICE_DROP_OWNER_PCT}%: ${big
+      .slice(0, 5)
+      .map((l) => `${l.code} ${ref(l.itemId)?.toFixed(0) ?? "chưa có giá"}đ → ${l.price.toFixed(0)}đ`)
+      .join('; ')}. Nhờ chủ đại lý đặt giá này.`,
+    403,
+  );
+}
+
+/** W40 (Gemini vòng 6): bảng giá áp cho chi nhánh nào thì người sửa phải có quyền đặt giá ở chi nhánh đó (trống = mọi chi nhánh). */
+async function bookTargets(tx: Tx, companyId: string, branchIds: string[]) {
+  if (branchIds.length) return branchIds;
+  const r = await tx.execute<{ id: string }>(sql`select id from branches where company_id = ${companyId}`);
+  return r.rows.map((x) => x.id);
+}
+async function assertBookScope(tx: Tx, userId: string, targets: string[]) {
+  for (const b of targets)
+    if (!(await hasBranchPermission(tx, userId, b, 'pricebook.update')))
+      throw new DomainError('PRICE_BOOK_SCOPE', 'Bảng giá áp cho chi nhánh bạn không được đặt giá. Chọn đúng chi nhánh của mình hoặc nhờ chủ đại lý.', 403);
 }
 
 async function assertBranches(db: Db, companyId: string, ids: string[]) {
@@ -63,15 +107,24 @@ export async function createPriceBook(db: Db, branchId: string, dto: PriceBookIn
   return db.transaction(async (tx) => {
     const [dup] = await tx.select({ id: priceBooks.id }).from(priceBooks).where(and(eq(priceBooks.companyId, companyId), eq(priceBooks.name, dto.name)));
     if (dup) throw new DomainError('PRICE_BOOK_NAME_TAKEN', `Đã có bảng giá "${dto.name}".`, 409);
+    const targets = await bookTargets(tx, companyId, dto.branchIds ?? []);
+    await assertBookScope(tx, userId, targets);
     const [b] = await tx
       .insert(priceBooks)
       .values({ companyId, name: dto.name, active: dto.active ?? true, validFrom: dto.validFrom ?? null, validTo: dto.validTo ?? null, branchIds: dto.branchIds ?? [], note: dto.note ?? null, createdBy: userId })
       .returning();
     let copied = 0;
     if (dto.copyPct !== undefined) {
-      const list = await tx.select({ id: items.id }).from(items).where(and(eq(items.companyId, companyId), eq(items.active, true), sql`${items.kind} <> 'vehicle'`));
+      const list = await tx.select({ id: items.id, code: items.productCode }).from(items).where(and(eq(items.companyId, companyId), eq(items.active, true), sql`${items.kind} <> 'vehicle'`));
       const prices = await pricesAt(tx, list.map((i) => i.id), { branchId: null, at: new Date() });
-      const rows = [...prices].map(([itemId, p]) => ({ bookId: b!.id, itemId, price: p.times(new Decimal(100).plus(dto.copyPct!)).div(100).div(1000).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(1000).toFixed(0), updatedBy: userId }));
+      // W40 (kiểm toán Gemini vòng 2): làm tròn nghìn đồng chỉ khi giá từ 1.000đ; hàng vài trăm đồng (ốc, long đen) làm tròn
+      // đồng, không thành 0đ (trước đây 400đ → 0đ = bán không lấy tiền).
+      const adj = (p: Decimal) => {
+        const v = p.times(new Decimal(100).plus(dto.copyPct!)).div(100);
+        return (v.gte(1000) ? v.div(1000).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(1000) : v.toDecimalPlaces(0, Decimal.ROUND_HALF_UP)).toFixed(0);
+      };
+      const rows = [...prices].filter(([, p]) => p.gt(0)).map(([itemId, p]) => ({ bookId: b!.id, itemId, price: adj(p), updatedBy: userId })).filter((r) => r.price !== '0');
+      await assertBookDrops(tx, branchId, userId, rows.map((r) => ({ itemId: r.itemId, code: list.find((i) => i.id === r.itemId)!.code, price: new Decimal(r.price) })), targets);
       for (let i = 0; i < rows.length; i += 500) await tx.insert(priceBookItems).values(rows.slice(i, i + 500));
       copied = rows.length;
     }
@@ -80,12 +133,22 @@ export async function createPriceBook(db: Db, branchId: string, dto: PriceBookIn
   });
 }
 
-export async function updatePriceBook(db: Db, branchId: string, id: string, dto: Partial<PriceBookIn>, actor: string) {
+export async function updatePriceBook(db: Db, branchId: string, id: string, dto: Partial<PriceBookIn>, actor: string, userId?: string) {
   const companyId = await companyOf(db, branchId);
   if (dto.branchIds) await assertBranches(db, companyId, dto.branchIds);
   return db.transaction(async (tx) => {
     const [old] = await tx.select().from(priceBooks).where(and(eq(priceBooks.id, id), eq(priceBooks.companyId, companyId)));
     if (!old) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
+    if (userId) {
+      await assertBookScope(tx, userId, await bookTargets(tx, companyId, old.branchIds));
+      if (dto.branchIds) {
+        const targets = await bookTargets(tx, companyId, dto.branchIds);
+        await assertBookScope(tx, userId, targets);
+        // W40 (Gemini vòng 7): thêm chi nhánh áp dụng → giá trong bảng phải qua lại mốc hạ giá của chi nhánh mới.
+        const rows = await tx.select({ itemId: priceBookItems.itemId, price: priceBookItems.price, code: items.productCode }).from(priceBookItems).innerJoin(items, eq(items.id, priceBookItems.itemId)).where(eq(priceBookItems.bookId, id));
+        await assertBookDrops(tx, branchId, userId, rows.map((r) => ({ itemId: r.itemId, code: r.code, price: new Decimal(r.price) })), targets);
+      }
+    }
     if (dto.name && dto.name !== old.name) {
       const [dup] = await tx.select({ id: priceBooks.id }).from(priceBooks).where(and(eq(priceBooks.companyId, companyId), eq(priceBooks.name, dto.name)));
       if (dup) throw new DomainError('PRICE_BOOK_NAME_TAKEN', `Đã có bảng giá "${dto.name}".`, 409);
@@ -103,13 +166,32 @@ export async function setBookPrices(db: Db, branchId: string, id: string, lines:
   return db.transaction(async (tx) => {
     const [b] = await tx.select().from(priceBooks).where(and(eq(priceBooks.id, id), eq(priceBooks.companyId, companyId)));
     if (!b) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
+    const targets = await bookTargets(tx, companyId, b.branchIds);
+    await assertBookScope(tx, userId, targets);
     const codes = [...new Set(lines.map((l) => l.productCode))];
     const found = await tx.select({ id: items.id, code: items.productCode }).from(items).where(and(eq(items.companyId, companyId), inArray(items.productCode, codes)));
     const byCode = new Map(found.map((f) => [f.code, f.id]));
     const missing = codes.filter((c) => !byCode.has(c));
     if (missing.length) throw new DomainError('ITEM_NOT_FOUND', `Không có mã: ${missing.slice(0, 5).join(', ')}.`, 404);
+    await assertBookDrops(
+      tx,
+      branchId,
+      userId,
+      lines.filter((l) => l.price !== null && l.price !== '').map((l) => ({ itemId: byCode.get(l.productCode)!, code: l.productCode, price: new Decimal(l.price!) })),
+      targets,
+    );
     let saved = 0;
     let removed = 0;
+    // W43: giá trước khi sửa của các mã được sửa, ghi vào lịch sử.
+    const ids = lines.map((l) => byCode.get(l.productCode)!);
+    const old = ids.length ? await tx.select({ itemId: priceBookItems.itemId, price: priceBookItems.price }).from(priceBookItems).where(and(eq(priceBookItems.bookId, id), inArray(priceBookItems.itemId, ids))) : [];
+    const oldBy = new Map(old.map((x) => [x.itemId, x.price]));
+    const priceBefore: Record<string, string | null> = {};
+    const priceAfter: Record<string, string | null> = {};
+    for (const l of lines) {
+      priceBefore[l.productCode] = oldBy.get(byCode.get(l.productCode)!) ?? null;
+      priceAfter[l.productCode] = l.price === null || l.price === '' ? null : l.price;
+    }
     for (const l of lines) {
       const itemId = byCode.get(l.productCode)!;
       if (l.price === null || l.price === '') {
@@ -123,7 +205,7 @@ export async function setBookPrices(db: Db, branchId: string, id: string, lines:
         saved++;
       }
     }
-    await audit(tx, { actor, action: 'set_prices', entity: 'price_books', entityId: id, after: { saved, removed } });
+    await audit(tx, { actor, action: 'set_prices', entity: 'price_books', entityId: id, before: { prices: priceBefore }, after: { saved, removed, prices: priceAfter } });
     return { saved, removed };
   });
 }

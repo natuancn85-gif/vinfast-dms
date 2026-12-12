@@ -10,7 +10,7 @@
  * Khi có `01-mo-hinh-du-lieu.md`: đối chiếu lại tên bảng, cột.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, index, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, index, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export const money = (name: string) => numeric(name, { precision: 18, scale: 0 });
 export const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -25,6 +25,8 @@ export const companies = pgTable('companies', {
   taxCode: text('tax_code').notNull().unique(),
   name: text('name').notNull(),
   address: text('address'),
+  /** W41: khóa sổ đến hết ngày này (giờ VN): không tạo, không hủy chứng từ của ngày đã khóa, kể cả chủ đại lý. Trống = chưa khóa. */
+  booksLockedUntil: date('books_locked_until', { mode: 'string' }),
   createdAt: created(),
 });
 
@@ -39,6 +41,8 @@ export const branches = pgTable('branches', {
   hasWorkshop: boolean('has_workshop').notNull().default(false),
   /** Ngày bắt đầu bật cảnh báo "chỉ có trên DMS" (sau khi dọn lệnh treo cũ). Trống = chưa bật. */
   dmsAlertsFrom: ts('dms_alerts_from'),
+  /** W40: tiền mặt cuối ca nộp kế toán vào 'cash' (quỹ tiền mặt) hay 'bank' (nộp ngân hàng). */
+  cashHandoverMethod: text('cash_handover_method').notNull().default('cash'),
   createdAt: created(),
 });
 
@@ -94,8 +98,13 @@ export const auditLog = pgTable(
     entityId: text('entity_id'),
     before: jsonb('before'),
     after: jsonb('after'),
+    /** W41: người làm (id), chi nhánh đang làm việc, địa chỉ IP, trình duyệt lúc thao tác. Dòng cũ để trống. */
+    userId: uuid('user_id'),
+    branchId: uuid('branch_id'),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
   },
-  (t) => [index('audit_log_entity_idx').on(t.entity, t.entityId, t.at)],
+  (t) => [index('audit_log_entity_idx').on(t.entity, t.entityId, t.at), index('audit_log_at_idx').on(t.at)],
 );
 
 /** Trung tâm cảnh báo (Bảng lệch). Mã theo `04-danh-muc-canh-bao.md`. Một cảnh báo mở cho mỗi (mã, đối tượng). */

@@ -218,7 +218,7 @@ export function WarehousePick({ value, onChange }: { value: string; onChange: (n
             {t.name}
           </option>
         ))}
-        {can('org.manage') && <option value="+">+ Thêm kho mới (mọi chi nhánh)…</option>}
+        {can('branch.update') && <option value="+">+ Thêm kho mới (mọi chi nhánh)…</option>}
       </Select>
     </span>
   );

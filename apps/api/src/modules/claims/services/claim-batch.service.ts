@@ -26,7 +26,8 @@ import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch } from '../../cash/index.js';
 import type { PostingEngine } from '../../ledger/index.js';
-import { audit } from '../../platform/index.js';
+import { audit, snapshot } from '../../platform/index.js';
+import { hasBranchPermission, requireApproval } from '../../approvals/index.js';
 import {
   CLAIM_ALERTS,
   claimAlerts,
@@ -48,7 +49,7 @@ const EDITABLE = ['draft', 'built', 'rejected'] as const;
 
 export async function setClaimPolicy(
   db: Db,
-  p: { branchId: string; userId: string; actor: string; dto: { code: string; name: string; modelPrefix?: string; amount: string; validFrom: string; validTo?: string; needsThanks: boolean; note?: string } },
+  p: { branchId: string; userId: string; actor: string; dto: { code: string; name: string; modelPrefix?: string; amount: string; validFrom: string; validTo?: string; needsThanks: boolean; note?: string; approvalId?: string } },
 ) {
   const companyId = await companyOfBranch(db, p.branchId);
   if (p.dto.validTo && p.dto.validTo < p.dto.validFrom) throw new DomainError('CLAIM_POLICY_DATES', 'Ngày hết hạn phải sau ngày bắt đầu.');
@@ -66,6 +67,22 @@ export async function setClaimPolicy(
       createdBy: p.userId,
     };
     const { companyId: _c, createdBy: _b, ...set } = v;
+    // W43 (người thử 09/12): tiền giảm theo chương trình VinFast không tính vào ngưỡng ưu đãi bán xe (VinFast trả lại).
+    // Quản lý tự tạo chương trình giả rồi áp cho đơn = giảm giá không ai duyệt. Thêm mới hoặc đổi tiền / mẫu xe / ngày → chủ đại lý duyệt.
+    const [old] = await tx.select().from(claimPolicies).where(and(eq(claimPolicies.companyId, companyId), eq(claimPolicies.code, v.code))).for('update');
+    const changed = !old || old.amount !== v.amount || (old.modelPrefix ?? null) !== v.modelPrefix || old.validFrom !== v.validFrom || (old.validTo ?? null) !== v.validTo;
+    if (changed)
+      await requireApproval(tx, {
+        branchId: p.branchId,
+        userId: p.userId,
+        canApprove: await hasBranchPermission(tx, p.userId, p.branchId, 'approve.manager'),
+        approvalId: p.dto.approvalId,
+        kind: 'vf_program',
+        amount: new Decimal(v.amount),
+        summary: `Chương trình VinFast ${v.code}: giảm ${v.amount}đ mỗi xe, ${v.modelPrefix ? `mã xe ${v.modelPrefix}` : 'mọi mẫu xe'}, từ ${v.validFrom}${v.validTo ? ` đến ${v.validTo}` : ', chưa có hạn'}`,
+        code: 'VF_PROGRAM_NEEDS_OWNER',
+        message: 'Thêm hoặc đổi tiền, mẫu xe, ngày của chương trình VinFast cần quản lý duyệt.',
+      });
     const [r] = await tx.insert(claimPolicies).values(v).onConflictDoUpdate({ target: [claimPolicies.companyId, claimPolicies.code], set }).returning();
     await audit(tx, { actor: p.actor, action: 'upsert', entity: 'claim_policies', entityId: r!.id, after: set });
     return r!;
@@ -252,6 +269,9 @@ export async function uploadClaimFiles(db: Db, p: { branchId: string; userId: st
       .from(claimBatchLines)
       .innerJoin(claimBatches, eq(claimBatches.id, claimBatchLines.batchId))
       .where(and(eq(claimBatches.branchId, p.branchId), inArray(claimBatches.status, [...EDITABLE])));
+    // W43 (Gemini vòng 3): một xe có thể nằm ở nhiều đợt đang mở (đợt khác bỏ tick) → gắn file vào dòng ĐANG TICK
+    // (Map giữ dòng sau cùng: đưa dòng đang tick xuống cuối).
+    open.sort((a, b) => Number(a.l.included) - Number(b.l.included));
     const byInvoice = new Map(open.filter((x) => x.l.invoiceNo).map((x) => [x.l.invoiceNo!, x.l]));
     const byVin = new Map(open.map((x) => [x.l.vin, x.l]));
     const out: { fileName: string; status: 'linked' | 'unmatched' | 'duplicate' | 'not_pdf'; vin?: string; invoiceNo?: string; fileId?: string }[] = [];
@@ -386,7 +406,7 @@ export async function reopenBatch(db: Db, engine: PostingEngine, p: { key: strin
       .set({ status: 'draft', sentDocId: null, dossier: null, dmsDcNo: null, dmsStatus: null, dmsReason: null, prevDcNos, reopenReason: p.reason, updatedAt: p.now })
       .where(eq(claimBatches.id, b.id));
     await refreshBatch(tx, b.id);
-    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'reopen', entity: 'claim_batches', entityId: b.id, before: snapshot(b), after: { reason: p.reason } });
     return batchView(tx, p.branchId, b.id);
   });
 }
@@ -415,7 +435,7 @@ export async function cancelBatch(db: Db, engine: PostingEngine, p: { key: strin
     if (b.sentDocId) await assertBatchUnpaid(tx, b);
     if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Hủy đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
     await tx.update(claimBatches).set({ status: 'cancelled', sentDocId: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
-    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'claim_batches', entityId: b.id, after: { reason: p.reason } });
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'claim_batches', entityId: b.id, before: snapshot(b), after: { status: 'cancelled', reason: p.reason } });
     await syncClaimAlerts(tx, p.branchId, p.now);
     const [fresh] = await tx.select().from(claimBatches).where(eq(claimBatches.id, b.id));
     return { batch: fresh!, duplicate: false };

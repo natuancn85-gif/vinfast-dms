@@ -68,4 +68,11 @@ describe('Che dữ liệu khách trước khi gửi AI', () => {
     expect(maskText('anh NGUYỄN hỏi xe')).toBe('anh [tên đã che] hỏi xe');
     expect(maskText('Xe VF EVO 200 LITE, mã DO')).toBe('Xe VF EVO 200 LITE, mã DO');
   });
+  it('W43 (Gemini G2): tên gõ không dấu / in hoa không dấu và SĐT ngăn bằng / _ cũng che', () => {
+    expect(maskNames('Kiểm tra công nợ của NGUYEN VAN A nhé', ['Nguyễn Văn A'])).toBe('Kiểm tra công nợ của [tên khách đã che] nhé');
+    expect(maskNames('nguyen van an va Nguyễn Văn An', ['Nguyễn Văn An'])).toBe('[tên khách đã che] va [tên khách đã che]');
+    expect(maskNames('anh Annam', ['An'])).toBe('anh Annam');
+    expect(maskText('SĐT 0912/345/678 hoặc 0912_345_678')).toBe('SĐT [SĐT đã che] hoặc [SĐT đã che]');
+    expect(maskText('DO 6013069398, còn 28500000đ')).toBe('DO 6013069398, còn 28500000đ');
+  });
 });

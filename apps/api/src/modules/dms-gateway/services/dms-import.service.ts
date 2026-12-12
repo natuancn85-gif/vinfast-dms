@@ -3,7 +3,8 @@
  * Không gọi DMS, không ghi gì lên DMS.
  */
 import { createHash } from 'node:crypto';
-import { and, desc, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   branches,
   dmsDeliveryOrderLines,
@@ -44,6 +45,9 @@ export interface ImportSummary {
   alerts: Alert[];
 }
 
+/** W40 (Gemini vòng 6): thả lại file không có Mã đại lý (chi nhánh trống) không xóa chi nhánh đã gắn của dòng cũ. */
+const keepBranch = (col: AnyPgColumn) => sql`coalesce(excluded.branch_id, ${col})`;
+
 export class DmsImportError extends Error {
   constructor(
     readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_BRANCH_CONFIRM' | 'DMS_FILE_MULTI_DEALER',
@@ -55,6 +59,21 @@ export class DmsImportError extends Error {
 }
 
 const keyOf = (...parts: unknown[]) => parts.map((p) => (p == null ? '' : String(p))).join('|');
+/**
+ * W40 (kiểm toán Gemini vòng 1): file không có cột / ô "STT" mà một chứng từ có 2 dòng cùng mã (VD hàng bán + hàng khuyến mãi)
+ * thì khóa dòng trùng → dòng sau ghi đè dòng trước, mất dòng. Lần gặp đầu giữ khóa cũ (tương thích bản sao đã có),
+ * lần sau thêm "#2", "#3"… theo thứ tự trong file (nhập lại cùng file ra cùng khóa).
+ */
+export function lineKeys() {
+  const seen = new Map<string, number>();
+  return (doc: unknown, lineNo: unknown, key: string) => {
+    if (lineNo != null && String(lineNo).trim() !== '') return key;
+    const k = `${String(doc)}§${key}`;
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    return n === 1 ? key : `${key}|#${n}`;
+  };
+}
 
 export class DmsImportService {
   constructor(
@@ -128,7 +147,21 @@ export class DmsImportService {
     }
 
     return this.db.transaction(async (tx) => {
-      const branch = parsed.dealerCode
+      // W40 (Gemini vòng 6): hai người / hai tab thả cùng file cùng lúc → người sau chờ, thấy file đã nhận (không ghi hai lần).
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'dms-file:' + sha}))`);
+      const again = (await tx.select().from(dmsImportBatches).where(eq(dmsImportBatches.fileSha256, sha))).find((b) => !opts.branchId || b.branchId === null || b.branchId === opts.branchId);
+      if (again)
+        return { batchId: again.id, duplicate: true, screen: again.screen, dmsScreen: null, dealerCode: null, rowCount: again.rowCount, errorRows: [], missingRequired: again.notes?.missingRequired ?? [], unknownColumns: again.notes?.unknownColumns ?? [], linked: 0, alerts: [] } as ImportSummary;
+      // W40 (Gemini vòng 5): file Kho Xe máy điện có xe của nhiều đại lý → thả ở chi nhánh nào có mã trong file thì nhận cho chi nhánh đó
+      // (không chỉ chi nhánh của dòng đầu), để chi nhánh thứ hai cũng dọn được xe cũ của mình.
+      const chosen = opts.branchId ? await tx.query.branches.findFirst({ where: eq(branches.id, opts.branchId) }) : undefined;
+      const inFile =
+        parsed.screen.code === 'warehouse_scooters' &&
+        !!chosen?.dmsDealerCode &&
+        parsed.rows.some((r) => typeof r.data.dealerCode === 'string' && r.data.dealerCode.trim().toUpperCase() === chosen.dmsDealerCode!.toUpperCase());
+      const branch = inFile
+        ? chosen
+        : parsed.dealerCode
         ? await tx.query.branches.findFirst({ where: eq(branches.dmsDealerCode, parsed.dealerCode) })
         : opts.branchId
           ? await tx.query.branches.findFirst({ where: eq(branches.id, opts.branchId) })
@@ -224,11 +257,12 @@ export class DmsImportService {
   // ---------------------------------------------------------------- bản sao DMS
 
   private async upsertDeliveryLines(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    const uk = lineKeys();
     for (const r of rows) {
       const v = {
         branchId: c.branchId,
         dmsDoNo: r.dmsDoNo,
-        lineKey: keyOf(r.productCode, r.vin, r.lineNo),
+        lineKey: uk(r.dmsDoNo, r.lineNo, keyOf(r.productCode, r.vin, r.lineNo)),
         dmsPosoNo: r.dmsPosoNo,
         dmsPoNo: r.dmsPoNo,
         dmsIssueNo: r.dmsIssueNo,
@@ -247,7 +281,7 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsDeliveryOrderLines).values(v).onConflictDoUpdate({ target: [dmsDeliveryOrderLines.dmsDoNo, dmsDeliveryOrderLines.lineKey], set: v });
+      await c.tx.insert(dmsDeliveryOrderLines).values(v).onConflictDoUpdate({ target: [dmsDeliveryOrderLines.dmsDoNo, dmsDeliveryOrderLines.lineKey], set: { ...v, branchId: keepBranch(dmsDeliveryOrderLines.branchId) } });
     }
   }
 
@@ -274,7 +308,7 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsSalesOrders).values(v).onConflictDoUpdate({ target: dmsSalesOrders.dmsSoCode, set: v });
+      await c.tx.insert(dmsSalesOrders).values(v).onConflictDoUpdate({ target: dmsSalesOrders.dmsSoCode, set: { ...v, branchId: keepBranch(dmsSalesOrders.branchId) } });
     }
   }
 
@@ -294,15 +328,16 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsWorkOrders).values(v).onConflictDoUpdate({ target: dmsWorkOrders.dmsRoNo, set: v });
+      await c.tx.insert(dmsWorkOrders).values(v).onConflictDoUpdate({ target: dmsWorkOrders.dmsRoNo, set: { ...v, branchId: keepBranch(dmsWorkOrders.branchId) } });
     }
   }
 
   private async upsertWorkOrderLines(c: { tx: Tx; batchId: string }, rows: Record<string, any>[]) {
+    const uk = lineKeys();
     for (const r of rows) {
       const v = {
         dmsRoNo: r.dmsRoNo,
-        lineKey: keyOf(r.lineType, r.itemCode, r.lineNo),
+        lineKey: uk(r.dmsRoNo, r.lineNo, keyOf(r.lineType, r.itemCode, r.lineNo)),
         lineType: r.lineType,
         itemCode: r.itemCode,
         itemName: r.itemName,
@@ -342,7 +377,7 @@ export class DmsImportService {
           reason: r.reason,
           dmsWcsNo: r.dmsWcsNo,
         };
-        await c.tx.insert(dmsWarrantyClaims).values(v).onConflictDoUpdate({ target: dmsWarrantyClaims.dmsWcNo, set: v });
+        await c.tx.insert(dmsWarrantyClaims).values(v).onConflictDoUpdate({ target: dmsWarrantyClaims.dmsWcNo, set: { ...v, branchId: keepBranch(dmsWarrantyClaims.branchId) } });
       } else if (screen === 'wcs') {
         const v = {
           ...common,
@@ -354,7 +389,7 @@ export class DmsImportService {
           requestStatus: r.requestStatus,
           lockStatus: r.lockStatus,
         };
-        await c.tx.insert(dmsWcs).values(v).onConflictDoUpdate({ target: dmsWcs.dmsWcsNo, set: v });
+        await c.tx.insert(dmsWcs).values(v).onConflictDoUpdate({ target: dmsWcs.dmsWcsNo, set: { ...v, branchId: keepBranch(dmsWcs.branchId) } });
       } else if (screen === 'claim_dc') {
         const v = {
           ...common,
@@ -367,7 +402,7 @@ export class DmsImportService {
           lastApprovedAt: r.lastApprovedAt,
           reason: r.reason,
         };
-        await c.tx.insert(dmsDcClaims).values(v).onConflictDoUpdate({ target: dmsDcClaims.dmsDcNo, set: v });
+        await c.tx.insert(dmsDcClaims).values(v).onConflictDoUpdate({ target: dmsDcClaims.dmsDcNo, set: { ...v, branchId: keepBranch(dmsDcClaims.branchId) } });
       } else if (screen === 'gsm') {
         const v = {
           ...common,
@@ -381,7 +416,7 @@ export class DmsImportService {
           invoiceNoToVf: r.invoiceNoToVf,
           dmsSapFiDoc: r.dmsSapFiDoc,
         };
-        await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: v });
+        await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: { ...v, branchId: keepBranch(dmsGsmClaims.branchId) } });
       }
     }
   }
@@ -402,7 +437,7 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsClaimOrders).values(v).onConflictDoUpdate({ target: dmsClaimOrders.dmsSoCode, set: v });
+      await c.tx.insert(dmsClaimOrders).values(v).onConflictDoUpdate({ target: dmsClaimOrders.dmsSoCode, set: { ...v, branchId: keepBranch(dmsClaimOrders.branchId) } });
     }
   }
 
@@ -444,9 +479,21 @@ export class DmsImportService {
       }
     }
     if (screen === 'warehouse_scooters') {
+      // W40 (kiểm toán Gemini vòng 1): file Kho xe có thể gồm xe của nhiều đại lý (giữ mã đại lý từng xe). Xe mang mã đại lý
+      // của chi nhánh KHÁC trong công ty thì gán đúng chi nhánh đó, không gom hết về chi nhánh đang thả file.
+      const [me] = await c.tx.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, c.branchId));
+      const others = me
+        ? new Map(
+            (await c.tx.select({ id: branches.id, code: branches.dmsDealerCode }).from(branches).where(eq(branches.companyId, me.companyId)))
+              .filter((b) => b.code)
+              .map((b) => [b.code!.trim().toUpperCase(), b.id]),
+          )
+        : new Map<string, string>();
       for (const r of new Map(rows.map((x) => [x.vin as string, x])).values()) {
+        const own = (typeof r.dealerCode === 'string' && others.get(r.dealerCode.trim().toUpperCase())) || c.branchId;
         const v = {
           ...common,
+          branchId: own,
           vin: r.vin,
           dmsDealerCode: r.dealerCode,
           engineNo: r.engineNo,
@@ -462,6 +509,7 @@ export class DmsImportService {
         };
         await c.tx.insert(dmsWarehouseScooters).values(v).onConflictDoUpdate({ target: dmsWarehouseScooters.vin, set: v });
       }
+      // Chỉ dọn xe cũ của chi nhánh đang thả file: file có vài xe chi nhánh khác không có nghĩa là đủ danh sách chi nhánh đó.
       await c.tx.delete(dmsWarehouseScooters).where(and(eq(dmsWarehouseScooters.branchId, c.branchId), ne(dmsWarehouseScooters.lastBatchId, c.batchId)));
       return;
     }
@@ -470,12 +518,13 @@ export class DmsImportService {
   }
 
   private async upsertPoso(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+    const uk = lineKeys();
     for (const r of rows) {
       const v = {
         branchId: c.branchId,
         dmsPoNo: r.dmsPoNo,
         dmsPosoNo: r.dmsPosoNo,
-        lineKey: keyOf(r.productCode, r.lineNo),
+        lineKey: uk(r.dmsPoNo, r.lineNo, keyOf(r.productCode, r.lineNo)),
         dmsCreatedAt: r.createdAt,
         orderType: r.orderType,
         category: r.category,
@@ -489,7 +538,7 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsPosoLines).values(v).onConflictDoUpdate({ target: [dmsPosoLines.dmsPoNo, dmsPosoLines.lineKey], set: v });
+      await c.tx.insert(dmsPosoLines).values(v).onConflictDoUpdate({ target: [dmsPosoLines.dmsPoNo, dmsPosoLines.lineKey], set: { ...v, branchId: keepBranch(dmsPosoLines.branchId) } });
     }
   }
 }

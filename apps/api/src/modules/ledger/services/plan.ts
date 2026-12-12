@@ -22,6 +22,8 @@ export interface MoneyLine {
   amount: Decimal;
   dmsRef?: string | null;
   memo?: string | null;
+  /** W40: chi nhánh của dòng (trống = chi nhánh chứng từ). Chuyển chi nhánh: giá trị hàng đi theo hàng sang chi nhánh nhận. */
+  branchId?: string | null;
 }
 
 export interface PostingPlan {

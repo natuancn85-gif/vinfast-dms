@@ -102,7 +102,7 @@ export function BankAccounts() {
   const { can, branches } = useSession();
   const r = useApi<Acc[]>('/bank-accounts/summary');
   const [edit, setEdit] = useState<Acc | null | 'new'>(null);
-  const manage = can('org.manage');
+  const manage = can('bank_account.update');
   const total = (r.data ?? []).filter((a) => a.active).reduce((s, a) => s + Number(a.balance), 0);
   const branchName = (id: string | null) => (id ? (branches.find((b) => b.branchId === id)?.name ?? 'Chi nhánh khác') : 'Mọi chi nhánh');
   return (

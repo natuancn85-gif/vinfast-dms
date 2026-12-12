@@ -103,6 +103,13 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     customerId = c.body.id;
     expect((await call('tvbhgia', 'POST', '/customers/cccd', { qr: QR })).body.existing.id).toBe(customerId);
     expect((await call('tvbhgia', 'GET', '/customers?q=001099000001')).body.map((x: any) => x.id)).toEqual([customerId]);
+    // W43 (người thử 09/12): gõ \ (hoặc % _) vào ô tìm khách: không lỗi máy chủ, % _ không thành ký tự đại diện.
+    for (const q of ['\\', 'ab\\', '%', '_', '\\\\']) {
+      const r = await call('tvbhgia', 'GET', `/customers?q=${encodeURIComponent(q)}`);
+      expect([q, r.status]).toEqual([q, 200]);
+      expect(r.body).toEqual([]);
+    }
+    expect((await call('tvbhgia', 'GET', `/customers/list?q=${encodeURIComponent('\\')}`)).status).toBe(200);
   });
 
   it('chốt đơn: giá xe + pin MAX − ưu đãi, thu cọc vào ca; gửi lại không tạo 2 đơn', async () => {
@@ -162,7 +169,7 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500000', ref: 'FT-GIA-002' }] }, payKey)).body.duplicate).toBe(true);
     const key = randomUUID();
     const d = await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, ho, key);
-    expect([d.status, d.body.sale.status, d.body.docNo.slice(0, 3), d.body.sale.cost]).toEqual([201, 'delivered', 'BX-', '25000000']);
+    expect([d.status, d.body.sale.status, d.body.docNo.slice(0, 3), d.body.sale.cost]).toEqual([201, 'delivered', 'BX-', null]); // W42: tư vấn bán hàng không tick «giá vốn»
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, ho, key)).body.duplicate).toBe(true);
     // 35.500.000 gồm thuế 10%: doanh thu 32.272.727, thuế 3.227.273. Tiền cọc của khách về 0 (đơn 2 còn 3 triệu).
     expect([await acct('revenue_vehicle'), await acct('vat_output'), await acct('cogs'), await acct('customer_deposit')]).toEqual(['-32272727', '-3227273', '25000000', '-3000000']);

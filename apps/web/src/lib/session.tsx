@@ -21,9 +21,10 @@ interface Session {
   branches: BranchAccess[];
   branch: BranchAccess | null;
   mustChangePassword: boolean;
-  can: (perm: string) => boolean;
+  /** W42: nhiều quyền = có một trong các quyền. */
+  can: (perm: string | readonly string[]) => boolean;
   login: (username: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: (remote?: boolean) => void;
   selectBranch: (id: string) => void;
   /** W21: máy chủ trả token mới khi đổi mật khẩu (token cũ hết hiệu lực). */
   passwordChanged: (token?: string) => void;
@@ -38,14 +39,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [branchId, setBranchId] = useState<string | null>(store.branchId);
   const [mustChange, setMustChange] = useState(false);
 
-  const logout = useCallback(() => {
+  /** W41: người dùng bấm Đăng xuất thì báo máy chủ (phiên hết hiệu lực, ghi Lịch sử thao tác); bị đẩy ra (401) thì chỉ xóa token. */
+  const logout = useCallback((remote = true) => {
+    const t = store.token;
     store.token = null;
     setUser(null);
     setBranches([]);
+    if (remote && t) void fetch('/api/v1/auth/logout', { method: 'POST', headers: { authorization: `Bearer ${t}` } }).catch(() => undefined);
   }, []);
 
   useEffect(() => {
-    const on = () => logout();
+    const on = () => logout(false);
     onUnauthorized.addEventListener('401', on);
     return () => onUnauthorized.removeEventListener('401', on);
   }, [logout]);
@@ -89,7 +93,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       branches,
       branch,
       mustChangePassword: mustChange,
-      can: (perm) => !!branch && hasPermission(branch.permissions, perm),
+      can: (perm) => !!branch && (typeof perm === 'string' ? [perm] : perm).some((p) => hasPermission(branch.permissions, p)),
       login: async (username, password) => {
         const r = await api<{ token: string; mustChangePassword: boolean; branches: BranchAccess[] }>('/auth/login', { body: { username, password } });
         store.token = r.token;

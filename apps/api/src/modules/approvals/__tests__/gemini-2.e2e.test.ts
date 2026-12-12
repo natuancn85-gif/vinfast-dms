@@ -224,6 +224,11 @@ describe.skipIf(!TEST_DB_URL)('W10: sửa theo kiểm toán Gemini lần 2', () 
     expect(await sum('revenue_vehicle', 'BX')).toBe('0');
     expect((await call('thungan', 'POST', `/vehicle-sales/${id}/deliver`, ho, randomUUID())).body.sale.status).toBe('delivered');
     expect(await inStock()).toBe(0);
+    // W43 (Gemini G3): nhận lại lần nữa rồi hủy đơn có hoàn: trả về số đã hoàn và số còn giữ ở tiền cọc (để màn hình báo đúng).
+    expect((await call('quanly', 'POST', `/vehicle-sales/${id}/return-delivery`, { reason: 'khách đổi ý' }, randomUUID())).status).toBe(201);
+    expect((await call('quanly', 'POST', '/cash/vouchers', { kind: 'other_in', amount: '30000000', method: 'cash', note: 'tiền két giả' }, randomUUID())).status).toBe(201);
+    const c = await call('quanly', 'POST', `/vehicle-sales/${id}/cancel`, { reason: 'khách không lấy xe', refund: true }, randomUUID());
+    expect([c.status, c.body.refunded, c.body.keptAsDeposit]).toEqual([201, '30000000', '0']);
   });
 
   it('7. Đợt claim DC gửi lúc chưa có Mã đề nghị: có mã rồi thì sổ công nợ VinFast ghép theo mã', async () => {

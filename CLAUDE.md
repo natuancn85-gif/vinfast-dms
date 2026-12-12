@@ -26,7 +26,7 @@ Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `d
 - File Excel tải lên: `assertXlsxSafe` trước khi đọc.
 - Migration chỉ thêm, tương thích ngược; không sửa migration đã gộp.
 - Module A chỉ import module B qua `modules/B/index.ts`.
-- Lỗi người dùng gây ra: `throw new DomainError(code, 'câu tiếng Việt')`. Quyền mới: thêm vào `PERMISSIONS` (`@vin/shared`).
+- Lỗi người dùng gây ra: `throw new DomainError(code, 'câu tiếng Việt')`. Quyền mới: thêm vào `PERMISSIONS` **và** đặt vào thẻ trong `PERMISSION_TREE` (`@vin/shared`, W42).
 - Không lưu, không nhập mật khẩu của anh hay nhân viên: người dùng tạo bằng `pnpm --filter @vin/api nguoi-dung`, người chạy tự gõ mật khẩu tạm.
 
 ## 3. Bản đồ code (cập nhật 08/12/2026, bản W39)
@@ -78,7 +78,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | | Việc DMS hôm nay `/dms` | DmsToday.tsx | `/dms-imports` (dms-gateway) |
 | | Việc của tôi `/my-work`, Chờ duyệt `/approvals` | Approvals.tsx | `/my-work`, `/approvals` (alerts, approvals) |
 | | Cảnh báo lệch `/alerts`, `/alerts/:id` | Alerts.tsx, AlertDetail.tsx | `/alerts` (alerts) |
-| Bán hàng | Bán hàng xe + đồ `/sales/vehicles/new` | VehicleSales.tsx (`NewVehicleSale`) | `/vehicle-sales`, `/pos/sales`, `/customers` (vehicle-sales, pos, cash) |
+| Bán xe (W43 đổi tên) | Bán hàng xe + đồ `/sales/vehicles/new` | VehicleSales.tsx (`NewVehicleSale`) | `/vehicle-sales`, `/pos/sales`, `/customers` (vehicle-sales, pos, cash) |
 | | Chi tiết đơn xe `/sales/vehicles/:id` | VehicleSales.tsx (`VehicleSaleDetail`) | `/vehicle-sales/:id/...` |
 | | Bán quầy cũ `/pos` | Pos.tsx | `/pos/sales` (pos) |
 | | Hóa đơn `/invoices` | Invoices.tsx | `/reports/invoices` (reports) |
@@ -100,12 +100,14 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | | Tài khoản ngân hàng `/bank-accounts` | BankAccounts.tsx | `/bank-accounts` (cash) |
 | | Công nợ VinFast `/vf-ledger` | VfLedger.tsx | `/vf-ledger`, `/vf-payments`, `/vf-recons` (vf-ledger) |
 | | Báo sáng `/morning` | Morning.tsx | `/reports/morning` |
-| Bảo hành, sửa chữa | Danh sách `/workshop`, lệnh `/workshop/:id`, thợ `/workshop/tech`, xuất PT `/workshop/parts` | Workshop.tsx | `/workshop/repair-orders` (workshop) |
+| Sửa chữa, bảo hành (W43: menu thứ 3, bấm là lập phiếu) | Danh sách `/workshop`, lệnh `/workshop/:id`, thợ `/workshop/tech`, xuất PT `/workshop/parts` | Workshop.tsx | `/workshop/repair-orders` (workshop) |
 | | Lập lệnh `/workshop/new/sua-chua`, `/workshop/new/bao-hanh` | WorkshopDesk.tsx | `/workshop/reception`, `/workshop/quick` |
 | | Bảo hành cũ `/warranty`, `/warranty/:roId` | Warranty.tsx | `/workshop/warranty/...` |
 | Claim VinFast | `/claims`, `/claims/:id` | Claims.tsx | `/claim-batches`, `/gsm-claims` (claims) |
 | Nhân viên | Danh sách `/staff`, Vai trò `/staff/roles`, Nhật ký `/staff/log` | Staff.tsx | `/staff` (platform) |
 | | Bảng hoa hồng `/commissions`, Doanh số `/commissions/report` | Commissions.tsx | `/commissions` (commissions) |
+| Cài đặt (W41–W43) | Quản lý người dùng `/staff` (mỗi chi nhánh một vai trò + quyền riêng W43, phạm vi dữ liệu, khung giờ, thiết bị), Vai trò `/staff/roles` (cây quyền: thẻ chức năng × Xem/Tạo/Sửa/Hủy/Khác, sao chép) | Staff.tsx (`RoleGrid`, `ScopeBox`, `Devices`, `RoleEditor`, `PermTicks`) | `/staff/users/:id/scope`, `/staff/users/:id/sessions` (platform) |
+| | Lịch sử thao tác `/settings/history`, Khóa sổ `/settings/book-lock` | Settings.tsx (`History`, `BookLock`) | `/settings/history`, `/settings/book-lock` (platform) |
 | Quản lý | Trợ lý `/agent` | Agent.tsx | `/agent` (agent) |
 | | Chuyển từ KiotViet `/opening` | Opening.tsx | `/opening` (opening) |
 | Khác | Trang đầu `/`, Đăng nhập, Đổi mật khẩu, Chọn chi nhánh, Hàng đợi `/queue` | Home, Login, ChangePassword, BranchPicker, Queue | `/auth` (platform) |
@@ -143,7 +145,7 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 | File | Bảng chính |
 | --- | --- |
 | core.ts | companies, branches, warehouses, locations, audit_log, alerts |
-| ledger.ts | users, roles, user_branch_roles, doc_counters, **documents, stock_ledger, money_ledger** (sổ lõi) |
+| ledger.ts | users, roles, user_branch_roles, user_sessions (W41), doc_counters, **documents, stock_ledger, money_ledger** (sổ lõi) |
 | catalog.ts | items, item_prices, item_groups, price_books, price_book_items |
 | inventory.ts | serial_units (từng xe/pin theo số khung), transfers, stock_counts(+lines), stock_issues |
 | receiving.ts / purchasing.ts | receipts(+lines) / purchase_orders(+lines), dms_poso_lines |
@@ -161,7 +163,7 @@ Mẫu ngắn, dễ chép: `apps/api/src/modules/inventory/services/stock-issue.s
 
 ### 3.6 Module máy chủ (`apps/api/src/modules/`) làm gì
 
-platform (đăng nhập, nhân viên, vai trò, nhật ký) · ledger (bộ ghi sổ) · approvals (xin duyệt vượt ngưỡng: `requireApproval`, `assertApproveLevel`) ·
+platform (đăng nhập, phiên/thiết bị, khung giờ, nhân viên, vai trò, lịch sử thao tác `audit()` tự ghi người/chi nhánh/IP, khóa sổ) · ledger (bộ ghi sổ) · approvals (xin duyệt vượt ngưỡng: `requireApproval`, `assertApproveLevel`) ·
 alerts (cảnh báo lệch, việc của tôi) · dms-gateway (thả file DMS → sự kiện `dms.<màn>.upserted`) · catalog (hàng, nhóm, bảng giá) ·
 inventory (kho, số khung, chuyển, kiểm, xuất nội bộ/hủy, thẻ kho) · receiving (nhập xe, nhập theo DO, hàng ngoài) ·
 purchasing (đặt phụ tùng, nhà cung cấp, công nợ NCC) · cash (khách hàng, ca, phiếu thu/chi, loại thu chi, sổ quỹ, tài khoản NH) ·
@@ -187,7 +189,10 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 1. Kiểu dữ liệu gửi lên: zod trong `packages/shared/src/dto.ts` (`xxxDto`, `XxxIn`).
 2. Service ở `apps/api/src/modules/<m>/services/`, controller ở `controllers/` với `@Can('quyền')`, `parseBody(xxxDto, body)`, `req.branchId`.
    Controller mới khai trong `<m>.module.ts`; module mới thêm vào `app.module.ts`; module khác chỉ import qua `index.ts`.
-3. Lỗi cho người dùng: `throw new DomainError('MA_LOI', 'câu tiếng Việt')`. Quyền mới: `PERMISSIONS` trong `packages/shared/src/permissions.ts` (+ gán cho vai trò ở `DEFAULT_ROLES` cùng file).
+3. Lỗi cho người dùng: `throw new DomainError('MA_LOI', 'câu tiếng Việt')`. Quyền mới: `PERMISSIONS` + thẻ trong `PERMISSION_TREE` ở `packages/shared/src/permissions.ts` (+ `DEFAULT_ROLES`).
+   W42: quyền chi tiết `<thẻ>.<hành động>` (VD `transfer.receive`, `customer.phone`). `@Can('a', 'b')` = có một trong các quyền; `@Can(BRANCH_MEMBER)` = chỉ cần có vai trò ở chi nhánh (ô chọn, tìm hàng).
+   Quyền mức trường (giá vốn, SĐT, sửa giá…) chặn ở controller: `assertSaleFields`, `maskPhones` (platform), `auth.permsAt` / `auth.can`. Mã quyền cũ W33 vẫn đọc được (`LEGACY_PERMISSIONS`), đừng dùng cho chỗ mới.
+   Thêm đường dẫn mới thì chạy `w42-thu-tung-o.e2e.test.ts` (thử từng ô trên mọi đường dẫn).
 4. Test: `modules/<m>/__tests__/wNN-ten.e2e.test.ts` dùng `freshDb()` ở `src/test-kit/db.ts`.
 
 **Bảng / cột mới**
