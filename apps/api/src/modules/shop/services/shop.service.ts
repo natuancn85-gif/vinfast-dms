@@ -166,6 +166,8 @@ export async function updateLead(db: Db, p: { branchId: string; id: string; user
   return db.transaction(async (tx) => {
     const l = await lockLead(tx, p.branchId, p.id);
     if (l.status === 'won' || l.status === 'lost') throw new DomainError('LEAD_CLOSED', 'Khách này đã chốt / đã đóng.');
+    // Kiểm tra 13/12 (vòng 13, lỗi 1): khách đã có người nhận thì chỉ người đó hoặc quản lý mới đổi trạng thái (giống nút Nhận khách).
+    if (l.assignedTo && l.assignedTo !== p.userId && !p.manager) throw new DomainError('LEAD_TAKEN', 'Khách này đã có người nhận. Người nhận hoặc quản lý mới đổi trạng thái được.', 403);
     const d = p.dto;
     if (d.status === 'appointment' && !d.appointmentAt) throw new DomainError('LEAD_APPOINTMENT_TIME', 'Ghi giờ hẹn.');
     if (d.status === 'lost' && !d.reason) throw new DomainError('LEAD_LOST_REASON', 'Ghi lý do không mua.');
