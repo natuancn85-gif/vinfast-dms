@@ -152,7 +152,12 @@ const pendingApproval = (s: Sale) => s.needsApproval && !s.approvedBy;
 export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: VehicleSaleIn; now: Date }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.vehicleSales.findFirst({ where: eq(vehicleSales.id, p.id) });
-    if (old) return { sale: old, duplicate: true };
+    if (old) {
+      // Kiểm tra 13/12 (vòng 3, lỗi 7): cùng khóa gửi mà khác khách / khác xe → báo rõ, không trả đơn cũ như thể đã ghi đơn mới.
+      if (old.customerId !== p.dto.customerId || old.productCode !== p.dto.productCode)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi một đơn khác với khóa này. Tải lại trang, xem đơn vừa ghi rồi mới lập đơn mới.', 409);
+      return { sale: old, duplicate: true };
+    }
     const companyId = await companyOfBranch(tx, p.branchId);
     const cust = await customerCard(tx, p.branchId, p.dto.customerId);
     if (!cust.phone) throw new DomainError('CUSTOMER_PHONE_REQUIRED', 'Khách mua xe phải có SĐT (DMS gửi OTP về số này).');
@@ -506,6 +511,9 @@ export async function cancelVehicleSale(
       // W22: hoàn qua ngân hàng là một lần chuyển khoản mới: ghi mã giao dịch chuyển trả để đối chiếu sao kê.
       if (back.some((b) => b.method === 'bank') && (p.refundBankRef ?? '').trim().length < 6)
         throw new DomainError('REFUND_BANK_REF_REQUIRED', `Hoàn ${back.find((b) => b.method === 'bank')!.amount.toFixed(0)}đ qua chuyển khoản: chuyển cho khách xong, ghi mã giao dịch chuyển trả rồi hủy đơn.`);
+      // Kiểm tra 13/12 (vòng 1, lỗi 2): hủy đơn hoàn tiền là tiền rời đại lý như phiếu trả cọc → quá ngưỡng quản lý thì chủ đại lý hủy
+      // (trước: ai có quyền hủy đơn cũng hoàn được số tiền bất kỳ, lách ngưỡng của phiếu trả cọc).
+      await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'deposit_refund', amount: backSum });
       refunded = backSum;
       if (backSum.gt(0)) {
         const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: backSum, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
@@ -545,8 +553,9 @@ export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: st
       .select({ no: claimBatches.batchNo })
       .from(claimBatchLines)
       .innerJoin(claimBatches, eq(claimBatches.id, claimBatchLines.batchId))
-      .where(and(eq(claimBatchLines.vehicleSaleId, s.id), eq(claimBatchLines.included, true), inArray(claimBatches.status, ['built', 'sent', 'approved'])));
-    if (inBatch) throw new DomainError('VEHICLE_SALE_IN_CLAIM', `Xe đã nằm trong đợt claim DC ${inBatch.no}: mở lại đợt claim, bỏ tick xe này trước.`);
+      .where(and(eq(claimBatchLines.vehicleSaleId, s.id), eq(claimBatchLines.included, true), sql`${claimBatches.status} <> 'cancelled'`));
+    // Kiểm tra 13/12 (vòng 3, lỗi 4): chặn cả đợt NHÁP / bị từ chối (trước chỉ chặn đợt đã tạo hồ sơ trở đi → xe nhận lại vẫn nằm trong đợt, gửi claim được).
+    if (inBatch) throw new DomainError('VEHICLE_SALE_IN_CLAIM', `Xe đang nằm trong đợt claim DC ${inBatch.no}: bỏ tick xe này ở đợt claim trước (đợt đã gửi thì mở lại đợt).`);
     // W43 (Gemini H2): cùng khóa nợ khách với phiếu thu nợ (postVoucher): đang thu nợ đúng lúc nhận lại xe thì làm lần lượt.
     if (s.customerId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + s.customerId}))`);
     const rev = await engine.cancel({ id: p.key, docId: s.deliveryDocId, reason: `Nhận lại xe ${s.vin}: ${p.reason}`, by: p.userId }, tx);
@@ -612,10 +621,12 @@ export async function dmsCopy(q: Q, branchId: string, saleId: string) {
   return { saleId: s.id, addressNeedsCheck: addr.needsCheck, steps: [...steps, ...later] };
 }
 
-export async function listVehicleSales(q: Q, branchId: string, o: { status?: string; days?: number; now: Date }) {
+/** `mineOnly` (kiểm tra 13/12, vòng 1 lỗi 5): tắt cờ "xem giao dịch nhân viên khác" → chỉ đơn mình lập hoặc mình là người bán. */
+export async function listVehicleSales(q: Q, branchId: string, o: { status?: string; days?: number; now: Date; mineOnly?: string }) {
   const since = new Date(o.now.getTime() - (o.days ?? 60) * 86_400_000);
   const conds = [eq(vehicleSales.branchId, branchId), or(gte(vehicleSales.createdAt, since), inArray(vehicleSales.status, ['ordered', 'vin_matched']))!];
   if (o.status) conds.push(sql`${vehicleSales.status} = ${o.status}`);
+  if (o.mineOnly) conds.push(or(eq(vehicleSales.createdBy, o.mineOnly), eq(vehicleSales.salespersonId, o.mineOnly))!);
   const rows = await q
     .select({ s: vehicleSales, customerName: customers.name, customerPhone: customers.phone })
     .from(vehicleSales)
@@ -626,13 +637,13 @@ export async function listVehicleSales(q: Q, branchId: string, o: { status?: str
 }
 
 /** Một đơn (màn hình chi tiết): như dòng danh sách. */
-export async function getVehicleSale(q: Q, branchId: string, id: string) {
+export async function getVehicleSale(q: Q, branchId: string, id: string, mineOnly?: string) {
   const [r] = await q
     .select({ s: vehicleSales, customerName: customers.name, customerPhone: customers.phone })
     .from(vehicleSales)
     .innerJoin(customers, eq(customers.id, vehicleSales.customerId))
     .where(and(eq(vehicleSales.branchId, branchId), eq(vehicleSales.id, id)));
-  if (!r) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
+  if (!r || (mineOnly && r.s.createdBy !== mineOnly && r.s.salespersonId !== mineOnly)) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
   const { s, ...c } = r;
   // W24: số máy cạnh số khung (đối chiếu tem trên xe, tránh nhầm).
   const [u] = s.vin ? await q.select({ engineNo: serialUnits.engineNo }).from(serialUnits).where(eq(serialUnits.serial, s.vin)).limit(1) : [];

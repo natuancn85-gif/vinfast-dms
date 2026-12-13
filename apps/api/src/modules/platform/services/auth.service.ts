@@ -14,6 +14,9 @@ export interface CurrentUser {
   username: string;
 }
 
+let dummy: Promise<string> | null = null;
+const dummyHash = () => (dummy ??= hashPassword('không-có-tài-khoản-này'));
+
 export class AuthService {
   constructor(
     private readonly db: Db,
@@ -28,7 +31,9 @@ export class AuthService {
     if (wait > 0) throw new DomainError('LOGIN_LOCKED', `Đăng nhập sai nhiều lần. Thử lại sau ${wait} phút.`, 429);
     const u = await this.db.query.users.findFirst({ where: eq(users.username, name) });
     // Cùng một câu cho sai tên và sai mật khẩu.
-    if (!u || !u.active || !(await verifyPassword(password, u.passwordHash))) {
+    // Kiểm tra 13/12 (vòng 1, lỗi 4): tên không có thật vẫn tính một lần băm mật khẩu, thời gian trả lời như tên có thật.
+    const passOk = await verifyPassword(password, u?.passwordHash ?? (await dummyHash()));
+    if (!u || !u.active || !passOk) {
       this.limiter.fail(name, ip, !!u);
       throw new DomainError('AUTH_FAILED', 'Sai tên đăng nhập hoặc mật khẩu', 401);
     }
@@ -57,7 +62,16 @@ export class AuthService {
 
   async changePassword(userId: string, oldPw: string, newPw: string) {
     const u = await this.db.query.users.findFirst({ where: eq(users.id, userId) });
-    if (!u || !(await verifyPassword(oldPw, u.passwordHash))) throw new DomainError('AUTH_FAILED', 'Mật khẩu cũ không đúng', 401);
+    // Kiểm tra 13/12 (vòng 1, lỗi 9): gõ sai mật khẩu cũ cũng bị giới hạn 5 lần / 15 phút (máy đang mở sẵn không dò được mật khẩu).
+    const key = `đổi-mật-khẩu:${userId}`;
+    const ip = currentRequest()?.ip ?? '?';
+    const wait = this.limiter.waitMinutes(key, ip);
+    if (wait > 0) throw new DomainError('LOGIN_LOCKED', `Gõ sai mật khẩu cũ nhiều lần. Thử lại sau ${wait} phút.`, 429);
+    if (!u || !(await verifyPassword(oldPw, u.passwordHash))) {
+      this.limiter.fail(key, ip, false);
+      throw new DomainError('AUTH_FAILED', 'Mật khẩu cũ không đúng', 401);
+    }
+    this.limiter.ok(key, ip);
     if (newPw.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu mới cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự`);
     const passwordHash = await hashPassword(newPw);
     const sid = currentRequest()?.sessionId;

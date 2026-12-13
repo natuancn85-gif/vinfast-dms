@@ -1,5 +1,5 @@
 /** T04 — đọc tồn từ sổ kho (chỉ đọc; ghi sổ là việc của bộ ghi sổ). */
-import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { branches, documents, locations, serialUnits, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -167,9 +167,16 @@ export async function stockCard(q: Q, warehouseId: string, productCode: string) 
     .from(stockLedger)
     .innerJoin(documents, eq(documents.id, stockLedger.docId))
     .where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode)))
-    .orderBy(asc(stockLedger.txnTime), asc(stockLedger.lineNo))
+    .orderBy(desc(stockLedger.txnTime), desc(stockLedger.lineNo))
     .limit(2000);
-  let bal = new Decimal(0);
+  // Kiểm tra 13/12 (vòng 3, lỗi 9): mã bán chạy quá 2000 dòng thì giữ 2000 dòng MỚI NHẤT (trước đây giữ 2000 dòng cũ nhất → không thấy
+  // giao dịch gần đây, tồn cuối sai). Tồn chạy bắt đầu từ số dư trước dòng đầu tiên đang hiện.
+  rows.reverse();
+  const [t] = await q
+    .select({ s: sql<string>`coalesce(sum(${stockLedger.qty}), 0)` })
+    .from(stockLedger)
+    .where(and(eq(stockLedger.warehouseId, warehouseId), eq(stockLedger.productCode, productCode)));
+  let bal = rows.reduce((x, r) => x.minus(r.qty), new Decimal(t!.s));
   return rows.map((r) => {
     bal = bal.plus(r.qty);
     return { ...r, balance: bal.toString() };

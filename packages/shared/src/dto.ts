@@ -470,6 +470,8 @@ export const vfPaymentDto = z.object({
   txnDate: ymd.optional(),
   bankRef: z.string().trim().max(100).optional(),
   note: z.string().trim().max(300).optional(),
+  /** Phiếu xin duyệt đã được duyệt (trả tiền VinFast cần quản lý / chủ đại lý duyệt). */
+  approvalId: z.string().uuid().optional(),
   lines: z
     .array(
       z.object({

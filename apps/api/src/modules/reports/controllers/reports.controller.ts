@@ -76,6 +76,7 @@ export class ReportsController {
       vehicle: q.vehicle?.slice(0, 40),
       bankRef: q.bankRef?.slice(0, 60),
       limit: q.limit ? Number(q.limit) || 200 : 200,
+      phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone'),
     };
     return listInvoices(this.db, p);
   }

@@ -13,7 +13,7 @@ import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { audit, AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
 import { companyWarehouses, createWarehouseAll, itemCard, itemStockAll, warehouseTypes, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
-import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
+import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, returnTransferRemainder, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
 import { createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
@@ -256,6 +256,14 @@ export class InventoryController {
     return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, partial: b.partial, parts: b.parts, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
+  /** POST /api/v1/inventory/transfers/:id/return (Idempotency-Key) {reason} — bên gửi nhận lại phần còn ở kho Đang chuyển (kiểm tra 13/12). */
+  @Post('transfers/:id/return')
+  @Can('transfer.cancel')
+  returnRemainder(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const b = parseBody(z.object({ reason: z.string().trim().min(5).max(300) }), body ?? {});
+    return returnTransferRemainder(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, reason: b.reason, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
   /** GET /api/v1/inventory/counts/due?warehouseId= — hôm nay đếm kệ nào, mã nào. */
   @Get('counts/due')
   @Can('count.view')
@@ -282,8 +290,11 @@ export class InventoryController {
   /** PUT /api/v1/inventory/counts/:id/entries — ghi số đếm / danh sách xe đã quét. */
   @Put('counts/:id/entries')
   @Can('count.create')
-  record(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return recordCount(this.db, { id, branchId: req.branchId, entry: parseBody(countEntryDto, body) });
+  async record(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const lines = await recordCount(this.db, { id, branchId: req.branchId, entry: parseBody(countEntryDto, body) });
+    // Kiểm tra 13/12 (vòng 2, lỗi 8): kiểm mù thì lệnh lưu số đếm cũng không trả số tồn hệ thống (trước chỉ che ở lệnh xem).
+    if (await this.auth.can(req.user.id, req.branchId, 'count.view_stock')) return lines;
+    return lines.filter((l) => l.countedQty !== null).map(({ expectedQty: _e, ...l }) => l);
   }
 
   /** POST /api/v1/inventory/counts/:id/submit — gửi; lệch thì chờ quản lý duyệt. */

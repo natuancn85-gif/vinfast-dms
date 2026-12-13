@@ -5,11 +5,12 @@
  *   Xe/pin sang Mã đại lý khác: phải làm Điều chuyển trên DMS; điểm nhận chỉ bán khi DMS đã duyệt (T08 kiểm khi bán).
  */
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { documents, transfers, type Db, type Tx } from '@vin/db';
+import { documents, transfers, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, type CreateTransfer } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
+import { hasBranchPermission } from '../../approvals/index.js';
 import { audit, snapshot } from '../../platform/index.js';
 import { costOf, stuckTransfers } from './inventory-rules.js';
 import { branchWarehouse, issueLines, lockStocks, transitWarehouse, warehouseOf, whereIsSerial } from './stock.service.js';
@@ -81,6 +82,9 @@ async function shipLines(tx: Tx, fromId: string, fromName: string, target: strin
       seenSerial.add(serial);
       const at = await whereIsSerial(tx, serial);
       if (!at || at.warehouseId !== fromId) throw new DomainError('SERIAL_NOT_IN_WAREHOUSE', `${serial} không có trong ${fromName}.`);
+      // Kiểm tra 13/12 (vòng 2, lỗi 1): xe đã ghép số khung cho đơn khách (chưa giao) không chuyển đi được (như xuất hủy, W40).
+      const [held] = await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, serial), eq(vehicleSales.status, 'vin_matched')));
+      if (held) throw new DomainError('VIN_RESERVED', `${serial} đã ghép cho đơn bán xe của khách. Bỏ ghép số khung ở đơn trước khi chuyển.`);
       out.push({ warehouseId: fromId, itemKind: at.itemKind, productCode: at.productCode, serial, qty: new Decimal(-1), value: at.value.neg() });
       inn.push({ warehouseId: target, itemKind: at.itemKind, productCode: at.productCode, serial, qty: new Decimal(1), value: at.value });
       saved.push({ itemKind: at.itemKind, productCode: at.productCode, serial, qty: '1', value: at.value.toFixed(0) });
@@ -257,6 +261,9 @@ export async function receiveTransfer(
     const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
     if (again) return { transfer: t, duplicate: true };
     if (t.status !== 'in_transit') throw new DomainError('TRANSFER_NOT_IN_TRANSIT', 'Phiếu không ở trạng thái đang chuyển.');
+    // Kiểm tra 13/12 (vòng 2, lỗi 10): phiếu ghi người nhận thì đúng người đó nhận; người khác phải là quản lý (nhận thay, có ghi lịch sử).
+    if (t.receiverId && t.receiverId !== p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.manager')))
+      throw new DomainError('TRANSFER_NOT_RECEIVER', 'Phiếu này giao cho người khác nhận. Người nhận ghi trên phiếu hoặc quản lý mới nhận được.', 403);
     const lines = t.lines as TransferLineSaved[];
     // W18: chỉ các serial còn nằm ở kho Đang chuyển (lần nhận trước đã nhận phần còn lại).
     const pending: TransferLineSaved[] = [];
@@ -312,6 +319,50 @@ export async function receiveTransfer(
     await audit(tx, { actor: p.actor, action: missing.length || partsShort.length ? 'receive_partial' : 'receive', entity: 'transfers', entityId: t.id, after: { docNo: doc.doc.docNo, ...(missing.length || partsShort.length ? { missing: [...missing, ...partsShort], reason: p.partial!.reason } : {}) } });
     await syncTransferAlerts(tx, t.toBranchId, p.now);
     return { transfer: done!, duplicate: false, docNo: doc.doc.docNo, missing: [...missing, ...partsShort] };
+  });
+}
+
+/**
+ * Kiểm tra 13/12 (vòng 2, lỗi 3): phiếu đã xuất đi mà hàng không tới (chở thiếu, chuyển nhầm, bên nhận nhận một phần) → bên GỬI
+ * đưa phần còn nằm ở kho "Đang chuyển" về lại kho xuất (chứng từ chuyển ngược, giữ nguyên giá vốn). Phiếu đóng lại:
+ * "đã nhận" nếu bên nhận đã nhận một phần, "đã hủy" nếu chưa nhận gì. Trước đây phần thiếu kẹt mãi ở "Đang chuyển".
+ */
+export async function returnTransferRemainder(db: Db, engine: PostingEngine, p: { transferId: string; key: string; branchId: string; reason: string; userId: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const [t] = await tx.select().from(transfers).where(eq(transfers.id, p.transferId)).for('update');
+    if (!t) throw new DomainError('TRANSFER_NOT_FOUND', 'Không tìm thấy phiếu chuyển.', 404);
+    if (t.fromBranchId !== p.branchId) throw new DomainError('TRANSFER_WRONG_BRANCH', 'Chỉ chi nhánh gửi mới nhận lại hàng chưa tới.', 403);
+    const [again] = await tx.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
+    if (again) return { transfer: t, duplicate: true, docNo: again.docNo };
+    if (t.status !== 'in_transit' || !t.transitWarehouseId) throw new DomainError('TRANSFER_NOT_IN_TRANSIT', 'Phiếu không ở trạng thái đang chuyển.');
+    if (p.reason.trim().length < 5) throw new DomainError('VALIDATION_FAILED', 'Ghi lý do nhận lại hàng (ít nhất 5 ký tự).');
+    const stock: StockLine[] = [];
+    const back: string[] = [];
+    for (const l of t.lines as TransferLineSaved[]) {
+      if (!l.serial || (await whereIsSerial(tx, l.serial))?.warehouseId !== t.transitWarehouseId) continue;
+      const k = l.itemKind as StockLine['itemKind'];
+      const value = new Decimal(l.value);
+      stock.push({ warehouseId: t.transitWarehouseId, itemKind: k, productCode: l.productCode, serial: l.serial, qty: new Decimal(-1), value: value.neg() });
+      stock.push({ warehouseId: t.fromWarehouseId, itemKind: k, productCode: l.productCode, serial: l.serial, qty: new Decimal(1), value });
+      back.push(l.serial);
+    }
+    for (const [code, a] of await partsLeftOf(tx, t)) {
+      const k = a.itemKind as StockLine['itemKind'];
+      stock.push({ warehouseId: t.transitWarehouseId, itemKind: k, productCode: code, serial: null, qty: a.qty.neg(), value: a.value.neg() });
+      stock.push({ warehouseId: t.fromWarehouseId, itemKind: k, productCode: code, serial: null, qty: a.qty, value: a.value });
+      back.push(`${code} x${a.qty.toString()}`);
+    }
+    if (!stock.length) throw new DomainError('TRANSFER_NOTHING_LEFT', 'Phiếu không còn món nào ở kho Đang chuyển.');
+    stock.sort((a, b) => Number(!a.qty.isNeg()) - Number(!b.qty.isNeg()));
+    const doc = await engine.post({ id: p.key, docType: 'TRF', branchId: t.fromBranchId, createdBy: p.userId, stock, money: [], payload: { transferId: t.id, step: 'return', reason: p.reason.trim() } }, tx);
+    const [done] = await tx
+      .update(transfers)
+      .set({ status: t.receiveDocId ? 'received' : 'cancelled' })
+      .where(eq(transfers.id, t.id))
+      .returning();
+    await audit(tx, { actor: p.actor, action: 'return_remainder', entity: 'transfers', entityId: t.id, before: snapshot(t), after: { status: done!.status, docNo: doc.doc.docNo, back, reason: p.reason.trim() } });
+    await syncTransferAlerts(tx, t.toBranchId, p.now);
+    return { transfer: done!, duplicate: false, docNo: doc.doc.docNo, back };
   });
 }
 

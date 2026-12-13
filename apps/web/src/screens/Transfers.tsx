@@ -446,11 +446,26 @@ export function Transfers() {
 
 /** Chi tiết một phiếu: thông tin, dòng hàng; bên nhận nhận hàng; phiếu tạm mở để sửa / hoàn thành. */
 function TransferDetail({ id, onChange }: { id: string; onChange: () => void }) {
-  const { branch } = useSession();
+  const { branch, can } = useSession();
+  const [err, setErr] = useState<Error | null>(null);
   const r = useApi<Detail>(`/inventory/transfers/${id}`);
   if (!r.data) return <ErrorBox error={r.error} onRetry={r.reload} />;
   const t = r.data;
   const incoming = t.status === 'in_transit' && t.toBranchId === branch?.branchId;
+  /** Kiểm tra 13/12: bên gửi nhận lại phần hàng còn treo ở "Đang chuyển" (bên nhận không nhận / nhận thiếu). */
+  const outgoing = t.status === 'in_transit' && t.fromBranchId === branch?.branchId && can('transfer.cancel');
+  const takeBack = async () => {
+    const reason = window.prompt('Lý do nhận lại hàng chưa tới (ít nhất 5 ký tự):');
+    if (!reason || reason.trim().length < 5) return;
+    setErr(null);
+    try {
+      await api(`/inventory/transfers/${id}/return`, { body: { reason: reason.trim() }, idempotencyKey: crypto.randomUUID() });
+      r.reload();
+      onChange();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
   return (
     <div className="stack">
       <div className="tf-info">
@@ -499,6 +514,14 @@ function TransferDetail({ id, onChange }: { id: string; onChange: () => void }) 
           <Button onClick={() => navigate(`/transfers/${t.id}`)}>Mở phiếu tạm</Button>
         </div>
       )}
+      {outgoing && (
+        <div className="row">
+          <Button kind="secondary" onClick={() => void takeBack()}>
+            Nhận lại hàng chưa tới
+          </Button>
+        </div>
+      )}
+      <ErrorBox error={err} />
       {incoming && <Incoming t={{ ...t, lines: t.rawLines, status: 'in_transit', shipDocNo: t.code }} onDone={() => (r.reload(), onChange())} />}
     </div>
   );

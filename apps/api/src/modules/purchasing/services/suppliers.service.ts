@@ -3,7 +3,7 @@
  * tìm theo mã / tên / SĐT, lọc nhóm, nợ hiện tại, trạng thái. Công nợ NCC đọc từ sổ tiền (`ap_supplier`, partner `supplier:<id>`):
  * nhập hàng ghi Có (tăng nợ), phiếu chi trả NCC ghi Nợ (giảm nợ). Không sửa số dư trực tiếp.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { suppliers, type Db, type Tx } from '@vin/db';
 import { Decimal, type SupplierIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -72,6 +72,19 @@ export async function updateSupplier(db: Db, p: { branchId: string; id: string; 
     await audit(tx, { actor: p.actor, action: 'update', entity: 'suppliers', entityId: p.id, before: old, after: s });
     return s!;
   });
+}
+
+/**
+ * Kiểm tra 13/12 (vòng 2, lỗi 5): phiếu nhập gõ tên NCC tay (không chọn trong danh mục) → tìm NCC cùng tên của công ty, chưa có thì
+ * tạo mới. Công nợ luôn ghi theo NCC trong danh mục (trước: ghi theo tên gõ tay, không hiện ở Nhà cung cấp, không trả được).
+ */
+export async function ensureSupplierByName(tx: Tx, p: { companyId: string; name: string; branchId: string; userId: string }) {
+  const name = p.name.trim();
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'supplier-name:' + p.companyId + ':' + name.toLowerCase()}))`);
+  const [old] = await tx.select().from(suppliers).where(and(eq(suppliers.companyId, p.companyId), sql`lower(${suppliers.name}) = lower(${name})`)).orderBy(desc(suppliers.active)).limit(1);
+  if (old) return old;
+  const [r] = await tx.insert(suppliers).values({ companyId: p.companyId, name, createdBranchId: p.branchId, createdBy: p.userId }).returning();
+  return r!;
 }
 
 export async function getSupplier(q: Q, companyId: string, id: string) {

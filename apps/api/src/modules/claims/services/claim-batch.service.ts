@@ -367,6 +367,13 @@ export async function markBatchSent(db: Db, engine: PostingEngine, p: { key: str
     const total = D(b.total);
     if (total.lte(0)) throw new DomainError('CLAIM_BATCH_EMPTY', 'Đợt không có xe nào được tick.');
     const lines = await tx.select().from(claimBatchLines).where(and(eq(claimBatchLines.batchId, b.id), eq(claimBatchLines.included, true))).orderBy(asc(claimBatchLines.position));
+    // Kiểm tra 13/12 (vòng 3, lỗi 4): xe trong đợt phải còn ở trạng thái đã giao (đơn bị nhận lại xe / hủy sau khi mở đợt thì không claim).
+    const gone = await tx
+      .select({ vin: claimBatchLines.vin })
+      .from(claimBatchLines)
+      .innerJoin(vehicleSales, eq(vehicleSales.id, claimBatchLines.vehicleSaleId))
+      .where(and(eq(claimBatchLines.batchId, b.id), eq(claimBatchLines.included, true), ne(vehicleSales.status, 'delivered')));
+    if (gone.length) throw new DomainError('CLAIM_SALE_NOT_DELIVERED', `Xe ${gone.map((g) => g.vin).join(', ')} không còn ở trạng thái đã giao: bỏ tick các xe này, tạo lại hồ sơ rồi gửi.`);
     const doc = await engine.post(
       {
         id: p.key,

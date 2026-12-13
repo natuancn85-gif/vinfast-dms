@@ -122,7 +122,14 @@ describe.skipIf(!TEST_DB_URL)('W21: sửa theo kiểm toán Gemini lần 13', ()
     const future = vnDay(new Date(Date.now() + 3 * 86_400_000));
     const lines = [{ account: 'ap_vf', ref: 'DOW21X', amount: '1000000' }, { account: 'ap_vf', ref: 'DOW21P', amount: '1000000' }];
     expect((await call('ketoan', 'POST', '/vf-payments', { kind: 'out', method: 'bank', bankRef: 'UNCW21', txnDate: future, lines }, randomUUID())).body.code).toBe('VF_TXN_DATE');
-    expect((await call('ketoan', 'POST', '/vf-payments', { kind: 'out', method: 'bank', bankRef: 'UNCW21', txnDate: prevEnd, lines }, randomUUID())).status).toBe(201);
+    // Kiểm tra 13/12: trả tiền VinFast cần quản lý duyệt (trong ngưỡng quản lý).
+    const outBody = { kind: 'out', method: 'bank', bankRef: 'UNCW21', txnDate: prevEnd, lines };
+    const outKey = randomUUID();
+    const need = await call('ketoan', 'POST', '/vf-payments', outBody, outKey);
+    expect([need.status, need.body.code, need.body.approval.level]).toEqual([403, 'VF_PAY_NEEDS_APPROVAL', 'manager']);
+    const ask = await call('ketoan', 'POST', '/approvals/requests', need.body.approval, randomUUID());
+    expect((await call('quanly', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).body.status).toBe('approved');
+    expect((await call('ketoan', 'POST', '/vf-payments', { ...outBody, approvalId: ask.body.id }, outKey)).status).toBe(201);
     const l = await call('ketoan', 'GET', `/vf-ledger?period=${prevPeriod}`);
     expect(l.body.accounts.find((a: any) => a.account === 'ap_vf')).toMatchObject({ debit: '2000000' });
     const items = (await pmItems(env.db, env.hb.branchId, prevPeriod)).filter((i) => i.key === 'UNCW21');

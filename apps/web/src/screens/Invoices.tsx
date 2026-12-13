@@ -181,7 +181,7 @@ export function Invoices() {
     ...applied,
   };
   const clean = Object.fromEntries(Object.entries(query).filter(([, v]) => v)) as Record<string, string>;
-  const r = useApi<{ rows: Inv[]; summary: { count: number; total: string; paid: string; due: string; gross: string; discount: string } }>('/reports/invoices', clean);
+  const r = useApi<{ rows: Inv[]; summary: { count: number; total: string; paid: string; due: string; gross: string; discount: string }; truncated?: boolean }>('/reports/invoices', clean);
   const accounts = useApi<BankAccount[]>('/bank-accounts');
   const sellers = useApi<{ id: string; name: string }[]>('/reports/invoices/sellers');
   const search = () => setApplied({ q: text.trim(), ...f });
@@ -431,6 +431,7 @@ export function Invoices() {
             </div>
           )}
           <ErrorBox error={r.error} onRetry={r.reload} />
+          {r.data?.truncated && <p className="small muted">Danh sách chỉ hiện {rows.length} hóa đơn mới nhất; dòng tổng đã tính đủ mọi hóa đơn khớp bộ lọc. Thu hẹp thời gian để xem hết từng dòng.</p>}
           {r.loading && !r.data && <Loading />}
           {r.data && (
             <div className="inv-table card">

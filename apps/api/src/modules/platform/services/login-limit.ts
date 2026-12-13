@@ -60,10 +60,10 @@ export class LoginLimiter {
   /** `known` = tên đăng nhập có thật. Tên không có thật chỉ đếm theo địa chỉ (gõ hàng nghìn tên bịa không làm đầy bộ nhớ). */
   fail(username: string, ip: string, known = true) {
     this.bump(`ip:${ip}`);
-    if (known) {
-      this.bump(`u:${username}`);
-      this.bump(`ui:${username}|${ip}`);
-    }
+    // Kiểm tra 13/12 (vòng 1, lỗi 4): tên không có thật cũng đếm theo cặp tên–địa chỉ (dòng này bị dọn khi đầy), để sai 5 lần
+    // thì tên có thật và tên bịa cùng bị báo khóa — không dò được tên nào có thật qua câu "thử lại sau N phút".
+    this.bump(`ui:${username}|${ip}`);
+    if (known) this.bump(`u:${username}`);
     if (this.hits.size > MAX_ROWS) this.sweep();
   }
 

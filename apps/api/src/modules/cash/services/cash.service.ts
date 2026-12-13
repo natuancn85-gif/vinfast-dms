@@ -787,8 +787,8 @@ export async function postVoucher(
       if (!refUsable(bankRef)) throw new DomainError('BANK_REF_TOO_SHORT', 'Số phiếu nộp quá ngắn: ghi đủ số trên phiếu nộp tiền của ngân hàng (ít nhất 6 chữ / số).');
       await assertDepositRefFree(tx, p.branchId, bankRef!);
     }
-    const approve = (kind: 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay', summary: string, code: string, message: string) =>
-      requireApproval(tx, { branchId: p.branchId, userId: p.userId, canApprove: !!p.canApprove, approvalId: p.approvalId, kind, amount: amt, summary, code, message, now });
+    const approve = (kind: 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay', summary: string, code: string, message: string, levelAmount?: Decimal) =>
+      requireApproval(tx, { branchId: p.branchId, userId: p.userId, canApprove: !!p.canApprove, approvalId: p.approvalId, kind, amount: amt, levelAmount, summary, code, message, now });
     let lines: MoneyLine[];
     let docType: 'PT' | 'PC' | 'HX';
     let pay: PaymentIn[];
@@ -847,6 +847,12 @@ export async function postVoucher(
           // W43 (Gemini H7): phiếu chi đã hủy không tính vào hạn mức ngày (lập nhầm, hủy, lập lại bị chặn oan).
           sql`not exists (select 1 from documents d where d.id = ${payments.docId} and d.status = 'cancelled')`));
       const today = new Decimal(r!.s).plus(amt);
+      const [sf] = (
+        await tx.execute<{ s: string }>(sql`
+          select coalesce(sum(amount), 0)::text s from approval_requests
+          where branch_id = ${p.branchId} and requested_by = ${p.userId} and kind = 'expense' and self and status = 'used' and used_at >= ${vnToUtc(y, m, d).toISOString()}::timestamptz`)
+      ).rows;
+      const selfToday = new Decimal(sf?.s ?? '0');
       if (today.gt(CASH_THRESHOLDS.expensePerDay))
         await approve(
           'expense',
@@ -854,6 +860,9 @@ export async function postVoucher(
           `Chi ${amt.toFixed(0)}đ: ${p.note.trim()}`,
           'EXPENSE_NEEDS_APPROVAL',
           `Phiếu chi trong ngày của bạn sẽ thành ${today.toFixed(0)}đ, quá ${CASH_THRESHOLDS.expensePerDay.toFixed(0)}đ: cần quản lý duyệt.`,
+          // Kiểm tra 13/12 (vòng 3, lỗi 2): ai duyệt xét theo tổng các phiếu chi người này TỰ duyệt trong ngày cộng phiếu này
+          // (chia nhỏ phiếu không né được ngưỡng chủ đại lý). Phiếu đã được người khác duyệt thì không cộng dồn.
+          selfToday.plus(amt),
         );
       if (method === 'cash') await assertTillHas(tx, p.branchId, p.userId, amt, 'chi');
       docType = 'PC';

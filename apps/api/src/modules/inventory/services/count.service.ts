@@ -3,12 +3,12 @@
  * Lệch → `COUNT_DIFF_PENDING` chờ quản lý duyệt → chứng từ Điều chỉnh kho (ADJ) qua bộ ghi sổ. Không duyệt → đóng, không ghi sổ.
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { branches, dmsDeliveryOrderLines, items, locations, serialUnits, stockCountLines, stockCounts, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
+import { branches, dmsDeliveryOrderLines, items, locations, serialUnits, stockCountLines, stockCounts, stockLedger, vehicleSales, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type CountEntry, type CreateCount } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
-import { assertApproveLevel, hasBranchPermission } from '../../approvals/index.js';
+import { assertApproveDomain, assertApproveLevel, hasBranchPermission } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { costOf, countDiffs, fastMoversDue, shelvesDue, type CountLine } from './inventory-rules.js';
 import { outflow4w, stockByLocation, warehouseOf, whereIsSerial } from './stock.service.js';
@@ -167,6 +167,16 @@ export async function submitCount(db: Db, p: { id: string; branchId: string; now
  * Quản lý duyệt: ghi chứng từ ADJ. Thiếu → xuất theo giá vốn bình quân; thừa → nhập theo giá vốn bình quân của mã ở kho (chưa có → 0, kế toán xem).
  * Xe thấy thêm mà sổ ghi ở kho khác: không tự chỉnh (làm phiếu chuyển), báo lại.
  */
+/** Giá vốn một đơn vị ở lần nhập gần nhất của mã (trong chi nhánh, không có thì chi nhánh khác cùng công ty); chưa từng nhập thì 0. */
+async function lastUnitCost(q: Db | Tx, branchId: string, productCode: string): Promise<Decimal> {
+  const r = await q.execute<{ u: string }>(sql`
+    select (value / qty)::text u from stock_ledger
+    where product_code = ${productCode} and qty > 0 and value > 0
+      and branch_id in (select b.id from branches b where b.company_id = (select company_id from branches where id = ${branchId}))
+    order by (branch_id = ${branchId}) desc, txn_time desc limit 1`);
+  return new Decimal(r.rows[0]?.u ?? '0');
+}
+
 /** Dòng Điều chỉnh kho từ chỗ lệch (giá vốn bình quân hiện tại) và các xe bỏ qua kèm lý do. */
 async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
   const diffs = countDiffs(await linesOf(q, c.id), c.kind === 'vehicle_scan');
@@ -179,6 +189,12 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
       const at = await whereIsSerial(q, d.serial);
       if (d.diff.isNeg()) {
         if (!at || at.warehouseId !== c.warehouseId) continue; // đã rời kho sau lúc mở phiên
+        // Kiểm tra 13/12 (vòng 2, lỗi 1): xe "thiếu" đang ghép cho đơn khách thì không tự trừ kho: tìm xe / bỏ ghép ở đơn trước.
+        const [held] = await q.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, d.serial), eq(vehicleSales.status, 'vin_matched')));
+        if (held) {
+          skipped.push(`${d.serial} (đang ghép cho đơn bán xe của khách: bỏ ghép số khung ở đơn trước khi ghi thiếu)`);
+          continue;
+        }
         stock.push({ warehouseId: c.warehouseId, itemKind: at.itemKind, productCode: at.productCode, serial: d.serial, qty: new Decimal(-1), value: at.value.neg() });
       } else {
         if (at) {
@@ -198,7 +214,13 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
       const s = await stockByLocation(q, c.warehouseId, d.productCode);
       const kind = (s.itemKind ?? d.itemKind) as StockLine['itemKind'];
       const rem = left.get(d.productCode) ?? { qty: s.qty, value: s.value };
-      const unit = rem.qty.gt(0) ? costOf(d.diff.abs(), rem.qty, rem.value) : new Decimal(0);
+      // Kiểm tra 13/12 (vòng 2, lỗi 2): hàng THỪA tính theo giá vốn bình quân × số thừa (sổ đang 0 thì theo giá nhập gần nhất).
+      // Trước: dùng công thức giá XUẤT (thừa nhiều hơn tồn sổ chỉ ghi bằng giá trị tồn sổ; sổ 0 thì ghi 0đ) → giá vốn tụt.
+      const unit = d.diff.isNeg()
+        ? rem.qty.gt(0)
+          ? costOf(d.diff.abs(), rem.qty, rem.value)
+          : new Decimal(0)
+        : (rem.qty.gt(0) && rem.value.gt(0) ? rem.value.div(rem.qty) : await lastUnitCost(q, c.branchId, d.productCode)).mul(d.diff).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       if (d.diff.isNeg()) left.set(d.productCode, { qty: rem.qty.minus(d.diff.abs()), value: rem.value.minus(unit) });
       stock.push({ warehouseId: c.warehouseId, locationId: d.locationId, itemKind: kind, productCode: d.productCode, qty: d.diff, value: d.diff.isNeg() ? unit.neg() : unit });
     }
@@ -228,6 +250,8 @@ export async function decideCount(db: Db, engine: PostingEngine, p: { id: string
       const plan = await adjPlan(tx, c);
       skipped = plan.skipped;
       value = plan.value;
+      // Kiểm tra 13/12 (vòng 2, lỗi 9): người duyệt phải có quyền chuyên môn kho, như các nút duyệt khác.
+      await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: 'count_diff' });
       await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'count_diff', amount: plan.value });
       const stock = plan.stock;
       if (stock.length) {

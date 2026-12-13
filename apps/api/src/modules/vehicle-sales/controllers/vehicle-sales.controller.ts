@@ -44,10 +44,15 @@ export class VehicleSalesController {
     return createVehicleSale(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), dto, now: new Date() });
   }
 
+  /** W41 + kiểm tra 13/12 (vòng 1, lỗi 5): tắt cờ "xem giao dịch nhân viên khác" → chỉ đơn của mình. */
+  private async mineOnly(req: Req) {
+    return (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? undefined : req.user.id;
+  }
+
   @Get()
   @Can('vehicle_sale.view')
-  list(@Req() req: Req, @Query('status') status?: string) {
-    return listVehicleSales(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, now: new Date() });
+  async list(@Req() req: Req, @Query('status') status?: string) {
+    return listVehicleSales(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, now: new Date(), mineOnly: await this.mineOnly(req) });
   }
 
   /** GET /api/v1/vehicle-sales/stock?productCode= — W25: xe còn trong kho chi nhánh, chưa ghép đơn (lọc theo dòng xe + màu ở màn bán). */
@@ -67,8 +72,8 @@ export class VehicleSalesController {
 
   @Get(':id')
   @Can('vehicle_sale.view')
-  one(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return getVehicleSale(this.db, req.branchId, id);
+  async one(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return getVehicleSale(this.db, req.branchId, id, await this.mineOnly(req));
   }
 
   /** GET /api/v1/vehicle-sales/:id/dms-copy — bảng chép sang form Tạo mới Đơn hàng XMĐ & Pin. */

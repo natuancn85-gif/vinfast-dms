@@ -34,6 +34,7 @@ describe.skipIf(!TEST_DB_URL)('T13: sổ công nợ VinFast, đối soát', () =
     for (const [user, role] of [
       ['ketoangia', 'accountant'],
       ['tvbhgia', 'sales'],
+      ['chugia', 'owner'],
     ]) {
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
       await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, env.hb.branchId, role]);
@@ -67,7 +68,7 @@ describe.skipIf(!TEST_DB_URL)('T13: sổ công nợ VinFast, đối soát', () =
     app.setGlobalPrefix('api/v1');
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
-    for (const n of ['ketoangia', 'tvbhgia']) {
+    for (const n of ['ketoangia', 'tvbhgia', 'chugia']) {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
@@ -120,7 +121,14 @@ describe.skipIf(!TEST_DB_URL)('T13: sổ công nợ VinFast, đối soát', () =
       (await call('ketoangia', 'POST', '/vf-payments', { kind: 'offset', lines: [{ account: 'ap_vf', ref: 'DOGIA02', amount: '1000000' }, { account: 'ar_vf_dc', ref: clNo, amount: '1500000' }] }, randomUUID())).body.code,
     ).toBe('VF_OFFSET_UNBALANCED');
     expect((await call('ketoangia', 'POST', '/vf-payments', { kind: 'offset', lines: [{ account: 'ap_vf', ref: 'DOGIA02', amount: '1500000' }, { account: 'ar_vf_dc', ref: clNo, amount: '1500000' }] }, randomUUID())).status).toBe(201);
-    expect((await call('ketoangia', 'POST', '/vf-payments', { kind: 'out', bankRef: 'UNCGIA02', lines: [{ account: 'ap_vf', ref: 'DOGIA01', amount: '25000000' }] }, randomUUID())).status).toBe(201);
+    // Kiểm tra 13/12 (vòng 3, lỗi 1): trả tiền VinFast phải được duyệt; quá ngưỡng quản lý thì chủ đại lý duyệt.
+    const outBody = { kind: 'out', bankRef: 'UNCGIA02', lines: [{ account: 'ap_vf', ref: 'DOGIA01', amount: '25000000' }] };
+    const outKey = randomUUID();
+    const need = await call('ketoangia', 'POST', '/vf-payments', outBody, outKey);
+    expect([need.status, need.body.code, need.body.approval.level]).toEqual([403, 'VF_PAY_NEEDS_APPROVAL', 'owner']);
+    const ask = await call('ketoangia', 'POST', '/approvals/requests', need.body.approval, randomUUID());
+    expect((await call('chugia', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).body.status).toBe('approved');
+    expect((await call('ketoangia', 'POST', '/vf-payments', { ...outBody, approvalId: ask.body.id }, outKey)).status).toBe(201);
     expect((await call('ketoangia', 'GET', '/vf-ledger/open')).body.map((x: any) => [x.ref, x.open])).toEqual([['DOGIA02', '1500000']]);
     expect([await acct('bank'), await acct('ap_vf'), await acct('ar_vf_dc')]).toEqual(['-24200000', '-1500000', '0']);
     const l = await call('ketoangia', 'GET', `/vf-ledger?period=${period}`);

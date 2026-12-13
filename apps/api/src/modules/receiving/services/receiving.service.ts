@@ -8,7 +8,7 @@ import { isCancelledDo } from '@vin/dms';
 import { branches, dmsDeliveryOrderLines, documents, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { getSupplier, supplierPartner } from '../../purchasing/index.js';
+import { ensureSupplierByName, getSupplier, supplierPartner } from '../../purchasing/index.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOf, itemInfoOf, itemKindsOf, kindFromDms } from '../../catalog/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
@@ -334,7 +334,8 @@ export async function receiveManual(
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
     // W39: chọn NCC trong danh mục thì tên theo danh mục, công nợ ghi theo NCC (supplier:<id>); không thì như cũ (tên gõ tay).
-    const sup = p.supplierId ? await getSupplier(tx, wh.companyId, p.supplierId) : null;
+    // Kiểm tra 13/12 (vòng 2, lỗi 5): không chọn NCC trong danh mục thì tìm / tạo NCC theo tên, công nợ không còn ghi theo tên gõ tay.
+    const sup = p.supplierId ? await getSupplier(tx, wh.companyId, p.supplierId) : await ensureSupplierByName(tx, { companyId: wh.companyId, name: p.supplier, branchId: p.branchId, userId: p.userId });
     if (sup && !sup.active) throw new DomainError('SUPPLIER_INACTIVE', `NCC «${sup.name}» đang ngừng hoạt động.`);
     const supplierName = sup?.name ?? p.supplier;
     const partner = sup ? supplierPartner(sup.id) : p.supplier;

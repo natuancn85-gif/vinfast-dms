@@ -11,7 +11,7 @@ import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLi
 import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, splitValue, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
-import { requireApproval } from '../../approvals/index.js';
+import { assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit, sellerOf, snapshot } from '../../platform/index.js';
 
 const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
@@ -31,7 +31,18 @@ export interface SaleIn {
 export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.retailSales.findFirst({ where: eq(retailSales.id, p.id) });
-    if (old) return { sale: old, duplicate: true };
+    if (old) {
+      // Kiểm tra 13/12 (vòng 3, lỗi 7): bấm lại cùng khóa nhưng giỏ hàng đã sửa → không báo "Đã bán" theo giỏ mới (đơn đã ghi là giỏ cũ).
+      const had = await tx.select({ productCode: retailSaleLines.productCode, qty: retailSaleLines.qty }).from(retailSaleLines).where(eq(retailSaleLines.saleId, old.id));
+      const sum = (rows: { productCode: string; qty: string }[]) => {
+        const m = new Map<string, Decimal>();
+        for (const r of rows) m.set(r.productCode, (m.get(r.productCode) ?? new Decimal(0)).plus(r.qty));
+        return [...m].map(([c, q]) => `${c}:${q.toString()}`).sort().join('|');
+      };
+      if ((old.customerId ?? null) !== (p.dto.customerId ?? null) || sum(had) !== sum(p.dto.lines.map((l) => ({ productCode: l.productCode, qty: String(l.qty) }))))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với nội dung khác (trước khi sửa giỏ hàng). Tải lại trang, xem đơn vừa ghi trong Hóa đơn rồi mới bán tiếp.', 409);
+      return { sale: old, duplicate: true };
+    }
     const wh = await warehouseOf(tx, p.dto.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Chỉ bán từ kho của chi nhánh đang chọn.', 403);
     if (wh.kind === 'scrap' || wh.kind === 'in_transit') throw new DomainError('WAREHOUSE_NOT_FOR_SALE', `Không bán từ ${wh.name}.`);
@@ -201,6 +212,9 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
       ? await tx.select().from(payments).where(and(eq(payments.source, 'method_fix'), inArray(payments.refId, orig.map((x) => x.id))))
       : [];
     const paid = orig.map((x) => fixes.find((f) => f.refId === x.id && f.direction === x.direction) ?? x);
+    // Kiểm tra 13/12 (vòng 1, lỗi 2): hủy đơn = trả lại toàn bộ tiền đã thu, như khách trả hàng → quá ngưỡng quản lý thì chủ đại lý hủy.
+    const refundSum = paid.reduce((a, x) => a.plus(x.amount), new Decimal(0));
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'pos_return', amount: refundSum });
     const rev = await engine.cancel({ id: p.key, docId: s.docId!, reason: p.reason, by: p.userId }, tx);
     for (const docId of new Set(fixes.map((f) => f.docId!).filter(Boolean))) await engine.cancel({ id: randomUUID(), docId, reason: `Hủy đơn ${rev.doc.docNo}: ${p.reason}`, by: p.userId }, tx);
     // W40 (Gemini vòng 7): đơn ghi nợ mà khách đã trả nợ sau đó → đảo xong nợ khách âm. Chuyển phần đó thành tiền cọc của khách
@@ -361,6 +375,8 @@ export async function returnSale(
     const doc = await engine.post({ id: p.key, docType: 'TH', branchId: p.branchId, createdBy: p.userId, stock, money: money_, payload: { saleId: s.id, reason: p.dto.reason } }, tx);
     if (p.dto.method !== 'deposit') await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef }] });
     for (const u of updates) await tx.update(retailSaleLines).set({ returnedQty: u.returned.toString() }).where(eq(retailSaleLines.id, u.id));
+    // Kiểm tra 13/12 (vòng 3, lỗi 6): phần trả hàng đã trừ nợ thì nợ ghi trên đơn giảm theo (trước đây đơn vẫn hiện còn nợ đủ).
+    if (offDebt.gt(0)) await tx.update(retailSales).set({ debt: new Decimal(s.debt).minus(offDebt).toFixed(0) }).where(eq(retailSales.id, s.id));
     // W40 (kiểm toán Gemini vòng 1): hủy đơn đã xuất hóa đơn bị chặn, nhưng trả hàng thì không → kế toán phải lập hóa đơn điều chỉnh;
     // trước đây sổ giảm doanh thu, thuế mà không ai được báo.
     if (s.invoiceNo)
@@ -399,19 +415,19 @@ export async function setInvoice(db: Db, p: { saleId: string; branchId: string; 
 }
 
 /** Đơn bán quầy trong ngày (giờ VN), kèm dòng; `invoicePending` = khách lấy hóa đơn mà chưa có số. */
-export async function salesOfDay(db: Db, branchId: string, day: string) {
+export async function salesOfDay(db: Db, branchId: string, day: string, mineOnly?: string) {
   const [y, m, d] = day.split('-').map(Number);
   const from = vnToUtc(y!, m!, d!);
   const to = new Date(from.getTime() + 86_400_000);
-  const sales = await db.select().from(retailSales).where(and(eq(retailSales.branchId, branchId), gte(retailSales.createdAt, from), lt(retailSales.createdAt, to))).orderBy(asc(retailSales.createdAt));
+  const sales = await db.select().from(retailSales).where(and(eq(retailSales.branchId, branchId), gte(retailSales.createdAt, from), lt(retailSales.createdAt, to), mineOnly ? or(eq(retailSales.createdBy, mineOnly), eq(retailSales.sellerId, mineOnly)) : undefined)).orderBy(asc(retailSales.createdAt));
   const lines = sales.length ? await db.select().from(retailSaleLines).where(inArray(retailSaleLines.saleId, sales.map((s) => s.id))) : [];
   return sales.map((s) => ({ ...s, invoicePending: s.status === 'posted' && s.invoiceRequested && !s.invoiceNo, lines: lines.filter((l) => l.saleId === s.id) }));
 }
 
 /** W27: một hóa đơn bán đồ (màn Hóa đơn bấm vào xem): dòng hàng, tiền thu. */
-export async function saleDetail(db: Db, branchId: string, id: string) {
+export async function saleDetail(db: Db, branchId: string, id: string, mineOnly?: string) {
   const [s] = await db.select().from(retailSales).where(and(eq(retailSales.id, id), eq(retailSales.branchId, branchId)));
-  if (!s) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy hóa đơn.', 404);
+  if (!s || (mineOnly && s.createdBy !== mineOnly && s.sellerId !== mineOnly)) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy hóa đơn.', 404);
   const lines = await db.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, id));
   const pays = await db.select({ method: payments.method, direction: payments.direction, amount: payments.amount, bankRef: payments.bankRef, createdAt: payments.createdAt }).from(payments).where(eq(payments.refId, id));
   return { ...s, lines, payments: pays };

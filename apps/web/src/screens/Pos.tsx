@@ -322,7 +322,7 @@ export function Pos() {
         },
         idempotencyKey: key,
       });
-      setDone(`Đã bán, phiếu ${r.docNo}.`);
+      setDone(r.duplicate ? 'Đơn này đã ghi từ lần bấm trước, không ghi thêm lần nữa.' : `Đã bán, phiếu ${r.docNo}.`);
       setLines([]);
       setCust(null);
       setPays([]);

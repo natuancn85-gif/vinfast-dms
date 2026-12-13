@@ -20,6 +20,7 @@ export const APPROVAL_REQUEST_KINDS = {
   pos_sale: 'Bán quầy: giảm giá vượt ngưỡng hoặc cho khách nợ',
   pos_return: 'Khách trả lại hàng bán quầy',
   supplier_pay: 'Phiếu chi trả nợ nhà cung cấp',
+  vf_pay: 'Trả tiền VinFast',
   ro_price: 'Lệnh xưởng: giảm giá, giá công gõ tay, dòng nội bộ',
   ro_debt: 'Đóng lệnh xưởng cho khách nợ',
   vehicle_debt: 'Giao xe khi khách chưa trả đủ',
@@ -41,6 +42,7 @@ export const APPROVAL_DOMAIN_PERMISSION: Record<string, Permission> = {
   pos_sale: 'invoice.view',
   pos_return: 'invoice.view',
   supplier_pay: 'cashbook.view',
+  vf_pay: 'vf_ledger.view',
   vehicle_debt: 'vehicle_sale.view',
   vehicle_discount: 'vehicle_sale.view',
   price_date: 'vehicle_sale.view',
@@ -88,6 +90,11 @@ export interface NeedApproval {
   approvalId?: string | null;
   kind: ApprovalRequestKind;
   amount?: Decimal | null;
+  /**
+   * Kiểm tra 13/12 (vòng 3, lỗi 2): số tiền để xét AI duyệt (quản lý hay chủ đại lý) khi khác số tiền của việc — VD phiếu chi xét
+   * theo tổng chi trong ngày của người lập, để chia nhỏ nhiều phiếu không né được ngưỡng chủ đại lý. Trống = dùng `amount`.
+   */
+  levelAmount?: Decimal | null;
   summary: string;
   /** Mã lỗi khi chưa được duyệt (giữ mã cũ cho màn hình, test). */
   code: string;
@@ -102,10 +109,11 @@ export async function requireApproval(tx: Tx, p: NeedApproval) {
   // Quản lý tự làm: chỉ trong ngưỡng của quản lý; vượt thì như nhân viên, xin chủ đại lý duyệt.
   // W15: tự duyệt cũng phải có quyền chuyên môn của việc (quản lý xưởng tự lập phiếu chi thì như nhân viên, xin duyệt).
   const domain = APPROVAL_DOMAIN_PERMISSION[p.kind];
+  const level = p.levelAmount ?? p.amount;
   const selfOk =
     p.canApprove &&
     (!domain || (await hasBranchPermission(tx, p.userId, p.branchId, domain))) &&
-    (!needsOwner(p.kind, p.amount) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')));
+    (!needsOwner(p.kind, level) || (await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')));
   if (selfOk) {
     await tx.insert(approvalRequests).values({ id: crypto.randomUUID(), branchId: p.branchId, kind: p.kind, amount, summary: p.summary, status: 'used', self: true, requestedBy: p.userId, decidedBy: p.userId, decidedAt: now, usedAt: now });
     return;
@@ -124,13 +132,15 @@ export async function requireApproval(tx: Tx, p: NeedApproval) {
     // W12: phiếu duyệt gắn với ĐÚNG việc đã xin (nội dung do máy chủ lập từ chính lệnh: khách, mã hàng, số tiền, lý do).
     // Xin duyệt một đằng rồi dùng cho đơn khác cùng loại → không khớp nội dung → không dùng được.
     if (a.summary !== p.summary) throw bad(`khác việc đã xin duyệt ("${a.summary}"). Xin duyệt lại cho việc này`);
+    // Việc phải chủ đại lý duyệt (xét theo `levelAmount`) thì người đã duyệt phải là chủ đại lý, dù phiếu xin ghi số tiền nào.
+    if (needsOwner(p.kind, level) && !(a.decidedBy && (await hasBranchPermission(tx, a.decidedBy, p.branchId, 'approve.owner')))) throw bad('việc này vượt ngưỡng quản lý, cần chủ đại lý duyệt');
     await tx.update(approvalRequests).set({ status: 'used', usedAt: now }).where(eq(approvalRequests.id, a.id));
     return;
   }
-  const owner = needsOwner(p.kind, p.amount);
+  const owner = needsOwner(p.kind, level);
   const who = owner ? 'chủ đại lý' : 'quản lý';
   const message = owner ? p.message.replace(/quản lý duyệt/g, 'chủ đại lý duyệt') : p.message;
-  throw new DomainError(p.code, `${message} Bấm "Xin duyệt" để ${who} duyệt trên máy của họ.`, 403, { approval: { kind: p.kind, amount, summary: p.summary, level: owner ? 'owner' : 'manager' } });
+  throw new DomainError(p.code, `${message} Bấm "Xin duyệt" để ${who} duyệt trên máy của họ.`, 403, { approval: { kind: p.kind, amount: owner && level ? level.toFixed(0) : amount, summary: p.summary, level: owner ? 'owner' : 'manager' } });
 }
 
 export async function createApprovalRequest(db: Db, p: { id: string; branchId: string; userId: string; actor: string; kind: ApprovalRequestKind; amount?: string; summary: string }) {

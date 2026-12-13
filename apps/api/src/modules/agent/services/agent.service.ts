@@ -199,8 +199,31 @@ export async function rejectCommand(db: Db, auth: AuthService, p: { branchId: st
   return r;
 }
 
-export async function listCommands(db: Db, branchId: string, status?: string) {
+/**
+ * Kiểm tra 13/12 (vòng 1, lỗi 8): kết quả và tham số của lệnh chỉ trả cho người gửi lệnh hoặc người có quyền của chính việc đó
+ * (trước: ai dùng được trợ lý cũng đọc được kết quả lệnh của người khác, VD sổ tiền, công nợ).
+ */
+export async function listCommands(db: Db, branchId: string, status: string | undefined, viewer: { userId: string; can: (perm: string) => Promise<boolean> }) {
   const where = [eq(agentCommands.branchId, branchId)];
   if (status === 'pending' || status === 'executed' || status === 'rejected' || status === 'failed') where.push(eq(agentCommands.status, status));
-  return db.select().from(agentCommands).where(and(...where)).orderBy(desc(agentCommands.createdAt)).limit(200);
+  const rows = await db.select().from(agentCommands).where(and(...where)).orderBy(desc(agentCommands.createdAt)).limit(200);
+  const allowed = new Map<string, boolean>();
+  const out = [];
+  for (const c of rows) {
+    let ok = c.requestedBy === viewer.userId;
+    if (!ok) {
+      let perm: string | null = null;
+      try {
+        perm = def(c.kind).permission;
+      } catch {
+        perm = null;
+      }
+      if (perm) {
+        if (!allowed.has(perm)) allowed.set(perm, await viewer.can(perm));
+        ok = allowed.get(perm)!;
+      }
+    }
+    out.push(ok ? c : { ...c, result: null, params: {}, prompt: null, hidden: true });
+  }
+  return out;
 }
