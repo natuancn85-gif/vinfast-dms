@@ -359,7 +359,9 @@ function Parts({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   // W45 (kiểm tra vòng 2, lỗi 6): DO đã nhận thiếu vẫn hiện (xếp sau) để nhận tiếp phần về sau; chỉ hiện dòng còn thiếu, số = phần còn lại.
   const todo = (dos.data ?? [])
     .filter((d) => !d.received || d.remaining)
-    .map((d) => (d.received ? { ...d, lines: d.lines.map((l) => ({ ...l, qty: l.qty - Number(l.qtyReceived ?? 0) })).filter((l) => l.qty > 0) } : d))
+    // Vòng 15, lỗi 1: DO chưa nhận xong mà có dòng đã nhận (file DO về thêm dòng sau) cũng chỉ hiện phần còn lại, khớp với máy chủ.
+    .map((d) => ({ ...d, lines: d.lines.map((l) => ({ ...l, qty: l.qty - Number(l.qtyReceived ?? 0) })).filter((l) => l.qty > 0) }))
+    .filter((d) => d.lines.length > 0)
     .sort((a, b) => Number(a.received) - Number(b.received));
   const [pick, setPick] = useState('');
   const d = todo.find((x) => x.dmsDoNo === pick) ?? todo[0];
