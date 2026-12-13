@@ -102,6 +102,18 @@ export interface NeedApproval {
   now?: Date;
 }
 
+/**
+ * Kiểm tra 13/12 (vòng 7, lỗi 2): tổng tiền các việc cùng loại người này TỰ duyệt từ đầu ngày (giờ VN) ở chi nhánh.
+ * Cộng với việc đang làm rồi đưa vào `levelAmount`: chia nhỏ nhiều phiếu không né được ngưỡng chủ đại lý.
+ */
+export async function selfApprovedToday(q: Q, p: { branchId: string; userId: string; kind: ApprovalRequestKind; now?: Date }): Promise<Decimal> {
+  const r = await q.execute<{ s: string }>(sql`
+    select coalesce(sum(amount), 0)::text s from approval_requests
+    where branch_id = ${p.branchId} and requested_by = ${p.userId} and kind = ${p.kind} and self and status = 'used'
+      and (used_at at time zone 'Asia/Ho_Chi_Minh')::date = (${(p.now ?? new Date()).toISOString()}::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date`);
+  return new Decimal(r.rows[0]?.s ?? '0');
+}
+
 /** Gọi trong giao dịch của lệnh. Không đủ điều kiện thì ném 403 kèm `approval` để màn hình hiện nút "Xin duyệt". */
 export async function requireApproval(tx: Tx, p: NeedApproval) {
   const now = p.now ?? new Date();

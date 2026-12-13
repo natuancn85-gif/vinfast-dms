@@ -42,6 +42,8 @@ async function syncCountAlerts(tx: Tx, branchId: string, now: Date) {
 export async function openCount(db: Db, p: { id: string; branchId: string; dto: CreateCount; userId: string; now: Date }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.stockCounts.findFirst({ where: eq(stockCounts.id, p.id) });
+    // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng phiên của chi nhánh khác thì không trả phiên đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiên khác', 409);
     if (old) return old;
     const wh = await warehouseOf(tx, p.dto.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('COUNT_WRONG_BRANCH', 'Chỉ kiểm kho của chi nhánh đang chọn.', 403);
@@ -149,7 +151,9 @@ export async function submitCount(db: Db, p: { id: string; branchId: string; now
         throw new DomainError('COUNT_BLANK_LINES', `Còn ${codes.length} mã sổ có hàng mà chưa nhập số đếm (${codes.slice(0, 5).join(', ')}${codes.length > 5 ? '…' : ''}). Chọn: không thấy thì tính 0, hoặc bỏ qua các mã này.`, 409, { codes });
       }
       if (blanks.length && p.blank === 'zero') {
-        await tx.update(stockCountLines).set({ countedQty: '0' }).where(inArray(stockCountLines.id, blanks.map((l) => l.id)));
+        // Kiểm tra 13/12 (vòng 7, lỗi 7): "không thấy = 0" lấy lại số sổ LÚC NÀY như khi nhập số đếm tay (trước: giữ số sổ lúc mở phiên
+        // → hàng đã bán sau lúc mở phiên bị trừ lần nữa, duyệt báo âm kho và cả phiên kẹt).
+        for (const l of blanks) await tx.update(stockCountLines).set({ countedQty: '0', expectedQty: (await bookQty(tx, c.warehouseId, l.productCode, l.locationId)).toString() }).where(eq(stockCountLines.id, l.id));
         lines = await linesOf(tx, c.id);
       }
     }
@@ -242,6 +246,11 @@ export async function decideCount(db: Db, engine: PostingEngine, p: { id: string
     // W40 (Gemini vòng 3): người mở phiên không tự duyệt chênh lệch của mình (như ca, ưu đãi xe); chủ đại lý là cấp cuối nên được.
     if (p.approve && c.createdBy === p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
       throw new DomainError('COUNT_SELF_APPROVE', 'Không tự duyệt phiên kiểm kê mình mở. Nhờ quản lý khác hoặc chủ đại lý duyệt.', 403);
+    // Kiểm tra 13/12 (vòng 7, lỗi 10): người GỬI phiên (chốt số đếm) cũng không tự duyệt, dù phiên do người khác mở.
+    if (p.approve && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) {
+      const sent = await tx.execute(sql`select 1 from audit_log where entity = 'stock_counts' and entity_id = ${c.id} and action = 'submit' and actor = ${p.actor} limit 1`);
+      if (sent.rows.length) throw new DomainError('COUNT_SELF_APPROVE', 'Không tự duyệt phiên kiểm kê mình gửi. Nhờ quản lý khác hoặc chủ đại lý duyệt.', 403);
+    }
     let adjDocId: string | null = null;
     let docNo: string | null = null;
     let skipped: string[] = [];

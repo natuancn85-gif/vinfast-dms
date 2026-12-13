@@ -126,6 +126,9 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
         approvalId: p.dto.approvalId,
         kind: 'pos_sale',
         amount: overDiscount.plus(debt),
+        // Kiểm tra 13/12 (vòng 7, lỗi 4): cho nợ thì cấp duyệt xét theo TỔNG NỢ của khách sau đơn này (nợ cũ cộng nợ mới):
+        // nhiều đơn nợ nhỏ cho cùng một khách không né được ngưỡng chủ đại lý.
+        levelAmount: overDiscount.plus(debt).plus(debt.gt(0) && p.dto.customerId ? Decimal.max(0, await customerDebt(tx, p.dto.customerId)) : 0),
         summary: `Bán quầy ${priced.total.toFixed(0)}đ${who}: ${why}`,
         code: over.length ? 'DISCOUNT_NEEDS_APPROVAL' : 'DEBT_NEEDS_APPROVAL',
         message: over.length ? `Giảm giá quá ${CASH_THRESHOLDS.discountPct.toString()}% (${over.map((l) => l.productCode).join(', ')}): cần quản lý.` : `Khách nợ ${debt.toFixed(0)}đ: cần quản lý duyệt.`,
@@ -276,6 +279,8 @@ export async function returnSale(
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
+    // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu trả hàng của chính đơn này.
+    if (old && (old.branchId !== p.branchId || old.docType !== 'TH' || (old.payload as { saleId?: string } | null)?.saleId !== p.saleId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     if (old) return { docNo: old.docNo, duplicate: true };
     const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
@@ -330,6 +335,9 @@ export async function returnSale(
       approvalId: p.dto.approvalId,
       kind: 'pos_return',
       amount: refund,
+      // Kiểm tra 13/12 (vòng 7, lỗi 3): cấp duyệt xét theo tổng tiền hàng đã trả lại của CẢ ĐƠN (các lần trước cộng lần này):
+      // trả 3 lần mỗi lần dưới 2 triệu trên cùng một đơn không né được ngưỡng chủ đại lý.
+      levelAmount: lines.reduce((a, l) => a.plus(new Decimal(l.qty).isZero() ? 0 : new Decimal(l.amount).mul(l.returnedQty).div(l.qty)), new Decimal(0)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).plus(refund),
       // W40: đơn đã xuất hóa đơn điện tử thì người duyệt thấy ngay (trả hàng cần hóa đơn điều chỉnh / trả lại).
       summary: `Khách trả lại hàng đơn quầy${s.invoiceNo ? ` (đã xuất hóa đơn ${s.invoiceNo})` : ''}, hoàn ${refund.toFixed(0)}đ: ${p.dto.reason}`,
       code: 'RETURN_NEEDS_APPROVAL',

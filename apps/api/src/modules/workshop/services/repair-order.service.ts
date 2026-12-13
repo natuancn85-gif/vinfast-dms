@@ -517,6 +517,8 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
         approvalId: p.approvalId,
         kind: 'ro_debt',
         amount: debt,
+        // Kiểm tra 13/12 (vòng 7, lỗi 4): cấp duyệt xét theo tổng nợ của khách sau lệnh này (nợ cũ cộng nợ mới).
+        levelAmount: debt.plus(Decimal.max(0, await customerDebt(tx, ro.customerId!))),
         summary: `Đóng lệnh ${ro.roNo} khách nợ ${debt.toFixed(0)}đ`,
         code: 'DEBT_NEEDS_APPROVAL',
         message: `Khách nợ ${debt.toFixed(0)}đ: cần quản lý duyệt.`,

@@ -126,7 +126,8 @@ async function ship(tx: Tx, engine: PostingEngine, p: { id: string; docKey: stri
   await checkPair(p, from, to);
   const cross = from.branchId !== to.branchId;
   const target = cross ? await transitWarehouse(tx, to.branchId) : to.id;
-  const { out, inn, saved } = await shipLines(tx, from.id, from.name, target, p.dto.lines, cross);
+  // Kiểm tra 13/12 (vòng 7, lỗi 6): xe đã ghép đơn chỉ được xếp lại giữa các kho bán được của chi nhánh; chuyển vào Kho xác thì chặn như chuyển đi nơi khác.
+  const { out, inn, saved } = await shipLines(tx, from.id, from.name, target, p.dto.lines, cross || to.kind === 'scrap');
   const needsDms = cross && from.dealerCode !== to.dealerCode && saved.some((s) => s.serial);
   await checkReceiver(tx, p.dto.receiverId, cross, to.branchId);
   const values = {

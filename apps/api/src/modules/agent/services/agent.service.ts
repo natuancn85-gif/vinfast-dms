@@ -149,7 +149,7 @@ export async function submitCommand(
     .returning({ id: agentCommands.id });
   if (!ins) {
     const [dup] = await db.select().from(agentCommands).where(eq(agentCommands.id, p.key));
-    if (!dup || dup.branchId !== p.branchId || dup.kind !== p.kind) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
+    if (!dup || dup.branchId !== p.branchId || dup.kind !== p.kind || dup.requestedBy !== p.userId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
     return { command: dup, duplicate: true };
   }
   await db.transaction((tx) => audit(tx, { actor: p.actor, action: 'agent_submit', entity: 'agent_commands', entityId: p.key, after: { kind: p.kind, params: parsed.data, source: p.source } }));

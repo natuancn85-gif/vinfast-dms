@@ -164,7 +164,7 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
     const old = await tx.query.vehicleSales.findFirst({ where: eq(vehicleSales.id, p.id) });
     if (old) {
       // Kiểm tra 13/12 (vòng 3, lỗi 7): cùng khóa gửi mà khác khách / khác xe → báo rõ, không trả đơn cũ như thể đã ghi đơn mới.
-      if (old.customerId !== p.dto.customerId || old.productCode !== p.dto.productCode)
+      if (old.branchId !== p.branchId || old.customerId !== p.dto.customerId || old.productCode !== p.dto.productCode)
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi một đơn khác với khóa này. Tải lại trang, xem đơn vừa ghi rồi mới lập đơn mới.', 409);
       return { sale: old, duplicate: true };
     }
@@ -405,6 +405,9 @@ export async function deliverVehicleSale(
       });
     const at = await whereIsSerial(tx, s.vin);
     if (!at || at.branchId !== s.branchId) throw new DomainError('VIN_NOT_IN_STOCK', `Xe ${s.vin} không còn trong kho chi nhánh.`);
+    // Kiểm tra 13/12 (vòng 7, lỗi 6): lúc ghép số khung đã chặn kho Đang chuyển / Kho xác; lúc giao kiểm lại (xe có thể đã bị chuyển kho sau khi ghép).
+    const atWh = await warehouseOf(tx, at.warehouseId);
+    if (atWh.kind === 'in_transit' || atWh.kind === 'scrap') throw new DomainError('VIN_NOT_SELLABLE', `Xe ${s.vin} đang ở ${atWh.name}: chuyển xe về Kho xe rồi giao.`);
 
     // W24/W26: hàng bán kèm xuất từ Kho phụ tùng; quà xuất từ Kho quà tặng (còn đủ), không thì từ Kho phụ tùng (quà nhập trước khi có Kho quà).
     // Bán kèm: doanh thu bán quầy + giá vốn; quà: chi phí đại lý chịu.
@@ -568,6 +571,10 @@ export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: st
     if (inBatch) throw new DomainError('VEHICLE_SALE_IN_CLAIM', `Xe đang nằm trong đợt claim DC ${inBatch.no}: bỏ tick xe này ở đợt claim trước (đợt đã gửi thì mở lại đợt).`);
     // W43 (Gemini H2): cùng khóa nợ khách với phiếu thu nợ (postVoucher): đang thu nợ đúng lúc nhận lại xe thì làm lần lượt.
     if (s.customerId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + s.customerId}))`);
+    // Kiểm tra 13/12 (vòng 7, lỗi 5): nhận lại xe xóa khoản nợ đã ghi lúc giao. Giao xe cho nợ quá ngưỡng phải chủ đại lý duyệt,
+    // nên xóa khoản nợ đó cũng xét cùng ngưỡng (trước: ai có quyền hủy đơn cũng xóa được khoản nợ bất kỳ bằng "nhận lại xe").
+    const [owedAtDelivery] = await tx.select({ s: sql<string>`coalesce(sum(${moneyLedger.amount}), 0)` }).from(moneyLedger).where(and(eq(moneyLedger.docId, s.deliveryDocId), eq(moneyLedger.account, 'ar_customer')));
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'vehicle_debt', amount: new Decimal(owedAtDelivery!.s) });
     const rev = await engine.cancel({ id: p.key, docId: s.deliveryDocId, reason: `Nhận lại xe ${s.vin}: ${p.reason}`, by: p.userId }, tx);
     // W40 (Gemini vòng 3): khách đã trả bớt nợ của lần giao này thì sau khi đảo, nợ khách thành âm (cửa hàng giữ tiền khách).
     // Chuyển phần đó thành tiền khách đã trả của đơn (GC) để hủy đơn thì hoàn đủ, giao lại thì không tính nợ lần nữa.

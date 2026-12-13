@@ -9,7 +9,7 @@ import { CccdQrError, Decimal, formatDate, money, moneyToDb, parseCccdQr, toTwoL
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
-import { assertApproveDomain, assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
+import { assertApproveDomain, assertApproveLevel, hasBranchPermission, requireApproval, selfApprovedToday } from '../../approvals/index.js';
 import { audit, snapshot } from '../../platform/index.js';
 import { companyOf } from '../../catalog/index.js';
 import { getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
@@ -787,8 +787,14 @@ export async function postVoucher(
       if (!refUsable(bankRef)) throw new DomainError('BANK_REF_TOO_SHORT', 'Số phiếu nộp quá ngắn: ghi đủ số trên phiếu nộp tiền của ngân hàng (ít nhất 6 chữ / số).');
       await assertDepositRefFree(tx, p.branchId, bankRef!);
     }
-    const approve = (kind: 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay', summary: string, code: string, message: string, levelAmount?: Decimal) =>
-      requireApproval(tx, { branchId: p.branchId, userId: p.userId, canApprove: !!p.canApprove, approvalId: p.approvalId, kind, amount: amt, levelAmount, summary, code, message, now });
+    // Kiểm tra 13/12 (vòng 7, lỗi 2): trả NCC, trả cọc cũng xét cấp duyệt theo tổng các phiếu cùng loại người này TỰ duyệt trong ngày
+    // cộng phiếu này (như phiếu chi): chia 30 triệu thành hai phiếu 15 triệu không né được ngưỡng chủ đại lý.
+    const approve = async (kind: 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay', summary: string, code: string, message: string, levelAmount?: Decimal) =>
+      requireApproval(tx, {
+        branchId: p.branchId, userId: p.userId, canApprove: !!p.canApprove, approvalId: p.approvalId, kind, amount: amt,
+        levelAmount: levelAmount ?? (kind === 'supplier_pay' || kind === 'deposit_refund' ? (await selfApprovedToday(tx, { branchId: p.branchId, userId: p.userId, kind, now })).plus(amt) : undefined),
+        summary, code, message, now,
+      });
     let lines: MoneyLine[];
     let docType: 'PT' | 'PC' | 'HX';
     let pay: PaymentIn[];
@@ -1022,7 +1028,14 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
     if (rows.some((r) => r.reconciledAt)) throw new DomainError('PAYMENT_RECONCILED', 'Phiếu đã khớp sao kê ngân hàng, không hủy được. Tiền trả lại khách thì lập phiếu chi mới.');
     // W13: hủy phiếu THU tiền mặt = lấy tiền ra khỏi két người hủy: két phải đủ.
     const cashBack = rows.filter((r) => r.direction === 'in' && r.method === 'cash').reduce((a, r) => a.plus(r.amount), new Decimal(0));
-    if (cashBack.gt(0)) await assertTillHas(tx, p.branchId, p.userId, cashBack, 'hoàn');
+    if (cashBack.gt(0)) {
+      // Kiểm tra 13/12 (vòng 7, lỗi 1): hủy phiếu thu tiền mặt là tiền mặt rời két như một phiếu chi → quá ngưỡng quản lý thì chủ
+      // đại lý hủy; người lập phiếu thu không tự hủy phiếu của mình (thu nợ khách xong tự hủy phiếu để lấy tiền, nợ khách hiện lại).
+      await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'expense', amount: cashBack });
+      if (d.createdBy === p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
+        throw new DomainError('VOUCHER_CANCEL_SELF', 'Không tự hủy phiếu thu tiền mặt mình lập (tiền rời két). Nhờ quản lý khác hoặc chủ đại lý hủy.', 403);
+      await assertTillHas(tx, p.branchId, p.userId, cashBack, 'hoàn');
+    }
     await recordPayments(tx, {
       branchId: p.branchId,
       userId: p.userId,
@@ -1044,6 +1057,8 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     // lần sau thấy kết quả lần trước (trước: hủy + sửa hình thức cùng lúc → tiền mặt rời két 2 lần; khớp sao kê dòng vừa sửa / hủy).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bank-reconcile:' + p.branchId}))`);
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.key) });
+    // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu sửa hình thức của chi nhánh này.
+    if (old && (old.branchId !== p.branchId || old.docType !== 'SK')) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     if (old) return { docNo: old.docNo, duplicate: true };
     const [pay] = await tx.select().from(payments).where(eq(payments.id, p.paymentId)).for('update');
     if (!pay || pay.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy dòng thu/chi.', 404);

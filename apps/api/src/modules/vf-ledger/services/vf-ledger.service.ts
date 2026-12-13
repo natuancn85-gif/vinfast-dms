@@ -16,7 +16,7 @@ import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { recordPayments, recordVfBankPayment } from '../../cash/index.js';
-import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
+import { assertApproveLevel, hasBranchPermission, requireApproval, selfApprovedToday } from '../../approvals/index.js';
 import { draftAnswer, parseReconPaste, RECON_ALERTS, RECON_THRESHOLDS, ReconPasteError, reconcile, type PmItem } from './recon-rules.js';
 
 type Q = Db | Tx;
@@ -267,9 +267,10 @@ export async function recordVfPayment(
   p: { key: string; branchId: string; userId: string; actor: string; now: Date; dto: { kind: 'in' | 'out' | 'offset'; method: 'bank' | 'cash'; txnDate?: string; bankRef?: string; note?: string; approvalId?: string; lines: { account: VfAccount; ref: string; amount: string }[] } },
 ) {
   return db.transaction(async (tx) => {
-    const [old] = (await tx.execute(sql`select id, doc_no "docNo", doc_type "docType" from documents where id = ${p.key}`)).rows as { id: string; docNo: string; docType: string }[];
+    const [old] = (await tx.execute(sql`select id, doc_no "docNo", doc_type "docType", branch_id "branchId" from documents where id = ${p.key}`)).rows as { id: string; docNo: string; docType: string; branchId: string }[];
     if (old) {
-      if (old.docType !== 'TV') throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      // Kiểm tra 13/12 (vòng 7, lỗi 9): thêm kiểm chi nhánh.
+      if (old.docType !== 'TV' || old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
       return { docNo: old.docNo, duplicate: true };
     }
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vf-pay:' + p.branchId}))`);
@@ -313,6 +314,8 @@ export async function recordVfPayment(
         approvalId: p.dto.approvalId,
         kind: 'vf_pay',
         amount: ap,
+        // Kiểm tra 13/12 (vòng 7, lỗi 2): cấp duyệt xét theo tổng tiền trả VinFast người này tự duyệt trong ngày cộng phiếu này.
+        levelAmount: (await selfApprovedToday(tx, { branchId: p.branchId, userId: p.userId, kind: 'vf_pay', now: p.now })).plus(ap),
         summary: `Trả VinFast ${ap.toFixed(0)}đ bằng ${p.dto.method === 'cash' ? 'tiền mặt' : `chuyển khoản ${(p.dto.bankRef ?? '').trim()}`}: ${lines.map((l) => l.ref).join(', ')}`,
         code: 'VF_PAY_NEEDS_APPROVAL',
         message: 'Trả tiền VinFast cần quản lý duyệt.',
