@@ -384,7 +384,7 @@ export async function deliverVehicleSale(
     const [stub] = await tx
       .select({ id: receiptLines.id })
       .from(receiptLines)
-      .where(and(eq(receiptLines.serial, s.vin), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt)));
+      .where(and(eq(receiptLines.serial, s.vin), eq(receiptLines.stub, true), eq(receiptLines.voided, false), isNull(receiptLines.stubResolvedAt)));
     if (stub) throw new DomainError('VIN_STUB_PENDING', `Xe ${s.vin} đang "nhận tạm": chưa có trên đơn giao hàng DMS (chưa có giá vốn). Thả file đơn giao hàng DMS rồi giao xe.`);
     if (pendingApproval(s)) throw new DomainError('VEHICLE_SALE_NEEDS_APPROVAL', 'Ưu đãi vượt ngưỡng chưa được quản lý duyệt.', 403);
     const total = new Decimal(s.total);
@@ -445,13 +445,18 @@ export async function deliverVehicleSale(
     // W40 (Gemini vòng 4): đơn mua đứt pin → xuất luôn pin gắn với số khung này (nếu pin có trong kho chi nhánh), ghi giá vốn pin.
     if (s.batteryProductCode) {
       const [su] = await tx.select({ bs: serialUnits.batterySerials }).from(serialUnits).where(eq(serialUnits.serial, s.vin));
+      let batteryOut = false;
       for (const bsn of su?.bs ?? []) {
         const b = await whereIsSerial(tx, bsn);
         if (!b || b.branchId !== s.branchId || b.itemKind !== 'battery' || b.productCode !== s.batteryProductCode) continue;
         extraStock.push({ warehouseId: b.warehouseId, itemKind: 'battery', productCode: b.productCode, serial: bsn, qty: new Decimal(-1), value: b.value.neg() });
         if (b.value.gt(0)) extraMoney.push({ account: 'cogs', amount: b.value, memo: `Giá vốn pin ${bsn}` }, { account: 'inventory', amount: b.value.neg(), memo: `Giá vốn pin ${bsn}` });
+        batteryOut = true;
         break;
       }
+      // Kiểm tra 13/12 (vòng 1, lỗi 6; anh bảo sửa): không thấy pin của xe trong kho chi nhánh thì dừng, không ghi doanh thu pin mà pin vẫn nằm trong kho.
+      if (!batteryOut)
+        throw new DomainError('BATTERY_NOT_IN_STOCK', `Đơn mua đứt pin ${s.batteryProductCode} nhưng chưa thấy pin của xe ${s.vin} trong kho chi nhánh. Thả file tồn kho DMS (để biết số pin của xe) và nhập pin vào kho rồi mới giao xe.`);
     }
     const vehTotal = total.minus(s.extrasTotal);
     const net = vehTotal.mul(100).div(100 + s.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);

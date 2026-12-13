@@ -24,6 +24,8 @@ export const dmsImportBatches = pgTable(
     notes: jsonb('notes').$type<{ missingRequired?: string[]; unknownColumns?: string[]; error?: string }>(),
     uploadedBy: text('uploaded_by'),
     createdAt: created(),
+    /** W45: giờ sửa cuối của file trên máy người thả (trình duyệt gửi kèm) để nhận ra file cũ thả sau file mới. */
+    fileModifiedAt: ts('file_modified_at'),
   },
   (t) => [uniqueIndex('dms_import_batches_sha_branch_uq').on(t.fileSha256, sql`coalesce(${t.branchId}, '00000000-0000-0000-0000-000000000000'::uuid)`), index('dms_import_batches_screen_idx').on(t.screen, t.createdAt)],
 );

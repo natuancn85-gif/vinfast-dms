@@ -25,6 +25,8 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
   let env: Awaited<ReturnType<typeof freshDb>>;
   const tokens: Record<string, string> = {};
   const wh: Record<string, string> = {};
+  let restReceipt = '';
+  let manualReceipt = '';
 
   beforeAll(async () => {
     env = await freshDb();
@@ -133,8 +135,17 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
     ]);
     expect(await alerts('DO_NOT_RECEIVED')).not.toContain(DO_PT);
     expect(await alerts('RECEIPT_QTY_DIFF')).toEqual([`${DO_PT}/PTGIA000002`]);
+    // W45 (kiểm tra vòng 2, lỗi 6): DO nhận thiếu thì nhận tiếp được phần về sau; nhận đủ rồi mới báo "đã nhận".
+    const mid = (await call('thukhogia', 'GET', '/receiving/dos')).body[0];
+    expect([mid.received, mid.remaining, mid.lines.map((l: any) => l.qtyReceived)]).toEqual([true, true, ['10', '4']]);
+    const rest = await call('thukhogia', 'POST', `/receiving/dos/${DO_PT}`, { warehouseId: wh['N64703:main'] }, randomUUID());
+    expect([rest.status, rest.body.diffs]).toEqual([201, 0]);
+    restReceipt = rest.body.receipt.id;
+    expect((await pool.query(`select sum(qty)::text q, sum(value)::text v from stock_ledger where product_code = 'PTGIA000002'`)).rows[0]).toEqual({ q: '5.000', v: '150000' });
+    expect(await alerts('RECEIPT_QTY_DIFF')).toEqual([]);
     expect((await call('thukhogia', 'POST', `/receiving/dos/${DO_PT}`, { warehouseId: wh['N64703:main'] }, randomUUID())).body.code).toBe('DO_ALREADY_RECEIVED');
-    expect((await call('thukhogia', 'GET', '/receiving/dos')).body[0].received).toBe(true);
+    const end = (await call('thukhogia', 'GET', '/receiving/dos')).body[0];
+    expect([end.received, end.remaining]).toEqual([true, false]);
   });
 
   it('DO có cả xe và phụ tùng: đã quét nhận xe vẫn nhận được phần phụ tùng', async () => {
@@ -164,5 +175,66 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
     expect(v.body.code).toBe('RECEIPT_USE_DO');
     const kb = await call('thukhogia', 'POST', '/receiving/manual', { warehouseId: wh['N64702:main'], supplier: 'x', lines: [{ productCode: 'NGOAI-MU-01', qty: '1', unitCost: '1' }] }, randomUUID(), env.kb.branchId);
     expect(kb.status).toBe(403);
+    manualReceipt = r.body.receipt.id;
+  });
+
+  it('W45: hủy phiếu nhập (đảo chứng từ): cần quản lý, bắt lý do; công nợ và kho trở lại; DO hủy rồi nhận lại được', async () => {
+    expect((await call('thukhogia', 'POST', `/receiving/receipts/${manualReceipt}/cancel`, { reason: 'gõ nhầm giá' }, randomUUID())).status).toBe(403);
+    expect((await call('chugia', 'POST', `/receiving/receipts/${manualReceipt}/cancel`, { reason: '' }, randomUUID())).status).toBe(400);
+    const key = randomUUID();
+    const c = await call('chugia', 'POST', `/receiving/receipts/${manualReceipt}/cancel`, { reason: 'gõ nhầm giá' }, key);
+    expect([c.status, c.body.duplicate, !!c.body.receipt.cancelledAt]).toEqual([201, false, true]);
+    expect((await call('chugia', 'POST', `/receiving/receipts/${manualReceipt}/cancel`, { reason: 'gõ nhầm giá' }, key)).body.duplicate).toBe(true);
+    expect(await money('ap_supplier')).toBe('0');
+    expect((await pool.query(`select coalesce(sum(qty),0)::text q from stock_ledger where product_code = 'NGOAI-MU-01'`)).rows[0].q).toBe('0.000');
+    expect((await call('chugia', 'GET', '/receiving/receipts')).body.find((x: any) => x.id === manualReceipt).cancelReason).toBe('gõ nhầm giá');
+    // Hủy phiếu nhận tiếp của DO phụ tùng → phần đó lại chờ nhận, nhận lại được.
+    expect((await call('chugia', 'POST', `/receiving/receipts/${restReceipt}/cancel`, { reason: 'nhận nhầm kho' }, randomUUID())).status).toBe(201);
+    expect((await call('thukhogia', 'GET', '/receiving/dos')).body.find((d: any) => d.dmsDoNo === DO_PT).remaining).toBe(true);
+    expect((await call('thukhogia', 'POST', `/receiving/dos/${DO_PT}`, { warehouseId: wh['N64703:main'] }, randomUUID())).status).toBe(201);
+    expect((await pool.query(`select sum(qty)::text q from stock_ledger where product_code = 'PTGIA000002'`)).rows[0].q).toBe('5.000');
+  });
+
+  it('W45: hủy phiếu nhập xe: xe ra khỏi kho, quét lại thấy chờ nhận; xe không còn ở kho nhập thì không hủy được', async () => {
+    const list = (await call('chugia', 'GET', '/receiving/receipts')).body.filter((x: any) => x.kind === 'do_vehicle' && !x.cancelledAt && x.lines.every((l: any) => !l.stub));
+    const rc = list[list.length - 1];
+    const vin = rc.lines[0].serial;
+    const c = await call('chugia', 'POST', `/receiving/receipts/${rc.id}/cancel`, { reason: 'quét nhầm xe' }, randomUUID());
+    expect(c.status).toBe(201);
+    expect((await pool.query(`select coalesce(sum(qty),0)::int q from stock_ledger where serial = $1`, [vin])).rows[0].q).toBe(0);
+    expect((await call('thukhogia', 'GET', `/receiving/vehicles/${vin}`)).body.status).toBe('on_do');
+    const again = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin }] }, randomUUID());
+    expect(again.status).toBe(201);
+    // Xe đã chuyển sang kho khác → không hủy phiếu nhập được.
+    await pool.query(`update stock_ledger set warehouse_id = $1 where serial = $2 and doc_id = $3`, [wh['N64703:showroom'] ?? wh['N64703:gift'], vin, again.body.receipt.docId]);
+    expect((await call('chugia', 'POST', `/receiving/receipts/${again.body.receipt.id}/cancel`, { reason: 'thử hủy' }, randomUUID())).body.code).toBe('RECEIPT_GOODS_MOVED');
+  });
+
+  it('W45: hủy phiếu xuất dùng nội bộ: hàng về lại kho đúng giá trị', async () => {
+    const before = (await pool.query(`select sum(qty)::text q, sum(value)::text v from stock_ledger where product_code = 'PTGIA000001'`)).rows[0];
+    const id = randomUUID();
+    const mk = await call('chugia', 'POST', '/inventory/issues', { warehouseId: wh['N64703:main'], kind: 'internal', reason: 'dùng cho xe trưng bày', lines: [{ productCode: 'PTGIA000001', qty: '2' }] }, id);
+    expect(mk.status).toBe(201);
+    expect((await call('thukhogia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID())).status).toBe(403);
+    const c = await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID());
+    expect([c.status, !!c.body.issue.cancelledAt]).toEqual([201, true]);
+    expect((await pool.query(`select sum(qty)::text q, sum(value)::text v from stock_ledger where product_code = 'PTGIA000001'`)).rows[0]).toEqual(before);
+    expect((await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID())).body.duplicate).toBe(true);
+  });
+
+  it('W45 (kiểm tra vòng 5, lỗi 6): thả file DMS cũ hơn file đã thả thì hỏi lại, xác nhận mới nhận', async () => {
+    await pool.query(`update dms_import_batches set file_sha256 = 'da-doi-' || id, file_modified_at = now() where screen = 'delivery_orders'`);
+    const f = 'delivery_orders_N64703_GIA.xlsx';
+    const send = async (extra: Record<string, string>) => {
+      const fd = new FormData();
+      fd.append('file', new Blob([readFileSync(join(FIX, f))]), f);
+      for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+      const r = await fetch(`${base}/dms-imports`, { method: 'POST', headers: { authorization: `Bearer ${tokens.chugia}`, 'x-branch-id': env.hb.branchId }, body: fd });
+      return { status: r.status, body: (await r.json()) as any };
+    };
+    const old = String(Date.now() - 86_400_000);
+    const no = await send({ fileModifiedAt: old });
+    expect([no.status, no.body.code]).toEqual([400, 'DMS_FILE_OLDER']);
+    expect((await send({ fileModifiedAt: old, confirmOlder: '1' })).status).toBe(201);
   });
 });

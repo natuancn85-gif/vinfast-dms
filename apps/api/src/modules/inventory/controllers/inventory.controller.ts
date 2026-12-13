@@ -2,7 +2,7 @@ import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, 
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { BRANCH_MEMBER, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
+import { BRANCH_MEMBER, cancelStockDocDto, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -14,7 +14,7 @@ import { audit, AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
 import { companyWarehouses, createWarehouseAll, itemCard, itemStockAll, warehouseTypes, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
 import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, returnTransferRemainder, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
-import { createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
+import { cancelStockIssue, createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]), partial: z.object({ reason: z.string().trim().max(300) }).optional(),
@@ -225,6 +225,14 @@ export class InventoryController {
   @Can('issue.view')
   issues(@Req() req: Req, @Query('kind') kind?: string, @Query('q') q?: string) {
     return listStockIssues(this.db, req.branchId, kind === 'scrap' ? 'scrap' : 'internal', q);
+  }
+
+  /** POST /api/v1/inventory/issues/:id/cancel (Idempotency-Key) — W45: hủy phiếu xuất (đảo chứng từ, hàng về lại kho). */
+  @Post('issues/:id/cancel')
+  @Can('issue.cancel')
+  cancelIssue(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const dto = parseBody(cancelStockDocDto, body);
+    return cancelStockIssue(this.db, this.engine, { key: idempotencyKey(req.headers), issueId: id, branchId: req.branchId, reason: dto.reason, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** POST /api/v1/inventory/issues (Idempotency-Key) — W28: tạo phiếu xuất dùng nội bộ / xuất hủy, trừ kho ngay. */

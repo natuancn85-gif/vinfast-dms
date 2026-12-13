@@ -39,6 +39,7 @@ export const PERMISSIONS = {
   'issue.view': 'Xuất dùng nội bộ, xuất hủy: xem phiếu',
   'issue.internal': 'Xuất dùng nội bộ: tạo phiếu',
   'issue.scrap': 'Xuất hủy: tạo phiếu',
+  'issue.cancel': 'Xuất dùng nội bộ, xuất hủy: hủy phiếu (W45)',
   // ---- Mua hàng
   'supplier.view': 'Nhà cung cấp: xem',
   'supplier.create': 'Nhà cung cấp: tạo mới',
@@ -52,6 +53,7 @@ export const PERMISSIONS = {
   'purchase_order.export': 'Đặt phụ tùng: xuất file đặt',
   'receipt.view': 'Nhập hàng: xem phiếu nhập, DO',
   'receipt.create': 'Nhập hàng: nhập xe, nhập theo DO, hàng ngoài',
+  'receipt.cancel': 'Nhập hàng: hủy phiếu nhập (W45)',
   // ---- Bán hàng
   'pos.view_stock': 'Màn bán hàng: xem tồn kho khi tìm hàng',
   'pos.edit_price': 'Màn bán hàng: sửa đơn giá, đổi bảng giá',
@@ -217,7 +219,7 @@ export const PERMISSION_TREE: PermGroup[] = [
       {
         code: 'InternalUse',
         title: 'Xuất dùng nội bộ, xuất hủy',
-        cols: { view: [i('issue.view', 'Phiếu xuất')], create: [i('issue.internal', 'Xuất dùng nội bộ'), i('issue.scrap', 'Xuất hủy')] },
+        cols: { view: [i('issue.view', 'Phiếu xuất')], create: [i('issue.internal', 'Xuất dùng nội bộ'), i('issue.scrap', 'Xuất hủy')], remove: [i('issue.cancel', 'Phiếu xuất')] },
       },
     ],
   },
@@ -242,7 +244,7 @@ export const PERMISSION_TREE: PermGroup[] = [
           other: [i('purchase_order.export', 'Xuất file đặt')],
         },
       },
-      { code: 'PurchaseOrder', title: 'Nhập hàng', cols: { view: [i('receipt.view', 'Phiếu nhập, DO')], create: [i('receipt.create', 'Phiếu nhập (xe, DO, hàng ngoài)')] } },
+      { code: 'PurchaseOrder', title: 'Nhập hàng', cols: { view: [i('receipt.view', 'Phiếu nhập, DO')], create: [i('receipt.create', 'Phiếu nhập (xe, DO, hàng ngoài)')], remove: [i('receipt.cancel', 'Phiếu nhập')] } },
     ],
   },
   {
@@ -487,6 +489,8 @@ export function effectivePermissions(granted: readonly string[]): string[] {
   }
   // Quyền cũ: xuất hủy là việc của người vừa chuyển kho vừa duyệt quản lý (W26).
   if (granted.includes('stock.transfer') && granted.includes('approve.manager')) out.add('issue.scrap');
+  // W45: hủy phiếu nhập / phiếu xuất: quản lý kho (vai trò cũ) có sẵn.
+  if (granted.includes('stock.transfer') && granted.includes('approve.manager')) (out.add('issue.cancel'), out.add('receipt.cancel'));
   return [...out];
 }
 
@@ -546,6 +550,8 @@ const EXTRA_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'stock.tidy': ['stock.view'],
   'issue.internal': ['issue.view'],
   'issue.scrap': ['issue.view', 'approve.manager'],
+  'issue.cancel': ['issue.view', 'approve.manager'],
+  'receipt.cancel': ['receipt.view', 'approve.manager'],
   'shift.handover': ['shift.view'],
 };
 

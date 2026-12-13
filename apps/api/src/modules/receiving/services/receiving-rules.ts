@@ -93,15 +93,27 @@ export function receivingAlerts(p: { doLines: readonly DoLine[]; received: reado
   }
   for (const no of late) out.push({ code: 'DO_NOT_CONFIRMED_DMS', dmsRef: no, message: `Đơn giao hàng ${no} đã nhận trên PM mà DMS chưa có Thời gian nhận hàng. Xác nhận đã nhận hàng trên app DMS.` });
 
+  // W45 (kiểm tra vòng 2, lỗi 6): một dòng DO có thể nhận nhiều lần (nhận thiếu rồi nhận tiếp). Lệch = số giao (số chờ lớn nhất,
+  // tức của lần nhận đầu) so với TỔNG các lần nhận; báo theo phiếu mới nhất, hết lệch thì cảnh báo tự đóng.
+  const byLine = new Map<string, { expected: Decimal; received: Decimal; last: ReceivedLine }>();
   for (const r of p.received) {
-    if (r.qtyExpected && !r.qtyExpected.eq(r.qtyReceived) && p.now.getTime() - r.receiptAt.getTime() <= t.diffDays * DAY) {
+    if (!r.qtyExpected || r.serial) continue;
+    const k = r.doLineKey ? `${r.dmsDoNo}|${r.doLineKey}` : `${r.receiptId}|${r.productCode}`;
+    const g = byLine.get(k);
+    if (!g) byLine.set(k, { expected: r.qtyExpected, received: r.qtyReceived, last: r });
+    else byLine.set(k, { expected: Decimal.max(g.expected, r.qtyExpected), received: g.received.plus(r.qtyReceived), last: r.receiptAt > g.last.receiptAt ? r : g.last });
+  }
+  for (const g of byLine.values()) {
+    if (!g.expected.eq(g.received) && p.now.getTime() - g.last.receiptAt.getTime() <= t.diffDays * DAY) {
       out.push({
         code: 'RECEIPT_QTY_DIFF',
-        refId: r.receiptId,
-        dmsRef: `${r.dmsDoNo ?? ''}/${r.productCode}`,
-        message: `DO ${r.dmsDoNo}, mã ${r.productCode}: giao ${r.qtyExpected.toString()}, nhận ${r.qtyReceived.toString()}. Làm biên bản, báo VinFast.`,
+        refId: g.last.receiptId,
+        dmsRef: `${g.last.dmsDoNo ?? ''}/${g.last.productCode}`,
+        message: `DO ${g.last.dmsDoNo}, mã ${g.last.productCode}: giao ${g.expected.toString()}, nhận ${g.received.toString()}. Làm biên bản, báo VinFast.`,
       });
     }
+  }
+  for (const r of p.received) {
     if (r.stub && !r.stubResolvedAt) {
       out.push({ code: 'VEH_STUB_PENDING', dmsRef: r.serial!, message: `Xe ${r.serial} nhận tạm, chưa có trên file đơn giao hàng DMS (chưa có giá vốn).` });
     }

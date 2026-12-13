@@ -167,8 +167,14 @@ describe.skipIf(!TEST_DB_URL)('T08: bán xe', () => {
     const payKey = randomUUID();
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500000', ref: 'FT-GIA-002' }] }, payKey)).status).toBe(201);
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'bank', amount: '30500000', ref: 'FT-GIA-002' }] }, payKey)).body.duplicate).toBe(true);
+    // Kiểm tra 13/12 (vòng 1, lỗi 6): đơn mua đứt pin mà chưa thấy pin của xe trong kho thì không giao được.
+    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, ho, randomUUID())).body.code).toBe('BATTERY_NOT_IN_STOCK');
+    const whMain = (await pool.query(`select id, (select company_id from branches where id = $1) company from warehouses where branch_id = $1 and kind = 'main'`, [env.hb.branchId])).rows[0];
+    await new PostingEngine(env.db).post({ id: randomUUID(), docType: 'OB', branchId: env.hb.branchId, createdBy: null, money: [], stock: [{ warehouseId: whMain.id, itemKind: 'battery', productCode: 'PIN-MAX-01', serial: 'PINGIA-BX-01', qty: new Decimal(1), value: new Decimal(0) }] });
+    await pool.query(`insert into serial_units (company_id, kind, serial, product_code, battery_serials) values ($1, 'vehicle', $2, 'EH9M_2026_BLK', '{PINGIA-BX-01}') on conflict (company_id, serial) do update set battery_serials = '{PINGIA-BX-01}'`, [whMain.company, VIN1]);
     const key = randomUUID();
     const d = await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, ho, key);
+    expect((await pool.query(`select coalesce(sum(qty),0)::int q from stock_ledger where serial = 'PINGIA-BX-01'`)).rows[0].q).toBe(0);
     expect([d.status, d.body.sale.status, d.body.docNo.slice(0, 3), d.body.sale.cost]).toEqual([201, 'delivered', 'BX-', null]); // W42: tư vấn bán hàng không tick «giá vốn»
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, ho, key)).body.duplicate).toBe(true);
     // 35.500.000 gồm thuế 10%: doanh thu 32.272.727, thuế 3.227.273. Tiền cọc của khách về 0 (đơn 2 còn 3 triệu).

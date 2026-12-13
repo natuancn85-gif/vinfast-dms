@@ -54,9 +54,12 @@ export interface ImportSummary {
  */
 const keepBranch = (col: AnyPgColumn, soft = false) => (soft ? sql`coalesce(${col}, excluded.branch_id)` : sql`coalesce(excluded.branch_id, ${col})`);
 
+/** Giờ Việt Nam dd/mm/yyyy hh:mm (cho câu báo file cũ). */
+const formatDateTime = (d: Date) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+
 export class DmsImportError extends Error {
   constructor(
-    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_BRANCH_CONFIRM' | 'DMS_FILE_MULTI_DEALER',
+    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_BRANCH_CONFIRM' | 'DMS_FILE_MULTI_DEALER' | 'DMS_FILE_OLDER',
     message: string,
   ) {
     super(message);
@@ -110,7 +113,7 @@ export class DmsImportService {
     };
   }
 
-  async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string; /** W21: đã xác nhận file không có Mã đại lý là của chi nhánh đang chọn. */ confirmBranch?: boolean } = {}): Promise<ImportSummary> {
+  async importFile(fileName: string, buf: Uint8Array, opts: { /** W45: giờ sửa cuối của file trên máy người thả. */ fileModifiedAt?: Date; /** W45: đã xác nhận vẫn thả file cũ hơn. */ confirmOlder?: boolean; uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string; /** W21: đã xác nhận file không có Mã đại lý là của chi nhánh đang chọn. */ confirmBranch?: boolean } = {}): Promise<ImportSummary> {
     const sha = createHash('sha256').update(buf).digest('hex');
     // Trùng file theo từng chi nhánh (W10b): thả nhầm chi nhánh (file không có cột Mã đại lý) thì vẫn thả lại được ở chi nhánh đúng.
     const same = await this.db.select().from(dmsImportBatches).where(eq(dmsImportBatches.fileSha256, sha));
@@ -178,6 +181,28 @@ export class DmsImportService {
       if (opts.branchId && branch && branch.id !== opts.branchId) {
         throw new DmsImportError('DMS_BRANCH_MISMATCH', `File này của Mã đại lý ${branch.dmsDealerCode}, khác chi nhánh đang chọn. Đổi chi nhánh rồi thả lại.`);
       }
+      // W45 (kiểm tra vòng 5, lỗi 6; anh bảo sửa): file DMS không ghi ngày xuất, nên so giờ sửa cuối của file (trình duyệt gửi kèm)
+      // với file cùng màn hình, cùng chi nhánh đã thả trước đó. File cũ hơn thì hỏi lại, không lặng lẽ đè trạng thái mới bằng trạng thái cũ.
+      if (opts.fileModifiedAt && !opts.confirmOlder) {
+        const [newer] = await tx
+          .select({ at: dmsImportBatches.fileModifiedAt, name: dmsImportBatches.fileName })
+          .from(dmsImportBatches)
+          .where(
+            and(
+              eq(dmsImportBatches.screen, parsed.screen.code),
+              branch ? eq(dmsImportBatches.branchId, branch.id) : isNull(dmsImportBatches.branchId),
+              sql`${dmsImportBatches.status} <> 'failed'`,
+              sql`${dmsImportBatches.fileModifiedAt} > ${opts.fileModifiedAt.toISOString()}::timestamptz`,
+            ),
+          )
+          .orderBy(desc(dmsImportBatches.fileModifiedAt))
+          .limit(1);
+        if (newer)
+          throw new DmsImportError(
+            'DMS_FILE_OLDER',
+            `File này (lưu lúc ${formatDateTime(opts.fileModifiedAt)}) cũ hơn file ${parsed.screen.dmsScreen} đã thả trước đó («${newer.name}», lưu lúc ${formatDateTime(newer.at!)}). Thả tiếp thì trạng thái cũ sẽ đè trạng thái mới. Vẫn thả?`,
+          );
+      }
       const errorRows = parsed.rows.filter((r) => r.errors.length).map((r) => ({ rowNo: r.rowNo, errors: r.errors }));
       const [batch] = await tx
         .insert(dmsImportBatches)
@@ -191,6 +216,7 @@ export class DmsImportService {
           errorRowCount: errorRows.length,
           notes: { missingRequired: parsed.missingRequired, unknownColumns: parsed.unknownColumns },
           uploadedBy: opts.uploadedBy ?? null,
+          fileModifiedAt: opts.fileModifiedAt ?? null,
         })
         .returning({ id: dmsImportBatches.id });
       const batchId = batch!.id;

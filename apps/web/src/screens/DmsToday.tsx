@@ -43,15 +43,20 @@ export function DmsToday() {
     for (const f of Array.from(files)) {
       const fd = new FormData();
       fd.append('file', f, f.name);
+      // W45 (kiểm tra vòng 5, lỗi 6): gửi kèm giờ sửa cuối của file để máy chủ nhận ra file cũ thả sau file mới.
+      if (f.lastModified) fd.append('fileModifiedAt', String(f.lastModified));
       try {
-        let s: Summary;
-        try {
-          s = await api<Summary>('/dms-imports', { body: fd });
-        } catch (e) {
-          // W21: file không có Mã đại lý thay cả bản DMS của chi nhánh → hỏi lại cho chắc.
-          if (!(e instanceof ApiError && e.code === 'DMS_BRANCH_CONFIRM') || !window.confirm(e.message)) throw e;
-          fd.append('confirmBranch', '1');
-          s = await api<Summary>('/dms-imports', { body: fd });
+        let s: Summary | undefined;
+        // W21: file không có Mã đại lý thay cả bản DMS của chi nhánh → hỏi lại. W45: file cũ hơn file đã thả → hỏi lại.
+        const asks: Record<string, string> = { DMS_BRANCH_CONFIRM: 'confirmBranch', DMS_FILE_OLDER: 'confirmOlder' };
+        for (let turn = 0; s === undefined; turn++) {
+          try {
+            s = await api<Summary>('/dms-imports', { body: fd });
+          } catch (e) {
+            const field = e instanceof ApiError && e.code ? asks[e.code] : undefined;
+            if (!field || turn >= 2 || fd.has(field) || !window.confirm((e as ApiError).message)) throw e;
+            fd.append(field, '1');
+          }
         }
         out.push({ name: f.name, ok: true, s });
       } catch (e) {

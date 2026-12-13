@@ -160,7 +160,7 @@ async function poTracks(q: Q, branchId: string, since: Date): Promise<PoTrack[]>
     .select({ po: dmsDeliveryOrderLines.dmsPoNo, code: dmsDeliveryOrderLines.productCode, qty: sql<string>`sum(${receiptLines.qtyReceived})` })
     .from(receiptLines)
     .innerJoin(dmsDeliveryOrderLines, and(eq(dmsDeliveryOrderLines.dmsDoNo, receiptLines.dmsDoNo), eq(dmsDeliveryOrderLines.lineKey, receiptLines.doLineKey)))
-    .where(inArray(dmsDeliveryOrderLines.dmsPoNo, poNos))
+    .where(and(inArray(dmsDeliveryOrderLines.dmsPoNo, poNos), eq(receiptLines.voided, false)))
     .groupBy(dmsDeliveryOrderLines.dmsPoNo, dmsDeliveryOrderLines.productCode);
   const key = (po: string | null, c: string) => `${po}|${c}`;
   const dMap = new Map(delivered.map((d) => [key(d.po, d.code), Number(d.qty)]));
@@ -259,7 +259,7 @@ export async function vehicleSuggestions(q: Db, branchId: string, now: Date) {
   const incoming = await q
     .select({ code: dmsDeliveryOrderLines.productCode, qty: sql<string>`count(*)` })
     .from(dmsDeliveryOrderLines)
-    .leftJoin(receiptLines, eq(receiptLines.serial, dmsDeliveryOrderLines.vin))
+    .leftJoin(receiptLines, and(eq(receiptLines.serial, dmsDeliveryOrderLines.vin), eq(receiptLines.voided, false)))
     .where(and(eq(dmsDeliveryOrderLines.branchId, branchId), isNotNull(dmsDeliveryOrderLines.vin), sql`${receiptLines.id} is null`))
     .groupBy(dmsDeliveryOrderLines.productCode);
   const codes = new Set([...sold, ...stock, ...incoming].map((r) => r.code));

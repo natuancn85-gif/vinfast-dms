@@ -5,11 +5,12 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { isCancelledDo } from '@vin/dms';
-import { branches, dmsDeliveryOrderLines, documents, receiptLines, receipts, serialUnits, type Db, type Tx } from '@vin/db';
+import { branches, dmsDeliveryOrderLines, documents, receiptLines, receipts, serialUnits, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { ensureSupplierByName, getSupplier, supplierPartner } from '../../purchasing/index.js';
 import { syncAlerts } from '../../alerts/index.js';
+import { assertApproveLevel } from '../../approvals/index.js';
 import { companyOf, itemInfoOf, itemKindsOf, kindFromDms } from '../../catalog/index.js';
 import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -58,7 +59,7 @@ export async function syncReceivingAlerts(tx: Tx, branchId: string, now: Date) {
     .select({ l: receiptLines, at: receipts.createdAt })
     .from(receiptLines)
     .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
-    .where(and(eq(receipts.branchId, branchId), or(gte(receipts.createdAt, since), and(eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt)))));
+    .where(and(eq(receipts.branchId, branchId), eq(receiptLines.voided, false), or(gte(receipts.createdAt, since), and(eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt)))));
   const alerts = receivingAlerts({
     doLines: doLines.map((d) => ({ dmsDoNo: d.dmsDoNo, lineKey: d.lineKey, productCode: d.productCode, vin: d.vin, qtyDelivered: d.qtyDelivered, pgiAt: d.pgiAt, receivedAt: d.receivedAt })),
     received: got.map(({ l, at }) => ({
@@ -197,7 +198,7 @@ export async function resolveStubs(tx: Tx, engine: PostingEngine, branchId: stri
     .select({ l: receiptLines })
     .from(receiptLines)
     .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
-    .where(and(eq(receipts.branchId, branchId), eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt), isNotNull(receiptLines.serial)));
+    .where(and(eq(receipts.branchId, branchId), eq(receiptLines.stub, true), eq(receiptLines.voided, false), isNull(receiptLines.stubResolvedAt), isNotNull(receiptLines.serial)));
   let fixed = 0;
   for (const { l } of stubs) {
     const d = (await tx.select().from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, l.serial!)).orderBy(desc(dmsDeliveryOrderLines.updatedAt))).find((x) => !isCancelledDo(x.dmsStatus));
@@ -238,18 +239,26 @@ export async function pendingDos(q: Q, branchId: string) {
     // W40 (Gemini vòng 3): DO đã hủy trên DMS không hiện để nhận.
     .then((ls) => ls.filter((l) => !isCancelledDo(l.dmsStatus)));
   const got = lines.length
-    ? await q.select({ no: receiptLines.dmsDoNo, key: receiptLines.doLineKey }).from(receiptLines).where(inArray(receiptLines.dmsDoNo, [...new Set(lines.map((l) => l.dmsDoNo))]))
+    ? await q
+        .select({ no: receiptLines.dmsDoNo, key: receiptLines.doLineKey, qty: receiptLines.qtyReceived })
+        .from(receiptLines)
+        .where(and(inArray(receiptLines.dmsDoNo, [...new Set(lines.map((l) => l.dmsDoNo))]), eq(receiptLines.voided, false)))
     : [];
   const done = new Set(got.map((g) => `${g.no}|${g.key}`));
-  const by = new Map<string, { dmsDoNo: string; pgiAt: Date | null; received: boolean; dmsConfirmed: boolean; lines: { productCode: string; productName: string | null; dmsName: string | null; uom: string | null; spec: string; location: string | null; onHand?: string; qty: number }[] }>();
+  // W45 (kiểm tra vòng 2, lỗi 6): số đã nhận theo từng dòng DO, để nhận tiếp phần về sau.
+  const gotQty = new Map<string, Decimal>();
+  for (const g of got) gotQty.set(`${g.no}|${g.key}`, (gotQty.get(`${g.no}|${g.key}`) ?? new Decimal(0)).plus(g.qty));
+  const by = new Map<string, { dmsDoNo: string; pgiAt: Date | null; received: boolean; remaining: boolean; dmsConfirmed: boolean; lines: { qtyReceived: string;  productCode: string; productName: string | null; dmsName: string | null; uom: string | null; spec: string; location: string | null; onHand?: string; qty: number }[] }>();
   // W32: dòng DO hiện đủ thông tin hàng như Hàng hóa (tên, ĐVT, thông số, vị trí) để dễ nhận biết.
   const info = await itemInfoOf(q, await companyOf(q, branchId), lines.map((l) => l.productCode));
   for (const l of lines) {
-    const g = by.get(l.dmsDoNo) ?? { dmsDoNo: l.dmsDoNo, pgiAt: l.pgiAt, received: true, dmsConfirmed: true, lines: [] };
+    const g = by.get(l.dmsDoNo) ?? { dmsDoNo: l.dmsDoNo, pgiAt: l.pgiAt, received: true, remaining: false, dmsConfirmed: true, lines: [] };
     g.received &&= done.has(`${l.dmsDoNo}|${l.lineKey}`);
+    const gq = gotQty.get(`${l.dmsDoNo}|${l.lineKey}`) ?? new Decimal(0);
+    g.remaining ||= gq.lt(l.qtyDelivered);
     g.dmsConfirmed &&= !!l.receivedAt;
     const i = info.get(l.productCode);
-    g.lines.push({ productCode: l.productCode, productName: i?.name ?? l.productName ?? null, dmsName: l.productName, uom: i?.uom ?? null, spec: i?.spec ?? '', location: i?.location ?? null, qty: l.qtyDelivered });
+    g.lines.push({ productCode: l.productCode, productName: i?.name ?? l.productName ?? null, dmsName: l.productName, uom: i?.uom ?? null, spec: i?.spec ?? '', location: i?.location ?? null, qty: l.qtyDelivered, qtyReceived: gq.toString() });
     by.set(l.dmsDoNo, g);
   }
   return [...by.values()];
@@ -279,10 +288,19 @@ export async function receiveDo(
     if (doLines.some((d) => isCancelledDo(d.dmsStatus))) doLines.splice(0, doLines.length, ...doLines.filter((d) => !isCancelledDo(d.dmsStatus)));
     if (!doLines.length) throw new DomainError('DO_NOT_FOUND', `Chưa có đơn giao hàng ${p.dmsDoNo} của chi nhánh này trong file DMS sáng nay.`, 404);
     // Chỉ tính dòng phụ tùng: DO có cả xe thì nhận xe (quét số khung) không chặn nhận phần phụ tùng.
-    const already = await tx.select({ id: receiptLines.id }).from(receiptLines).where(and(eq(receiptLines.dmsDoNo, p.dmsDoNo), isNull(receiptLines.serial))).limit(1);
-    if (already.length) throw new DomainError('DO_ALREADY_RECEIVED', `Đơn giao hàng ${p.dmsDoNo} đã nhận rồi.`, 409);
+    // W45 (kiểm tra vòng 2, lỗi 6; anh bảo sửa): DO nhận thiếu thì nhận tiếp được phần về sau. Tính số còn lại của từng dòng DO
+    // (trừ các phiếu chưa hủy); hết phần còn lại mới báo "đã nhận rồi".
+    const before = await tx
+      .select({ key: receiptLines.doLineKey, qty: receiptLines.qtyReceived })
+      .from(receiptLines)
+      .where(and(eq(receiptLines.dmsDoNo, p.dmsDoNo), isNull(receiptLines.serial), eq(receiptLines.voided, false)));
+    const gotByKey = new Map<string, Decimal>();
+    for (const x of before) if (x.key) gotByKey.set(x.key, (gotByKey.get(x.key) ?? new Decimal(0)).plus(x.qty));
+    const leftOf = (d: { lineKey: string; qtyDelivered: number }) => new Decimal(d.qtyDelivered).minus(gotByKey.get(d.lineKey) ?? 0);
+    const open = doLines.filter((d) => leftOf(d).gt(0));
+    if (!open.length) throw new DomainError('DO_ALREADY_RECEIVED', `Đơn giao hàng ${p.dmsDoNo} đã nhận đủ rồi.`, 409);
 
-    const asDo: DoLine[] = doLines.map((d) => ({ dmsDoNo: d.dmsDoNo, lineKey: d.lineKey, productCode: d.productCode, vin: null, qtyDelivered: d.qtyDelivered, pgiAt: d.pgiAt, receivedAt: d.receivedAt }));
+    const asDo: DoLine[] = open.map((d) => ({ dmsDoNo: d.dmsDoNo, lineKey: d.lineKey, productCode: d.productCode, vin: null, qtyDelivered: leftOf(d).toNumber(), pgiAt: d.pgiAt, receivedAt: d.receivedAt }));
     const plan = rule(() => planPartsReceipt(asDo, p.edits.map((e) => ({ productCode: e.productCode, qty: new Decimal(e.qty), reason: e.reason }))));
     const kinds = await itemKindsOf(tx, wh.companyId, [...new Set(doLines.map((d) => d.productCode))]);
     const byKey = new Map(doLines.map((d) => [d.lineKey, d]));
@@ -374,6 +392,41 @@ export async function receiveManual(
   });
 }
 
+// ---------------------------------------------------------------- hủy phiếu nhập
+
+/**
+ * W45 (kiểm tra vòng 2, lỗi 4; anh bảo sửa): hủy phiếu nhập hàng = đảo chứng từ GRN (hàng ra khỏi kho, công nợ VinFast / NCC giảm lại).
+ * Cần quản lý (ô «hủy phiếu nhập»), giá trị vượt ngưỡng quản lý thì chủ đại lý. Hàng đã bán / đã chuyển đi thì không hủy được
+ * (bộ ghi sổ chặn tồn âm; xe, pin phải còn ở đúng kho nhập và chưa ghép đơn khách). Phiếu vẫn giữ, dòng đánh dấu `voided`
+ * để DO được nhận lại.
+ */
+export async function cancelReceipt(db: Db, engine: PostingEngine, p: { key: string; receiptId: string; branchId: string; reason: string; userId: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const [r] = await tx.select().from(receipts).where(eq(receipts.id, p.receiptId)).for('update');
+    if (!r || r.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu nhập.', 404);
+    if (r.cancelledAt) return { receipt: r, duplicate: true };
+    const lines = await tx.select().from(receiptLines).where(and(eq(receiptLines.receiptId, r.id), eq(receiptLines.voided, false)));
+    for (const l of lines) {
+      if (!l.serial) continue;
+      const at = await whereIsSerial(tx, l.serial);
+      if (!at || at.warehouseId !== r.warehouseId) throw new DomainError('RECEIPT_GOODS_MOVED', `${l.serial} không còn ở kho nhập (đã bán, đã chuyển hoặc đã xuất): không hủy phiếu nhập được.`, 409);
+      const [held] = await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, l.serial), eq(vehicleSales.status, 'vin_matched')));
+      if (held) throw new DomainError('VIN_RESERVED', `${l.serial} đã ghép cho đơn bán xe của khách. Bỏ ghép số khung ở đơn trước khi hủy phiếu nhập.`, 409);
+    }
+    const value = lines.reduce((s, l) => s.plus(l.value), new Decimal(0));
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'stock_issue', amount: value });
+    // Xe nhận tạm đã bổ sung giá vốn (chứng từ GRV): đảo chứng từ bổ sung trước, rồi đảo phiếu nhập.
+    for (const l of lines) if (l.stubDocId) await engine.cancel({ id: randomUUID(), docId: l.stubDocId, reason: p.reason, by: p.userId }, tx);
+    let docNo: string | null = null;
+    if (r.docId) docNo = (await engine.cancel({ id: p.key, docId: r.docId, reason: p.reason, by: p.userId }, tx)).doc.docNo;
+    await tx.update(receiptLines).set({ voided: true }).where(eq(receiptLines.receiptId, r.id));
+    const [done] = await tx.update(receipts).set({ cancelledAt: p.now, cancelledBy: p.userId, cancelReason: p.reason }).where(eq(receipts.id, r.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'receipts', entityId: r.id, after: { docNo, value: value.toFixed(0), lines: lines.length, reason: p.reason } });
+    await syncReceivingAlerts(tx, p.branchId, p.now);
+    return { receipt: done!, duplicate: false, docNo };
+  });
+}
+
 export { RECEIVING_THRESHOLDS };
 
 /**
@@ -394,8 +447,10 @@ export async function listReceipts(db: Db, branchId: string) {
     qty: string;
     value: string;
     lines: { productCode: string; name: string | null; uom: string | null; spec: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+    cancelled_at: string | null;
+    cancel_reason: string | null;
   }>(sql`
-    select r.id, d.doc_no, r.kind, r.created_at, w.name warehouse, r.supplier, r.note, u.full_name who,
+    select r.id, d.doc_no, r.kind, r.created_at, r.cancelled_at, r.cancel_reason, w.name warehouse, r.supplier, r.note, u.full_name who,
       string_agg(distinct l.dms_do_no, ', ') dos, coalesce(sum(l.qty_received), 0)::text qty, coalesce(sum(l.value), 0)::text "value",
       coalesce(json_agg(json_build_object('productCode', l.product_code, 'name', i.name, 'serial', l.serial, 'qtyExpected', l.qty_expected::text,
         'uom', i.uom, 'spec', nullif(concat_ws(' · ', i.group_name, i.model, i.color, i.brand), ''),
@@ -419,5 +474,7 @@ export async function listReceipts(db: Db, branchId: string) {
     qty: x.qty,
     value: x.value,
     lines: x.lines,
+    cancelledAt: x.cancelled_at ? new Date(x.cancelled_at).toISOString() : null,
+    cancelReason: x.cancel_reason,
   }));
 }

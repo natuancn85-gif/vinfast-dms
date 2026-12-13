@@ -137,7 +137,7 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 
 - `components/ListKit.tsx` (W31, khuôn mọi danh sách): `ListLayout` (lọc trái, tìm + nút trên), `SearchBar`, `FilterGroup`, `CheckList`, `ChipPick`, `TimeFilter` + `inTime`, `usePager` (chia trang), `matchText` / `fold` (tìm không dấu).
 - `components/ui.tsx`: `Page`, `Button`, `Field`, `Input`, `Select`, `Textarea`, `ErrorBox`, `Notice`, `Loading`, `Empty`, `DataTable`.
-- `components/`: `Payments` (tiền mặt + nhiều tài khoản CK), `CustomerPicker`, `ItemSearch`, `ScanInput` (quét mã/số khung), `Photos`, `Docs`, `CopySheet`, `PasteTable`, `AskApproval`/`ApprovalCard` (xin duyệt khi API trả 403 kèm `approval`).
+- `components/`: `Payments` (tiền mặt + nhiều tài khoản CK), `CustomerPicker`, `ItemSearch`, `ScanInput` (quét mã/số khung), `Photos`, `Docs`, `CopySheet`, `PasteTable`, `AskApproval`/`ApprovalCard` (xin duyệt khi API trả 403 kèm `approval`), `CancelDoc` (W45: ô lý do + nút hủy phiếu nhập / phiếu xuất trong dòng chi tiết).
 - `lib/`: `useApi(path, query)` đọc, tự tải lại khi đổi chi nhánh; `useCommand(path, {idempotent:true})` ghi chứng từ; `api()` tự gắn token, `X-Branch-Id`, `Idempotency-Key`; `fmtMoney`, `fmtDate`; `useWarehouses`, `whLabel`; `useSession().can('quyền')`.
 
 ### 3.5 Dữ liệu (bảng) → file schema `packages/db/src/schema/`

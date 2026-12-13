@@ -13,6 +13,7 @@ import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
+import { CancelDoc } from '../components/CancelDoc';
 import { useWarehouses } from '../lib/warehouses';
 import { ItemSearch, specOf } from '../components/ItemSearch';
 
@@ -30,6 +31,8 @@ interface Issue {
   value: string;
   lines: { productCode: string; name: string; uom?: string | null; spec?: string | null; serial: string | null; qty: string; value: string }[];
   docs: { ref: string; name: string }[];
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
 }
 
 const PATH: Record<Kind, string> = { internal: '/stock-out/internal', scrap: '/stock-out/scrap' };
@@ -55,8 +58,8 @@ export function StockIssues({ kind }: { kind: Kind }) {
       inTime(x.createdAt, time) &&
       matchText(text, [x.docNo, x.reason, x.warehouseName, x.createdByName, ...x.lines.flatMap((l) => [l.productCode, l.name, l.serial])]),
   );
-  const total = rows.reduce((a, x) => a + BigInt(x.value || '0'), 0n);
-  const qty = rows.reduce((a, x) => a + x.lines.reduce((b, l) => b + Number(l.qty || 0), 0), 0);
+  const total = rows.filter((x) => !x.cancelledAt).reduce((a, x) => a + BigInt(x.value || '0'), 0n);
+  const qty = rows.filter((x) => !x.cancelledAt).reduce((a, x) => a + x.lines.reduce((b, l) => b + Number(l.qty || 0), 0), 0);
   const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, whs, people, time]));
   return (
     <Page title={TITLE[kind]}>
@@ -119,6 +122,7 @@ export function StockIssues({ kind }: { kind: Kind }) {
                   <tr key={x.id} className="clickable" onClick={() => setOpen(open === x.id ? null : x.id)}>
                     <td className="mono">
                       <strong>{x.docNo}</strong>
+                      {x.cancelledAt ? <span className="tag tag-warn"> Đã hủy</span> : null}
                     </td>
                     <td>{fmtDateTime(x.createdAt)}</td>
                     <td>{x.warehouseName}</td>
@@ -157,6 +161,13 @@ export function StockIssues({ kind }: { kind: Kind }) {
                           </tbody>
                         </table>
                         {x.docs.length > 0 && <DocLinks docs={x.docs} />}
+                        {x.cancelledAt ? (
+                          <p className="small">
+                            Đã hủy lúc {fmtDateTime(x.cancelledAt)}. Lý do: {x.cancelReason ?? ''}
+                          </p>
+                        ) : (
+                          can('issue.cancel') && <CancelDoc path={`/inventory/issues/${x.id}/cancel`} label="Hủy phiếu xuất" onDone={list.reload} />
+                        )}
                       </td>
                     </tr>
                   ),

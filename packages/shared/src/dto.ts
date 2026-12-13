@@ -600,3 +600,6 @@ export const supplierDto = z.object({
 });
 export type SupplierIn = z.infer<typeof supplierDto>;
 export const cashCategoryDto = z.object({ direction: z.enum(['in', 'out']), name: z.string().trim().min(2).max(80), affectPnl: z.boolean().default(true) });
+
+/** W45: hủy phiếu nhập hàng / phiếu xuất (đảo chứng từ), bắt buộc ghi lý do. */
+export const cancelStockDocDto = z.object({ reason: z.string().trim().min(3, 'Ghi lý do hủy (ít nhất 3 chữ)').max(300) });

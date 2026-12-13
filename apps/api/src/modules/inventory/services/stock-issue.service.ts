@@ -58,7 +58,7 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
       const [today] = (
         await tx.execute<{ s: string }>(sql`
           select coalesce(sum((x->>'value')::numeric), 0)::text s from stock_issues i, jsonb_array_elements(i.lines) x
-          where i.branch_id = ${p.branchId} and i.kind = 'internal'
+          where i.branch_id = ${p.branchId} and i.kind = 'internal' and i.cancelled_at is null
             and (i.created_at at time zone 'Asia/Ho_Chi_Minh')::date = (${p.now.toISOString()}::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date`)
       ).rows;
       // W40 (Gemini vòng 11): hàng giá vốn 0đ (quà VinFast, tồn đầu giá 0) không lọt hạn mức: cần quản lý.
@@ -72,7 +72,7 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
       const [day] = (
         await tx.execute<{ s: string }>(sql`
           select coalesce(sum((x->>'value')::numeric), 0)::text s from stock_issues i, jsonb_array_elements(i.lines) x
-          where i.branch_id = ${p.branchId}
+          where i.branch_id = ${p.branchId} and i.cancelled_at is null
             and (i.created_at at time zone 'Asia/Ho_Chi_Minh')::date = (${p.now.toISOString()}::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date`)
       ).rows;
       await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'stock_issue', amount: value.plus(day?.s ?? '0') });
@@ -89,6 +89,25 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
     const [done] = await tx.update(stockIssues).set({ docId: doc.doc.id }).where(eq(stockIssues.id, row!.id)).returning();
     await audit(tx, { actor: p.actor, action: 'create', entity: 'stock_issues', entityId: p.id, after: { docNo: doc.doc.docNo, kind: p.dto.kind, lines: saved.length, value: value.toFixed(0), reason: p.dto.reason } });
     return { issue: done!, duplicate: false, docNo: doc.doc.docNo, value: value.toFixed(0) };
+  });
+}
+
+/**
+ * W45 (kiểm tra vòng 2, lỗi 4; anh bảo sửa): hủy phiếu xuất dùng nội bộ / xuất hủy = đảo chứng từ, hàng về lại kho theo đúng giá trị đã xuất.
+ * Cần quản lý (ô «hủy phiếu xuất»); giá trị vượt ngưỡng quản lý thì chủ đại lý. Phiếu vẫn giữ, chỉ đánh dấu đã hủy.
+ */
+export async function cancelStockIssue(db: Db, engine: PostingEngine, p: { key: string; issueId: string; branchId: string; reason: string; userId: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const [i] = await tx.select().from(stockIssues).where(eq(stockIssues.id, p.issueId)).for('update');
+    if (!i || i.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu xuất.', 404);
+    if (i.cancelledAt) return { issue: i, duplicate: true };
+    if (!i.docId) throw new DomainError('VALIDATION_FAILED', 'Phiếu chưa ghi sổ, không có gì để hủy.');
+    const value = (i.lines as { value: string }[]).reduce((s, x) => s.plus(x.value), new Decimal(0));
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'stock_issue', amount: value });
+    const rev = await engine.cancel({ id: p.key, docId: i.docId, reason: p.reason, by: p.userId }, tx);
+    const [done] = await tx.update(stockIssues).set({ cancelledAt: p.now, cancelledBy: p.userId, cancelReason: p.reason }).where(eq(stockIssues.id, i.id)).returning();
+    await audit(tx, { actor: p.actor, action: 'cancel', entity: 'stock_issues', entityId: i.id, after: { docNo: rev.doc.docNo, value: value.toFixed(0), reason: p.reason } });
+    return { issue: done!, duplicate: false, docNo: rev.doc.docNo };
   });
 }
 
