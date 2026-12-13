@@ -222,6 +222,20 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
     expect((await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID())).body.duplicate).toBe(true);
   });
 
+  it('Vòng 14, lỗi 2: phiếu nhập sai giá đã xuất bớt theo giá bình quân thì không hủy được (tránh giá trị tồn âm)', async () => {
+    const st = async () => (await pool.query(`select sum(qty)::text q, sum(value)::text v from stock_ledger where product_code = 'NGOAI-MU-01' and warehouse_id = $1`, [wh['N64703:main']])).rows[0];
+    const recv = (unitCost: string) => call('chugia', 'POST', '/receiving/manual', { warehouseId: wh['N64703:main'], supplier: 'NCC Giả', lines: [{ productCode: 'NGOAI-MU-01', qty: '10', unitCost }] }, randomUUID());
+    expect((await recv('80000')).status).toBe(201);
+    const wrong = await recv('1000000');
+    expect(wrong.status).toBe(201);
+    const iss = await call('chugia', 'POST', '/inventory/issues', { warehouseId: wh['N64703:main'], kind: 'internal', reason: 'dùng thử vòng 14', lines: [{ productCode: 'NGOAI-MU-01', qty: '10' }] }, randomUUID());
+    expect([iss.status, iss.body.message]).toEqual([201, undefined]);
+    expect(await st()).toEqual({ q: '10.000', v: '5400000' });
+    const no = await call('chugia', 'POST', `/receiving/receipts/${wrong.body.receipt.id}/cancel`, { reason: 'gõ nhầm giá' }, randomUUID());
+    expect([no.status, no.body.code]).toEqual([409, 'RECEIPT_GOODS_MOVED']);
+    expect(await st()).toEqual({ q: '10.000', v: '5400000' });
+  });
+
   it('W45 (kiểm tra vòng 5, lỗi 6): thả file DMS cũ hơn file đã thả thì hỏi lại, xác nhận mới nhận', async () => {
     await pool.query(`update dms_import_batches set file_sha256 = 'da-doi-' || id, file_modified_at = now() where screen = 'delivery_orders'`);
     const f = 'delivery_orders_N64703_GIA.xlsx';

@@ -12,7 +12,7 @@ import { ensureSupplierByName, getSupplier, supplierPartner } from '../../purcha
 import { syncAlerts } from '../../alerts/index.js';
 import { assertApproveLevel } from '../../approvals/index.js';
 import { companyOf, itemInfoOf, itemKindsOf, kindFromDms } from '../../catalog/index.js';
-import { warehouseOf, whereIsSerial } from '../../inventory/index.js';
+import { lockStocks, stockByLocation, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { isVin, planPartsReceipt, RECEIVING_ALERTS, RECEIVING_THRESHOLDS, ReceivingRuleError, receivingAlerts, type DoLine } from './receiving-rules.js';
@@ -412,6 +412,24 @@ export async function cancelReceipt(db: Db, engine: PostingEngine, p: { key: str
       if (!at || at.warehouseId !== r.warehouseId) throw new DomainError('RECEIPT_GOODS_MOVED', `${l.serial} không còn ở kho nhập (đã bán, đã chuyển hoặc đã xuất): không hủy phiếu nhập được.`, 409);
       const [held] = await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, l.serial), eq(vehicleSales.status, 'vin_matched')));
       if (held) throw new DomainError('VIN_RESERVED', `${l.serial} đã ghép cho đơn bán xe của khách. Bỏ ghép số khung ở đơn trước khi hủy phiếu nhập.`, 409);
+    }
+    // Kiểm tra 13/12 (vòng 14, lỗi 2): bộ ghi sổ chỉ chặn SỐ LƯỢNG âm. Hàng nhập sai giá mà đã xuất bớt theo giá vốn bình quân thì
+    // đảo phiếu (rút đúng giá trị lúc nhập) làm GIÁ TRỊ tồn âm hoặc còn giá trị khi hết hàng → giá vốn các lần bán sau sai. Chặn trước.
+    const outBy = new Map<string, { qty: Decimal; value: Decimal }>();
+    for (const l of lines) {
+      if (l.serial) continue;
+      const g = outBy.get(l.productCode) ?? { qty: new Decimal(0), value: new Decimal(0) };
+      outBy.set(l.productCode, { qty: g.qty.plus(l.qtyReceived), value: g.value.plus(l.value) });
+    }
+    await lockStocks(tx, r.warehouseId, [...outBy.keys()].sort());
+    for (const [code, out] of outBy) {
+      if (out.qty.isZero()) continue;
+      const now = await stockByLocation(tx, r.warehouseId, code);
+      const qtyLeft = now.qty.minus(out.qty);
+      const valueLeft = now.value.minus(out.value);
+      if (qtyLeft.isNeg()) throw new DomainError('RECEIPT_GOODS_MOVED', `Mã ${code}: kho nhập chỉ còn ${now.qty.toString()}, phiếu nhập ${out.qty.toString()} (hàng đã bán / xuất bớt): không hủy phiếu nhập được.`, 409);
+      if (valueLeft.isNeg() || (qtyLeft.isZero() && !valueLeft.isZero()))
+        throw new DomainError('RECEIPT_GOODS_MOVED', `Mã ${code}: hàng của phiếu này đã xuất bớt theo giá vốn bình quân, hủy phiếu sẽ làm giá trị tồn kho sai. Sửa bằng kiểm kho hoặc nhập lại đúng giá cho lô sau.`, 409);
     }
     const value = lines.reduce((s, l) => s.plus(l.value), new Decimal(0));
     await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'stock_issue', amount: value });

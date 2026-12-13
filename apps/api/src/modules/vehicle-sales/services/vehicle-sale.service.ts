@@ -454,9 +454,28 @@ export async function deliverVehicleSale(
         batteryOut = true;
         break;
       }
-      // Kiểm tra 13/12 (vòng 1, lỗi 6; anh bảo sửa): không thấy pin của xe trong kho chi nhánh thì dừng, không ghi doanh thu pin mà pin vẫn nằm trong kho.
+      // Kiểm tra 13/12 (vòng 14, lỗi 1): pin nhận theo đơn giao hàng vào kho theo SỐ LƯỢNG (không theo serial), nên không thấy
+      // serial pin của xe thì xuất 1 pin cùng mã theo số lượng: ưu tiên kho đang giữ xe, rồi các kho khác của chi nhánh.
+      if (!batteryOut) {
+        const whs = await tx
+          .select({ id: warehouses.id, kind: warehouses.kind })
+          .from(warehouses)
+          .where(eq(warehouses.branchId, s.branchId));
+        const order = whs.filter((w) => w.kind !== 'in_transit' && w.kind !== 'scrap').sort((a, b) => Number(b.id === at.warehouseId) - Number(a.id === at.warehouseId) || Number(b.kind === 'main') - Number(a.kind === 'main') || a.id.localeCompare(b.id));
+        for (const w of order) {
+          await lockStocks(tx, w.id, [s.batteryProductCode]);
+          const taken = extraStock.filter((l) => !l.serial && l.warehouseId === w.id && l.productCode === s.batteryProductCode).reduce((a, l) => a.plus(l.qty), new Decimal(0));
+          if ((await qtyIn(tx, w.id, s.batteryProductCode)).plus(taken).lt(1)) continue;
+          const r = await issueLines(tx, w.id, s.batteryProductCode, new Decimal(1));
+          extraStock.push(...r.lines);
+          if (r.value.gt(0)) extraMoney.push({ account: 'cogs', amount: r.value, memo: `Giá vốn pin ${s.batteryProductCode}` }, { account: 'inventory', amount: r.value.neg(), memo: `Giá vốn pin ${s.batteryProductCode}` });
+          batteryOut = true;
+          break;
+        }
+      }
+      // Kiểm tra 13/12 (vòng 1, lỗi 6; anh bảo sửa): chi nhánh không còn pin mã này thì dừng, không ghi doanh thu pin mà không xuất pin.
       if (!batteryOut)
-        throw new DomainError('BATTERY_NOT_IN_STOCK', `Đơn mua đứt pin ${s.batteryProductCode} nhưng chưa thấy pin của xe ${s.vin} trong kho chi nhánh. Thả file tồn kho DMS (để biết số pin của xe) và nhập pin vào kho rồi mới giao xe.`);
+        throw new DomainError('BATTERY_NOT_IN_STOCK', `Đơn mua đứt pin ${s.batteryProductCode} nhưng kho chi nhánh không còn pin mã này (cũng không thấy pin theo serial của xe ${s.vin}). Nhập pin vào kho rồi mới giao xe.`);
     }
     const vehTotal = total.minus(s.extrasTotal);
     const net = vehTotal.mul(100).div(100 + s.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
