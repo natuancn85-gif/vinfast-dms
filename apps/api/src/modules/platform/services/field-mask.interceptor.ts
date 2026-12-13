@@ -14,7 +14,7 @@ import { maskPhone } from './field-perms.js';
 const PHONE_KEYS = new Set(['phone', 'subPhone', 'customerPhone', 'customerSubPhone', 'driverPhone']);
 /** Dòng chép DMS { key, label, value }: che `value` khi key là SĐT. */
 const DMS_PHONE_ROWS = new Set(['customerPhone', 'driverPhone']);
-const COST_KEYS = new Set(['cost', 'cogs', 'costValue', 'avgCost', 'grossProfit', 'profit', 'margin', 'totalValue', 'stockValue']);
+const COST_KEYS = new Set(['cost', 'cogs', 'costValue', 'avgCost', 'grossProfit', 'profit', 'margin', 'totalValue', 'stockValue', 'partsStockValueEndOfDay']);
 const PURCHASE_KEYS = new Set(['unitCost', 'lastCost', 'wholesalePrice']);
 /** Đường dẫn có trường `value` là giá trị tồn (giá vốn). */
 // Kiểm tra 13/12 (vòng 4, lỗi 5): mọi lệnh trả về lệnh sửa chữa (sửa dòng, báo giá, cho làm, xong, đóng, mở lại, hủy, lập nhanh) đều che;

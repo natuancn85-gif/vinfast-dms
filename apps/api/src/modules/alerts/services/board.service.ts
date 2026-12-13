@@ -147,6 +147,18 @@ export async function assignAlert(db: Db, p: { branchId: string; id: string; use
 /** W17 (TẠM): số lần tạm ẩn tối đa của cảnh báo vàng khi không phải chủ đại lý. */
 export const YELLOW_SNOOZE_MAX = 3;
 
+/**
+ * Kiểm tra 13/12 (vòng 11, lỗi 1): đếm số lần tạm ẩn theo VIỆC bị cảnh báo (cùng chi nhánh, mã, chứng từ), trong 30 ngày, không theo
+ * từng dòng cảnh báo. Trước: bấm "Đã xử lý" một cảnh báo tự kiểm, lần kiểm sau mở lại thành dòng mới, số lần ẩn về 0, ẩn tiếp được mãi.
+ */
+async function snoozeCount(tx: Tx, a: { id: string; branchId: string | null; code: string; refId: string | null; dmsRef: string | null }) {
+  const r = await tx.execute<{ n: number }>(sql`
+    select count(*)::int n from alert_notes n join alerts x on x.id = n.alert_id
+    where n.kind = 'snooze' and (x.id = ${a.id} or (x.branch_id is not distinct from ${a.branchId} and x.code = ${a.code}
+      and x.ref_id is not distinct from ${a.refId} and x.dms_ref is not distinct from ${a.dmsRef} and n.created_at > now() - interval '30 days'))`);
+  return r.rows[0]!.n;
+}
+
 export async function snoozeAlert(db: Db, p: { branchId: string; id: string; userId: string; days: number; text: string; now: Date }) {
   if (p.days < 1 || p.days > 7) throw new DomainError('ALERT_SNOOZE_DAYS', 'Tạm ẩn từ 1 đến 7 ngày.');
   return db.transaction(async (tx) => {
@@ -154,12 +166,12 @@ export async function snoozeAlert(db: Db, p: { branchId: string; id: string; use
     if (alertDef(a.code).severity === 'red' && p.days > 3) throw new DomainError('ALERT_SNOOZE_DAYS', 'Cảnh báo đỏ chỉ tạm ẩn tối đa 3 ngày.');
     // W15: cảnh báo đỏ chỉ tạm ẩn MỘT lần; ẩn tiếp phải là chủ đại lý (không giấu mãi bằng cách ẩn lặp lại).
     if (alertDef(a.code).severity === 'red' && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) {
-      const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(alertNotes).where(and(eq(alertNotes.alertId, a.id), eq(alertNotes.kind, 'snooze')));
+      const n = { n: await snoozeCount(tx, a) };
       if (n!.n > 0) throw new DomainError('ALERT_SNOOZE_AGAIN', 'Cảnh báo đỏ này đã tạm ẩn một lần. Xử lý hoặc nhờ chủ đại lý cho ẩn tiếp.', 403);
     }
     // W17 (TẠM, chờ anh chốt): cảnh báo vàng tạm ẩn tối đa 3 lần; lần thứ 4 phải chủ đại lý.
     if (alertDef(a.code).severity !== 'red' && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) {
-      const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(alertNotes).where(and(eq(alertNotes.alertId, a.id), eq(alertNotes.kind, 'snooze')));
+      const n = { n: await snoozeCount(tx, a) };
       if (n!.n >= YELLOW_SNOOZE_MAX) throw new DomainError('ALERT_SNOOZE_AGAIN', `Cảnh báo này đã tạm ẩn ${n!.n} lần. Xử lý hoặc nhờ chủ đại lý cho ẩn tiếp.`, 403);
     }
     const until = new Date(p.now.getTime() + p.days * 86_400_000);
