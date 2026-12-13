@@ -43,6 +43,8 @@ export interface ImportSummary {
   /** Số chứng từ PM vừa được tự gắn mã DMS. */
   linked: number;
   alerts: Alert[];
+  /** Câu báo thêm cho người thả file (vòng 12). */
+  notices?: string[];
 }
 
 /** W40 (Gemini vòng 6): thả lại file không có Mã đại lý (chi nhánh trống) không xóa chi nhánh đã gắn của dòng cũ. */
@@ -254,6 +256,7 @@ export class DmsImportService {
         unknownColumns: parsed.unknownColumns,
         linked: matched.linked,
         alerts: matched.alerts,
+        notices: matched.notices ?? [],
       };
     });
   }

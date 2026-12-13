@@ -19,6 +19,7 @@ interface Summary {
   unknownColumns: string[];
   linked: number;
   alerts: { code: string; message: string }[];
+  notices?: string[];
 }
 interface Recent {
   items: { id: string; screen: string | null; dmsScreen: string | null; fileName: string; status: string; rowCount: number; errorRowCount: number; createdAt: string }[];
@@ -110,6 +111,9 @@ export function DmsToday() {
               )}
               {r.s.alerts.length > 0 && <span> · {r.s.alerts.length} cảnh báo mới trên Bảng lệch</span>}
               {/* W23: cột lạ (VinFast đổi mẫu) và từng dòng lỗi kèm lý do, không chỉ 5 số dòng. */}
+              {(r.s.notices ?? []).map((n) => (
+                <div key={n} className="error small">{n}</div>
+              ))}
               {r.s.unknownColumns.length > 0 && <div className="error small">Cột lạ, PM chưa đọc (VinFast có thể đã đổi mẫu file): {r.s.unknownColumns.join(', ')}</div>}
               {r.s.errorRows.length > 0 && (
                 <details>

@@ -40,19 +40,35 @@ export function useCommand<TBody, TRes = unknown>(path: string | ((b: TBody) => 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const keyRef = useRef<string | null>(null);
+  // Kiểm tra 13/12 (vòng 12, lỗi 1): nội dung của lần gửi ĐẦU dưới khóa đang giữ, để biết người làm đã sửa form sau khi rớt mạng.
+  const firstBody = useRef<string | null>(null);
   const run = useCallback(
     async (body: TBody): Promise<TRes | null> => {
-      if (opts.idempotent && !keyRef.current) keyRef.current = crypto.randomUUID();
+      if (opts.idempotent && !keyRef.current) {
+        keyRef.current = crypto.randomUUID();
+        firstBody.current = JSON.stringify(body ?? null);
+      }
+      const changed = !!opts.idempotent && firstBody.current !== null && firstBody.current !== JSON.stringify(body ?? null);
       setBusy(true);
       setError(null);
       try {
         const r = await api<TRes>(typeof path === 'function' ? path(body) : path, { method: 'POST', body, idempotencyKey: keyRef.current ?? undefined });
         keyRef.current = null;
+        firstBody.current = null;
+        // Lần gửi trước (rớt mạng) thật ra đã ghi được; người làm sửa form rồi bấm lại cùng khóa → máy chủ trả chứng từ CŨ.
+        // Báo rõ là phần sửa chưa được ghi, không hiện "đã lưu" như bình thường.
+        if (changed && r && typeof r === 'object' && (r as { duplicate?: unknown }).duplicate === true) {
+          setError(new ApiError('DUPLICATE_CHANGED', 'Lần bấm trước đã ghi được với nội dung cũ. Phần vừa sửa CHƯA được ghi: mở chứng từ vừa ghi để kiểm tra, cần đổi thì hủy hoặc sửa chứng từ đó.', 409));
+          return null;
+        }
         return r;
       } catch (e) {
         const err = e instanceof ApiError ? e : new ApiError('UNKNOWN', String(e), 0);
         // Lỗi nghiệp vụ (4xx): lần sau là lệnh mới. Lỗi mạng: giữ khóa để gửi lại an toàn.
-        if (err.status >= 400 && err.status < 500) keyRef.current = null;
+        if (err.status >= 400 && err.status < 500) {
+          keyRef.current = null;
+          firstBody.current = null;
+        }
         setError(err);
         return null;
       } finally {

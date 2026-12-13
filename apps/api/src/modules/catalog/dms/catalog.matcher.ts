@@ -29,6 +29,7 @@ async function rowsOfBatch(tx: Tx, screen: string, batchId: string): Promise<{ k
 }
 
 export async function matchCatalog(e: DmsUpsertedEvent): Promise<DmsMatchResult> {
+  const notices: string[] = [];
   if (!e.branchId) return { linked: 0, alerts: [] };
   const { kind, rows } = await rowsOfBatch(e.tx, e.screen, e.batchId);
   if (!rows.length) return { linked: 0, alerts: [] };
@@ -74,6 +75,7 @@ export async function matchCatalog(e: DmsUpsertedEvent): Promise<DmsMatchResult>
       const held = plan.prices.filter((p) => p.id && dropPct(priceDropRefWide(hist.get(p.id) ?? [], e.now), p.price) > PRICE_DROP_OWNER_PCT);
       if (held.length) {
         plan.prices = plan.prices.filter((p) => !held.includes(p));
+        notices.push(`${held.length} mã có giá bán lẻ trong file thấp hơn giá đang bán quá ${PRICE_DROP_OWNER_PCT}% (${held.slice(0, 5).map((p) => p.productCode).join(', ')}${held.length > 5 ? '…' : ''}): CHƯA áp dụng giá mới. Nhờ chủ đại lý đặt giá ở Thiết lập giá.`);
         await audit(e.tx, { actor: 'tự động (file DMS)', action: 'dms_price_held', entity: 'dms_import_batches', entityId: e.batchId,
           after: { reason: `Giá DMS hạ quá ${PRICE_DROP_OWNER_PCT}%: chưa áp dụng, chờ chủ đại lý đặt giá`, lines: held.slice(0, 200).map((p) => ({ productCode: p.productCode, price: p.price.toFixed(0) })) } });
       }
@@ -92,5 +94,5 @@ export async function matchCatalog(e: DmsUpsertedEvent): Promise<DmsMatchResult>
       })),
     );
   }
-  return { linked: 0, alerts: [] };
+  return { linked: 0, alerts: [], notices };
 }
