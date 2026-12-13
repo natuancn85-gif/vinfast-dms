@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { money } from '@vin/shared';
-import { kindFromDms, pickPrice, planDmsCatalog, type ExistingItem, type PriceRow } from '../services/catalog-rules.js';
+import { kindFromDms, pickPrice, planDmsCatalog, type ExistingItem, type PriceRow, priceDropRefWide } from '../services/catalog-rules.js';
 
 const d = (s: string) => new Date(s);
 const row = (p: Partial<PriceRow> & { price: string; at: string }): PriceRow => ({
@@ -110,5 +110,17 @@ describe('planDmsCatalog', () => {
     );
     expect(p.create).toHaveLength(1);
     expect(p.prices[0]!.price.toString()).toBe('28500000');
+  });
+});
+
+describe('Kiểm tra 13/12 vòng 9: mốc hạ giá của giá chung', () => {
+  it('giá chung mới đè giá riêng chi nhánh nên mốc lấy cả giá riêng cao hơn', () => {
+    const now = new Date('2026-12-13T03:00:00Z');
+    const old = new Date('2026-06-01T00:00:00Z');
+    const rows = [
+      { branchId: null, price: money('500000'), effectiveFrom: old, createdAt: old, source: 'manual' as const },
+      { branchId: 'b1', price: money('1000000'), effectiveFrom: old, createdAt: old, source: 'manual' as const },
+    ];
+    expect(priceDropRefWide(rows, now)!.toString()).toBe('1000000');
   });
 });

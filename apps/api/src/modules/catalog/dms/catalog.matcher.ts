@@ -3,11 +3,13 @@
  * cập nhật tên DMS, thêm giá khi DMS đổi giá. Không ai phải gõ mã VinFast vào PM (06 điều 5).
  */
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { dmsDeliveryOrderLines, dmsMinmax, dmsPartsStock, itemPrices, items, type Tx } from '@vin/db';
+import { dmsDeliveryOrderLines, dmsImportBatches, dmsMinmax, dmsPartsStock, itemPrices, items, type Tx } from '@vin/db';
 import { moneyFromDb, moneyToDb, type Money } from '@vin/shared';
 import type { DmsMatchResult, DmsUpsertedEvent } from '../../../common/dms-events.js';
-import { planDmsCatalog, trackingOf, type DmsCatalogRow, type ExistingItem } from '../services/catalog-rules.js';
-import { companyOf, type PriceKind } from '../services/catalog.service.js';
+import { hasBranchPermission } from '../../approvals/index.js';
+import { audit } from '../../platform/index.js';
+import { dropPct, planDmsCatalog, PRICE_DROP_OWNER_PCT, priceDropRefWide, trackingOf, type DmsCatalogRow, type ExistingItem } from '../services/catalog-rules.js';
+import { companyOf, priceRows, type PriceKind } from '../services/catalog.service.js';
 
 export const CATALOG_SCREENS = ['as_parts_stock', 'report_minmax', 'delivery_orders'] as const;
 
@@ -61,6 +63,21 @@ export async function matchCatalog(e: DmsUpsertedEvent): Promise<DmsMatchResult>
       .update(items)
       .set({ dmsName: u.dmsName, ...(u.name ? { name: u.name } : {}), ...(u.uom ? { uom: u.uom } : {}), updatedAt: e.now })
       .where(eq(items.id, u.id));
+  }
+  // Kiểm tra 13/12 (vòng 9, lỗi 1): giá bán lẻ trong file DMS hạ quá 10% so với giá đang bán (mốc như đặt giá tay) thì chỉ nhận khi
+  // người thả file là chủ đại lý. Trước: ai có quyền thả file sửa cột giá trong Excel là hạ được giá bán mọi chi nhánh, không ai duyệt.
+  if (kind === 'retail' && plan.prices.some((p) => p.id)) {
+    const [batch] = await e.tx.select({ by: dmsImportBatches.uploadedBy }).from(dmsImportBatches).where(eq(dmsImportBatches.id, e.batchId));
+    const uploader = batch?.by && /^[0-9a-f-]{36}$/i.test(batch.by) ? batch.by : null;
+    if (uploader && !(await hasBranchPermission(e.tx, uploader, e.branchId, 'approve.owner'))) {
+      const hist = await priceRows(e.tx, plan.prices.filter((p) => p.id).map((p) => p.id!), 'retail');
+      const held = plan.prices.filter((p) => p.id && dropPct(priceDropRefWide(hist.get(p.id) ?? [], e.now), p.price) > PRICE_DROP_OWNER_PCT);
+      if (held.length) {
+        plan.prices = plan.prices.filter((p) => !held.includes(p));
+        await audit(e.tx, { actor: 'tự động (file DMS)', action: 'dms_price_held', entity: 'dms_import_batches', entityId: e.batchId,
+          after: { reason: `Giá DMS hạ quá ${PRICE_DROP_OWNER_PCT}%: chưa áp dụng, chờ chủ đại lý đặt giá`, lines: held.slice(0, 200).map((p) => ({ productCode: p.productCode, price: p.price.toFixed(0) })) } });
+      }
+    }
   }
   if (plan.prices.length) {
     await e.tx.insert(itemPrices).values(

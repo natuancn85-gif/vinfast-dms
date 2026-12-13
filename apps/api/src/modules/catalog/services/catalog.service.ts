@@ -5,7 +5,7 @@ import { Decimal, money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind,
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
-import { dropPct, pickPrice, priceDropRef, PRICE_DROP_OWNER_PCT, trackingOf, type PriceRow } from './catalog-rules.js';
+import { dropPct, pickPrice, priceDropRef, priceDropRefWide, PRICE_DROP_OWNER_PCT, trackingOf, type PriceRow } from './catalog-rules.js';
 
 type Q = Db | Tx;
 export type PriceKind = 'retail' | 'wholesale';
@@ -331,7 +331,7 @@ async function assertPriceDrops(tx: Tx, branchId: string, kind: PriceKind, branc
   if (!userId || !lines.length) return;
   const all = await priceRows(tx, lines.map((l) => l.id), kind);
   const big = lines
-    .map((l) => ({ l, ref: priceDropRef(all.get(l.id) ?? [], branchOnly ? branchId : null, now) }))
+    .map((l) => ({ l, ref: branchOnly ? priceDropRef(all.get(l.id) ?? [], branchId, now) : priceDropRefWide(all.get(l.id) ?? [], now) }))
     .filter((x) => dropPct(x.ref, x.l.price) > PRICE_DROP_OWNER_PCT);
   if (!big.length || (await hasBranchPermission(tx, userId, branchId, 'approve.owner'))) return;
   throw new DomainError(
