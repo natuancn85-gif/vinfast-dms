@@ -372,6 +372,10 @@ export async function issueParts(db: Db, engine: PostingEngine, p: { key: string
             await audit(tx, { actor: p.actor, action: wty ? 'APV_WTY_EXPIRED' : 'wty_qty_up', entity: 'repair_orders', entityId: ro.id, after: { reason: wty?.reason ?? 'xuất vượt số trên dòng bảo hành', codes: [want.productCode], qty: a.over.toString() } });
           }
           const nq = D(last.qty).plus(a.over);
+          // Kiểm tra 13/12 (vòng 10, lỗi 1): dòng "nội bộ" (khách không trả) lập quá 2 triệu phải chủ đại lý duyệt. Xuất vượt làm
+          // tăng số lượng dòng đó nên xét lại cùng ngưỡng (trước: lập dòng nội bộ số lượng 1 rồi xuất vượt bao nhiêu cũng được).
+          if (last.payType === 'internal')
+            await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'ro_price', amount: D(last.unitPrice).mul(nq).toDecimalPlaces(0, Decimal.ROUND_HALF_UP) });
           const amount = D(last.unitPrice).mul(nq).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).minus(D(last.discount));
           await tx.update(repairOrderLines).set({ qty: nq.toString(), amount: amount.toFixed(0), approvedBy: p.userId }).where(eq(repairOrderLines.id, last.id));
         } else {

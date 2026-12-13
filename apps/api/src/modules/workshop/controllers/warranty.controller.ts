@@ -8,7 +8,9 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { companyOfBranch } from '../../cash/index.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
-import type { CurrentUser } from '../../platform/index.js';
+import { sql } from 'drizzle-orm';
+import { DomainError } from '../../../common/domain-error.js';
+import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { claimDossier, decideWarranty, listPolicies, recordWtyPart, setExcluded, setPolicy, vehicleWarranty } from '../services/warranty.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
@@ -20,6 +22,7 @@ export class WarrantyController {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(POSTING_ENGINE) private readonly engine: PostingEngine,
+    @Inject(AuthService) private readonly auth: AuthService,
   ) {}
 
   /** GET /api/v1/workshop/warranty/vehicles/:vin?odometer= — xe còn hạn bảo hành không. */
@@ -45,7 +48,7 @@ export class WarrantyController {
   @Put('warranty/items/:productCode')
   @Can('service_catalog.update')
   excluded(@Req() req: Req, @Param('productCode') code: string, @Body() body: unknown) {
-    return setExcluded(this.db, req.branchId, code.toUpperCase(), parseBody(excludedDto, body).excluded, req.user.username);
+    return setExcluded(this.db, req.branchId, code.toUpperCase(), parseBody(excludedDto, body).excluded, req.user.username, req.user.id);
   }
 
   /** POST /api/v1/workshop/repair-orders/:id/warranty-parts (Idempotency-Key) — KTV quét phụ tùng cũ vào kho xác. */
@@ -58,7 +61,13 @@ export class WarrantyController {
   /** GET /api/v1/workshop/repair-orders/:id/warranty-claim — hồ sơ ĐXBH tự gom + bảng chép, còn thiếu gì. */
   @Get('repair-orders/:id/warranty-claim')
   @Can('ro.view')
-  claim(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+  async claim(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    // Kiểm tra 13/12 (vòng 10, lỗi 4): hồ sơ bảo hành của lệnh cũng theo cờ "xem giao dịch của người khác" như chi tiết lệnh (vòng 6).
+    const all = (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans || (await this.auth.canAny(req.user.id, req.branchId, ['ro.tech', 'ro.parts']));
+    if (!all) {
+      const r = await this.db.execute(sql`select 1 from repair_orders o where o.id = ${id} and (o.advisor_id = ${req.user.id} or exists (select 1 from ro_tech_logs g where g.ro_id = o.id and g.user_id = ${req.user.id}))`);
+      if (!r.rows.length) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
+    }
     return claimDossier(this.db, req.branchId, id);
   }
 

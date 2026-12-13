@@ -25,8 +25,8 @@ import {
 import { Decimal, dmsLabel, money, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { hasBranchPermission } from '../../approvals/index.js';
-import { companyOfBranch } from '../../cash/index.js';
+import { assertApproveLevel, hasBranchPermission } from '../../approvals/index.js';
+import { companyOfBranch, customerDebt } from '../../cash/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { claimMissing, isExcluded, pickPolicy, WARRANTY_ALERTS, WARRANTY_THRESHOLDS, warrantyAlerts, warrantyState, type WarrantyState } from './warranty-rules.js';
@@ -183,9 +183,12 @@ export async function setPolicy(db: Db, branchId: string, dto: { modelPrefix: st
 export async function listPolicies(q: Q, branchId: string) {
   return q.select().from(warrantyPolicies).where(eq(warrantyPolicies.companyId, await companyOfBranch(q, branchId))).orderBy(asc(warrantyPolicies.modelPrefix));
 }
-export async function setExcluded(db: Db, branchId: string, productCode: string, excluded: boolean, actor: string) {
+export async function setExcluded(db: Db, branchId: string, productCode: string, excluded: boolean, actor: string, userId?: string) {
   const companyId = await companyOfBranch(db, branchId);
   return db.transaction(async (tx) => {
+    // Kiểm tra 13/12 (vòng 10, lỗi 3): bỏ dấu "không bảo hành" là bỏ luôn bước quản lý duyệt dòng bảo hành của mã đó → chỉ quản lý bỏ.
+    if (!excluded && userId && !(await hasBranchPermission(tx, userId, branchId, 'approve.manager')))
+      throw new DomainError('NEEDS_MANAGER', 'Bỏ dấu "không được bảo hành" của một mã: quản lý làm.', 403);
     const [r] = await tx.update(items).set({ wtyExcluded: excluded }).where(and(eq(items.companyId, companyId), eq(items.productCode, productCode))).returning();
     if (!r) throw new DomainError('ITEM_NOT_FOUND', `Không có mã ${productCode}.`, 404);
     await audit(tx, { actor, action: 'wty_excluded', entity: 'items', entityId: r.id, after: { excluded } });
@@ -220,6 +223,10 @@ export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: st
     if (!rejected && wc.approvedAmount === null) throw new DomainError('WTY_NOT_DECIDED_BY_VF', 'VinFast chưa duyệt / từ chối ĐXBH này.');
     if (amount.lte(0) || amount.gt(left)) throw new DomainError('WTY_DECISION_AMOUNT', `Số tiền phải từ 1đ tới ${left.toFixed(0)}đ (phần bị từ chối / duyệt thiếu chưa quyết).`);
     if (p.dto.bearer === 'customer' && !ro.customerId) throw new DomainError('RO_NO_CUSTOMER', 'Lệnh không có khách.');
+    // Kiểm tra 13/12 (vòng 10, lỗi 2): "khách trả" ghi khách nợ. Đóng lệnh cho nợ quá 5 triệu phải chủ đại lý, ghi nợ ở đây cũng xét
+    // cùng ngưỡng trên tổng nợ của khách sau khi ghi.
+    if (p.dto.bearer === 'customer')
+      await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'ro_debt', amount: amount.plus(Decimal.max(0, await customerDebt(tx, ro.customerId!))) });
 
     const wl = await tx.select().from(repairOrderLines).where(and(eq(repairOrderLines.roId, ro.id), eq(repairOrderLines.payType, 'warranty')));
     const wCost = wl.reduce((s, l) => s.plus(l.cost), new Decimal(0));
