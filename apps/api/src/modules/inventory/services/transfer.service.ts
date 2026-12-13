@@ -69,7 +69,7 @@ async function targetOf(tx: Tx, from: Awaited<ReturnType<typeof warehouseOf>>, d
 }
 
 /** Xuất các dòng khỏi kho đi (kiểm tồn, serial), trả dòng sổ kho và dòng lưu phiếu. */
-async function shipLines(tx: Tx, fromId: string, fromName: string, target: string, lines: CreateTransfer['lines']) {
+async function shipLines(tx: Tx, fromId: string, fromName: string, target: string, lines: CreateTransfer['lines'], cross = true) {
   const out: StockLine[] = [];
   const inn: StockLine[] = [];
   const saved: TransferLineSaved[] = [];
@@ -83,7 +83,8 @@ async function shipLines(tx: Tx, fromId: string, fromName: string, target: strin
       const at = await whereIsSerial(tx, serial);
       if (!at || at.warehouseId !== fromId) throw new DomainError('SERIAL_NOT_IN_WAREHOUSE', `${serial} không có trong ${fromName}.`);
       // Kiểm tra 13/12 (vòng 2, lỗi 1): xe đã ghép số khung cho đơn khách (chưa giao) không chuyển đi được (như xuất hủy, W40).
-      const [held] = await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, serial), eq(vehicleSales.status, 'vin_matched')));
+      // Kiểm tra 13/12 (vòng 6, lỗi 3): chỉ chặn khi xe rời chi nhánh; xếp lại kho trong cùng chi nhánh (Dọn kho) vẫn được.
+      const [held] = cross ? await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, serial), eq(vehicleSales.status, 'vin_matched'))) : [];
       if (held) throw new DomainError('VIN_RESERVED', `${serial} đã ghép cho đơn bán xe của khách. Bỏ ghép số khung ở đơn trước khi chuyển.`);
       out.push({ warehouseId: fromId, itemKind: at.itemKind, productCode: at.productCode, serial, qty: new Decimal(-1), value: at.value.neg() });
       inn.push({ warehouseId: target, itemKind: at.itemKind, productCode: at.productCode, serial, qty: new Decimal(1), value: at.value });
@@ -125,7 +126,7 @@ async function ship(tx: Tx, engine: PostingEngine, p: { id: string; docKey: stri
   await checkPair(p, from, to);
   const cross = from.branchId !== to.branchId;
   const target = cross ? await transitWarehouse(tx, to.branchId) : to.id;
-  const { out, inn, saved } = await shipLines(tx, from.id, from.name, target, p.dto.lines);
+  const { out, inn, saved } = await shipLines(tx, from.id, from.name, target, p.dto.lines, cross);
   const needsDms = cross && from.dealerCode !== to.dealerCode && saved.some((s) => s.serial);
   await checkReceiver(tx, p.dto.receiverId, cross, to.branchId);
   const values = {
@@ -189,6 +190,8 @@ export async function createTransfer(
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.transfers.findFirst({ where: eq(transfers.id, p.id) });
+    // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
+    if (old && old.fromBranchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return { transfer: old, duplicate: true };
     if (p.dto.draft) {
       const [t] = await tx.insert(transfers).values({ id: p.id, ...(await draftValues(tx, p)), createdBy: p.userId, createdAt: p.now }).returning();
@@ -433,8 +436,9 @@ async function peopleOf(q: Db, r: typeof transfers.$inferSelect) {
 
 /** W28: tài khoản ở một chi nhánh (chọn người nhận khi chuyển chi nhánh). */
 export async function branchUsers(q: Db, branchId: string) {
-  const r = await q.execute<{ id: string; name: string; username: string }>(sql`
-    select distinct u.id, u.full_name as name, u.username from users u join user_branch_roles ubr on ubr.user_id = u.id
+  // Kiểm tra 13/12 (vòng 6, lỗi 9): chỉ trả tên (không trả tên đăng nhập) — thủ kho gọi được cho chi nhánh bất kỳ.
+  const r = await q.execute<{ id: string; name: string }>(sql`
+    select distinct u.id, u.full_name as name from users u join user_branch_roles ubr on ubr.user_id = u.id
     where ubr.branch_id = ${branchId}::uuid and u.active order by 2`);
   return r.rows;
 }

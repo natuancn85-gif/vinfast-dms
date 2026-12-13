@@ -1114,7 +1114,15 @@ async function bankCandidates(q: Q, branchId: string) {
     .select({ p: payments, docStatus: documents.status })
     .from(payments)
     .leftJoin(documents, eq(documents.id, payments.docId))
-    .where(and(eq(payments.branchId, branchId), sql`${payments.reconciledAt} is null`, sql`(${payments.method} = 'bank' or ${payments.source} = 'deposit_bank')`))
+    .where(
+      and(
+        eq(payments.branchId, branchId),
+        sql`${payments.reconciledAt} is null`,
+        sql`(${payments.method} = 'bank' or ${payments.source} = 'deposit_bank')`,
+        // Kiểm tra 13/12 (vòng 6, lỗi 1): dòng đảo của phiếu VinFast đã hủy: tiền chưa từng qua ngân hàng, không chờ khớp sao kê.
+        sql`not (${payments.source} = 'cancel' and exists (select 1 from documents o where o.id = ${payments.refId} and o.doc_type = 'TV'))`,
+      ),
+    )
     .orderBy(asc(payments.createdAt));
   // W13: bỏ các cặp tiền chưa từng qua ngân hàng — dòng đã sửa hình thức + dòng đảo của nó; phiếu đã hủy (chưa khớp sao kê) + dòng hủy cùng mã, cùng số tiền.
   const fixed = new Set(rows.filter((r) => r.p.source === 'method_fix' && r.p.refId).map((r) => r.p.refId!));
@@ -1243,7 +1251,10 @@ export async function listBankAccounts(q: Q, branchId: string) {
     select a.id, a.bank_name, a.account_no, a.account_name, a.branch_id, a.is_default, a.active,
       coalesce(sum(p.amount) filter (where (p.direction = 'in' and p.source not in ('deposit_bank', 'vf_payment')) or (p.source = 'deposit_bank' and d.status = 'posted') or (p.source = 'vf_payment' and p.direction = 'in' and d.status = 'posted')), 0)::text as money_in,
       coalesce(sum(p.amount) filter (where (p.direction = 'out' and p.source not in ('deposit_bank', 'vf_payment')) or (p.source = 'vf_payment' and p.direction = 'out' and d.status = 'posted')), 0)::text as money_out
-    from bank_accounts a left join payments p on p.bank_account_id = a.id left join documents d on d.id = p.doc_id
+    from bank_accounts a
+      -- Kiểm tra 13/12 (vòng 6, lỗi 1): dòng đảo của phiếu VinFast đã hủy không tính (dòng gốc đã bị loại khi phiếu hủy; tính dòng đảo là lệch số dư).
+      left join payments p on p.bank_account_id = a.id and not (p.source = 'cancel' and exists (select 1 from documents o where o.id = p.ref_id and o.doc_type = 'TV'))
+      left join documents d on d.id = p.doc_id
     where a.company_id = ${companyId}
     group by a.id order by a.active desc, a.is_default desc, a.bank_name`);
   return rows.rows.map((r) => ({ id: r.id, bankName: r.bank_name, accountNo: r.account_no, accountName: r.account_name, branchId: r.branch_id, isDefault: r.is_default, active: r.active, moneyIn: r.money_in, moneyOut: r.money_out, balance: new Decimal(r.money_in).minus(r.money_out).toFixed(0) }));
@@ -1310,17 +1321,20 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
 }
 
 /** Lịch sử mua của một khách: xe, hàng quầy, sửa chữa (mới nhất trước). */
-export async function customerHistory(q: Q, branchId: string, id: string) {
+export async function customerHistory(q: Q, branchId: string, id: string, scope?: { branchIds: string[]; mineOnly?: string }) {
   await getCustomer(q, branchId, id);
+  // Kiểm tra 13/12 (vòng 6, lỗi 5): chỉ giao dịch ở chi nhánh người xem có vai trò; tắt cờ "xem giao dịch người khác" thì chỉ giao dịch của mình.
+  const br = (col: ReturnType<typeof sql>) => (scope ? sql`and ${col} in (${sql.join([...scope.branchIds, '00000000-0000-0000-0000-000000000000'].map((b) => sql`${b}::uuid`), sql`, `)})` : sql``);
+  const me = scope?.mineOnly;
   const rows = await q.execute<{ kind: string; id: string; at: string; title: string; amount: string; status: string }>(sql`
     select 'vehicle' kind, v.id, v.created_at at, concat(v.model, coalesce(' · ' || v.color, ''), coalesce(' · ' || v.vin, '')) title, v.total::text amount, v.status::text status
-      from vehicle_sales v where v.customer_id = ${id}
+      from vehicle_sales v where v.customer_id = ${id} ${br(sql`v.branch_id`)} ${me ? sql`and (v.created_by = ${me} or v.salesperson_id = ${me})` : sql``}
     union all
     select 'pos', r.id, r.created_at, coalesce(d.doc_no, 'Bán quầy'), r.total::text, r.status::text
-      from retail_sales r left join documents d on d.id = r.doc_id where r.customer_id = ${id}
+      from retail_sales r left join documents d on d.id = r.doc_id where r.customer_id = ${id} ${br(sql`r.branch_id`)} ${me ? sql`and (r.created_by = ${me} or r.seller_id = ${me})` : sql``}
     union all
     select 'workshop', o.id, o.opened_at, concat(o.ro_no, ' · ', coalesce(o.plate_no, o.vin)), coalesce(o.customer_total, 0)::text, o.status::text
-      from repair_orders o where o.customer_id = ${id}
+      from repair_orders o where o.customer_id = ${id} ${br(sql`o.branch_id`)} ${me ? sql`and o.advisor_id = ${me}` : sql``}
     order by 3 desc limit 200`);
   return rows.rows;
 }

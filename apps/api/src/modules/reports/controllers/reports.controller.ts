@@ -35,7 +35,9 @@ export class ReportsController {
     const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : day;
     if (f > t) throw new DomainError('VALIDATION_FAILED', 'Từ ngày phải trước đến ngày.');
     const ids = all === '1' ? (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'dashboard.view')).map((b) => b.branchId) : [req.branchId];
-    const sellerOnly = (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? undefined : req.user.id;
+    // Kiểm tra 13/12 (vòng 6, lỗi 10): xem nhiều chi nhánh thì xét cờ ở từng chi nhánh; có nơi tắt cờ → chỉ dòng của chính mình.
+    const scopes = await Promise.all(ids.map((b) => this.auth.dataScope(req.user.id, b)));
+    const sellerOnly = scopes.every((s) => s.othersTrans) ? undefined : req.user.id;
     return dashboard(this.db, { branchIds: ids, from: f, to: t, sellerOnly });
   }
 

@@ -16,7 +16,7 @@ import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { recordPayments, recordVfBankPayment } from '../../cash/index.js';
-import { hasBranchPermission, requireApproval } from '../../approvals/index.js';
+import { assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
 import { draftAnswer, parseReconPaste, RECON_ALERTS, RECON_THRESHOLDS, ReconPasteError, reconcile, type PmItem } from './recon-rules.js';
 
 type Q = Db | Tx;
@@ -347,6 +347,9 @@ export async function cancelVfPayment(db: Db, engine: PostingEngine, p: { key: s
     const rev = await engine.cancel({ id: p.key, docId: d.id, reason: p.reason, by: p.userId }, tx);
     if (rev.duplicate) return { docNo: rev.doc.docNo, duplicate: true };
     const rows = await tx.select().from(payments).where(eq(payments.docId, d.id));
+    // Kiểm tra 13/12 (vòng 6, lỗi 6): hủy phiếu VinFast TRẢ cho đại lý là tiền ra khỏi đại lý → xét ngưỡng như "Trả tiền VinFast".
+    const leaving = rows.filter((r) => r.direction === 'in').reduce((a, r) => a.plus(r.amount), new Decimal(0));
+    if (leaving.gt(0)) await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'vf_pay', amount: leaving });
     if (rows.some((r) => r.reconciledAt)) throw new DomainError('PAYMENT_RECONCILED', 'Phiếu đã khớp sao kê ngân hàng, không hủy được. Ghi phiếu mới để điều chỉnh.');
     const cash = rows.filter((r) => r.method === 'cash');
     if (cash.length)

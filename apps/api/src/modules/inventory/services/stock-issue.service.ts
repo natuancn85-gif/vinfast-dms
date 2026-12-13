@@ -18,6 +18,8 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
   if (p.dto.kind === 'scrap' && !p.canScrap) throw new DomainError('FORBIDDEN', 'Xuất hủy cần quản lý làm.', 403);
   return db.transaction(async (tx) => {
     const [old] = await tx.select().from(stockIssues).where(eq(stockIssues.id, p.id));
+    // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return { issue: old, duplicate: true };
     const wh = await warehouseOf(tx, p.dto.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Chỉ xuất từ kho của chi nhánh đang chọn.', 403);

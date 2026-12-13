@@ -123,6 +123,8 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
     // W43 (Gemini vòng 2): hai máy gửi cùng khóa chống trùng → người sau chờ, rồi nhận lại phiếu đã tạo (không lỗi 409).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'receipt:' + p.id}))`);
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
+    // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return { receipt: old, duplicate: true, dmsDoNos: [] as string[] };
     await ensureWarehouse(tx, p.warehouseId, p.branchId);
     const stock: StockLine[] = [];
@@ -263,6 +265,8 @@ export async function receiveDo(
     // W43 (Gemini vòng 2): hai máy gửi cùng khóa chống trùng → người sau chờ, rồi nhận lại phiếu đã tạo (không lỗi 409).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'receipt:' + p.id}))`);
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
+    // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
     // W40 (kiểm toán Gemini vòng 2): hai người cùng bấm Nhận một DO → khóa theo số DO, người sau gặp "đã nhận rồi".
@@ -331,6 +335,8 @@ export async function receiveManual(
     // W43 (Gemini vòng 2): hai máy gửi cùng khóa chống trùng → người sau chờ, rồi nhận lại phiếu đã tạo (không lỗi 409).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'receipt:' + p.id}))`);
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
+    // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return { receipt: old, duplicate: true };
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
     // W39: chọn NCC trong danh mục thì tên theo danh mục, công nợ ghi theo NCC (supplier:<id>); không thì như cũ (tên gõ tay).

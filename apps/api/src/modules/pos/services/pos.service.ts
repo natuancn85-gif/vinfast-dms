@@ -32,6 +32,7 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
   return db.transaction(async (tx) => {
     const old = await tx.query.retailSales.findFirst({ where: eq(retailSales.id, p.id) });
     if (old) {
+      if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409); // vòng 6, lỗi 8
       // Kiểm tra 13/12 (vòng 3, lỗi 7): bấm lại cùng khóa nhưng giỏ hàng đã sửa → không báo "Đã bán" theo giỏ mới (đơn đã ghi là giỏ cũ).
       const had = await tx.select({ productCode: retailSaleLines.productCode, qty: retailSaleLines.qty }).from(retailSaleLines).where(eq(retailSaleLines.saleId, old.id));
       const sum = (rows: { productCode: string; qty: string }[]) => {
@@ -214,7 +215,8 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
     const paid = orig.map((x) => fixes.find((f) => f.refId === x.id && f.direction === x.direction) ?? x);
     // Kiểm tra 13/12 (vòng 1, lỗi 2): hủy đơn = trả lại toàn bộ tiền đã thu, như khách trả hàng → quá ngưỡng quản lý thì chủ đại lý hủy.
     const refundSum = paid.reduce((a, x) => a.plus(x.amount), new Decimal(0));
-    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'pos_return', amount: refundSum });
+    // Kiểm tra 13/12 (vòng 6, lỗi 4): xét theo giá trị đơn (đơn ghi nợ / trả bằng tiền cọc chưa thu đồng nào vẫn là xóa nợ + ghi hàng về kho).
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'pos_return', amount: Decimal.max(refundSum, new Decimal(s.total)) });
     const rev = await engine.cancel({ id: p.key, docId: s.docId!, reason: p.reason, by: p.userId }, tx);
     for (const docId of new Set(fixes.map((f) => f.docId!).filter(Boolean))) await engine.cancel({ id: randomUUID(), docId, reason: `Hủy đơn ${rev.doc.docNo}: ${p.reason}`, by: p.userId }, tx);
     // W40 (Gemini vòng 7): đơn ghi nợ mà khách đã trả nợ sau đó → đảo xong nợ khách âm. Chuyển phần đó thành tiền cọc của khách

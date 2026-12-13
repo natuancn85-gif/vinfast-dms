@@ -77,7 +77,17 @@ async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date
     if (it.tracking === 'serial') throw new DomainError('EXTRA_ITEM_INVALID', `Mã ${l.productCode} quản lý theo serial: bán ở mục pin.`);
     if (l.kind === 'gift') {
       if (!it.isGift) throw new DomainError('GIFT_ITEM_INVALID', `Mã ${l.productCode} chưa được đánh dấu là quà tặng (Danh mục → Sửa → Quà tặng).`);
-      const worth = (normal.get(it.id) ?? new Decimal(0)).mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+      // Kiểm tra 13/12 (vòng 6, lỗi 2): quà chưa có giá bán lẻ thì tính theo giá vốn lần nhập gần nhất (trước: coi là 0đ → tặng bao nhiêu
+      // cũng không tính vào ưu đãi cần duyệt). Không có cả hai thì chặn.
+      let unit = normal.get(it.id);
+      if (!unit || unit.lte(0)) {
+        const c = await tx.execute<{ u: string }>(sql`
+          select (sl.value / sl.qty)::text u from stock_ledger sl join branches b on b.id = sl.branch_id
+          where b.company_id = ${companyId} and sl.product_code = ${it.productCode} and sl.qty > 0 and sl.value > 0 order by sl.txn_time desc limit 1`);
+        unit = c.rows[0] ? new Decimal(c.rows[0].u) : undefined;
+      }
+      if (!unit || unit.lte(0)) throw new DomainError('GIFT_NO_VALUE', `Quà ${l.productCode} chưa có giá bán lẻ và chưa từng nhập kho có giá vốn: đặt giá ở Danh mục để tính giá trị ưu đãi.`);
+      const worth = unit.mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       out.push({ kind: 'gift', productCode: it.productCode, name: it.name, qty: qty.toString(), unitPrice: '0', discount: '0', amount: '0', vatRate: it.vatRate ?? 10, hidden: worth.toFixed(0) });
       continue;
     }

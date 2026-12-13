@@ -139,7 +139,8 @@ describe.skipIf(!TEST_DB_URL)('W28: kho theo KiotViet', () => {
   it('chuyển chi nhánh: chọn người nhận ở chi nhánh nhận, chứng từ kèm; bên nhận thấy người giao, chứng từ', async () => {
     const kbMain = env.kb.mainWarehouseId;
     const users = (await call('thukho', 'GET', `/inventory/branch-users?branchId=${env.kb.branchId}`)).body;
-    expect(users.map((u: any) => u.username)).toEqual(['quanly']);
+    // Kiểm tra 13/12 (vòng 6, lỗi 9): chỉ trả tên, không trả tên đăng nhập.
+    expect(users.map((u: any) => [u.name, u.username])).toEqual([['quanly', undefined]]);
     const bad = await call('thukho', 'POST', '/inventory/transfers', { fromWarehouseId: wh, toWarehouseId: kbMain, lines: [{ productCode: 'PT-W28', qty: '2' }], receiverId: (await pool.query(`select id from users where username = 'banhang'`)).rows[0].id }, randomUUID());
     expect(bad.body.code).toBe('TRANSFER_RECEIVER_INVALID');
     const ok = await call('thukho', 'POST', '/inventory/transfers', { fromWarehouseId: wh, toWarehouseId: kbMain, lines: [{ productCode: 'PT-W28', qty: '2' }], receiverId: users[0].id, docs: [{ ref: 'photo:00000000-0000-0000-0000-000000000001', name: 'bien-ban.pdf' }], note: 'giao bằng xe tải' }, randomUUID());

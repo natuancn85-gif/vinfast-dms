@@ -91,7 +91,8 @@ export class CashController {
   @Can('customer.view')
   async history(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     await assertCustomerVisible(this.db, id, await this.mineOnly(req));
-    return customerHistory(this.db, req.branchId, id);
+    const mine = (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? undefined : req.user.id;
+    return customerHistory(this.db, req.branchId, id, { branchIds: (await this.auth.branchesOf(req.user.id)).map((b) => b.branchId), mineOnly: mine });
   }
 
   /** POST /api/v1/customers/cccd — đọc QR CCCD gắn chip (T08): tên, số, ngày sinh, địa chỉ 2 cấp; khách cũ nếu có. */

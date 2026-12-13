@@ -562,7 +562,7 @@ export function TransferEditor({ id }: { id?: string }) {
   const stock = useApi<{ productCode: string; qty: string; serials: string[]; value?: string }[]>(canEdit && fromWh ? '/inventory/stock' : null, { warehouseId: fromWh });
   const codes = lines.map((l) => l.productCode).join(',');
   const recv = useApi<Record<string, string>>(canEdit && toBranch && codes ? '/inventory/transfers/stock' : null, { branchId: toBranch, kind, codes });
-  const people = useApi<{ id: string; name: string; username: string }[]>(canEdit && toBranch ? '/inventory/branch-users' : null, { branchId: toBranch });
+  const people = useApi<{ id: string; name: string }[]>(canEdit && toBranch ? '/inventory/branch-users' : null, { branchId: toBranch });
   const stockOf = (c: string) => stock.data?.find((s) => s.productCode === c);
   const costOf = (c: string) => {
     const s = stockOf(c);
@@ -790,7 +790,7 @@ export function TransferEditor({ id }: { id?: string }) {
                 <option value="">Chọn người nhận</option>
                 {(people.data ?? []).map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} ({u.username})
+                    {u.name}
                   </option>
                 ))}
               </Select>

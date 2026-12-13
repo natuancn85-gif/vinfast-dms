@@ -77,6 +77,8 @@ export async function linkOrder(db: Db, p: { id: string; branchId: string; dmsPo
 export async function createOrder(db: Db, p: { id: string; branchId: string; dto: CreatePurchase; userId: string; actor: string }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.purchaseOrders.findFirst({ where: eq(purchaseOrders.id, p.id) });
+    // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return { order: old, duplicate: true };
     const codes = [...new Set(p.dto.lines.map((l) => l.productCode))];
     if (codes.length !== p.dto.lines.length) throw new DomainError('PURCHASE_DUP_CODE', 'Một mã chỉ ghi một dòng trên phiếu đặt.');

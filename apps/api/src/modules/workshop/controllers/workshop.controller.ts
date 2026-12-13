@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
 import { createHash } from 'node:crypto';
@@ -46,6 +47,19 @@ export class WorkshopController {
     @Inject(POSTING_ENGINE) private readonly engine: PostingEngine,
     @Inject(AuthService) private readonly auth: AuthService,
   ) {}
+
+  /** Tắt cờ "xem giao dịch người khác" → id của mình. Thợ, thủ kho phụ tùng cần thấy lệnh để làm việc: không lọc. */
+  private async mineOnly(req: Req) {
+    return (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans || (await this.auth.canAny(req.user.id, req.branchId, ['ro.tech', 'ro.parts'])) ? undefined : req.user.id;
+  }
+
+  /** Kiểm tra 13/12 (vòng 6, lỗi 7): xem một lệnh theo mã cũng theo cờ phạm vi như danh sách. */
+  private async assertRoVisible(req: Req, id: string) {
+    const me = await this.mineOnly(req);
+    if (!me) return;
+    const r = await this.db.execute(sql`select 1 from repair_orders o where o.id = ${id} and (o.advisor_id = ${me} or exists (select 1 from ro_tech_logs g where g.ro_id = o.id and g.user_id = ${me}))`);
+    if (!r.rows.length) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
+  }
 
   private async canApprove(req: Req) {
     const b = (await this.auth.branchesOf(req.user.id)).find((x) => x.branchId === req.branchId);
@@ -159,14 +173,14 @@ export class WorkshopController {
   @Get('repair-orders')
   @Can('ro.view')
   async list(@Req() req: Req, @Query('status') status?: string, @Query('vin') vin?: string, @Query('all') all?: string) {
-    // Thợ, thủ kho phụ tùng cần thấy lệnh để làm việc: chỉ lọc với người không có hai quyền đó.
-    const mineOnly = (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans || (await this.auth.canAny(req.user.id, req.branchId, ['ro.tech', 'ro.parts'])) ? undefined : req.user.id;
+    const mineOnly = await this.mineOnly(req);
     return listRos(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, vin, all: all === '1', mineOnly });
   }
 
   @Get('repair-orders/:id')
   @Can('ro.view')
-  view(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+  async view(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    await this.assertRoVisible(req, id);
     return roView(this.db, req.branchId, id);
   }
 
@@ -244,8 +258,9 @@ export class WorkshopController {
   /** GET /api/v1/workshop/repair-orders/:id/dms-copy?stage=open|return — bảng chép sang DMS (2 lần ngồi). */
   @Get('repair-orders/:id/dms-copy')
   @Can('ro.view')
-  copy(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Query('stage') stage = 'open') {
+  async copy(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Query('stage') stage = 'open') {
     if (stage !== 'open' && stage !== 'return') throw new DomainError('VALIDATION_FAILED', 'stage là open hoặc return.');
+    await this.assertRoVisible(req, id);
     return roDmsCopy(this.db, req.branchId, id, stage);
   }
 }
