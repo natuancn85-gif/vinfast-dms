@@ -74,7 +74,7 @@ async function priceLines(tx: Tx, p: { branchId: string; userId: string; lines: 
     const price = typed && l.lineType === 'labor' ? typed : listed;
     if (!price) throw new DomainError('PRICE_MISSING', l.lineType === 'part' ? `Phụ tùng ${l.productCode} chưa có giá bán: nhờ quản lý đặt giá ở Danh mục.` : `Mã ${l.productCode} chưa có giá: gõ đơn giá.`);
     const underList = listed && price.lt(listed) ? listed.minus(price).mul(qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP) : new Decimal(0);
-    return { l, qty, name: it?.name ?? l.productCode, price, underList, vatRate: it?.vatRate ?? WORKSHOP_THRESHOLDS.defaultVat };
+    return { l, qty, name: it?.name ?? l.productCode, price, underList, listed, vatRate: it?.vatRate ?? WORKSHOP_THRESHOLDS.defaultVat };
   });
   let priced;
   try {
@@ -106,6 +106,10 @@ async function priceLines(tx: Tx, p: { branchId: string; userId: string; lines: 
     const pay = r.l.payType ?? 'customer';
     if (pay === 'customer' && pl.needsApproval) risky.push({ code: r.l.productCode, why: `giảm ${pl.discount.toFixed(0)}đ`, amount: pl.discount, err: 'DISCOUNT_NEEDS_APPROVAL' });
     if (pay !== 'warranty' && r.underList.gt(0)) risky.push({ code: r.l.productCode, why: `giá gõ ${r.price.toFixed(0)}đ thấp hơn bảng giá`, amount: r.underList, err: 'RO_PRICE_NEEDS_APPROVAL' });
+    // Kiểm tra 13/12 (vòng 4, lỗi 2): công việc không có giá niêm yết (mã gõ tự do / chưa đặt giá) thì giá gõ tay phải có quản lý duyệt,
+    // không thì gõ mã lạ với giá thấp là lách được kiểm "thấp hơn bảng giá".
+    if (pay === 'customer' && r.l.lineType === 'labor' && !r.listed)
+      risky.push({ code: r.l.productCode, why: `công việc chưa có giá niêm yết, giá gõ ${r.price.toFixed(0)}đ`, amount: r.price.mul(r.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP), err: 'RO_PRICE_NEEDS_APPROVAL' });
     if (pay === 'internal') risky.push({ code: r.l.productCode, why: `nội bộ ${pl.gross.toFixed(0)}đ (khách không trả)`, amount: pl.gross, err: 'RO_INTERNAL_NEEDS_APPROVAL' });
   });
   if (risky.length) {
@@ -240,7 +244,11 @@ export async function createRo(
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.repairOrders.findFirst({ where: eq(repairOrders.idempotencyKey, p.id) });
-    if (old) return { ro: old, duplicate: true };
+    if (old) {
+      // Kiểm tra 13/12 (vòng 4, lỗi 9): khóa trùng lệnh của chi nhánh khác thì không trả lệnh đó ra.
+      if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
+      return { ro: old, duplicate: true };
+    }
     await customerCard(tx, p.branchId, p.dto.customerId);
     const companyId = await companyOfBranch(tx, p.branchId);
     let lines = p.dto.lines;
@@ -358,6 +366,11 @@ export async function issueParts(db: Db, engine: PostingEngine, p: { key: string
         approved = true;
         if (same.length) {
           const last = same.at(-1)!;
+          // Kiểm tra 13/12 (vòng 4, lỗi 6): tăng số lượng dòng bảo hành thì kiểm lại hạn / hạng mục và ghi lý do như khi sửa dòng.
+          if (last.payType === 'warranty') {
+            const wty = await checkWarrantyLines(tx, { branchId: p.branchId, vin: ro.vin, odometer: ro.odometer, codes: [want.productCode], canApprove: p.canApprove, userId: p.userId, now: p.now });
+            await audit(tx, { actor: p.actor, action: wty ? 'APV_WTY_EXPIRED' : 'wty_qty_up', entity: 'repair_orders', entityId: ro.id, after: { reason: wty?.reason ?? 'xuất vượt số trên dòng bảo hành', codes: [want.productCode], qty: a.over.toString() } });
+          }
           const nq = D(last.qty).plus(a.over);
           const amount = D(last.unitPrice).mul(nq).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).minus(D(last.discount));
           await tx.update(repairOrderLines).set({ qty: nq.toString(), amount: amount.toFixed(0), approvedBy: p.userId }).where(eq(repairOrderLines.id, last.id));
@@ -669,8 +682,10 @@ export async function activeJobs(q: Q, branchId: string, userId: string) {
   }));
 }
 
-export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string; all?: boolean }) {
+export async function listRos(q: Q, branchId: string, o: { status?: string; vin?: string; all?: boolean; mineOnly?: string }) {
   const conds = [eq(repairOrders.branchId, branchId)];
+  // Kiểm tra 13/12 (vòng 4, lỗi 7): không được xem giao dịch của người khác → chỉ lệnh mình lập / nhận hoặc mình đã làm (thợ).
+  if (o.mineOnly) conds.push(sql`(${repairOrders.advisorId} = ${o.mineOnly} or exists (select 1 from ro_tech_logs g where g.ro_id = ${repairOrders.id} and g.user_id = ${o.mineOnly}))`);
   if (o.status) conds.push(sql`${repairOrders.status} = ${o.status}`);
   else if (!o.all) conds.push(sql`(${repairOrders.status} in ('draft','quoted','in_progress','done') or ${repairOrders.openedAt} > now() - interval '30 days')`);
   if (o.vin) conds.push(eq(repairOrders.vin, o.vin.toUpperCase()));

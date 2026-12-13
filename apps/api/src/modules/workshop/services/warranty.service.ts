@@ -25,6 +25,7 @@ import {
 import { Decimal, dmsLabel, money, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
+import { hasBranchPermission } from '../../approvals/index.js';
 import { companyOfBranch } from '../../cash/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
@@ -164,10 +165,16 @@ export async function claimDossier(q: Q, branchId: string, roId: string) {
 
 // ---------------------------------------------------------------- chính sách, danh mục
 
-export async function setPolicy(db: Db, branchId: string, dto: { modelPrefix: string; months: number; maxKm?: number }, actor: string) {
+export async function setPolicy(db: Db, branchId: string, dto: { modelPrefix: string; months: number; maxKm?: number }, actor: string, userId?: string) {
   const companyId = await companyOfBranch(db, branchId);
   return db.transaction(async (tx) => {
     const v = { companyId, modelPrefix: dto.modelPrefix.toUpperCase(), months: dto.months, maxKm: dto.maxKm ?? null };
+    // Kiểm tra 13/12 (vòng 4, lỗi 4): số tháng / số km bảo hành quyết định dòng "VinFast trả" có phải duyệt không
+    // → chỉ chủ đại lý thêm / đổi (trước: ai sửa được danh mục dịch vụ cũng kéo dài hạn để lách kiểm).
+    const [old] = await tx.select().from(warrantyPolicies).where(and(eq(warrantyPolicies.companyId, companyId), eq(warrantyPolicies.modelPrefix, v.modelPrefix)));
+    const changed = !old || old.months !== v.months || (old.maxKm ?? null) !== v.maxKm;
+    if (changed && userId && !(await hasBranchPermission(tx, userId, branchId, 'approve.owner')))
+      throw new DomainError('NEEDS_OWNER_APPROVAL', 'Thêm hoặc đổi thời hạn bảo hành (số tháng, số km): chủ đại lý làm.', 403);
     const [r] = await tx.insert(warrantyPolicies).values(v).onConflictDoUpdate({ target: [warrantyPolicies.companyId, warrantyPolicies.modelPrefix], set: { months: v.months, maxKm: v.maxKm } }).returning();
     await audit(tx, { actor, action: 'upsert', entity: 'warranty_policies', entityId: r!.id, after: v });
     return r!;

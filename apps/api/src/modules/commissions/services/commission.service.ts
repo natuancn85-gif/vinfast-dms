@@ -83,7 +83,7 @@ export async function saveRules(
 
 /** Nhân viên của chi nhánh và bảng hoa hồng đang áp. */
 export async function staffTables(q: Q, branchId: string) {
-  const staff = await branchStaff(q, branchId);
+  const staff = await branchStaff(q, branchId, true);
   const rows = staff.length ? await q.select().from(staffCommission).where(inArray(staffCommission.userId, staff.map((s) => s.id))) : [];
   const m = new Map(rows.map((r) => [r.userId, r.tableId]));
   return staff.map((s) => ({ ...s, tableId: m.get(s.id) ?? null }));

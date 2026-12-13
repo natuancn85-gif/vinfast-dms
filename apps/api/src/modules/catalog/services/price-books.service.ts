@@ -141,8 +141,14 @@ export async function updatePriceBook(db: Db, branchId: string, id: string, dto:
     if (!old) throw new DomainError('PRICE_BOOK_NOT_FOUND', 'Không có bảng giá này.', 404);
     if (userId) {
       await assertBookScope(tx, userId, await bookTargets(tx, companyId, old.branchIds));
-      if (dto.branchIds) {
-        const targets = await bookTargets(tx, companyId, dto.branchIds);
+      // Kiểm tra 13/12 (vòng 4, lỗi 3): bật lại bảng đã tắt, lùi ngày bắt đầu, kéo dài / bỏ ngày hết hạn cũng là "đưa giá vào dùng"
+      // → kiểm lại mốc hạ giá như khi thêm chi nhánh (trước: giữ bảng giá thấp đã tắt rồi bật lại, không ai duyệt).
+      const reopen =
+        (dto.active === true && !old.active) ||
+        (dto.validFrom !== undefined && (dto.validFrom ?? null) !== (old.validFrom ?? null)) ||
+        (dto.validTo !== undefined && (dto.validTo ?? null) !== (old.validTo ?? null));
+      if (dto.branchIds || reopen) {
+        const targets = await bookTargets(tx, companyId, dto.branchIds ?? old.branchIds);
         await assertBookScope(tx, userId, targets);
         // W40 (Gemini vòng 7): thêm chi nhánh áp dụng → giá trong bảng phải qua lại mốc hạ giá của chi nhánh mới.
         const rows = await tx.select({ itemId: priceBookItems.itemId, price: priceBookItems.price, code: items.productCode }).from(priceBookItems).innerJoin(items, eq(items.id, priceBookItems.itemId)).where(eq(priceBookItems.bookId, id));

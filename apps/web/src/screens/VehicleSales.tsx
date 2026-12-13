@@ -431,7 +431,7 @@ export function NewVehicleSale() {
   const { user, can } = useSession();
   const w = useWarehouses();
   // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
-  const sellers = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
+  const sellers = useApi<{ id: string; name: string }[]>('/staff/sellers');
   const [seller, setSeller] = useState('');
   const [cust, setCust] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());

@@ -114,11 +114,34 @@ export async function namesIn(db: Db, branchId: string, text: string) {
   return rows.map((r) => r.name);
 }
 
+/**
+ * Kiểm tra 13/12 (vòng 5, lỗi 9): mỗi câu hỏi gọi mô hình tới MAX_ROUNDS lần → phải có trần, không thì một tài khoản (hoặc token bị lộ)
+ * chạy vòng lặp là hóa đơn dịch vụ AI tăng không kiểm soát. Trần mỗi người mỗi giờ và mỗi chi nhánh mỗi ngày (đếm trong bộ nhớ máy chủ;
+ * đổi bằng AGENT_ASK_PER_HOUR, AGENT_ASK_PER_DAY).
+ */
+const asked = new Map<string, number[]>();
+export function askQuota(userId: string, branchId: string, nowMs: number) {
+  const lim = (name: string, def: number) => {
+    const n = Number(process.env[name]);
+    return Number.isFinite(n) && n > 0 ? n : def;
+  };
+  const rules = [
+    { key: `u:${userId}`, windowMs: 3_600_000, max: lim('AGENT_ASK_PER_HOUR', 30), msg: 'Bạn đã hỏi trợ lý quá nhiều trong một giờ. Chờ một lúc rồi hỏi tiếp.' },
+    { key: `b:${branchId}`, windowMs: 86_400_000, max: lim('AGENT_ASK_PER_DAY', 300), msg: 'Chi nhánh đã hết lượt hỏi trợ lý hôm nay. Mai hỏi tiếp, hoặc nhờ chủ đại lý nâng trần.' },
+  ];
+  const live = rules.map((r) => ({ r, times: (asked.get(r.key) ?? []).filter((t) => nowMs - t < r.windowMs) }));
+  for (const { r, times } of live) if (times.length >= r.max) throw new DomainError('AGENT_ASK_LIMIT', r.msg, 429);
+  for (const { r, times } of live) asked.set(r.key, [...times, nowMs]);
+}
+/** Cho test: xóa bộ đếm lượt hỏi. */
+export const resetAskQuota = () => asked.clear();
+
 export async function askAssistant(
   deps: { db: Db; engine: PostingEngine; auth: AuthService; claude: ClaudeClient | null; model?: string },
   p: { branchId: string; userId: string; actor: string; question: string; history?: AskTurn[]; now: Date },
 ) {
   if (!deps.claude) throw new DomainError('AI_NOT_CONFIGURED', 'Trợ lý AI chưa được bật trên máy chủ (thiếu khóa dịch vụ Claude).', 503);
+  askQuota(p.userId, p.branchId, p.now.getTime());
   // W15: tên khách người dùng tự gõ (không có «…»): che mọi tên khách của công ty có trong câu hỏi / lịch sử.
   const raw = [p.question, ...(p.history ?? []).map((t) => t.text)].join('\n').slice(0, 50_000);
   const known = await namesIn(deps.db, p.branchId, raw);

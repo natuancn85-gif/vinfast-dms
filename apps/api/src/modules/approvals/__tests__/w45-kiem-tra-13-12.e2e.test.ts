@@ -14,6 +14,7 @@ import { hashPassword } from '../../platform/index.js';
 describe('W45: địa chỉ người gọi', () => {
   it('máy lạ gọi thẳng: không tin header tự gửi; qua máy trung gian nội bộ: lấy địa chỉ cuối của x-forwarded-for', () => {
     expect(clientIp({ socket: { remoteAddress: '203.0.113.9' }, headers: { 'cf-connecting-ip': '1.2.3.4', 'x-forwarded-for': '5.6.7.8' } })).toBe('203.0.113.9');
+    process.env.TRUSTED_PROXIES = '172.';
     expect(clientIp({ socket: { remoteAddress: '172.18.0.2' }, headers: { 'cf-connecting-ip': '1.2.3.4', 'x-forwarded-for': '5.6.7.8, 198.51.100.7' } })).toBe('198.51.100.7');
   });
 });

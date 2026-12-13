@@ -9,7 +9,7 @@ import { Decimal } from '@vin/shared';
 
 const D = (v: string | null | undefined) => new Decimal(v ?? '0').toFixed(0);
 
-export async function dashboard(db: Db, p: { branchIds: string[]; from: string; to: string }) {
+export async function dashboard(db: Db, p: { branchIds: string[]; from: string; to: string; sellerOnly?: string }) {
   if (!p.branchIds.length) return null;
   const ids = sql.join(p.branchIds.map((b) => sql`${b}::uuid`), sql`, `);
   const inRange = (col: ReturnType<typeof sql>) => sql`(${col} at time zone 'Asia/Ho_Chi_Minh')::date between ${p.from}::date and ${p.to}::date`;
@@ -103,7 +103,8 @@ export async function dashboard(db: Db, p: { branchIds: string[]; from: string; 
     },
     daily: daily.rows.map((r) => ({ day: r.day, vehicle: D(r.veh), goods: D(r.goods), workshop: D(r.ws) })),
     byBranch: byBranch.rows.map((r) => ({ id: r.id, name: r.name, vehicles: Number(r.vehicles), vehicle: D(r.veh), goods: D(r.goods), workshop: D(r.ws) })),
-    bySeller: bySeller.rows.map((r) => ({ id: r.id, name: r.name, vehicles: Number(r.vehicles), vehicle: D(r.veh), goods: D(r.goods) })),
+    // Kiểm tra 13/12 (vòng 4, lỗi 7): không được xem giao dịch của người khác thì bảng theo người bán chỉ có dòng của mình.
+    bySeller: bySeller.rows.filter((r) => !p.sellerOnly || r.id === p.sellerOnly).map((r) => ({ id: r.id, name: r.name, vehicles: Number(r.vehicles), vehicle: D(r.veh), goods: D(r.goods) })),
     byModel: byModel.rows.map((r) => ({ model: r.model, color: r.color, count: Number(r.n), vehicle: D(r.veh) })),
     stockByModel: stock.rows.map((r) => ({ model: r.model ?? '?', count: Number(r.n) })),
   };

@@ -132,7 +132,8 @@ export async function submitCommand(
 ) {
   const [old] = await db.select().from(agentCommands).where(eq(agentCommands.id, p.key));
   if (old) {
-    if (old.branchId !== p.branchId || old.kind !== p.kind) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
+    // Kiểm tra 13/12 (vòng 5, lỗi 4): khóa trùng lệnh của NGƯỜI KHÁC thì không trả lệnh (kèm kết quả) đó ra.
+    if (old.branchId !== p.branchId || old.kind !== p.kind || old.requestedBy !== p.userId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
     return { command: old, duplicate: true };
   }
   const d = def(p.kind);

@@ -78,8 +78,9 @@ export class ShopController {
 
   @Post('online-leads/:id/status')
   @Can('lead.update')
-  status(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return updateLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, dto: parseBody(leadUpdateDto, body), now: new Date() });
+  async status(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const manager = await this.auth.can(req.user.id, req.branchId, 'approve.manager');
+    return updateLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, manager, dto: parseBody(leadUpdateDto, body), now: new Date() });
   }
 
   @Post('online-leads/:id/convert')

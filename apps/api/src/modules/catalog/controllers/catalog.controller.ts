@@ -74,8 +74,11 @@ export class CatalogController {
   /** GET /api/v1/catalog/items/:id/prices — lịch sử giá. */
   @Get(':id/prices')
   @Can(BRANCH_MEMBER)
-  prices(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return priceHistory(this.db, req.branchId, id);
+  async prices(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    const rows = await priceHistory(this.db, req.branchId, id);
+    // Kiểm tra 13/12 (vòng 4, lỗi 1): giá nhập (giá bán buôn VinFast) chỉ cho người được tick "giá nhập" hoặc được đặt giá.
+    if (await this.auth.canAny(req.user.id, req.branchId, ['product.purchase_price', 'pricebook.update'])) return rows;
+    return rows.filter((r) => r.kind !== 'wholesale');
   }
 
   /** POST /api/v1/catalog/items/:id/prices — đặt giá mới (thêm dòng, không sửa giá cũ). */

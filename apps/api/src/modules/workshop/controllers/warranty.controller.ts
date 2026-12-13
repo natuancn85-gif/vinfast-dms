@@ -38,7 +38,7 @@ export class WarrantyController {
   @Post('warranty/policies')
   @Can('service_catalog.update')
   policy(@Req() req: Req, @Body() body: unknown) {
-    return setPolicy(this.db, req.branchId, parseBody(wtyPolicyDto, body), req.user.username);
+    return setPolicy(this.db, req.branchId, parseBody(wtyPolicyDto, body), req.user.username, req.user.id);
   }
 
   /** PUT /api/v1/workshop/warranty/items/:productCode — đánh dấu hạng mục không được bảo hành. */

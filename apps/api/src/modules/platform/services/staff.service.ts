@@ -394,6 +394,14 @@ export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: 
     }
     const perms = normalizePerms(dto.permissions);
     checkRolePerms(ctx, perms);
+    if (!ctx.owner) {
+      // Kiểm tra 13/12 (vòng 4, lỗi 8): vai trò dùng ở chi nhánh nào thì quyền mới không được vượt quyền của người sửa ở chính chi nhánh đó.
+      const used = await tx.selectDistinct({ b: userBranchRoles.branchId }).from(userBranchRoles).where(eq(userBranchRoles.roleId, r.id));
+      for (const { b } of used) {
+        const over = beyondActor([...(ctx.by.get(b) ?? [])], perms);
+        if (over.length) throw new DomainError('ROLE_ABOVE_YOU', `Vai trò đang dùng ở chi nhánh mà bạn không có quyền: ${permList(over)}. Nhờ chủ đại lý sửa.`, 403);
+      }
+    }
     const [dup] = await tx.select({ id: roles.id }).from(roles).where(and(sql`lower(${roles.name}) = lower(${dto.name})`, sql`${roles.id} <> ${r.id}`));
     if (dup) throw new DomainError('ROLE_NAME_TAKEN', `Đã có vai trò «${dto.name}».`, 409);
     const description = dto.description === undefined ? r.description : dto.description || null;
@@ -430,9 +438,10 @@ export async function sellerOf(q: Q, branchId: string, userId: string, sellerId?
 }
 
 /** W34: nhân viên đang làm ở chi nhánh (để chọn người bán). */
-export async function branchStaff(q: Q, branchId: string) {
-  const r = await q.execute<{ id: string; name: string; username: string }>(sql`
-    select distinct u.id, u.full_name as name, u.username from users u join user_branch_roles ubr on ubr.user_id = u.id
+export async function branchStaff(q: Q, branchId: string, withUsername = false) {
+  // Kiểm tra 13/12 (vòng 4, lỗi 10): không trả tên đăng nhập (ai có vai trò cũng gọi được; tên đăng nhập là nửa của cặp đăng nhập).
+  const r = await q.execute<{ id: string; name: string; username?: string }>(sql`
+    select distinct u.id, u.full_name as name${withUsername ? sql`, u.username` : sql``} from users u join user_branch_roles ubr on ubr.user_id = u.id
     where ubr.branch_id = ${branchId} and u.active order by 2`);
   return r.rows;
 }

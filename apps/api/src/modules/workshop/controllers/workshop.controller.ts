@@ -158,8 +158,10 @@ export class WorkshopController {
 
   @Get('repair-orders')
   @Can('ro.view')
-  list(@Req() req: Req, @Query('status') status?: string, @Query('vin') vin?: string, @Query('all') all?: string) {
-    return listRos(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, vin, all: all === '1' });
+  async list(@Req() req: Req, @Query('status') status?: string, @Query('vin') vin?: string, @Query('all') all?: string) {
+    // Thợ, thủ kho phụ tùng cần thấy lệnh để làm việc: chỉ lọc với người không có hai quyền đó.
+    const mineOnly = (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans || (await this.auth.canAny(req.user.id, req.branchId, ['ro.tech', 'ro.parts'])) ? undefined : req.user.id;
+    return listRos(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, vin, all: all === '1', mineOnly });
   }
 
   @Get('repair-orders/:id')

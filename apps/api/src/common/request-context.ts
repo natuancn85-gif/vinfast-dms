@@ -19,8 +19,18 @@ export const currentRequest = (): RequestContext | undefined => requestContext.g
 
 type Headers = Record<string, string | string[] | undefined>;
 
-/** Máy đứng ngay trước API là máy của mình (cùng máy, mạng docker, mạng nội bộ)? Chỉ khi đó mới tin header chuyển tiếp. */
-const INTERNAL_PEER = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd][0-9a-f]{2}:/i;
+/**
+ * Máy đứng ngay trước API có phải máy trung gian của mình không? Chỉ khi đó mới tin header chuyển tiếp.
+ * Kiểm tra 13/12 (vòng 5, lỗi 3): trước đây tin cả dải mạng nội bộ (10., 192.168., 172.16–31.) → máy nhân viên trong cửa hàng gọi thẳng
+ * cổng API vẫn tự gõ được `x-forwarded-for`. Nay chỉ tin chính máy này (127.0.0.1, ::1) và các địa chỉ khai trong
+ * `TRUSTED_PROXIES` (danh sách đầu địa chỉ, cách nhau dấu phẩy; bản Docker đặt sẵn `172.` = mạng docker của Caddy).
+ */
+const LOOPBACK = /^(::ffff:)?127\.|^::1$/i;
+function trustedPeer(peer: string) {
+  if (LOOPBACK.test(peer)) return true;
+  const ip = peer.replace(/^::ffff:/i, '');
+  return (process.env.TRUSTED_PROXIES ?? '').split(',').map((x) => x.trim()).filter(Boolean).some((p) => ip === p || (/[.:]$/.test(p) && ip.startsWith(p)));
+}
 
 /**
  * Địa chỉ thật của người gọi. Kiểm tra bảo mật 13/12/2026 (vòng 1, lỗi 1): trước đây tin thẳng header `cf-connecting-ip` /
@@ -31,7 +41,7 @@ const INTERNAL_PEER = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])
  */
 export function clientIp(req: { ip?: string; socket?: { remoteAddress?: string }; headers: Headers }): string {
   const peer = req.socket?.remoteAddress ?? req.ip ?? '?';
-  if (!INTERNAL_PEER.test(peer)) return peer;
+  if (!trustedPeer(peer)) return peer;
   const h = (k: string) => {
     const v = req.headers[k];
     return (Array.isArray(v) ? v.join(',') : v)?.split(',').map((x) => x.trim()).filter(Boolean) ?? [];
