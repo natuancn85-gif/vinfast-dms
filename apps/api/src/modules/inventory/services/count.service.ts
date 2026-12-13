@@ -54,6 +54,12 @@ export async function openCount(db: Db, p: { id: string; branchId: string; dto: 
       if (ok.length !== new Set(locIds).size) throw new DomainError('LOCATION_UNKNOWN', 'Có kệ không thuộc kho này.');
     }
     const serialMode = p.dto.kind === 'vehicle_scan';
+    // Kiểm tra 13/12 (vòng 8, lỗi 6): một kho (hoặc một kệ) chỉ có một phiên đang đếm / chờ duyệt cùng loại. Hai phiên chồng nhau
+    // cùng ghi thiếu một món thì duyệt cả hai sẽ trừ kho hai lần.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'count-open:' + wh.id}))`);
+    const active = await tx.select({ id: stockCounts.id, kind: stockCounts.kind, locationIds: stockCounts.locationIds, status: stockCounts.status }).from(stockCounts).where(and(eq(stockCounts.warehouseId, wh.id), inArray(stockCounts.status, ['open', 'submitted'])));
+    const clash = active.find((a) => (a.kind === 'vehicle_scan') === serialMode && (!a.locationIds.length || !locIds.length || a.locationIds.some((l) => locIds.includes(l))));
+    if (clash) throw new DomainError('COUNT_ALREADY_OPEN', `${wh.name} đang có một phiên kiểm kê ${clash.status === 'open' ? 'đang đếm' : 'chờ duyệt'} trùng phạm vi: làm xong (gửi, duyệt hoặc không duyệt) phiên đó rồi mở phiên mới.`, 409);
     const rows = await tx
       .select({ itemKind: stockLedger.itemKind, productCode: stockLedger.productCode, locationId: stockLedger.locationId, serial: stockLedger.serial, qty: sql<string>`sum(${stockLedger.qty})` })
       .from(stockLedger)

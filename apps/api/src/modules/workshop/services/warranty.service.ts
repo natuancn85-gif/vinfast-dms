@@ -202,6 +202,8 @@ export async function setExcluded(db: Db, branchId: string, productCode: string,
 export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: string; branchId: string; userId: string; actor: string; dto: { roId: string; dmsWcNo: string; bearer: 'customer' | 'dealer'; amount: string; note?: string }; now: Date }) {
   return db.transaction(async (tx) => {
     const [old] = await tx.select().from(wtyDecisions).where(eq(wtyDecisions.id, p.key));
+    // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng của lệnh / chi nhánh khác thì không trả quyết định đó ra.
+    if (old && (old.branchId !== p.branchId || old.roId !== p.dto.roId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho việc khác', 409);
     if (old) return { decision: old, duplicate: true };
     const [ro] = await tx.select().from(repairOrders).where(eq(repairOrders.id, p.dto.roId)).for('update');
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);

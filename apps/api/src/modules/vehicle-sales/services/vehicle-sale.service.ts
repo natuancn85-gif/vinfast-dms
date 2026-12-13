@@ -559,7 +559,9 @@ export async function cancelVehicleSale(
 export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; actor: string; reason: string; now: Date }) {
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
-    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+    const [again] = await tx.select({ id: documents.id, branchId: documents.branchId, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
+    // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng chỉ coi là "đã nhận lại" khi đúng là chứng từ đảo của chi nhánh này.
+    if (again && (again.branchId !== p.branchId || !again.reversesId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     if (again) return { sale: s, duplicate: true };
     if (s.status !== 'delivered' || !s.deliveryDocId) throw new DomainError('VEHICLE_SALE_NOT_DELIVERED', 'Chỉ nhận lại xe của đơn đã giao.');
     const [inBatch] = await tx

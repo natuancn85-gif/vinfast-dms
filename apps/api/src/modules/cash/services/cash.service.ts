@@ -9,7 +9,7 @@ import { CccdQrError, Decimal, formatDate, money, moneyToDb, parseCccdQr, toTwoL
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
-import { assertApproveDomain, assertApproveLevel, hasBranchPermission, requireApproval, selfApprovedToday } from '../../approvals/index.js';
+import { assertApproveDomain, assertApproveLevel, hasBranchPermission, releaseSelfApproval, requireApproval, selfApprovedToday } from '../../approvals/index.js';
 import { audit, snapshot } from '../../platform/index.js';
 import { companyOf } from '../../catalog/index.js';
 import { getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
@@ -858,7 +858,7 @@ export async function postVoucher(
           select coalesce(sum(amount), 0)::text s from approval_requests
           where branch_id = ${p.branchId} and requested_by = ${p.userId} and kind = 'expense' and self and status = 'used' and used_at >= ${vnToUtc(y, m, d).toISOString()}::timestamptz`)
       ).rows;
-      const selfToday = new Decimal(sf?.s ?? '0');
+      const selfToday = Decimal.max(0, new Decimal(sf?.s ?? '0'));
       if (today.gt(CASH_THRESHOLDS.expensePerDay))
         await approve(
           'expense',
@@ -1042,6 +1042,11 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
       docId: rev.doc.id,
       rows: rows.map((r) => ({ direction: r.direction === 'in' ? 'out' : 'in', method: r.method, amount: new Decimal(r.amount), source: 'cancel', refId: d.id, customerId: r.customerId, note: p.reason, bankRef: r.bankRef ?? `HUY-${d.docNo}`, bankAccountId: r.bankAccountId })),
     });
+    // Kiểm tra 13/12 (vòng 8, lỗi 4): phiếu chi / trả NCC / trả cọc tự duyệt bị hủy thì trả lại hạn mức tự duyệt trong ngày của người lập.
+    if (d.createdBy && (kind === 'expense' || kind === 'supplier_pay' || kind === 'deposit_refund')) {
+      const out = rows.filter((r) => r.direction === 'out').reduce((a, r) => a.plus(r.amount), new Decimal(0));
+      if (out.gt(0)) await releaseSelfApproval(tx, { branchId: p.branchId, userId: d.createdBy, kind, amount: out, by: p.userId, note: `${d.docNo} (${p.reason})` });
+    }
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'documents', entityId: d.id, before: snapshot(d), after: { status: 'cancelled', docNo: d.docNo, reversal: rev.doc.docNo, reason: p.reason } });
     return { docNo: rev.doc.docNo, duplicate: false };
   });

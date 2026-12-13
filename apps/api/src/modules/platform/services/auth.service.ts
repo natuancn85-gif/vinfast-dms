@@ -72,6 +72,8 @@ export class AuthService {
       throw new DomainError('AUTH_FAILED', 'Mật khẩu cũ không đúng', 401);
     }
     this.limiter.ok(key, ip);
+    // Kiểm tra 13/12 (vòng 8, lỗi 3): mật khẩu mới phải khác mật khẩu cũ (không thì "đổi mật khẩu tạm" giữ nguyên mật khẩu quản lý đã gõ).
+    if (newPw === oldPw) throw new DomainError('VALIDATION_FAILED', 'Mật khẩu mới phải khác mật khẩu đang dùng.');
     if (newPw.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu mới cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự`);
     const passwordHash = await hashPassword(newPw);
     const sid = currentRequest()?.sessionId;

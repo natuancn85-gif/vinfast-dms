@@ -69,8 +69,27 @@ describe.skipIf(!TEST_DB_URL)('W45: sửa theo vòng kiểm tra 7 và 8', () => 
     expect(rc.status).toBe(201);
     const supplierId = (await pool.query(`select id from suppliers where name = 'NCC giả vòng bảy'`)).rows[0].id;
     const pay = (ref: string) => call('quanly', 'POST', '/cash/vouchers', { kind: 'supplier_pay', method: 'bank', amount: '15000000', supplierId, bankRef: ref, note: 'Trả nợ giả' }, randomUUID());
-    expect((await pay('CKV7000001')).status).toBe(201);
+    const first = await pay('CKV7000001');
+    expect(first.status).toBe(201);
     const second = await pay('CKV7000002');
     expect([second.status, second.body.code, second.body.details?.approval?.level ?? second.body.approval?.level]).toEqual([403, 'SUPPLIER_PAY_NEEDS_APPROVAL', 'owner']);
+    // Vòng 8 lỗi 4: phiếu đầu bị hủy (lập nhầm) thì lập lại 15 triệu không bị đòi chủ đại lý duyệt oan.
+    const docId = (await pool.query(`select id from documents where doc_no = $1`, [first.body.docNo])).rows[0].id;
+    expect((await call('quanly2', 'POST', `/cash/vouchers/${docId}/cancel`, { reason: 'lập nhầm phiếu' }, randomUUID())).status).toBe(201);
+    expect((await pay('CKV7000003')).status).toBe(201);
+    expect((await pay('CKV7000004')).status).toBe(403);
+  });
+
+  it('vòng 8 lỗi 6: một kho không mở hai phiên kiểm kê chồng nhau', async () => {
+    const wh = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'main'`, [env.hb.branchId])).rows[0].id;
+    const a = await call('quanly', 'POST', '/inventory/counts', { warehouseId: wh, kind: 'cycle' }, randomUUID());
+    expect(a.status).toBe(201);
+    const b = await call('quanly2', 'POST', '/inventory/counts', { warehouseId: wh, kind: 'cycle' }, randomUUID());
+    expect([b.status, b.body.code]).toEqual([409, 'COUNT_ALREADY_OPEN']);
+  });
+
+  it('vòng 8 lỗi 3: đổi mật khẩu phải khác mật khẩu đang dùng', async () => {
+    const r = await call('quanly2', 'POST', '/auth/change-password', { oldPassword: 'matkhau-gia-1', newPassword: 'matkhau-gia-1' });
+    expect([r.status, r.body.code]).toEqual([400, 'VALIDATION_FAILED']);
   });
 });

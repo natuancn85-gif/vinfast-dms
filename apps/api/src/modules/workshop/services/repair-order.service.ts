@@ -13,7 +13,7 @@ import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLi
 import { pricesAt } from '../../catalog/index.js';
 import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
-import { requireApproval } from '../../approvals/index.js';
+import { assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit, snapshot } from '../../platform/index.js';
 import { checkWarrantyLines, missingScrap, syncWarrantyAlerts, vehicleWarranty } from './warranty.service.js';
 import { allocateIssue, allocateReturn, partsMismatch, WORKSHOP_ALERTS, WORKSHOP_THRESHOLDS, workshopAlerts, type PartLine } from './workshop-rules.js';
@@ -574,9 +574,15 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
 export async function reopenRo(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; reason: string; now: Date }) {
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
-    const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+    const [again] = await tx.select({ id: documents.id, branchId: documents.branchId, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
+    // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng chỉ coi là "đã mở lại" khi đúng là chứng từ đảo của chi nhánh này.
+    if (again && (again.branchId !== p.branchId || !again.reversesId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     if (again) return { ro, duplicate: true, keptAsDeposit: '0' };
     if (ro.status !== 'closed' || !ro.closeDocId) throw new DomainError('RO_NOT_CLOSED', 'Chỉ mở lại lệnh đã đóng.');
+    // Kiểm tra 13/12 (vòng 8, lỗi 2): mở lại lệnh xóa khoản nợ ghi lúc đóng. Đóng lệnh cho nợ quá ngưỡng phải chủ đại lý duyệt,
+    // nên xóa khoản nợ đó cũng xét cùng ngưỡng (như nhận lại xe đã giao, vòng 7).
+    const [owedAtClose] = await tx.select({ s: sql<string>`coalesce(sum(${moneyLedger.amount}), 0)` }).from(moneyLedger).where(and(eq(moneyLedger.docId, ro.closeDocId), eq(moneyLedger.account, 'ar_customer')));
+    await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'ro_debt', amount: new Decimal(owedAtClose!.s) });
     const [wb] = await tx.select({ no: wtyBookings.dmsWcNo }).from(wtyBookings).where(eq(wtyBookings.roId, ro.id));
     if (wb) throw new DomainError('RO_WTY_BOOKED', `Lệnh đã ghi nhận bảo hành VinFast duyệt (${wb.no}): không mở lại.`);
     // W43 (Gemini H4): đã chốt VinFast từ chối (khách trả / đại lý chịu) thì sổ chờ bảo hành đã tất toán theo lệnh này;

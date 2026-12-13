@@ -111,7 +111,24 @@ export async function selfApprovedToday(q: Q, p: { branchId: string; userId: str
     select coalesce(sum(amount), 0)::text s from approval_requests
     where branch_id = ${p.branchId} and requested_by = ${p.userId} and kind = ${p.kind} and self and status = 'used'
       and (used_at at time zone 'Asia/Ho_Chi_Minh')::date = (${(p.now ?? new Date()).toISOString()}::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date`);
-  return new Decimal(r.rows[0]?.s ?? '0');
+  // Vòng 8, lỗi 4: dòng bù trừ (số âm) của phiếu đã hủy làm tổng giảm; không để tổng xuống dưới 0.
+  return Decimal.max(0, new Decimal(r.rows[0]?.s ?? '0'));
+}
+
+/**
+ * Kiểm tra 13/12 (vòng 8, lỗi 4): phiếu đã tự duyệt mà bị HỦY trong ngày thì không còn tính vào tổng tự duyệt của người lập
+ * (lập nhầm, hủy, lập lại không bị đòi chủ đại lý duyệt oan). Ghi một dòng bù trừ số âm, chỉ khi tìm thấy đúng dòng tự duyệt
+ * cùng người, cùng loại, cùng số tiền trong ngày và chưa bù.
+ */
+export async function releaseSelfApproval(tx: Tx, p: { branchId: string; userId: string; kind: ApprovalRequestKind; amount: Decimal; by: string; note: string; now?: Date }) {
+  const now = p.now ?? new Date();
+  const amt = p.amount.toFixed(0);
+  const r = await tx.execute<{ n: string }>(sql`
+    select coalesce(sum(sign(amount)), 0)::text n from approval_requests
+    where branch_id = ${p.branchId} and requested_by = ${p.userId} and kind = ${p.kind} and self and status = 'used' and abs(amount) = ${amt}::numeric
+      and (used_at at time zone 'Asia/Ho_Chi_Minh')::date = (${now.toISOString()}::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date`);
+  if (Number(r.rows[0]?.n ?? '0') <= 0) return;
+  await tx.insert(approvalRequests).values({ id: crypto.randomUUID(), branchId: p.branchId, kind: p.kind, amount: p.amount.neg().toFixed(0), summary: `Bù trừ do hủy phiếu: ${p.note}`.slice(0, 300), status: 'used', self: true, requestedBy: p.userId, decidedBy: p.by, decidedAt: now, usedAt: now });
 }
 
 /** Gọi trong giao dịch của lệnh. Không đủ điều kiện thì ném 403 kèm `approval` để màn hình hiện nút "Xin duyệt". */

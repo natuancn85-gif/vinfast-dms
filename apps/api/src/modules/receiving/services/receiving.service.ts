@@ -291,6 +291,10 @@ export async function receiveDo(
     let total = new Decimal(0);
     for (const l of plan) {
       const d = byKey.get(l.lineKey)!;
+      // Kiểm tra 13/12 (vòng 8, lỗi 1): dòng DO CHƯA có giá (ô giá trống, khác giá 0đ của hàng tặng) thì chưa nhận: nhận sẽ ghi
+      // giá vốn 0đ và không ghi nợ VinFast, sau này không có bước nào bổ sung (xe thì có "nhận tạm", phụ tùng thì không).
+      if (d.wholesalePrice === null && l.received.gt(0))
+        throw new DomainError('DO_LINE_NO_PRICE', `Mã ${d.productCode} trên đơn giao hàng ${p.dmsDoNo} chưa có giá trong file DMS: tải lại file đơn giao hàng có giá rồi nhận (nhận bây giờ sẽ ghi giá vốn 0đ).`, 409);
       const unit = moneyFromDb(d.wholesalePrice) ?? new Decimal(0);
       const value = unit.mul(l.received).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       const kind = stockKind(kinds.get(d.productCode), d.category);

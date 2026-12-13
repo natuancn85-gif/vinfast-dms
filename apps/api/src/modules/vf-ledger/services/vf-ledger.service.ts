@@ -16,7 +16,7 @@ import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
 import { audit } from '../../platform/index.js';
 import { recordPayments, recordVfBankPayment } from '../../cash/index.js';
-import { assertApproveLevel, hasBranchPermission, requireApproval, selfApprovedToday } from '../../approvals/index.js';
+import { assertApproveLevel, hasBranchPermission, releaseSelfApproval, requireApproval, selfApprovedToday } from '../../approvals/index.js';
 import { draftAnswer, parseReconPaste, RECON_ALERTS, RECON_THRESHOLDS, ReconPasteError, reconcile, type PmItem } from './recon-rules.js';
 
 type Q = Db | Tx;
@@ -344,7 +344,7 @@ export async function recordVfPayment(
 export async function cancelVfPayment(db: Db, engine: PostingEngine, p: { key: string; docId: string; branchId: string; userId: string; actor: string; reason: string }) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vf-pay:' + p.branchId}))`);
-    const [d] = (await tx.execute(sql`select id, doc_no "docNo", doc_type "docType", branch_id "branchId" from documents where id = ${p.docId}`)).rows as { id: string; docNo: string; docType: string; branchId: string }[];
+    const [d] = (await tx.execute(sql`select id, doc_no "docNo", doc_type "docType", branch_id "branchId", created_by "createdBy" from documents where id = ${p.docId}`)).rows as { id: string; docNo: string; docType: string; branchId: string; createdBy: string | null }[];
     if (!d || d.branchId !== p.branchId || d.docType !== 'TV') throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu tiền với VinFast.', 404);
     if (!(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.manager'))) throw new DomainError('FORBIDDEN', 'Hủy phiếu tiền với VinFast cần quản lý làm.', 403);
     const rev = await engine.cancel({ id: p.key, docId: d.id, reason: p.reason, by: p.userId }, tx);
@@ -360,6 +360,9 @@ export async function cancelVfPayment(db: Db, engine: PostingEngine, p: { key: s
     // Chuyển khoản: dòng đảo không qua ca (như lúc ghi), giữ mã giao dịch và tài khoản cũ; mã giao dịch dùng lại được cho phiếu ghi đúng.
     for (const r of rows.filter((x) => x.method === 'bank'))
       await tx.insert(payments).values({ branchId: p.branchId, shiftId: null, direction: r.direction === 'in' ? 'out' : 'in', method: 'bank', amount: r.amount, source: 'cancel', refId: d.id, docId: rev.doc.id, note: p.reason, bankRef: r.bankRef, bankAccountId: r.bankAccountId, createdBy: p.userId });
+    // Kiểm tra 13/12 (vòng 8, lỗi 4): phiếu trả VinFast tự duyệt bị hủy thì trả lại hạn mức tự duyệt trong ngày của người lập.
+    const paidOut = rows.filter((r) => r.direction === 'out').reduce((a, r) => a.plus(r.amount), new Decimal(0));
+    if (d.createdBy && paidOut.gt(0)) await releaseSelfApproval(tx, { branchId: p.branchId, userId: d.createdBy, kind: 'vf_pay', amount: paidOut, by: p.userId, note: `${d.docNo} (${p.reason})` });
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'documents', entityId: d.id, after: { status: 'cancelled', docNo: d.docNo, reversal: rev.doc.docNo, reason: p.reason } });
     return { docNo: rev.doc.docNo, duplicate: false };
   });

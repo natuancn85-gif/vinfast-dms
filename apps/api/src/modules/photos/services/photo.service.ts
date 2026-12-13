@@ -4,7 +4,7 @@ import { DomainError } from '../../../common/domain-error.js';
 
 export const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 /** Kiểm tra 13/12 (vòng 7, lỗi 8): mỗi người tối đa số ảnh / tài liệu tải lên trong 24 giờ (ảnh lưu trong CSDL: tải vô hạn làm đầy đĩa, hỏng sao lưu). */
-export const MAX_PHOTOS_PER_DAY = Number(process.env.PHOTOS_PER_DAY ?? 300);
+export const MAX_PHOTOS_PER_DAY = Number(process.env.PHOTOS_PER_DAY) > 0 ? Number(process.env.PHOTOS_PER_DAY) : 300;
 
 /** Nhận diện ảnh theo mấy byte đầu (không tin tên file / header người gửi). */
 export function sniffImage(b: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | null {
