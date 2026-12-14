@@ -104,6 +104,14 @@ export function PaymentsInput({ value, onChange, customerId, due, qrNote, tabs }
     if (value.some((p) => p.method === 'deposit')) onChange(value.filter((p) => p.method !== 'deposit'));
   }, [customerId, value, onChange]);
   const defAcc = accounts?.find((a) => a.isDefault)?.id ?? accounts?.[0]?.id ?? '';
+  // QA 14/12 vòng 7 (lỗi 10): đơn lưu tạm / đổi chi nhánh còn giữ tài khoản đã ngừng dùng hoặc của chi nhánh khác: ô chọn hiện tài khoản
+  // đầu danh sách nhưng số gửi đi vẫn là tài khoản cũ → máy chủ báo "tài khoản không dùng được", mã QR không hiện. Đổi về tài khoản mặc định.
+  useEffect(() => {
+    if (!accounts || !defAcc) return;
+    const ok = new Set(accounts.map((a) => a.id));
+    if (value.some((r) => r.method === 'bank' && r.bankAccountId && !ok.has(r.bankAccountId)))
+      onChange(value.map((r) => (r.method === 'bank' && r.bankAccountId && !ok.has(r.bankAccountId) ? { ...r, bankAccountId: defAcc } : r)));
+  }, [accounts, defAcc, value, onChange]);
   const get = (m: 'cash' | 'deposit') => value.find((p) => p.method === m)?.amount ?? '';
   const banks = value.filter((p) => p.method === 'bank');
   const emit = (cash: string, deposit: string, bank: PayRow[]) =>
@@ -129,13 +137,28 @@ export function PaymentsInput({ value, onChange, customerId, due, qrNote, tabs }
   const label = (s: string, i: number) => (i === 0 ? s : `${s} ${i + 1}`);
   const show = { cash: !tabs || mode !== 'bank', bank: !tabs || mode !== 'cash', quick: !tabs || mode === 'mix' };
   const hasDue = due !== undefined && BigInt(due || '0') > 0n;
+  // QA 14/12 vòng 7 (lỗi 1): số tự điền khi bấm thẻ Tiền mặt / Chuyển khoản phải đổi theo số cần trả khi quay lại sửa giỏ, bật trả góp…
+  // Trước: giữ số cũ → mã QR hiện số cũ, khách chuyển thiếu / thừa; đơn ghi nợ khách hoặc thu dư mà người bán không để ý.
+  const autoFilled = useRef<string | null>(null);
   const pickMode = (m: PayMode) => {
     setMode(m);
     setBlank(0);
     // Chọn một cách trả: điền luôn đủ số khách cần trả (như KiotViet), sửa lại được.
+    autoFilled.current = hasDue && m !== 'mix' ? due! : null;
     if (m === 'cash') onChange(hasDue ? [{ method: 'cash', amount: due! }] : []);
     if (m === 'bank') onChange(hasDue ? [bankRow(due!, banks[0]?.ref ?? '')] : []);
   };
+  useEffect(() => {
+    const was = autoFilled.current;
+    if (was === null || due === undefined || due === was) return;
+    const only = value.length === 1 ? value[0]! : null;
+    if (!only || only.method === 'deposit' || only.amount !== was) {
+      autoFilled.current = null; // người bán đã sửa số: không tự đổi nữa
+      return;
+    }
+    autoFilled.current = BigInt(due || '0') > 0n ? due : null;
+    onChange(BigInt(due || '0') > 0n ? [{ ...only, amount: due }] : []);
+  }, [due, value, onChange]);
   return (
     <div className="stack">
       {tabs && (

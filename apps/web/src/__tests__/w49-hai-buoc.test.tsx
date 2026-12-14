@@ -1,6 +1,6 @@
 /** W49 (anh dặn, như KiotViet): bán hàng 2 bước (chọn hàng → thanh toán), Lưu tạm đơn, thẻ chọn cách trả. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { listDrafts, removeDraft, saveDraft } from '../lib/sale-drafts';
 import { PickBar } from '../components/CheckoutSteps';
@@ -75,6 +75,46 @@ describe('W49: thẻ cách trả', () => {
     expect(screen.queryByLabelText('Tiền mặt')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Tiền mặt' }));
     expect(screen.getByTestId('v').textContent).toBe('[{"method":"cash","amount":"850000"}]');
+  });
+
+  it('QA 14/12 vòng 7 (lỗi 1): số tự điền đổi theo số cần trả mới; đã sửa tay thì giữ', () => {
+    function Box2() {
+      const [v, setV] = useState<PayRow[]>([]);
+      const [due, setDue] = useState('850000');
+      return (
+        <>
+          <PaymentsInput tabs value={v} onChange={setV} due={due} />
+          <button type="button" onClick={() => setDue('1200000')}>thêm hàng</button>
+          <output data-testid="v2">{JSON.stringify(v)}</output>
+        </>
+      );
+    }
+    render(<Box2 />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Chuyển khoản' }));
+    fireEvent.click(screen.getByText('thêm hàng'));
+    expect(screen.getByTestId('v2').textContent).toContain('"method":"bank","amount":"1200000"');
+    cleanup();
+    render(<Box2 />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Tiền mặt' }));
+    fireEvent.change(screen.getByLabelText('Tiền mặt'), { target: { value: '500.000' } });
+    fireEvent.click(screen.getByText('thêm hàng'));
+    expect(screen.getByTestId('v2').textContent).toBe('[{"method":"cash","amount":"500000"}]');
+  });
+});
+
+describe('QA 14/12 vòng 7 (lỗi 10): tài khoản nhận không còn dùng được', () => {
+  it('đổi về tài khoản mặc định của chi nhánh', async () => {
+    function Box3() {
+      const [v, setV] = useState<PayRow[]>([{ method: 'bank', amount: '100000', ref: 'FT1', bankAccountId: 'tk-cu' }]);
+      return (
+        <>
+          <PaymentsInput value={v} onChange={setV} due="100000" />
+          <output data-testid="v3">{JSON.stringify(v)}</output>
+        </>
+      );
+    }
+    render(<Box3 />);
+    await waitFor(() => expect(screen.getByTestId('v3').textContent).toContain('"bankAccountId":"tk1"'));
   });
 });
 

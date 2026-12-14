@@ -237,6 +237,13 @@ export async function rebookWarranty(db: Db, engine: PostingEngine, p: { key: st
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book:' + p.dmsWcNo}))`);
     const [again] = (await tx.execute(sql`select 1 from documents where id = ${p.key}`)).rows;
+    // QA 14/12 vòng 7 (lỗi 8): khóa trùng chỉ coi là "đã ghi lại" khi đúng là chứng từ đảo của lần ghi ĐXBH này, cùng chi nhánh.
+    // Trước: khóa của BẤT KỲ chứng từ nào (khóa dùng lại từ màn khác) cũng trả "đã ghi lại" mà sổ vẫn giữ số duyệt cũ.
+    if (again) {
+      const [mine] = (await tx.execute(sql`select 1 from documents d join money_ledger ml on ml.doc_id = d.reverses_id
+        where d.id = ${p.key} and d.branch_id = ${p.branchId} and ml.dms_ref = ${p.dmsWcNo} limit 1`)).rows;
+      if (!mine) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+    }
     if (again) {
       const [b] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
       if (b && b.branchId !== p.branchId) throw new DomainError('WTY_NOT_BOOKED', `ĐXBH ${p.dmsWcNo} không thuộc chi nhánh này.`, 404);

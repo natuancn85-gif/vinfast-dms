@@ -440,7 +440,13 @@ export async function cancelReceipt(db: Db, engine: PostingEngine, p: { key: str
   return db.transaction(async (tx) => {
     const [r] = await tx.select().from(receipts).where(eq(receipts.id, p.receiptId)).for('update');
     if (!r || r.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu nhập.', 404);
-    if (r.cancelledAt) return { receipt: r, duplicate: true };
+    if (r.cancelledAt) {
+      // QA 14/12 vòng 7 (lỗi 7): chỉ trả "đã hủy" cho chính lần bấm đó (cùng khóa = chứng từ đảo). Người khác bấm hủy sau (lý do khác)
+      // trước cũng được báo "đã hủy" như do mình làm: hai người cùng tưởng mình xử lý, lý do thứ hai không được ghi ở đâu.
+      const [rev] = r.docId ? await tx.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(eq(documents.reversesId, r.docId)) : [];
+      if (!rev || rev.id === p.key) return { receipt: r, duplicate: true };
+      throw new DomainError('ALREADY_CANCELLED', `Phiếu nhập đã hủy trước đó (chứng từ đảo ${rev.docNo}). Tải lại để xem.`, 409);
+    }
     const lines = await tx.select().from(receiptLines).where(and(eq(receiptLines.receiptId, r.id), eq(receiptLines.voided, false)));
     for (const l of lines) {
       if (!l.serial) continue;

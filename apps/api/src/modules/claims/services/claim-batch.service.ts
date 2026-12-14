@@ -15,6 +15,7 @@ import {
   claimPolicies,
   dmsClaimOrders,
   dmsDcClaims,
+  documents,
   dmsGsmClaims,
   gsmBookings,
   vehicleSales,
@@ -444,7 +445,12 @@ export async function cancelBatch(db: Db, engine: PostingEngine, p: { key: strin
   return db.transaction(async (tx) => {
     const b = await lockBatch(tx, p.branchId, p.batchId);
     if (b.status === 'approved') throw new DomainError('CLAIM_BATCH_STATE', 'Đợt VinFast đã duyệt, không hủy được.');
-    if (b.status === 'cancelled') return { batch: b, duplicate: true };
+    if (b.status === 'cancelled') {
+      // QA 14/12 vòng 7 (lỗi 9): đợt đã ghi "Đã gửi" rồi bị người khác hủy: chỉ trả "đã hủy" cho chính lần bấm đó (cùng khóa).
+      const [rev] = b.sentDocId ? await tx.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(eq(documents.reversesId, b.sentDocId)) : [];
+      if (rev && rev.id !== p.key) throw new DomainError('ALREADY_CANCELLED', `Đợt ${b.batchNo} đã hủy trước đó (chứng từ đảo ${rev.docNo}). Tải lại để xem.`, 409);
+      return { batch: b, duplicate: true };
+    }
     if (b.sentDocId) await assertBatchUnpaid(tx, b);
     if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Hủy đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
     await tx.update(claimBatches).set({ status: 'cancelled', sentDocId: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));

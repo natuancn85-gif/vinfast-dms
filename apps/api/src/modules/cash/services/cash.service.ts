@@ -68,12 +68,19 @@ async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null
 }
 
 /** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
-export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null, viewer?: CustomerViewer) {
+export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null, viewer?: CustomerViewer, key?: string) {
   const companyId = await companyOfBranch(db, branchId);
   const phone = phoneOf(dto.phone) ?? null;
   const subPhone = phoneOf(dto.subPhone, 'SĐT phụ') ?? null;
   const opt = Object.fromEntries(OPTIONAL_FIELDS.map((k) => [k, blank(dto[k]) ?? null]));
   return db.transaction(async (tx) => {
+    if (key) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'customer:' + key}))`);
+      const [old] = await tx.select().from(customers).where(eq(customers.id, key));
+      if (old && (old.companyId !== companyId || old.createdBy !== userId || old.name !== dto.name.trim() || (old.phone ?? null) !== phone))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã thêm một khách khác. Tải lại trang, tìm khách vừa thêm.', 409);
+      if (old) return old;
+    }
     await assertUnique(tx, companyId, { phone, idNo: opt.idNo, ...(viewer ? { viewer } : {}) });
     // W29: mã khách KH… tự tăng; bỏ qua mã đã có (khách chuyển từ KiotViet giữ mã cũ).
     let code = '';
@@ -83,7 +90,7 @@ export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, 
     }
     const [c] = await tx
       .insert(customers)
-      .values({ companyId, name: dto.name.trim(), ...opt, phone, subPhone, createdBy: userId, code })
+      .values({ ...(key ? { id: key } : {}), companyId, name: dto.name.trim(), ...opt, phone, subPhone, createdBy: userId, code })
       .returning();
     await audit(tx, { actor, action: 'create', entity: 'customers', entityId: c!.id });
     return c!;
@@ -268,6 +275,12 @@ export async function openShiftOf(q: Q, branchId: string, userId: string, lock =
 export async function openShift(db: Db, p: { id: string; branchId: string; userId: string; openingCash: string; note?: string; canApprove?: boolean; approvalId?: string; now: Date }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.cashShifts.findFirst({ where: eq(cashShifts.id, p.id) });
+    // QA 14/12 vòng 7 (lỗi 4): khóa trùng chỉ trả ca cũ khi đúng ca của chính người này ở chi nhánh này, cùng tiền đầu ca.
+    // Trước: khóa của ca người khác / chi nhánh khác cũng trả ca đó (lộ tiền ca người khác, người bấm tưởng mình đã mở ca);
+    // sửa tiền đầu ca rồi bấm lại thì im lặng giữ số cũ (két lệch ngay từ đầu ca).
+    if (old && (old.userId !== p.userId || old.branchId !== p.branchId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho ca khác', 409);
+    if (old && !new Decimal(old.openingCash).eq(money(p.openingCash)))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', `Ca đã mở với tiền đầu ca ${new Decimal(old.openingCash).toFixed(0)}đ. Tải lại trang để xem ca đang mở.`, 409);
     if (old) return old;
     // W14: hai tab mở ca cùng lúc → lần sau chờ lần trước, thấy ca đã mở (thay vì lỗi trùng khóa).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'shift-open:' + p.branchId + ':' + p.userId}))`);
