@@ -91,7 +91,7 @@ export function InstallmentBox({ value, onChange, rest, disabled, hint }: { valu
   return (
     <div className="stack installment-box">
       <span className="field-label">Cách trả</span>
-      <div className="row" role="radiogroup" aria-label="Cách trả">
+      <div className="choice" role="radiogroup" aria-label="Cách trả">
         <label>
           <input type="radio" name={radio} checked={!value.on} disabled={disabled} onChange={() => toggle(false)} /> Trả thẳng
         </label>

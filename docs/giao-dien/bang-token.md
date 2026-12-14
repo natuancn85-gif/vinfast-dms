@@ -82,3 +82,14 @@ Chữ đoạn văn (ghi chú, hướng dẫn) vẫn giới hạn ~70 ký tự/d�
 | Nút xóa / hủy nền đỏ đặc | chữ đỏ không khung |
 | Số khung, mã chứng từ font monospace | font thường + `tabular-nums` |
 | Biểu đồ 3 màu (xanh đậm, xanh nhạt, cam) + chú giải | một màu nhấn cho phần xe, xám cho phần còn lại, nhãn ghi ngay trên cột |
+
+## Lần 2 (14/12/2026, anh góp ý "nhìn quá nhợt, không có điểm nhấn; tick Trả thẳng phải là nút xanh")
+
+Lời anh thắng cẩm nang ở chỗ khác nhau. Đã đổi (cuối `styles.css`, mục 16):
+
+- Thanh menu nền **xanh VinFast đặc**, nhóm đang mở là viên thuốc trắng chữ xanh.
+- Mục đang chọn **xanh đặc chữ trắng**: nút chọn kỳ, ô số đang lọc (Công nợ trả góp, Ngân hàng), tab kho, chip.
+- Lựa chọn dạng nút `.choice` (Cách trả: Trả thẳng / Trả góp): nút đang chọn xanh đặc, kể cả khi khóa.
+- Ô tròn / ô vuông đang tick: chữ xanh đậm.
+- Số chính màu xanh: doanh thu (Tổng quan), Khách cần trả / Thành tiền (Bán xe), Còn xe (Tìm xe).
+- Nền `#ECEFF4` đậm hơn, thẻ có bóng rất nhẹ cho nổi khối; đầu bảng nền xanh rất nhạt; icon danh sách nền xanh đặc.
