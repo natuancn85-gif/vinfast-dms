@@ -9,7 +9,8 @@ import { AskApproval } from '../components/AskApproval';
 import { customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { MoneyInput, missingRef, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
-import { PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
+import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
+import { UserRound } from 'lucide-react';
 import { Button, DataTable, ErrorBox, Field, Input, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
@@ -109,6 +110,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
   const [st, setSt] = useState('open');
   // W49 (anh dặn, như KiotViet): điện thoại 2 bước: chọn xe + hàng → Thanh toán (màn riêng). Lưu tạm = lưu lệnh, xe đang sửa.
   const [step, setStep] = useCheckoutStep();
+  const [openCust, setOpenCust] = useState(false);
   const open = useApi<OpenRo[]>('/workshop/repair-orders', st === 'open' ? {} : { status: st });
 
   const lookup = async (q: string) => {
@@ -281,10 +283,10 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
             {!rec && <p className="small muted">Quét hoặc gõ số khung / biển số rồi Enter: hiện chủ xe, hạn bảo hành, lịch sử sửa.</p>}
           </section>
 
-          <section className="card stack">
-            <h2>Khách hàng</h2>
+          <Fold title="Khách hàng" icon={<UserRound size={20} aria-hidden />} summary={cust?.name || (adding && draft.name) || 'Chưa chọn khách'} open={openCust} onToggle={() => setOpenCust((o) => !o)}>
+            <h2 className="fold-title">Khách hàng</h2>
             <CustomerBox cust={cust} setCust={setCust} draft={draft} setDraft={setDraft} adding={adding} setAdding={setAdding} needCustomer pendingQr={pendingQr} clearQr={() => setPendingQr(null)} />
-          </section>
+          </Fold>
 
           <section className="card stack">
             <h2>Phụ tùng, công việc</h2>
@@ -401,7 +403,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
           </table>
           {paid > total && <Notice tone="warn">Khách đưa nhiều hơn số cần trả: ghi đúng số tiền.</Notice>}
           {noPrice && <Notice tone="warn">Có dòng khách trả mà chưa có giá: gõ giá công việc, hoặc báo quản lý đặt giá phụ tùng.</Notice>}
-          <div className="pay-actions">
+          <div className="pay-actions m-actbar">
             <Button kind="secondary" busy={busy} disabled={!ok} onClick={() => submit(false)}>
               Lưu lệnh (đang sửa)
             </Button>

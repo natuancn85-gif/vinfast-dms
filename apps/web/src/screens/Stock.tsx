@@ -417,9 +417,11 @@ export function PurchasingNew() {
           <span className="field-label">Ngày mong muốn nhận</span>
           <Input type="date" aria-label="Ngày mong muốn nhận" value={desired} onChange={(e) => setDesired(e.target.value)} />
           <ErrorBox error={err} />
-          <Button busy={busy} disabled={!ok.length || (type === 'urgent' && !ro.trim())} onClick={save}>
-            Lưu phiếu đặt
-          </Button>
+          <div className="m-actbar">
+            <Button busy={busy} disabled={!ok.length || (type === 'urgent' && !ro.trim())} onClick={save}>
+              Lưu phiếu đặt
+            </Button>
+          </div>
           <p className="small muted">Lưu xong, ở danh sách bấm "Tải file đặt" rồi nhập file vào DMS (Đặt hàng phụ tùng → Nhập Excel). PM tự khớp khi file PO về.</p>
         </aside>
       </div>

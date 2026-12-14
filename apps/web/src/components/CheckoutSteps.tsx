@@ -5,8 +5,9 @@
  * Chỉ tách trên điện thoại (≤760px, CSS `.sale-grid.step-*`); máy tính vẫn hai cột như cũ.
  */
 import { useState, type ReactNode } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { fmtMoney } from '../lib/format';
+import { scrollToTop } from '../lib/scroll';
 import { Button } from './ui';
 
 export type CheckoutStep = 'pick' | 'pay';
@@ -15,13 +16,7 @@ export function useCheckoutStep() {
   const [step, set] = useState<CheckoutStep>('pick');
   const go = (s: CheckoutStep) => {
     set(s);
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      try {
-        window.scrollTo({ top: 0 });
-      } catch {
-        /* jsdom */
-      }
-    }
+    scrollToTop();
   };
   return [step, go] as const;
 }
@@ -77,5 +72,25 @@ export function PayItem({ name, qty, amount }: { name: string; qty?: string; amo
       </span>
       <span className="num">{amount === null || amount === undefined ? '' : fmtMoney(amount.toString())}</span>
     </div>
+  );
+}
+
+/**
+ * W49 (như KiotViet "Khách lẻ ›"): trên điện thoại một mục (khách, xe) gập thành một dòng, bấm mới mở ra.
+ * Máy tính luôn mở như cũ (CSS `.fold`).
+ */
+export function Fold({ title, summary, icon, open, onToggle, className = '', children }: { title: string; summary: ReactNode; icon?: ReactNode; open: boolean; onToggle: () => void; className?: string; children: ReactNode }) {
+  return (
+    <section className={`card stack fold${open ? ' open' : ''}${className ? ` ${className}` : ''}`}>
+      <button type="button" className="fold-head" aria-expanded={open} onClick={onToggle}>
+        {icon && <span className="fold-icon">{icon}</span>}
+        <span className="fold-text">
+          <span className="fold-label">{title}</span>
+          <span className="fold-sum">{summary}</span>
+        </span>
+        <ChevronRight size={20} className="fold-chev" aria-hidden />
+      </button>
+      <div className="fold-body stack">{children}</div>
+    </section>
   );
 }

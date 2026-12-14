@@ -1,3 +1,4 @@
+import { scrollToTop } from './lib/scroll';
 import { Staff, StaffRoles } from './screens/Staff';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BookLock, History } from './screens/Settings';
@@ -355,6 +356,8 @@ export function App() {
   const queue = useQueue();
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => startTableLabels(), []);
+  // W49: khung app cố định trên điện thoại: sang màn khác thì phần giữa về đầu.
+  useEffect(() => scrollToTop(), [path]);
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;

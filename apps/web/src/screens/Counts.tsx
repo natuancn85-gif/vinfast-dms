@@ -417,9 +417,11 @@ export function CountSession({ id }: { id: string }) {
       {queued && <Queued />}
       {err && <ErrorBox error={err} />}
       {editable && (
-        <Button busy={busy} onClick={submit}>
-          Gửi kết quả đếm
-        </Button>
+        <div className="m-actbar">
+          <Button busy={busy} onClick={submit}>
+            Gửi kết quả đếm
+          </Button>
+        </div>
       )}
       {result && <Notice tone={result.diffs.length ? 'warn' : 'ok'}>{result.diffs.length ? `Lệch ${result.diffs.length} dòng, đã gửi quản lý duyệt.` : 'Khớp sổ. Xong.'}</Notice>}
       {!editable && (

@@ -2,6 +2,7 @@
  * W26 — 4. Khách hàng (theo màn Khách hàng app kiot-dvnn / KiotViet): danh sách, tìm theo tên / SĐT / CCCD, lọc nhóm,
  * thêm và sửa thông tin, lịch sử mua (xe, phụ tùng, sửa chữa), công nợ.
  */
+import { scrollToTop } from '../lib/scroll';
 import { useEffect, useState } from 'react';
 import { CustomerForm, OwnerPick, customerBody, emptyForm, type Customer } from '../components/CustomerPicker';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
@@ -285,7 +286,7 @@ export function Customers({ openId }: { openId?: string } = {}) {
                 <DataTable
                   rows={view}
                   rowKey={(x) => x.id}
-                  onRow={(x) => (setOpen(x.id), setAdding(false), window.scrollTo({ top: 0, behavior: 'smooth' }))}
+                  onRow={(x) => (setOpen(x.id), setAdding(false), scrollToTop(true))}
                   columns={[
                     { key: 'c', label: 'Mã KH', render: (x) => x.code ?? '' },
                     { key: 'n', label: 'Tên khách', render: (x) => <strong>{x.name}</strong> },

@@ -801,7 +801,7 @@ export function TransferEditor({ id }: { id?: string }) {
           <DocInput value={docs} onChange={setDocs} hint="Phiếu giao hàng, biên bản bàn giao, ảnh hàng" />
           <ErrorBox error={err} />
           {done && <Notice tone="ok">{done}</Notice>}
-          <div className="pay-actions">
+          <div className="pay-actions m-actbar">
             <Button kind="secondary" busy={busy} disabled={!ok} onClick={() => save(false)}>
               Lưu tạm
             </Button>

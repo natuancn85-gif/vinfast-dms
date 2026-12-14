@@ -22,7 +22,8 @@ import { useSession } from '../lib/session';
 import { ModeSwitch } from '../components/ModeSwitch';
 import { useApi } from '../lib/use-api';
 import { Modal } from '../components/Modal';
-import { PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
+import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
+import { Bike, UserRound } from 'lucide-react';
 import { listDrafts, removeDraft, saveDraft, type SaleDraft } from '../lib/sale-drafts';
 import type { CatalogItem } from './Pos';
 
@@ -553,6 +554,9 @@ export function NewVehicleSale() {
   const [drafts, setDrafts] = useState<SaleDraft<SaleSnap>[]>(() => listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]);
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
+  // W49: điện thoại: mục Khách, Xe gập thành một dòng (như KiotViet), bấm mới mở.
+  const [openCust, setOpenCust] = useState(false);
+  const [openCar, setOpenCar] = useState(false);
   useEffect(() => setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]), [branch?.branchId]);
   // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
   const sellers = useApi<{ id: string; name: string }[]>('/staff/sellers');
@@ -916,15 +920,15 @@ export function NewVehicleSale() {
       )}
       <div className={`sale-grid step-${step}`}>
         <div className="sale-main">
-          <section className="card stack">
-            <h2>Khách hàng</h2>
+          <Fold title="Khách hàng" icon={<UserRound size={20} aria-hidden />} summary={custName || (car ? 'Chưa chọn khách (bán xe phải có khách)' : 'Khách lẻ')} open={openCust} onToggle={() => setOpenCust((o) => !o)}>
+            <h2 className="fold-title">Khách hàng</h2>
             <CustomerBox cust={cust} setCust={setCust} draft={draft} setDraft={setDraft} adding={adding} setAdding={setAdding} needCustomer={selling === 'vehicle'} pendingQr={pendingQr} clearQr={() => setPendingQr(null)} />
             {cust && selling === 'vehicle' && !cust.idNo && <Notice tone="warn">Khách chưa có số CCCD: chốt đơn được, nhưng phải bổ sung CCCD trước khi khai VinFast.</Notice>}
-          </section>
+          </Fold>
 
           {!partsOnly && (
-          <section className="card stack">
-            <div className="row">
+          <Fold title="Xe" icon={<Bike size={20} aria-hidden />} summary={car ? `${modelOf(car)} · ${carInfo(car).color || color || 'chưa rõ màu'}${vin ? ` · …${vin.slice(-6)}` : ''}` : 'Chọn loại xe, màu, số khung'} open={openCar} onToggle={() => setOpenCar((o) => !o)}>
+            <div className="row fold-title">
               <h2 style={{ flex: 1 }}>Xe</h2>
               {(model || color || vin) && (
                 <Button kind="ghost" onClick={clearCar}>
@@ -1027,7 +1031,7 @@ export function NewVehicleSale() {
               </div>
             )}
             {buy && <ItemPick kind="battery" label="Pin mua kèm" value={battery} onChange={setBattery} />}
-          </section>
+          </Fold>
           )}
 
           <section className="card stack">
@@ -1241,7 +1245,7 @@ export function NewVehicleSale() {
 
           {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Hàng hóa.</Notice>}
           {car ? (
-            <div className="pay-actions">
+            <div className="pay-actions m-actbar">
               <Button kind="ghost" disabled={busy} onClick={saveTemp}>
                 Lưu tạm
               </Button>
@@ -1253,7 +1257,7 @@ export function NewVehicleSale() {
               </Button>
             </div>
           ) : (
-            <div className="pay-actions">
+            <div className="pay-actions m-actbar">
               <Button kind="ghost" onClick={reset}>
                 Làm lại
               </Button>

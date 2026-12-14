@@ -344,9 +344,11 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         {pending.length > 0 && <Notice tone="warn">Còn {pending.length} dòng chưa có số khung đúng.</Notice>}
         {done && <Notice tone="ok">{done}</Notice>}
         {queued && <Queued />}
-        <Button busy={busy} disabled={!wh || !ready.length || pending.length > 0} onClick={receive}>
-          Hoàn thành ({ready.length} xe)
-        </Button>
+        <div className="m-actbar">
+          <Button busy={busy} disabled={!wh || !ready.length || pending.length > 0} onClick={receive}>
+            Hoàn thành ({ready.length} xe)
+          </Button>
+        </div>
       </aside>
     </div>
   );
@@ -643,9 +645,11 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
           <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
         </Field>
         {ok && <Notice tone="ok">{ok}</Notice>}
-        <Button busy={busy} disabled={!ready} onClick={save}>
-          Hoàn thành
-        </Button>
+        <div className="m-actbar">
+          <Button busy={busy} disabled={!ready} onClick={save}>
+            Hoàn thành
+          </Button>
+        </div>
       </aside>
     </div>
   );

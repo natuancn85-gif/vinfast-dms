@@ -855,3 +855,40 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .find-total { padding: var(--s-3) var(--s-4); }
   .find-total strong { font-size: 26px; }
 }
+
+/* ===== W49 khung app cố định trên điện thoại (anh dặn, như app KiotViet) =====
+   Thanh trên, tiêu đề + nút chuyển, thanh dưới và khung nút quyết định đứng yên; chỉ phần giữa cuộn.
+   Trang không cuộn nữa nên Safari iPhone không kéo các thanh lên xuống. Máy tính giữ như cũ. */
+@media (min-width: 761px) {
+  .m-actbar:not(.pay-actions) { display: contents; }
+  .fold-head { display: none; }
+}
+.fold-head { align-items: center; gap: var(--s-3); width: 100%; min-height: 48px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fold-icon { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: var(--r-pill); background: var(--fill); color: var(--accent); }
+.fold-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.fold-label { color: var(--text-2); font-size: var(--fs-caption); }
+.fold-sum { overflow: hidden; font-weight: var(--fw-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.fold-chev { flex: none; color: var(--text-2); transition: transform 0.15s; }
+.fold.open .fold-chev { transform: rotate(90deg); }
+@media (max-width: 760px) {
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  .w-app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+  .w-head { position: relative; flex: none; }
+  .w-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; padding-top: 0; }
+  .w-body .page-head { position: sticky; top: 0; z-index: 30; margin: 0 calc(-1 * var(--page-x)) var(--s-3); padding: var(--s-3) var(--page-x) var(--s-2); background: var(--bg); }
+  .m-actbar, .sale-pay .pay-actions.m-actbar { display: flex; position: fixed; left: 0; right: 0; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 60; gap: var(--s-2); margin: 0; padding: var(--s-3) var(--s-4); background: var(--elevated); border-top: 1px solid var(--separator); box-shadow: var(--shadow-float); }
+  .m-actbar .btn { flex: 1; min-height: 48px; }
+  .w-body .page-head { flex-wrap: nowrap; }
+  .w-body .page-head:has(.seg, .input, select) { flex-wrap: wrap; }
+  .page-actions:not(:has(.seg, .input, select)) { width: auto; flex: none; }
+  .page:has(.sale-grid.step-pay) .page-actions { display: none; }
+  .fold-head { display: flex; }
+  .fold .fold-title { display: none; }
+  .fold:not(.open) > .fold-body { display: none; }
+  .sale-main > .fold { padding-top: var(--s-2); padding-bottom: var(--s-2); }
+  .sale-main > .fold.open { padding-bottom: var(--s-4); }
+  .m-actbar .btn-ghost { flex: 0 0 auto; }
+  .sale-grid, .sale-grid.step-pay { padding-bottom: 0; }
+  .w-body:has(.m-actbar) { padding-bottom: calc(var(--m-tabs-h) + 88px + env(safe-area-inset-bottom)); }
+  .w-body:has(.pick-bar) { padding-bottom: calc(var(--m-tabs-h) + 128px + env(safe-area-inset-bottom)); }
+}
