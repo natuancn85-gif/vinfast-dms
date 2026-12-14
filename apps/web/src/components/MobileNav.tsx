@@ -1,47 +1,19 @@
 /**
  * W45 (anh dặn: "làm lại giao diện hợp với điện thoại hơn, theo màu giao diện web").
- * Điện thoại (≤ 760px): thanh dưới 5 nút như ứng dụng (Tổng quan, Bán xe, Sửa chữa, Kho, Thêm), cùng màu xanh thanh menu web,
- * vạch vàng dưới mục đang mở. "Thêm" mở bảng mọi nhóm menu + đổi mật khẩu, đăng xuất. Máy tính không hiện (CSS).
+ * Điện thoại (≤ 760px): thanh dưới 5 nút như ứng dụng (Tổng quan, Bán xe, Tìm xe/phụ tùng, Kho, Thêm), màu xanh VinFast
+ * của thanh menu web (W48), mục đang mở chữ trắng đậm có vạch. "Thêm" mở bảng mọi nhóm menu + đổi mật khẩu, đăng xuất. Máy tính không hiện (CSS).
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { LayoutGrid } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { MENU, type MenuGroup, type MenuItem } from '../menu';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 
-const svg = (d: ReactNode) => (
-  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    {d}
-  </svg>
-);
-const ICONS: Record<string, ReactNode> = {
-  'Tổng quan': svg(<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />),
-  'Bán xe': svg(
-    <>
-      <circle cx="6" cy="17" r="3" />
-      <circle cx="18" cy="17" r="3" />
-      <path d="M9 17h6l-2-7h3l2 4M13 10h-3l-1 3" />
-    </>,
-  ),
-  'Sửa chữa, bảo hành': svg(<path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3 17.7 6.3 21l6.3-6.3a4 4 0 0 0 5.1-5.4l-2.6 2.6-2.4-.6-.6-2.4z" />),
-  Kho: svg(
-    <>
-      <path d="M3 8l9-5 9 5v12H3z" />
-      <path d="M7 20v-8h10v8M7 16h10" />
-    </>,
-  ),
-};
-const MORE = svg(
-  <>
-    <rect x="3" y="3" width="7" height="7" rx="1.5" />
-    <rect x="14" y="3" width="7" height="7" rx="1.5" />
-    <rect x="3" y="14" width="7" height="7" rx="1.5" />
-    <rect x="14" y="14" width="7" height="7" rx="1.5" />
-  </>,
-);
-const SHORT: Record<string, string> = { 'Sửa chữa, bảo hành': 'Sửa chữa' };
+// Icon dùng chung bộ Lucide của menu (W48); "Thêm" là ô lưới.
+const SHORT: Record<string, string> = { 'Tìm xe': 'Tìm xe, PT' };
 
-/** Các nhóm đặt ở thanh dưới (nếu người này được xem). */
-export const TAB_GROUPS = ['Tổng quan', 'Bán xe', 'Sửa chữa, bảo hành', 'Kho'];
+/** Các nhóm đặt ở thanh dưới (nếu người này được xem). W49 (anh dặn sau khi thử iPhone): Sửa chữa → Tìm xe, phụ tùng. */
+export const TAB_GROUPS = ['Tổng quan', 'Bán xe', 'Tìm xe', 'Kho'];
 
 export function MobileNav({ path, active }: { path: string; active: MenuItem | null }) {
   const { can, user, logout } = useSession();
@@ -98,12 +70,12 @@ export function MobileNav({ path, active }: { path: string; active: MenuItem | n
               navigate(g.items[0]!.path);
             }}
           >
-            {ICONS[g.label]}
+            <g.icon size={24} strokeWidth={1.75} aria-hidden />
             <span>{SHORT[g.label] ?? g.label}</span>
           </button>
         ))}
         <button type="button" className={`m-tab${more || (here && !inTabs) ? ' on' : ''}`} aria-expanded={more} onClick={() => setMore((m) => !m)}>
-          {MORE}
+          <LayoutGrid size={24} strokeWidth={1.75} aria-hidden />
           <span>Thêm</span>
         </button>
       </nav>

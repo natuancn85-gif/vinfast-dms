@@ -39,6 +39,7 @@ export const PERMISSIONS = {
   'issue.view': 'Xuất dùng nội bộ, xuất hủy: xem phiếu',
   'issue.internal': 'Xuất dùng nội bộ: tạo phiếu',
   'issue.scrap': 'Xuất hủy: tạo phiếu',
+  'issue.cancel': 'Xuất dùng nội bộ, xuất hủy: hủy phiếu (W45)',
   // ---- Mua hàng
   'supplier.view': 'Nhà cung cấp: xem',
   'supplier.create': 'Nhà cung cấp: tạo mới',
@@ -52,6 +53,7 @@ export const PERMISSIONS = {
   'purchase_order.export': 'Đặt phụ tùng: xuất file đặt',
   'receipt.view': 'Nhập hàng: xem phiếu nhập, DO',
   'receipt.create': 'Nhập hàng: nhập xe, nhập theo DO, hàng ngoài',
+  'receipt.cancel': 'Nhập hàng: hủy phiếu nhập (W45)',
   // ---- Bán hàng
   'pos.view_stock': 'Màn bán hàng: xem tồn kho khi tìm hàng',
   'pos.edit_price': 'Màn bán hàng: sửa đơn giá, đổi bảng giá',
@@ -68,6 +70,10 @@ export const PERMISSIONS = {
   'vehicle_sale.deliver': 'Bán xe: giao xe (hoàn thành đơn)',
   'vehicle_sale.collect': 'Bán xe: thu cọc, thu tiền xe',
   'vehicle_sale.cancel': 'Bán xe: hủy đơn, nhận lại xe đã giao',
+  'finance.view': 'Trả góp: xem công nợ đơn vị trả góp, phiếu tiền về (W47)',
+  'finance.collect': 'Trả góp: ghi tiền đơn vị trả góp chuyển về, chia vào từng xe (W47)',
+  'finance.cancel': 'Trả góp: hủy phiếu tiền về ghi nhầm (W47)',
+  'finance.manage': 'Trả góp: thêm, sửa đơn vị trả góp (W47)',
   // ---- Khách hàng
   'customer.view': 'Khách hàng: xem',
   'customer.create': 'Khách hàng: tạo mới, đọc CCCD',
@@ -217,7 +223,7 @@ export const PERMISSION_TREE: PermGroup[] = [
       {
         code: 'InternalUse',
         title: 'Xuất dùng nội bộ, xuất hủy',
-        cols: { view: [i('issue.view', 'Phiếu xuất')], create: [i('issue.internal', 'Xuất dùng nội bộ'), i('issue.scrap', 'Xuất hủy')] },
+        cols: { view: [i('issue.view', 'Phiếu xuất')], create: [i('issue.internal', 'Xuất dùng nội bộ'), i('issue.scrap', 'Xuất hủy')], remove: [i('issue.cancel', 'Phiếu xuất')] },
       },
     ],
   },
@@ -242,7 +248,7 @@ export const PERMISSION_TREE: PermGroup[] = [
           other: [i('purchase_order.export', 'Xuất file đặt')],
         },
       },
-      { code: 'PurchaseOrder', title: 'Nhập hàng', cols: { view: [i('receipt.view', 'Phiếu nhập, DO')], create: [i('receipt.create', 'Phiếu nhập (xe, DO, hàng ngoài)')] } },
+      { code: 'PurchaseOrder', title: 'Nhập hàng', cols: { view: [i('receipt.view', 'Phiếu nhập, DO')], create: [i('receipt.create', 'Phiếu nhập (xe, DO, hàng ngoài)')], remove: [i('receipt.cancel', 'Phiếu nhập')] } },
     ],
   },
   {
@@ -276,6 +282,18 @@ export const PERMISSION_TREE: PermGroup[] = [
           update: [i('vehicle_sale.update', 'Đơn xe (số khung, giấy tờ)'), i('vehicle_sale.deliver', 'Giao xe'), i('vehicle_sale.collect', 'Thu cọc, tiền xe')],
           remove: [i('vehicle_sale.cancel', 'Đơn xe, nhận lại xe')],
         },
+      },
+      {
+        code: 'Installment',
+        title: 'Trả góp (công nợ đơn vị trả góp)',
+        removeKind: 'cancel',
+        cols: {
+          view: [i('finance.view', 'Công nợ, phiếu tiền về')],
+          create: [i('finance.collect', 'Ghi tiền về')],
+          update: [i('finance.manage', 'Đơn vị trả góp')],
+          remove: [i('finance.cancel', 'Phiếu tiền về')],
+        },
+        note: 'Chọn trả góp trên đơn xe chỉ cần quyền tạo / sửa đơn xe.',
       },
     ],
   },
@@ -419,7 +437,7 @@ export const LEGACY_PERMISSIONS: Record<string, Permission[]> = {
   'alerts.resolve': ['alert.resolve'],
   'dms.import': ['dms.view', 'dms.import'],
   'docs.view': ['ro.view', 'book_lock.view'],
-  'docs.cancel': ['cashbook.cancel', 'cashbook.update', 'invoice.cancel', 'vehicle_sale.cancel', 'ro.reopen'],
+  'docs.cancel': ['cashbook.cancel', 'cashbook.update', 'invoice.cancel', 'vehicle_sale.cancel', 'ro.reopen', 'finance.cancel'],
   'stock.view': ['stock.view', 'product.view', 'transfer.view', 'issue.view', 'receipt.view', 'purchase_order.view', 'pos.view_stock', 'supplier.view'],
   'cost.view': ['product.cost', 'product.purchase_price'],
   'money.view': [
@@ -438,6 +456,7 @@ export const LEGACY_PERMISSIONS: Record<string, Permission[]> = {
     'vf_ledger.view',
     'vf_ledger.export',
     'commission.view',
+    'finance.view',
   ],
   'workshop.ro.manage': ['ro.view', 'ro.create', 'ro.update', 'ro.cancel'],
   'workshop.parts.issue': ['ro.view', 'ro.parts'],
@@ -472,7 +491,7 @@ export const LEGACY_PERMISSIONS: Record<string, Permission[]> = {
   'purchase.manage': ['purchase_order.view', 'purchase_order.create', 'purchase_order.update', 'purchase_order.cancel', 'purchase_order.export', 'supplier.view', 'supplier.create', 'supplier.update', 'supplier.phone'],
   'claims.manage': ['claim.view', 'claim.create', 'claim.send', 'claim.cancel', 'claim.policy'],
   'agent.use': ['agent.use'],
-  'vf.ledger.manage': ['vf_ledger.view', 'vf_ledger.update', 'vf_ledger.export'],
+  'vf.ledger.manage': ['vf_ledger.view', 'vf_ledger.update', 'vf_ledger.export', 'finance.view', 'finance.collect', 'finance.manage'],
 };
 
 export const isPermission = (p: string): p is Permission => Object.hasOwn(PERMISSIONS, p);
@@ -487,6 +506,8 @@ export function effectivePermissions(granted: readonly string[]): string[] {
   }
   // Quyền cũ: xuất hủy là việc của người vừa chuyển kho vừa duyệt quản lý (W26).
   if (granted.includes('stock.transfer') && granted.includes('approve.manager')) out.add('issue.scrap');
+  // W45: hủy phiếu nhập / phiếu xuất: quản lý kho (vai trò cũ) có sẵn.
+  if (granted.includes('stock.transfer') && granted.includes('approve.manager')) (out.add('issue.cancel'), out.add('receipt.cancel'));
   return [...out];
 }
 
@@ -534,6 +555,7 @@ const EXTRA_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'cashbook.cancel': ['approve.manager'],
   'invoice.cancel': ['approve.manager'],
   'vehicle_sale.cancel': ['approve.manager'],
+  'finance.cancel': ['approve.manager'],
   'ro.reopen': ['approve.manager'],
   'approve.owner': ['approve.manager'],
   'user.create': ['user.view', 'audit.view'],
@@ -546,6 +568,8 @@ const EXTRA_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'stock.tidy': ['stock.view'],
   'issue.internal': ['issue.view'],
   'issue.scrap': ['issue.view', 'approve.manager'],
+  'issue.cancel': ['issue.view', 'approve.manager'],
+  'receipt.cancel': ['receipt.view', 'approve.manager'],
   'shift.handover': ['shift.view'],
 };
 

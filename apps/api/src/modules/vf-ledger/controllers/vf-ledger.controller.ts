@@ -10,6 +10,7 @@ import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import type { CurrentUser } from '../../platform/index.js';
 import {
+  cancelVfPayment,
   bookWarranty,
   rebookWarranty,
   exportLedger,
@@ -93,6 +94,14 @@ export class VfLedgerController {
   @Can('vf_ledger.update')
   pay(@Req() req: Req, @Body() body: unknown) {
     return recordVfPayment(this.db, this.engine, { key: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, now: new Date(), dto: parseBody(vfPaymentDto, body) });
+  }
+
+  /** POST /vf-payments/:docId/cancel (Idempotency-Key) {reason} — hủy phiếu tiền với VinFast ghi nhầm (quản lý). */
+  @Post('vf-payments/:docId/cancel')
+  @Can('vf_ledger.update')
+  cancelPay(@Req() req: Req, @Param('docId', ParseUUIDPipe) docId: string, @Body() body: unknown) {
+    const { reason } = parseBody(z.object({ reason: z.string().trim().min(5).max(300) }), body);
+    return cancelVfPayment(this.db, this.engine, { key: idempotencyKey(req.headers), docId, branchId: req.branchId, userId: req.user.id, actor: req.user.username, reason });
   }
 
   /** POST /vf-recons — dán bảng Đối soát công nợ phải thu (DMS) → so từng dòng, soạn câu trả lời. */

@@ -10,6 +10,7 @@ Bộ kế hoạch nằm ở thư mục dự án `/mnt/project-files/vin-dms/ke-h
 Khi mâu thuẫn: lời anh mới nhất > 06 > 00 + thẻ Quy chuẩn > tài liệu khung cũ.
 **Việc vượt ngưỡng** (W9, W10): dùng `requireApproval` (modules/approvals), không tự viết `canApprove` mới; nút duyệt mới gọi `assertApproveLevel` (vượt `APPROVAL_LEVELS` thì chủ đại lý); chuyển khoản luôn có `bankRef`; thu tiền nhận cả `deposit` (trừ tiền cọc) qua `depositLines` / `tillRows`.
 **Xong mỗi phần**: chạy `scripts/doc-cho-ai.sh /mnt/project-files/vin-dms/doc-cho-ai /mnt/project-files/vin-dms/KIEM-TRA.md` và gửi anh `tat-ca.txt` + các `phan-NN.txt` (≤120KB mỗi phần, gửi AI lần lượt) + `muc-luc.txt` (anh dặn).
+**Giao diện (W48, anh dặn)**: mọi màn hình làm theo `docs/cam-nang-giao-dien.md` (đọc trước khi viết giao diện) và bảng token `docs/giao-dien/bang-token.md`; màu, cỡ chữ, khoảng cách chỉ dùng biến ở đầu `apps/web/src/styles.css`, icon chỉ dùng `lucide-react`.
 Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `docs/khac-file-06.md` (DMS thật khác 06).
 
 ## 2. Luật cứng (00 mục 5, tóm tắt)
@@ -81,6 +82,8 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | Bán xe (W43 đổi tên) | Bán hàng xe + đồ `/sales/vehicles/new` | VehicleSales.tsx (`NewVehicleSale`) | `/vehicle-sales`, `/pos/sales`, `/customers` (vehicle-sales, pos, cash) |
 | | Chi tiết đơn xe `/sales/vehicles/:id` | VehicleSales.tsx (`VehicleSaleDetail`) | `/vehicle-sales/:id/...` |
 | | Bán quầy cũ `/pos` | Pos.tsx | `/pos/sales` (pos) |
+| Tìm xe (W46) | Tìm xe trong kho `/find-car`: chi nhánh / nhóm / loại xe / màu ra số xe, gõ số khung, số máy | FindCar.tsx (+ components/CarColor.tsx) | `/catalog/items`, `/vehicle-sales/stock-branches` |
+| | Tìm phụ tùng `/find-part`: chi nhánh / loại / nhóm, tồn từng chi nhánh | FindPart.tsx | `/inventory/parts-stock` |
 | | Hóa đơn `/invoices` | Invoices.tsx | `/reports/invoices` (reports) |
 | | Xe đăng web `/shop-listings` | ShopListings.tsx | `/shop/listings` (shop) |
 | Kho | Hàng hóa `/catalog` | **Products.tsx** (bấm dòng → ItemDetail.tsx: Thông tin, Thẻ kho, Tồn kho chi nhánh) | `/catalog/products`, `/inventory/item-card`, `/inventory/item-stock` |
@@ -99,6 +102,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | | Sổ quỹ `/money`, phiếu thu/chi `/money/thu`, `/money/chi`, Báo cáo cuối ngày `/reports/daily` | Money.tsx (`Money`, `MoneyVoucher`, `DailyReport`) | `/cash/book`, `/cash/customer-debts`, `/reports/daily` |
 | | Tài khoản ngân hàng `/bank-accounts` | BankAccounts.tsx | `/bank-accounts` (cash) |
 | | Công nợ VinFast `/vf-ledger` | VfLedger.tsx | `/vf-ledger`, `/vf-payments`, `/vf-recons` (vf-ledger) |
+| | Công nợ trả góp `/installments` (W47: đơn vị trả góp, tiền về chia từng xe) | Installments.tsx | `/finance/*` (finance) |
 | | Báo sáng `/morning` | Morning.tsx | `/reports/morning` |
 | Sửa chữa, bảo hành (W43: menu thứ 3, bấm là lập phiếu) | Danh sách `/workshop`, lệnh `/workshop/:id`, thợ `/workshop/tech`, xuất PT `/workshop/parts` | Workshop.tsx | `/workshop/repair-orders` (workshop) |
 | | Lập lệnh `/workshop/new/sua-chua`, `/workshop/new/bao-hanh` | WorkshopDesk.tsx | `/workshop/reception`, `/workshop/quick` |
@@ -111,8 +115,9 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | Quản lý | Trợ lý `/agent` | Agent.tsx | `/agent` (agent) |
 | | Chuyển từ KiotViet `/opening` | Opening.tsx | `/opening` (opening) |
 | Khác | Trang đầu `/`, Đăng nhập, Đổi mật khẩu, Chọn chi nhánh, Hàng đợi `/queue` | Home, Login, ChangePassword, BranchPicker, Queue | `/auth` (platform) |
-| (W45 điện thoại) | Thanh dưới 5 nút + bảng "Thêm" (≤760px); bảng tự nhãn cột; bộ lọc gập `FilterPane` | components/MobileNav.tsx, lib/table-labels.ts, ListKit.tsx | — |
-| (W44 PWA) | Khung mời cài lên điện thoại (đăng nhập + đầu mọi màn) | components/InstallApp.tsx; public/manifest.webmanifest, sw.js, icons/, apple-touch-icon.png | — |
+| (W49 điện thoại) | Thanh dưới 5 nút (Tổng quan, Bán xe, Tìm xe/PT, Kho, Thêm) + bảng "Thêm" (≤760px); bảng, giỏ hàng tự nhãn cột; bộ lọc gập `FilterPane`; nút chuyển `ModeSwitch` (Bán xe / Phụ tùng / Bảo hành; Tìm xe / Tìm phụ tùng) | components/MobileNav.tsx, ModeSwitch.tsx, lib/table-labels.ts, ListKit.tsx | — |
+| (W49 PWA) | Cài lên điện thoại: khung mời cài (đăng nhập + trang đầu) | components/InstallApp.tsx; public/manifest.webmanifest, sw.js, icons/, apple-touch-icon.png | — |
+| (W49 QR) | Mã QR chuyển khoản có sẵn số tiền (VietQR, tạo trên máy) dưới mỗi dòng chuyển khoản ở mọi màn thu tiền | components/VietQr.tsx, lib/vietqr.ts (bảng mã BIN ngân hàng), Payments.tsx | — |
 
 ### 3.3 Phiếu / form mở khung riêng (kiểu KiotViet, W38)
 
@@ -130,6 +135,7 @@ Khung dùng `Modal` + `KvGrid`/`KvCol`/`KvRow`/`KvSection` trong `components/Mod
 | Thêm bảng hoa hồng | Commissions.tsx |
 | Tài khoản ngân hàng | BankAccounts.tsx `Editor` |
 | Ghi tiền với VinFast | VfLedger.tsx `PaymentForm` |
+| Đơn vị trả góp; ghi tiền trả góp về (W47) | Installments.tsx `CompanyForm`, `ReceiptForm`; ô trả góp trên đơn xe VehicleSales.tsx `InstallmentBox` |
 | Mở đợt claim DC | Claims.tsx |
 | Đăng xe lên web | ShopListings.tsx `Editor` |
 
@@ -138,8 +144,9 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 ### 3.4 Mảnh dùng chung (đừng viết lại)
 
 - `components/ListKit.tsx` (W31, khuôn mọi danh sách): `ListLayout` (lọc trái, tìm + nút trên), `SearchBar`, `FilterGroup`, `CheckList`, `ChipPick`, `TimeFilter` + `inTime`, `usePager` (chia trang), `matchText` / `fold` (tìm không dấu).
+- W48 lớp CSS mới: `hero` / `hero-num` / `hero-unit` / `hero-ctx` (con số chính), `glist` / `glist-row` / `glist-icon` / `glist-main` / `glist-sub` / `glist-value` (danh sách nhóm), `seg` / `seg__btn` (chọn đoạn); `moneyParts()` trong `lib/format.ts` (359,9 triệu ₫). Mỗi màn đúng một `Button` mặc định (đặc), còn lại `kind="secondary"` / `"ghost"`; xóa, hủy dùng `kind="danger"` (chữ đỏ).
 - `components/ui.tsx`: `Page`, `Button`, `Field`, `Input`, `Select`, `Textarea`, `ErrorBox`, `Notice`, `Loading`, `Empty`, `DataTable`.
-- `components/`: `Payments` (tiền mặt + nhiều tài khoản CK), `CustomerPicker`, `ItemSearch`, `ScanInput` (quét mã/số khung), `Photos`, `Docs`, `CopySheet`, `PasteTable`, `AskApproval`/`ApprovalCard` (xin duyệt khi API trả 403 kèm `approval`).
+- `components/`: `Payments` (tiền mặt + nhiều tài khoản CK), `CustomerPicker`, `ItemSearch`, `ScanInput` (quét mã/số khung), `Photos`, `Docs`, `CopySheet`, `PasteTable`, `AskApproval`/`ApprovalCard` (xin duyệt khi API trả 403 kèm `approval`), `CancelDoc` (W45: ô lý do + nút hủy phiếu nhập / phiếu xuất trong dòng chi tiết).
 - `lib/`: `useApi(path, query)` đọc, tự tải lại khi đổi chi nhánh; `useCommand(path, {idempotent:true})` ghi chứng từ; `api()` tự gắn token, `X-Branch-Id`, `Idempotency-Key`; `fmtMoney`, `fmtDate`; `useWarehouses`, `whLabel`; `useSession().can('quyền')`.
 
 ### 3.5 Dữ liệu (bảng) → file schema `packages/db/src/schema/`
@@ -155,6 +162,7 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 | cash.ts | customers, cash_shifts, bank_accounts, payments, retail_sales(+lines), approval_requests |
 | vehicle-sales.ts | vehicle_sales |
 | workshop.ts, dms.ts | repair_orders (ở dms.ts) + repair_order_lines, ro_part_moves, ro_tech_logs, bảo hành; dms_* là bản sao file DMS |
+| finance.ts (W47) | finance_companies, finance_receipts(+lines) |
 | claims.ts, vf-ledger.ts | claim_policies, claim_batches, gsm_bookings; wty_bookings, vf_recons |
 | staff.ts | staff_profiles, commission_tables, commission_rules, staff_commission |
 | shop.ts, photos.ts, agent.ts, opening.ts | shop_listings, online_leads; photos; agent_commands; opening_imports |

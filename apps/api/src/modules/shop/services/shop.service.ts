@@ -54,7 +54,7 @@ export async function publicVehicles(q: Q, branchId: string, now: Date) {
   const stock = await q.execute(sql`
     select s.product_code "productCode", count(*)::int n from (
       select sl.product_code, sl.serial from stock_ledger sl join warehouses w on w.id = sl.warehouse_id
-      where w.branch_id = ${branchId} and w.kind = 'main' and sl.serial is not null and sl.product_code in (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})
+      where w.branch_id = ${branchId} and w.kind in ('showroom', 'main') and sl.serial is not null and sl.product_code in (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})
       group by sl.product_code, sl.serial having sum(sl.qty) > 0
     ) s
     where not exists (select 1 from vehicle_sales v where v.vin = s.serial and v.status in ('ordered','vin_matched'))
@@ -162,18 +162,28 @@ export async function claimLead(db: Db, p: { branchId: string; id: string; userI
   });
 }
 
-export async function updateLead(db: Db, p: { branchId: string; id: string; userId: string; actor: string; dto: { status: 'contacted' | 'appointment' | 'won' | 'lost'; appointmentAt?: string; reason?: string; vehicleSaleId?: string }; now: Date }) {
+export async function updateLead(db: Db, p: { branchId: string; id: string; userId: string; actor: string; manager?: boolean; dto: { status: 'contacted' | 'appointment' | 'won' | 'lost'; appointmentAt?: string; reason?: string; vehicleSaleId?: string }; now: Date }) {
   return db.transaction(async (tx) => {
     const l = await lockLead(tx, p.branchId, p.id);
     if (l.status === 'won' || l.status === 'lost') throw new DomainError('LEAD_CLOSED', 'Khách này đã chốt / đã đóng.');
+    // Kiểm tra 13/12 (vòng 13, lỗi 1): khách đã có người nhận thì chỉ người đó hoặc quản lý mới đổi trạng thái (giống nút Nhận khách).
+    if (l.assignedTo && l.assignedTo !== p.userId && !p.manager) throw new DomainError('LEAD_TAKEN', 'Khách này đã có người nhận. Người nhận hoặc quản lý mới đổi trạng thái được.', 403);
     const d = p.dto;
     if (d.status === 'appointment' && !d.appointmentAt) throw new DomainError('LEAD_APPOINTMENT_TIME', 'Ghi giờ hẹn.');
     if (d.status === 'lost' && !d.reason) throw new DomainError('LEAD_LOST_REASON', 'Ghi lý do không mua.');
     let saleCustomer: string | null = null;
     if (d.status === 'won') {
       if (!d.vehicleSaleId) throw new DomainError('LEAD_SALE_REQUIRED', 'Gắn đơn bán xe đã chốt.');
-      const [s] = await tx.select({ branchId: vehicleSales.branchId, customerId: vehicleSales.customerId }).from(vehicleSales).where(eq(vehicleSales.id, d.vehicleSaleId));
+      const [s] = await tx.select({ branchId: vehicleSales.branchId, customerId: vehicleSales.customerId, status: vehicleSales.status }).from(vehicleSales).where(eq(vehicleSales.id, d.vehicleSaleId));
       if (!s || s.branchId !== p.branchId) throw new DomainError('VEHICLE_SALE_NOT_FOUND', 'Không tìm thấy đơn bán xe.', 404);
+      // Kiểm tra 13/12 (vòng 5, lỗi 10): không gắn đơn đã hủy, đơn đã gắn cho khách web khác; khác số điện thoại thì quản lý mới gắn được.
+      if (s.status === 'cancelled') throw new DomainError('LEAD_SALE_CANCELLED', 'Đơn bán xe này đã hủy: không gắn được.');
+      const [other] = await tx.select({ id: onlineLeads.id }).from(onlineLeads).where(and(eq(onlineLeads.vehicleSaleId, d.vehicleSaleId), sql`${onlineLeads.id} <> ${l.id}`)).limit(1);
+      if (other) throw new DomainError('LEAD_SALE_TAKEN', 'Đơn bán xe này đã gắn cho một khách web khác.', 409);
+      const tail = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '').slice(-9);
+      const [c] = s.customerId ? await tx.select({ phone: customers.phone, subPhone: customers.subPhone }).from(customers).where(eq(customers.id, s.customerId)) : [];
+      const samePhone = !!tail(l.phone) && [c?.phone, c?.subPhone].some((x) => tail(x) === tail(l.phone));
+      if (!samePhone && !p.manager) throw new DomainError('LEAD_SALE_OTHER_PHONE', 'Số điện thoại khách web khác số của khách trên đơn xe: quản lý mới gắn được.', 403);
       saleCustomer = s.customerId;
     }
     const [r] = await tx

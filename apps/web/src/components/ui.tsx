@@ -55,7 +55,16 @@ export function ErrorBox({ error, onRetry }: { error: ApiError | Error | string 
 
 export const Notice = ({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'ok' | 'warn' }) => <div className={`box box-${tone}`}>{children}</div>;
 
-export const Loading = () => <p className="muted">{vi.common.loading}</p>;
+/** W48 (cẩm nang mục 7): đang tải hiện khung xám đúng hình danh sách sắp hiện, không vòng quay; chữ vẫn có cho máy đọc màn hình. */
+export const Loading = () => (
+  <div className="skeleton" role="status" aria-live="polite">
+    <span className="sr-only">{vi.common.loading}</span>
+    <span className="skeleton-line" style={{ width: '40%' }} />
+    <span className="skeleton-line" />
+    <span className="skeleton-line" />
+    <span className="skeleton-line" style={{ width: '70%' }} />
+  </div>
+);
 
 export const Empty = ({ children }: { children?: ReactNode }) => <p className="muted">{children ?? vi.common.empty}</p>;
 

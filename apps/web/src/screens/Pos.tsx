@@ -2,6 +2,7 @@
  * Bán quầy (T09): quét hoặc tìm mã, sửa số lượng / giảm giá, chọn khách (không bắt buộc), thu tiền vào ca.
  * Giá lấy từ bảng giá hiện hành (máy chủ tính lại khi chốt, màn hình chỉ xem trước).
  */
+import { X } from 'lucide-react';
 import { useState } from 'react';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { AskApproval } from '../components/AskApproval';
@@ -322,7 +323,7 @@ export function Pos() {
         },
         idempotencyKey: key,
       });
-      setDone(`Đã bán, phiếu ${r.docNo}.`);
+      setDone(r.duplicate ? 'Đơn này đã ghi từ lần bấm trước, không ghi thêm lần nữa.' : `Đã bán, phiếu ${r.docNo}.`);
       setLines([]);
       setCust(null);
       setPays([]);
@@ -375,7 +376,7 @@ export function Pos() {
                 {fmtMoney(lineAmount(l))}
               </span>
               <Button kind="ghost" aria-label={`Bỏ ${l.item.productCode}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
-                ✕
+                <X size={18} strokeWidth={2} aria-hidden />
               </Button>
             </div>
           ))}

@@ -3,7 +3,7 @@
  * bảng chép sang DMS, thu thêm, ghép số khung, duyệt ưu đãi, giao xe (checklist + chữ ký), hủy.
  */
 import { parseVersionName, type DmsFieldKey } from '@vin/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { DocInput, DocLinks, uploadDoc } from '../components/Docs';
 import { CustomerForm, customerBody, emptyForm, type CccdScan, type Customer, type CustomerDraft } from '../components/CustomerPicker';
@@ -13,11 +13,13 @@ import { PhotoInput, uploadPhoto } from '../components/Photos';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
+import { CarColor, colorOf } from '../components/CarColor';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty, maskPhone } from '../lib/format';
 import { currentPath, Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
+import { ModeSwitch } from '../components/ModeSwitch';
 import { useApi } from '../lib/use-api';
 import { Modal } from '../components/Modal';
 import type { CatalogItem } from './Pos';
@@ -54,6 +56,86 @@ export interface VehicleSale {
   extras?: { kind: 'accessory' | 'gift'; productCode: string; name: string; qty: string; unitPrice: string; discount: string; amount: string }[];
   extrasTotal?: string;
   attachments?: { ref: string; name: string }[];
+  /** W47: trả góp. */
+  paymentMode?: 'full' | 'installment';
+  financeCompanyId?: string | null;
+  financeCompanyName?: string | null;
+  financeAmount?: string;
+  financeContractNo?: string | null;
+  financeCollected?: string;
+}
+
+/** W47: trả góp trên đơn xe (đơn vị trả góp + số tiền đơn vị đó trả cho cửa hàng). */
+export interface InstallmentDraft {
+  on: boolean;
+  financeCompanyId: string;
+  amount: string;
+  contractNo: string;
+}
+export const noInstallment = (): InstallmentDraft => ({ on: false, financeCompanyId: '', amount: '', contractNo: '' });
+export const installmentBody = (d: InstallmentDraft) => (d.on ? { financeCompanyId: d.financeCompanyId, amount: d.amount, contractNo: d.contractNo.trim() || undefined } : undefined);
+
+/**
+ * W47 (anh dặn 14/12): tick Trả thẳng / Trả góp. Trả góp thì chọn đơn vị trả góp, gõ số tiền đơn vị đó trả: phần này khi giao xe
+ * ghi vào công nợ của đơn vị trả góp (không phải khách nợ). `rest` = số còn lại sau tiền khách đưa (gợi ý số tiền trả góp).
+ */
+export function InstallmentBox({ value, onChange, rest, disabled, hint }: { value: InstallmentDraft; onChange: (d: InstallmentDraft) => void; rest: bigint; disabled?: boolean; hint?: string }) {
+  const { can } = useSession();
+  const list = useApi<{ id: string; name: string }[]>('/finance/companies', { active: '1' });
+  const radio = useId();
+  const set = (patch: Partial<InstallmentDraft>) => onChange({ ...value, ...patch });
+  const toggle = (on: boolean) => {
+    if (!on) return onChange({ ...value, on: false });
+    const only = (list.data ?? []).length === 1 ? list.data![0]!.id : value.financeCompanyId;
+    onChange({ ...value, on: true, financeCompanyId: only, amount: value.amount || (rest > 0n ? rest.toString() : '') });
+  };
+  return (
+    <div className="stack installment-box">
+      <span className="field-label">Cách trả</span>
+      <div className="choice" role="radiogroup" aria-label="Cách trả">
+        <label>
+          <input type="radio" name={radio} checked={!value.on} disabled={disabled} onChange={() => toggle(false)} /> Trả thẳng
+        </label>
+        <label>
+          <input type="radio" name={radio} checked={value.on} disabled={disabled} onChange={() => toggle(true)} /> Trả góp
+        </label>
+      </div>
+      {hint && <span className="field-hint">{hint}</span>}
+      {value.on && (
+        <>
+          {list.data && list.data.length === 0 && (
+            <Notice tone="warn">
+              Chưa có đơn vị trả góp.{' '}
+              {can('finance.manage') ? <Link to="/installments">Thêm ở Kế toán → Công nợ trả góp</Link> : 'Nhờ quản lý thêm ở Kế toán → Công nợ trả góp.'}
+            </Notice>
+          )}
+          <Field label="Đơn vị trả góp">
+            <Select aria-label="Đơn vị trả góp" value={value.financeCompanyId} disabled={disabled} onChange={(e) => set({ financeCompanyId: e.target.value })}>
+              <option value="">— Chọn đơn vị —</option>
+              {(list.data ?? []).map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Đơn vị trả góp trả cho cửa hàng">
+            <div className="row">
+              <MoneyInput label="Số tiền trả góp" value={value.amount} disabled={disabled} onChange={(v) => set({ amount: v })} />
+              {rest > 0n && value.amount !== rest.toString() && (
+                <Button kind="secondary" disabled={disabled} onClick={() => set({ amount: rest.toString() })}>
+                  = phần còn lại {fmtMoney(rest.toString())}
+                </Button>
+              )}
+            </div>
+          </Field>
+          <Field label="Số hợp đồng vay (nếu có)">
+            <Input aria-label="Số hợp đồng vay" value={value.contractNo} maxLength={60} disabled={disabled} onChange={(e) => set({ contractNo: e.target.value })} />
+          </Field>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** W24: chọn xe giao từ danh sách xe đúng mã trong kho (số khung + số máy + màu), hoặc quét. */
@@ -180,6 +262,10 @@ export interface StockCar {
   color: string | null;
   batterySerial: string | null;
   warehouse: string;
+}
+/** W46: thẻ xe theo số khung (GET /inventory/serials/:vin), chỉ lấy phần cần để báo loại xe + màu. */
+interface SerialCardLite {
+  card: { productCode: string; model: string | null; color: string | null } | null;
 }
 interface VfProgram {
   code: string;
@@ -369,7 +455,7 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
               </ul>
             )}
           </div>
-          <Button onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>+ Thêm khách mới</Button>
+          <Button kind="secondary" onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>+ Thêm khách mới</Button>
         </div>
       )}
       {info && <Notice tone="ok">{info}</Notice>}
@@ -407,7 +493,7 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
           {warn && <Notice tone="warn">{warn}</Notice>}
         </Modal>
       )}
-      <div className="row">
+      <div className="row cccd-row">
         <Button kind="secondary" onClick={() => pick.current?.click()}>
           Tải ảnh căn cước (tự điền)
         </Button>
@@ -431,7 +517,7 @@ export function NewVehicleSale() {
   const { user, can } = useSession();
   const w = useWarehouses();
   // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
-  const sellers = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
+  const sellers = useApi<{ id: string; name: string }[]>('/staff/sellers');
   const [seller, setSeller] = useState('');
   const [cust, setCust] = useState<Customer | null>(null);
   const [draft, setDraft] = useState<CustomerDraft>(() => emptyForm());
@@ -448,6 +534,7 @@ export function NewVehicleSale() {
   const [color, setColor] = useState('');
   const [carId, setCarId] = useState('');
   const [vin, setVin] = useState('');
+  const [vinQ, setVinQ] = useState('');
   const [vfCode, setVfCode] = useState('');
   const [battery, setBattery] = useState<CatalogItem | null>(null);
   const [service, setService] = useState(BATTERY_SERVICES[0]!);
@@ -472,6 +559,7 @@ export function NewVehicleSale() {
   const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
   const [dueDate, setDueDate] = useState('');
   const [pays, setPays] = useState<PayRow[]>([]);
+  const [inst, setInst] = useState<InstallmentDraft>(noInstallment);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -491,8 +579,20 @@ export function NewVehicleSale() {
   const car = all.find((x) => x.id === carId) ?? (model && color && candidates.length === 1 ? candidates[0]! : null);
   const vinList = (model || color ? candidates : all).flatMap((x) => stockOf(x.productCode)).filter((x) => !car || x.productCode === car.productCode);
   const stockCar = vin ? (stock.data ?? []).find((x) => x.vin === vin) : undefined;
+  const vinItem = stockCar && all.find((x) => x.productCode === stockCar.productCode);
   const programs = useApi<VfProgram[]>(car ? '/vehicle-sales/vf-programs' : null, car ? { productCode: car.productCode } : undefined);
   const selling = car ? 'vehicle' : 'goods';
+  // W49 (anh dặn sau khi thử iPhone): trong Bán xe chọn luôn Bán phụ tùng (ẩn phần xe, chỉ bán đồ) hoặc sang lập phiếu Bảo hành.
+  const [partsOnly, setPartsOnly] = useState(false);
+  // Thanh tổng tiền dính đáy (điện thoại) tự ẩn khi phần trả tiền đã hiện trên màn, để không che ô nhập.
+  const [payInView, setPayInView] = useState(false);
+  useEffect(() => {
+    const el = document.querySelector('.sale-pay');
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setPayInView(!!e?.isIntersecting), { threshold: 0 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   const preset = useRef(false);
   useEffect(() => {
@@ -503,14 +603,26 @@ export function NewVehicleSale() {
     if (it) (setModel(modelOf(it)), setModelQ(modelOf(it)), setColor(carInfo(it).color), setCarId(it.id));
   }, [q, cars.data]);
 
+  // W46: từ màn Tìm xe bấm "Bán xe này" (?vin=): chọn sẵn số khung, hiện loại xe + màu.
+  const presetVin = useRef(false);
+  useEffect(() => {
+    const v = q.get('vin');
+    if (presetVin.current || !v || !cars.data || !stock.data) return;
+    presetVin.current = true;
+    if (stock.data.some((x) => x.vin === v)) pickVin(v);
+    else setVinQ(v);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, cars.data, stock.data]);
+
   const pickModel = (text: string) => {
     setModelQ(text);
     const m = models.find((x) => x.toLowerCase() === text.trim().toLowerCase()) ?? '';
-    if (m !== model) (setModel(m), setCarId(''), setVin(''), setVfCode(''));
+    if (m !== model) (setModel(m), setCarId(''), setVin(''), setVinQ(''), setVfCode(''));
   };
-  const pickColor = (c: string) => (setColor(c), setCarId(''), setVin(''), setVfCode(''));
+  const pickColor = (c: string) => (setColor(c), setCarId(''), setVin(''), setVinQ(''), setVfCode(''));
   const pickVin = (v: string) => {
     setVin(v);
+    setVinQ(v);
     const s = (stock.data ?? []).find((x) => x.vin === v);
     const it = s && all.find((x) => x.productCode === s.productCode);
     if (it) {
@@ -520,7 +632,21 @@ export function NewVehicleSale() {
       if (it.id !== car?.id) (setCarId(it.id), setVfCode(''));
     }
   };
-  const clearCar = () => (setModel(''), setModelQ(''), setColor(''), setCarId(''), setVin(''), setVfCode(''));
+  /** W46: gõ đủ số khung (hoặc 5 số cuối trở lên mà chỉ khớp một xe) là chọn xe đó, hiện loại xe + màu. */
+  const typeVin = (text: string) => {
+    setVinQ(text);
+    const t = text.trim().toUpperCase();
+    const list = stock.data ?? [];
+    const tail = t.length >= 5 ? list.filter((x) => x.vin.toUpperCase().endsWith(t)) : [];
+    const hit = list.find((x) => x.vin.toUpperCase() === t) ?? (tail.length === 1 ? tail[0] : undefined);
+    if (hit) pickVin(hit.vin);
+    else if (vin) setVin('');
+  };
+  // W46: số khung gõ vào không có trong kho chi nhánh: tra thẻ xe để vẫn báo loại xe + màu.
+  const vinTyped = vinQ.trim().toUpperCase();
+  const lookVin = !vin && vinTyped.length === 17 ? vinTyped : '';
+  const vinCard = useApi<SerialCardLite>(lookVin ? `/inventory/serials/${encodeURIComponent(lookVin)}` : null);
+  const clearCar = () => (setModel(''), setModelQ(''), setColor(''), setCarId(''), setVin(''), setVinQ(''), setVfCode(''));
 
   const vfProgram = car ? ((programs.data ?? []).find((x) => x.code === vfCode) ?? null) : null;
   const vfDisc = vfProgram ? BigInt(vfProgram.amount) : 0n;
@@ -534,7 +660,10 @@ export function NewVehicleSale() {
   const disc = vfDisc + shopDisc;
   const total = gross > disc ? gross - disc : 0n;
   const paidNow = BigInt(sumMoney(pays.map((p) => p.amount)) || '0');
-  const left = total > paidNow ? total - paidNow : 0n;
+  // W47: trả góp: phần đơn vị trả góp trả không phải khách còn thiếu.
+  const financed = car && inst.on ? BigInt(inst.amount || '0') : 0n;
+  const left = total > paidNow + financed ? total - paidNow - financed : 0n;
+  const installmentOk = !inst.on || (!!inst.financeCompanyId && financed > 0n && financed + paidNow <= total);
   const missingPrice = extras.some((r) => !r.item.retailPrice) || (!!car && !car.retailPrice);
   const draftOk = !!draft.name.trim() && (selling === 'goods' || draft.phone.replace(/\D/g, '').length >= 9);
   const hasCustomer = !!cust || (adding && draftOk);
@@ -551,6 +680,7 @@ export function NewVehicleSale() {
     setGiftRows([]);
     setDocs([]);
     setPays([]);
+    setInst(noInstallment());
     setDiscount('');
     setDueDate('');
     setKey(crypto.randomUUID());
@@ -569,6 +699,8 @@ export function NewVehicleSale() {
       }
       if (car) {
         if (!c) throw new Error('Bán xe phải có khách: tìm khách cũ hoặc thêm khách mới.');
+        if (inst.on && !inst.financeCompanyId) throw new Error('Trả góp: chọn đơn vị trả góp.');
+        if (inst.on && financed <= 0n) throw new Error('Trả góp: gõ số tiền đơn vị trả góp trả.');
         const r = await api<{ sale: { id: string } }>('/vehicle-sales', {
           body: {
             customerId: c.id,
@@ -582,6 +714,7 @@ export function NewVehicleSale() {
             discount: discount || undefined,
             dueDate: dueDate || undefined,
             payments: pays,
+            installment: installmentBody(inst),
             extras: [
               ...extras.map((r) => ({ kind: 'accessory', productCode: r.item.productCode, qty: r.qty, discount: r.discount || undefined })),
               ...giftRows.map((r) => ({ kind: 'gift', productCode: r.item.productCode, qty: r.qty })),
@@ -672,7 +805,24 @@ export function NewVehicleSale() {
   const vehicleOk = selling === 'vehicle' && hasCustomer && !(buy && !battery) && !missingRef(pays) && !missingPrice;
 
   return (
-    <Page title="Bán xe">
+    <Page
+      title={partsOnly ? 'Bán phụ tùng' : 'Bán xe'}
+      actions={
+        <ModeSwitch
+          label="Bán gì"
+          current={partsOnly ? 'parts' : 'car'}
+          onPick={(k) => {
+            if (k === 'parts') clearCar();
+            setPartsOnly(k === 'parts');
+          }}
+          modes={[
+            { key: 'car', label: 'Bán xe' },
+            { key: 'parts', label: 'Phụ tùng' },
+            { key: 'warranty', label: 'Bảo hành', path: '/workshop/new/bao-hanh', perm: 'ro.create' },
+          ]}
+        />
+      }
+    >
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
       <AskApproval error={err} onApproved={(id) => void submit(id)} />
@@ -684,6 +834,7 @@ export function NewVehicleSale() {
             {cust && selling === 'vehicle' && !cust.idNo && <Notice tone="warn">Khách chưa có số CCCD: chốt đơn được, nhưng phải bổ sung CCCD trước khi khai VinFast.</Notice>}
           </section>
 
+          {!partsOnly && (
           <section className="card stack">
             <div className="row">
               <h2 style={{ flex: 1 }}>Xe</h2>
@@ -706,29 +857,45 @@ export function NewVehicleSale() {
                 <Select aria-label="Màu xe" value={color} onChange={(e) => pickColor(e.target.value)}>
                   <option value="">{colors.length ? 'Tất cả màu' : 'Chưa có màu'}</option>
                   {colors.map((c) => (
-                    <option key={c} value={c}>
+                    <option key={c} value={c} style={{ color: colorOf(c)?.text }}>
                       {c} · {colorStock(c) ? `còn ${colorStock(c)} xe` : 'hết xe'}
                     </option>
                   ))}
                 </Select>
               </Field>
               <Field label={`Số khung (Kho xe · ${vinList.length} xe)`}>
-                <Select aria-label="Số khung" value={vin} onChange={(e) => pickVin(e.target.value)}>
-                  <option value="">{vinList.length ? 'Chọn số khung' : car ? 'Hết xe: đặt trước, ghép khi xe về' : 'Không có xe hợp'}</option>
+                {/* W46 (anh dặn): gõ / quét số khung là hiện luôn loại xe và màu xe; danh sách gợi ý theo loại, màu đã chọn. */}
+                <Input aria-label="Số khung" list="so-khung" className="input mono" placeholder={vinList.length ? 'Gõ hoặc chọn số khung' : car ? 'Hết xe: đặt trước, ghép khi xe về' : 'Gõ số khung'} value={vinQ} onChange={(e) => typeVin(e.target.value)} />
+                <datalist id="so-khung">
                   {vinList.map((x) => {
                     const it = all.find((y) => y.productCode === x.productCode);
-                    return (
-                      <option key={x.vin} value={x.vin}>
-                        {x.vin} · {it ? `${modelOf(it)} ${carInfo(it).color}` : x.productCode}
-                      </option>
-                    );
+                    return <option key={x.vin} value={x.vin} label={it ? `${modelOf(it)} · ${x.color || carInfo(it).color}` : x.productCode} />;
                   })}
-                </Select>
+                </datalist>
               </Field>
             </div>
+            {vin && stockCar && (
+              <div className="vin-hit" role="status" aria-label="Xe theo số khung">
+                <span className="small muted">Số khung {vin}</span>
+                <strong>
+                  {vinItem ? modelOf(vinItem) : stockCar.productCode} · <CarColor name={stockCar.color || (vinItem && carInfo(vinItem).color) || 'chưa rõ màu'} />
+                </strong>
+              </div>
+            )}
+            {!vin && vinTyped && (
+              <p className="small muted" role="status">
+                {vinCard.data?.card
+                  ? `Số khung ${vinTyped}: ${vinCard.data.card.model || vinCard.data.card.productCode} · ${vinCard.data.card.color || 'chưa rõ màu'}. Xe này không còn trong kho chi nhánh để bán (đã bán, đã ghép đơn hoặc đang ở chi nhánh khác).`
+                  : lookVin && vinCard.loading
+                    ? 'Đang tìm số khung…'
+                    : lookVin
+                      ? `Không tìm thấy số khung ${vinTyped}.`
+                      : 'Gõ đủ 17 ký tự số khung, hoặc 5 số cuối trở lên.'}
+              </p>
+            )}
             {model && color && candidates.length > 1 && (
               <Field label="Phiên bản">
-                <Select aria-label="Phiên bản" value={car?.id ?? ''} onChange={(e) => (setCarId(e.target.value), setVin(''), setVfCode(''))}>
+                <Select aria-label="Phiên bản" value={car?.id ?? ''} onChange={(e) => (setCarId(e.target.value), setVin(''), setVinQ(''), setVfCode(''))}>
                   <option value="">Chọn phiên bản</option>
                   {candidates.map((x) => (
                     <option key={x.id} value={x.id}>
@@ -773,6 +940,7 @@ export function NewVehicleSale() {
             )}
             {buy && <ItemPick kind="battery" label="Pin mua kèm" value={battery} onChange={setBattery} />}
           </section>
+          )}
 
           <section className="card stack">
             <h2>{car ? 'Hàng bán kèm' : 'Hàng bán'}</h2>
@@ -793,11 +961,13 @@ export function NewVehicleSale() {
             {rowsEditor(extras, setExtras, false)}
           </section>
 
-          <section className={`card stack${car ? '' : ' is-off'}`} aria-disabled={!car}>
+          {!partsOnly && (
+          <section className={`card stack sale-gifts${car ? '' : ' is-off'}`} aria-disabled={!car}>
             <h2>Quà tặng {car ? '' : <span className="small muted">(chọn xe để tặng quà)</span>}</h2>
             <StockSearch label="Tìm quà tặng" placeholder="Tìm trong Kho quà tặng…" gift onHand="gift" onlyInStock disabled={!car} onPick={addTo(setGiftRows)} />
             {car && rowsEditor(giftRows, setGiftRows, true)}
           </section>
+          )}
 
           {car && (
             <section className="card stack">
@@ -912,9 +1082,11 @@ export function NewVehicleSale() {
               </tr>
             </tbody>
           </table>
+          {/* W48 (anh hỏi "sao không có trả góp"): ô Cách trả luôn hiện; chưa chọn xe thì mờ, kèm câu nhắc chọn xe trước. */}
+          <InstallmentBox value={car ? inst : { ...inst, on: false }} onChange={setInst} rest={total > paidNow ? total - paidNow : 0n} disabled={!car} hint={car ? undefined : 'Trả góp: chọn xe ở ô Xe trước, rồi tick Trả góp ở đây.'} />
           <div className="stack">
-            <span className="field-label">Phương thức thanh toán</span>
-            <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={total.toString()} />
+            <span className="field-label">{inst.on && car ? 'Khách trả trước' : 'Phương thức thanh toán'}</span>
+            <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={(total > financed ? total - financed : 0n).toString()} qrNote={`${car ? 'Mua xe' : 'Mua hang'} ${custName}`} />
           </div>
           <table className="pay-table">
             <tbody>
@@ -922,9 +1094,15 @@ export function NewVehicleSale() {
                 <td>Khách đưa</td>
                 <td className="num">{fmtMoney(paidNow.toString())}</td>
               </tr>
+              {financed > 0n && (
+                <tr>
+                  <td>Đơn vị trả góp trả (ghi vào công nợ đơn vị trả góp khi giao xe)</td>
+                  <td className="num">{fmtMoney(financed.toString())}</td>
+                </tr>
+              )}
               <tr className="pay-strong">
-                <td>{paidNow > total ? 'Thừa (trả lại khách)' : car ? 'Còn lại (thu khi giao xe)' : 'Còn nợ'}</td>
-                <td className="num">{fmtMoney((paidNow > total ? paidNow - total : left).toString())}</td>
+                <td>{paidNow + financed > total ? (financed > 0n ? 'Vượt thành tiền: giảm số tiền trả góp' : 'Thừa (trả lại khách)') : car ? 'Khách còn phải trả (thu khi giao xe)' : 'Còn nợ'}</td>
+                <td className="num">{fmtMoney((paidNow + financed > total ? paidNow + financed - total : left).toString())}</td>
               </tr>
             </tbody>
           </table>
@@ -966,16 +1144,16 @@ export function NewVehicleSale() {
           {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Hàng hóa.</Notice>}
           {car ? (
             <div className="pay-actions">
-              <Button kind="secondary" busy={busy} disabled={!vehicleOk || paidNow >= total} onClick={() => submit()}>
+              <Button kind="secondary" busy={busy} disabled={!vehicleOk || !installmentOk || paidNow + financed >= total} onClick={() => submit()}>
                 Lưu đơn cọc
               </Button>
-              <Button busy={busy} disabled={!vehicleOk || paidNow < total} onClick={() => submit()}>
+              <Button busy={busy} disabled={!vehicleOk || !installmentOk || paidNow + financed !== total} onClick={() => submit()}>
                 Thanh toán
               </Button>
             </div>
           ) : (
             <div className="pay-actions">
-              <Button kind="secondary" onClick={reset}>
+              <Button kind="ghost" onClick={reset}>
                 Làm lại
               </Button>
               <Button busy={busy} disabled={!goodsOk} onClick={() => submit()}>
@@ -983,8 +1161,15 @@ export function NewVehicleSale() {
               </Button>
             </div>
           )}
-          <p className="small muted">{car ? 'Khách trả đủ thì bấm Thanh toán; trả một phần là tiền cọc, bấm Lưu đơn cọc.' : 'Hóa đơn bán đồ ghi vào mục Hóa đơn, hàng xuất từ Kho phụ tùng (hết thì Kho quà tặng).'}</p>
+          <p className="small muted">{car ? (inst.on ? 'Trả góp: khách trả đủ phần trả trước thì bấm Thanh toán; phần đơn vị trả góp trả theo dõi ở Kế toán → Công nợ trả góp.' : 'Khách trả đủ thì bấm Thanh toán; trả một phần là tiền cọc, bấm Lưu đơn cọc.') : 'Hóa đơn bán đồ ghi vào mục Hóa đơn, hàng xuất từ Kho phụ tùng (hết thì Kho quà tặng).'}</p>
         </aside>
+      </div>
+      {/* W49: điện thoại — thanh tổng tiền dính đáy, bấm "Thanh toán" là cuộn thẳng xuống phần trả tiền (khỏi vuốt). */}
+      <div className={`sale-sticky${payInView ? ' hide' : ''}`}>
+        <span className="small muted">{car ? 'Đơn xe' : 'Hóa đơn'}</span>
+        <strong>{fmtMoney(total.toString())}</strong>
+        <span className="spacer" />
+        <Button onClick={() => document.querySelector('.sale-pay')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Trả tiền ↓</Button>
       </div>
     </Page>
   );
@@ -1094,6 +1279,43 @@ function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
   );
 }
 
+/** W47: đổi trả thẳng ↔ trả góp, đơn vị, số tiền trên đơn chưa giao (VD ngân hàng duyệt vay khác dự kiến). */
+function ChangeInstallment({ sale, busy, run }: { sale: VehicleSale; busy: boolean; run: (label: string, f: () => Promise<unknown>) => Promise<boolean> }) {
+  const init = (): InstallmentDraft => ({ on: sale.paymentMode === 'installment', financeCompanyId: sale.financeCompanyId ?? '', amount: sale.paymentMode === 'installment' ? (sale.financeAmount ?? '') : '', contractNo: sale.financeContractNo ?? '' });
+  const [d, setD] = useState<InstallmentDraft>(init);
+  const [editing, setEditing] = useState(false);
+  const rest = BigInt(sale.total) - BigInt(sale.paid);
+  if (!editing)
+    return (
+      <div className="card row">
+        <span>{sale.paymentMode === 'installment' ? `Đơn trả góp qua ${sale.financeCompanyName ?? ''}.` : 'Đơn trả thẳng.'}</span>
+        <Button kind="secondary" onClick={() => (setD(init()), setEditing(true))}>
+          Đổi cách trả
+        </Button>
+      </div>
+    );
+  return (
+    <div className="card stack">
+      <h2>Đổi cách trả</h2>
+      <InstallmentBox value={d} onChange={setD} rest={rest > 0n ? rest : 0n} />
+      <div className="row">
+        <Button kind="secondary" onClick={() => setEditing(false)}>
+          Bỏ qua
+        </Button>
+        <Button
+          busy={busy}
+          disabled={d.on && (!d.financeCompanyId || !d.amount || BigInt(d.amount) <= 0n)}
+          onClick={async () => {
+            if (await run('Đã đổi cách trả.', () => api(`/vehicle-sales/${sale.id}/installment`, { body: { installment: installmentBody(d) ?? null } }))) setEditing(false);
+          }}
+        >
+          Lưu
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function VehicleSaleDetail({ id }: { id: string }) {
   const { can } = useSession();
   const r = useApi<VehicleSale>(`/vehicle-sales/${id}`);
@@ -1170,7 +1392,17 @@ export function VehicleSaleDetail({ id }: { id: string }) {
           <strong>{fmtMoney(s.total)}</strong>
           <span>Đã thu</span>
           <span>{fmtMoney(s.paid)}</span>
-          <span>Còn thu</span>
+          {s.paymentMode === 'installment' && (
+            <>
+              <span>Trả góp</span>
+              <span>
+                {s.financeCompanyName} trả <strong>{fmtMoney(s.financeAmount ?? '0')}</strong>
+                {s.financeContractNo ? ` · HĐ ${s.financeContractNo}` : ''}
+                {s.status === 'delivered' ? ` · đã về ${fmtMoney(s.financeCollected ?? '0')}` : ' · ghi công nợ khi giao xe'}
+              </span>
+            </>
+          )}
+          <span>{s.paymentMode === 'installment' ? 'Khách còn phải trả' : 'Còn thu'}</span>
           <strong>{fmtMoney(s.due)}</strong>
           {s.dueDate && (
             <>
@@ -1262,6 +1494,8 @@ export function VehicleSaleDetail({ id }: { id: string }) {
         </div>
       )}
 
+      {open && can('vehicle_sale.update') && <ChangeInstallment sale={s} busy={busy} run={run} />}
+
       {s.status === 'ordered' && can('vehicle_sale.update') && (
         <div className="card stack">
           <h2>Ghép số khung</h2>
@@ -1274,7 +1508,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
 
       {open && can('vehicle_sale.cancel') && (
         <details className="card">
-          <summary>Hủy đơn</summary>
+          <summary className="danger">Hủy đơn</summary>
           <div className="stack">
             <Textarea placeholder="Lý do hủy" value={reason} onChange={(e) => setReason(e.target.value)} />
             <label className="row">

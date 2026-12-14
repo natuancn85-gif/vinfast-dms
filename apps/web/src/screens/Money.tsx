@@ -122,7 +122,7 @@ function CashBook() {
         can('cashbook.create') && (
           <>
             <Button onClick={() => setOpen('thu')}>+ Phiếu thu</Button>
-            <Button onClick={() => setOpen('chi')}>+ Phiếu chi</Button>
+            <Button kind="secondary" onClick={() => setOpen('chi')}>+ Phiếu chi</Button>
           </>
         )
       }

@@ -292,6 +292,35 @@ export const saleReturnDto = z.object({
 
 // ---------------------------------------------------------------- T08 bán xe
 export const vehiclePayDto = payLineDto;
+/** W47: trả góp trên đơn xe. */
+export const installmentDto = z.object({
+  financeCompanyId: z.string().uuid(),
+  amount: z.string().regex(/^[1-9]\d{0,14}$/, 'Số tiền trả góp là số đồng lớn hơn 0, không dấu chấm'),
+  contractNo: z.string().trim().max(60).optional(),
+});
+export type InstallmentIn = z.infer<typeof installmentDto>;
+/** W47: đổi trả thẳng ↔ trả góp trên đơn chưa giao. */
+export const setInstallmentDto = z.object({ installment: installmentDto.nullable() });
+export const financeCompanyDto = z.object({
+  name: z.string().trim().min(2).max(120),
+  phone: z.string().trim().max(30).optional(),
+  note: z.string().trim().max(300).optional(),
+  active: z.boolean().default(true),
+});
+/** W47: phiếu tiền đơn vị trả góp chuyển về, chia vào từng xe. Tổng các dòng phải bằng số tiền về. */
+export const financeReceiptDto = z.object({
+  financeCompanyId: z.string().uuid(),
+  amount: z.string().regex(/^[1-9]\d{0,14}$/, 'Số tiền là số đồng lớn hơn 0, không dấu chấm'),
+  bankRef: z.string().trim().min(6).max(60),
+  bankAccountId: z.string().uuid().optional(),
+  receivedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  note: z.string().trim().max(300).optional(),
+  lines: z
+    .array(z.object({ vehicleSaleId: z.string().uuid(), amount: z.string().regex(/^[1-9]\d{0,14}$/, 'Số tiền từng xe lớn hơn 0') }))
+    .min(1)
+    .max(100),
+});
+export type FinanceReceiptIn = z.infer<typeof financeReceiptDto>;
 export const vehicleAttachmentDto = z.object({ ref: z.string().regex(/^photo:[0-9a-f-]{36}$/), name: z.string().trim().min(1).max(120) });
 export const createVehicleSaleDto = z.object({
   customerId: z.string().uuid(),
@@ -324,6 +353,8 @@ export const createVehicleSaleDto = z.object({
   priceBookId: z.string().uuid().optional(),
   /** W34: người bán (nhân viên chốt khách); trống = người đang đăng nhập. */
   sellerId: z.string().uuid().optional(),
+  /** W47: trả góp: đơn vị trả góp + số tiền đơn vị đó trả cho đại lý. Không có = trả thẳng. */
+  installment: installmentDto.optional(),
 });
 export const handoverDto = z.object({
   checklist: z.array(z.string().trim().min(1).max(100)).min(1).max(50),
@@ -470,6 +501,8 @@ export const vfPaymentDto = z.object({
   txnDate: ymd.optional(),
   bankRef: z.string().trim().max(100).optional(),
   note: z.string().trim().max(300).optional(),
+  /** Phiếu xin duyệt đã được duyệt (trả tiền VinFast cần quản lý / chủ đại lý duyệt). */
+  approvalId: z.string().uuid().optional(),
   lines: z
     .array(
       z.object({
@@ -598,3 +631,6 @@ export const supplierDto = z.object({
 });
 export type SupplierIn = z.infer<typeof supplierDto>;
 export const cashCategoryDto = z.object({ direction: z.enum(['in', 'out']), name: z.string().trim().min(2).max(80), affectPnl: z.boolean().default(true) });
+
+/** W45: hủy phiếu nhập hàng / phiếu xuất (đảo chứng từ), bắt buộc ghi lý do. */
+export const cancelStockDocDto = z.object({ reason: z.string().trim().min(3, 'Ghi lý do hủy (ít nhất 3 chữ)').max(300) });

@@ -1,8 +1,8 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Db } from '@vin/db';
-import { BRANCH_MEMBER, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
+import { branches, type Db } from '@vin/db';
+import { BRANCH_MEMBER, cancelStockDocDto, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -12,9 +12,9 @@ import { companyOf } from '../../catalog/index.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { audit, AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
-import { companyWarehouses, createWarehouseAll, itemCard, itemStockAll, warehouseTypes, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
-import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
-import { createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
+import { companyWarehouses, createWarehouseAll, itemCard, itemStockAll, partsStockAll, warehouseTypes, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
+import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, returnTransferRemainder, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
+import { cancelStockIssue, createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const receiveDto = z.object({ serials: z.array(z.string().trim().min(3).max(40)).max(500).default([]), partial: z.object({ reason: z.string().trim().max(300) }).optional(),
@@ -105,6 +105,15 @@ export class InventoryController {
     const code = String(productCode ?? '').trim();
     if (!code) throw new DomainError('VALIDATION_FAILED', 'Thiếu mã hàng.');
     return itemStockAll(this.db, await companyOf(this.db, req.branchId), code);
+  }
+
+  /** GET /api/v1/inventory/parts-stock — W46: màn Tìm phụ tùng: mọi mã phụ tùng / phụ kiện / hàng ngoài, tồn ở từng chi nhánh, chi nhánh cùng cửa hàng. */
+  @Get('parts-stock')
+  @Can('product.view', 'stock.view')
+  async partsStock(@Req() req: Req) {
+    const companyId = await companyOf(this.db, req.branchId);
+    const list = await this.db.select({ branchId: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId)).orderBy(branches.name);
+    return { branches: list, items: await partsStockAll(this.db, companyId) };
   }
 
   /** GET /api/v1/inventory/serials/:serial — thẻ xe/pin: thông tin DMS, đang ở kho nào, lịch sử. */
@@ -227,6 +236,14 @@ export class InventoryController {
     return listStockIssues(this.db, req.branchId, kind === 'scrap' ? 'scrap' : 'internal', q);
   }
 
+  /** POST /api/v1/inventory/issues/:id/cancel (Idempotency-Key) — W45: hủy phiếu xuất (đảo chứng từ, hàng về lại kho). */
+  @Post('issues/:id/cancel')
+  @Can('issue.cancel')
+  cancelIssue(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const dto = parseBody(cancelStockDocDto, body);
+    return cancelStockIssue(this.db, this.engine, { key: idempotencyKey(req.headers), issueId: id, branchId: req.branchId, reason: dto.reason, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
   /** POST /api/v1/inventory/issues (Idempotency-Key) — W28: tạo phiếu xuất dùng nội bộ / xuất hủy, trừ kho ngay. */
   @Post('issues')
   @Can('issue.internal', 'issue.scrap')
@@ -256,6 +273,14 @@ export class InventoryController {
     return receiveTransfer(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, scanned: b.serials, partial: b.partial, parts: b.parts, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
+  /** POST /api/v1/inventory/transfers/:id/return (Idempotency-Key) {reason} — bên gửi nhận lại phần còn ở kho Đang chuyển (kiểm tra 13/12). */
+  @Post('transfers/:id/return')
+  @Can('transfer.cancel')
+  returnRemainder(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const b = parseBody(z.object({ reason: z.string().trim().min(5).max(300) }), body ?? {});
+    return returnTransferRemainder(this.db, this.engine, { transferId: id, key: idempotencyKey(req.headers), branchId: req.branchId, reason: b.reason, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
   /** GET /api/v1/inventory/counts/due?warehouseId= — hôm nay đếm kệ nào, mã nào. */
   @Get('counts/due')
   @Can('count.view')
@@ -282,8 +307,11 @@ export class InventoryController {
   /** PUT /api/v1/inventory/counts/:id/entries — ghi số đếm / danh sách xe đã quét. */
   @Put('counts/:id/entries')
   @Can('count.create')
-  record(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return recordCount(this.db, { id, branchId: req.branchId, entry: parseBody(countEntryDto, body) });
+  async record(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const lines = await recordCount(this.db, { id, branchId: req.branchId, entry: parseBody(countEntryDto, body) });
+    // Kiểm tra 13/12 (vòng 2, lỗi 8): kiểm mù thì lệnh lưu số đếm cũng không trả số tồn hệ thống (trước chỉ che ở lệnh xem).
+    if (await this.auth.can(req.user.id, req.branchId, 'count.view_stock')) return lines;
+    return lines.filter((l) => l.countedQty !== null).map(({ expectedQty: _e, ...l }) => l);
   }
 
   /** POST /api/v1/inventory/counts/:id/submit — gửi; lệch thì chờ quản lý duyệt. */

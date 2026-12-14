@@ -217,4 +217,20 @@ describe.skipIf(!TEST_DB_URL)('W41: Cài đặt: lịch sử thao tác, thiết 
     const h = await call('chu41', 'GET', '/settings/history?features=org');
     expect(h.body.rows.map((r: { detail: string }) => r.detail).join('\n')).toContain('Khóa sổ');
   });
+
+  it('W45 (kiểm tra vòng 3, lỗi 10): chủ đại lý không thấy chi nhánh, nhân viên, lịch sử của công ty khác trên cùng máy chủ', async () => {
+    const co = (await pool.query(`insert into companies (tax_code, name) values ('0000000045', 'Công ty giả khác') returning id`)).rows[0].id;
+    const br = (await pool.query(`insert into branches (company_id, dms_dealer_code, name) values ($1, 'NGIA45', 'Chi nhánh công ty khác') returning id`, [co])).rows[0].id;
+    const u = (await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ('nguoikhac45', 'Người công ty khác', 'x', false) returning id`)).rows[0].id;
+    await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = 'sales'`, [u, br]);
+    await pool.query(`insert into audit_log (actor, action, entity, entity_id, user_id, branch_id, after) values ('nguoikhac45', 'create', 'customers', null, $1, $2, '{"name":"khach cong ty khac 45"}')`, [u, br]);
+    await pool.query(`insert into audit_log (actor, action, entity, entity_id, user_id, after) values ('nguoikhac45', 'login', 'users', $1::text, $1::uuid, '{}')`, [u]);
+    const meta = (await call('chu41', 'GET', '/settings/history/meta')).body;
+    expect(meta.branches.map((b: { id: string }) => b.id)).not.toContain(br);
+    expect(meta.users.map((x: { username: string }) => x.username)).not.toContain('nguoikhac45');
+    const h = await call('chu41', 'GET', '/settings/history?limit=5000');
+    expect(h.body.rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(h.body.rows)).not.toContain('nguoikhac45');
+    expect((await call('chu41', 'GET', `/settings/history?branches=${br}`)).status).toBe(403);
+  });
 });

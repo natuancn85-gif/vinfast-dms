@@ -100,7 +100,10 @@ export async function previewVehicles(db: Db, p: { branchId: string; warehouseId
     const [d] = await db.select({ price: dmsDeliveryOrderLines.wholesalePrice }).from(dmsDeliveryOrderLines).where(eq(dmsDeliveryOrderLines.vin, s.vin)).orderBy(desc(dmsDeliveryOrderLines.updatedAt)).limit(1);
     // W23: giá trên DO bằng 0 coi như không có giá (không nhập xe giá vốn 0).
     const doPrice = d?.price && new Decimal(d.price).gt(0) ? d.price : null;
-    const cost = input.get(s.vin) ?? doPrice;
+    // Kiểm tra 13/12 (vòng 5, lỗi 7): có giá trên đơn giao hàng DMS thì dùng giá đó; giá gõ tay chỉ cho xe không có giá DO
+    // (trước: giá gõ tay đè giá DO → gõ 1 triệu cho xe 30 triệu, lãi gộp ảo).
+    const typed = doPrice ? undefined : input.get(s.vin);
+    const cost = doPrice ?? typed;
     if (!cost) {
       errors.push({ vin: s.vin, message: `Xe ${s.vin}: không có giá trên đơn giao hàng DMS, gõ giá vốn.` });
       continue;
@@ -110,7 +113,7 @@ export async function previewVehicles(db: Db, p: { branchId: string; warehouseId
       errors.push({ vin: s.vin, message: `Xe ${s.vin}: giá vốn ${new Decimal(cost).toFixed(0)}đ quá thấp, kiểm lại số đã gõ.` });
       continue;
     }
-    rows.push({ vin: s.vin, productCode: s.productCode, productName: s.productName, cost: new Decimal(cost).toFixed(0), costFrom: input.has(s.vin) ? 'input' : 'dms_do' });
+    rows.push({ vin: s.vin, productCode: s.productCode, productName: s.productName, cost: new Decimal(cost).toFixed(0), costFrom: typed ? 'input' : 'dms_do' });
   }
   const value = rows.reduce((s, r) => s.plus(r.cost), new Decimal(0));
   return savePreview(db, { branchId: p.branchId, kind: 'vehicles', warehouseId: p.warehouseId, rows, errors, summary: { vehicles: rows.length, alreadyInStock: skipped, value: value.toFixed(0) }, userId: p.userId });
@@ -208,10 +211,12 @@ export async function postOpening(db: Db, engine: PostingEngine, p: { id: string
           created++;
         }
         const d = new Decimal(r.debt);
+        // Kiểm tra 13/12 (vòng 5, lỗi 1): phiếu đảo (hủy đầu kỳ) cũng mang ghi chú này và ở trạng thái posted → phải loại ra,
+        // không thì hủy rồi nhập lại là bỏ qua hết nợ.
         // W40 (Gemini vòng 9): nợ khách KiotViet là nợ chung công ty → file khách của chi nhánh thứ hai không ghi lại nợ đầu kỳ đã ghi.
         if (!d.isZero()) {
           const [had] = await tx.execute<{ n: number }>(
-            sql`select count(*)::int n from money_ledger l join documents x on x.id = l.doc_id where l.partner = ${id} and l.account in ('ar_customer', 'customer_deposit') and l.memo like '%đầu kỳ (KiotViet)%' and x.status = 'posted'`,
+            sql`select count(*)::int n from money_ledger l join documents x on x.id = l.doc_id where l.partner = ${id} and l.account in ('ar_customer', 'customer_deposit') and l.memo like '%đầu kỳ (KiotViet)%' and x.status = 'posted' and x.reverses_id is null`,
           ).then((x) => x.rows);
           if (had && had.n > 0) {
             debtSkipped++;

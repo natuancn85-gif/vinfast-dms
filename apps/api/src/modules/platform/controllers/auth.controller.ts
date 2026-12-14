@@ -13,7 +13,7 @@ export class AuthController {
   /** POST /api/v1/auth/login */
   @Public()
   @Post('login')
-  login(@Body() body: unknown, @Req() req: { ip?: string; headers: Record<string, string | string[] | undefined> }) {
+  login(@Body() body: unknown, @Req() req: { ip?: string; socket?: { remoteAddress?: string }; headers: Record<string, string | string[] | undefined> }) {
     const b = parse(loginDto, body);
     // W34: qua Cloudflare Tunnel, địa chỉ thật nằm ở cf-connecting-ip; qua máy chủ web (vite preview) ở x-forwarded-for.
     return this.auth.login(b.username, b.password, clientIp(req));

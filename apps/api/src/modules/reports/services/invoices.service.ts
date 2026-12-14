@@ -37,6 +37,11 @@ export interface InvoiceQuery {
   vehicle?: string;
   bankRef?: string;
   limit?: number;
+  /**
+   * Có quyền xem SĐT khách. Kiểm tra 13/12 (vòng 3, lỗi 3): không có quyền thì ô tìm không khớp theo MỘT ĐOẠN số điện thoại / CCCD
+   * (gõ dần từng số sẽ dò ra số đang bị che), chỉ khớp khi gõ đủ số — như ô tìm khách (W43).
+   */
+  phoneOk?: boolean;
 }
 
 const like = (s: string) => `%${s.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`;
@@ -59,18 +64,22 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   if (p.methods?.length)
     conds.push(
       sql`(${sql.join(
-        p.methods.map((m) => (m === 'debt' ? sql`(i.total > i.paid and i.status <> 'cancelled')` : sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${m})`)),
+        p.methods.map((m) => (m === 'debt' ? sql`(i.total > i.paid + i.fin and i.status <> 'cancelled')` : sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${m})`)),
         sql` or `,
       )})`,
     );
   if (p.creatorId) conds.push(sql`i.cid = ${p.creatorId}::uuid`);
   if (p.status) conds.push(sql`i.status = ${p.status}`);
-  if (p.method === 'debt') conds.push(sql`i.total > i.paid and i.status <> 'cancelled'`);
+  if (p.method === 'debt') conds.push(sql`i.total > i.paid + i.fin and i.status <> 'cancelled'`);
   else if (p.method) conds.push(sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${p.method})`);
   if (p.bankAccountId) conds.push(sql`exists (select 1 from payments x where x.ref_id = i.id and x.bank_account_id = ${p.bankAccountId}::uuid)`);
   if (p.sellerId) conds.push(sql`i.uid = ${p.sellerId}::uuid`);
   add(sql`concat_ws(' ', i.no, ret.nos)`, p.no);
-  add(sql`concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.id_no, c.company_name)`, p.customer);
+  const phoneOk = p.phoneOk !== false;
+  const exact = (v: string) => v.trim().replace(/[.\s-]/g, '');
+  if (phoneOk) add(sql`concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.id_no, c.company_name)`, p.customer);
+  else if (p.customer?.trim())
+    conds.push(sql`(concat_ws(' ', c.code, c.name, c.company_name) ilike ${like(p.customer)} or c.phone = ${exact(p.customer)} or c.sub_phone = ${exact(p.customer)} or c.id_no = ${exact(p.customer)})`);
   add(sql`i.items`, p.product);
   add(sql`i.vehicle`, p.vehicle);
   add(sql`pay.refs`, p.bankRef);
@@ -78,15 +87,16 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   if (q) {
     const digits = q.replace(/[.\s,đ₫]/g, '');
     // Mã KH (KH000123) chỉ khớp khi gõ có chữ: gõ đuôi số khung không lẫn sang mã khách.
-    conds.push(sql`((${/[a-z]/i.test(q)} and c.code ilike ${like(q)}) or concat_ws(' ', i.no, ret.nos, i.title, i.items, i.vehicle, i.note, c.name, c.phone, c.sub_phone, c.id_no, c.company_name, u.full_name, pay.refs, pay.accounts, i.total::text) ilike ${like(q)}
-      or (${digits} ~ '^[0-9]{4,}$' and (i.total::text like ${digits + '%'} or c.phone like ${'%' + digits + '%'})))`);
+    conds.push(sql`((${/[a-z]/i.test(q)} and c.code ilike ${like(q)}) or concat_ws(' ', i.no, ret.nos, i.title, i.items, i.vehicle, i.note, c.name, ${phoneOk ? sql`c.phone, c.sub_phone, c.id_no,` : sql``} c.company_name, u.full_name, pay.refs, pay.accounts, i.total::text) ilike ${like(q)}
+      or (${digits} ~ '^[0-9]{4,}$' and (i.total::text like ${digits + '%'} or ${phoneOk ? sql`c.phone like ${'%' + digits + '%'}` : sql`c.phone = ${digits} or c.sub_phone = ${digits} or c.id_no = ${digits}`})))`);
   }
   const ids = p.branchIds?.length ? p.branchIds : [p.branchId];
   const inB = (col: SQL) => sql`${col} in (${sql.join(ids.map((b) => sql`${b}::uuid`), sql`, `)})`;
-  const rows = await db.execute<Record<string, string | null>>(sql`
+  const cte = sql`
     with i as (
       select 'vehicle' as kind, v.id, v.created_at as at, 'XE' || upper(substr(v.id::text, 1, 6)) as no, v.customer_id, v.salesperson_id as uid, v.created_by as cid, v.branch_id,
-        v.total, v.paid, v.status::text as status, v.discount + v.vf_discount as discount,
+        -- Kiểm tra 14/12 (vòng 18, lỗi 2): phần đơn vị trả góp trả (W47) không phải khách nợ: tách cột riêng, không tính vào "Còn nợ".
+        v.total, v.paid, v.finance_amount as fin, v.status::text as status, v.discount + v.vf_discount as discount,
         concat_ws(' · ', v.model, v.color) as title,
         concat_ws(' ', v.product_code, v.model, v.color, v.battery_service,
           (select string_agg(concat_ws(' ', e->>'productCode', e->>'name'), ' ') from jsonb_array_elements(coalesce(v.extras, '[]'::jsonb)) e)) as items,
@@ -95,39 +105,53 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
       from vehicle_sales v where ${inB(sql`v.branch_id`)}
       union all
       select 'goods', r.id, r.created_at, coalesce(d.doc_no, 'BL' || upper(substr(r.id::text, 1, 6))), r.customer_id, coalesce(r.seller_id, r.created_by), r.created_by, r.branch_id,
-        r.total, r.paid, r.status::text, r.discount,
+        r.total, r.paid, 0::numeric, r.status::text, r.discount,
         (select string_agg(l.name || case when l.qty <> 1 then ' x' || trim_scale(l.qty)::text else '' end, ', ') from retail_sale_lines l where l.sale_id = r.id),
         (select string_agg(l.product_code || ' ' || l.name, ' ') from retail_sale_lines l where l.sale_id = r.id),
         null, concat_ws(' ', r.invoice_no, r.cancel_reason)
       from retail_sales r left join documents d on d.id = r.doc_id where ${inB(sql`r.branch_id`)}
       union all
       select 'workshop', o.id, coalesce(o.closed_at, o.opened_at), o.ro_no, o.customer_id, o.advisor_id, o.advisor_id, o.branch_id,
-        coalesce(o.customer_total, o.total_amount, 0), coalesce(o.paid, 0), o.status::text,
+        coalesce(o.customer_total, o.total_amount, 0), coalesce(o.paid, 0), 0::numeric, o.status::text,
         (select coalesce(sum(l.discount), 0) from repair_order_lines l where l.ro_id = o.id and l.pay_type = 'customer'),
         concat_ws(' · ', o.service_type, o.plate_no),
         concat_ws(' ', o.service_type, o.dms_ro_no, (select string_agg(l.product_code || ' ' || l.name, ' ') from repair_order_lines l where l.ro_id = o.id)),
         concat_ws(' ', o.vin, o.plate_no),
         concat_ws(' ', o.note, o.cancel_reason)
       from repair_orders o where ${inB(sql`o.branch_id`)}
-    )
-    select i.kind, i.id, i.at, i.no, i.title, i.total::text as total, i.paid::text as paid, i.status, i.vehicle, i.discount::text as discount,
-      c.id as customer_id, c.code as customer_code, c.name as customer_name, c.phone as customer_phone, u.full_name as seller, cu.full_name as creator, b.name as branch_name, ret.nos as return_nos,
-      pay.cash::text as cash, pay.bank::text as bank, pay.refs, pay.accounts
+    )`;
+  const from = sql`
     from i
     left join customers c on c.id = i.customer_id
     left join users u on u.id = i.uid
     left join users cu on cu.id = i.cid
     left join branches b on b.id = i.branch_id
-    left join lateral (select string_agg(d.doc_no, ', ' order by d.created_at) as nos from documents d where d.doc_type = 'TH' and i.kind = 'goods' and d.payload->>'saleId' = i.id::text) ret on true
+    left join lateral (select string_agg(d.doc_no, ', ' order by d.created_at) as nos,
+        coalesce(sum((select coalesce(sum(ml.amount), 0) from money_ledger ml where ml.doc_id = d.id and ml.account in ('revenue_retail', 'vat_output'))), 0) as amt
+      from documents d where d.doc_type = 'TH' and i.kind = 'goods' and d.payload->>'saleId' = i.id::text) ret on true
     left join lateral (
       select coalesce(sum(x.amount) filter (where x.method = 'cash' and x.direction = 'in'), 0) - coalesce(sum(x.amount) filter (where x.method = 'cash' and x.direction = 'out'), 0) as cash,
         coalesce(sum(x.amount) filter (where x.method = 'bank' and x.direction = 'in'), 0) - coalesce(sum(x.amount) filter (where x.method = 'bank' and x.direction = 'out'), 0) as bank,
         string_agg(distinct x.bank_ref, ' ') as refs,
         string_agg(distinct concat_ws(' ', a.bank_name, a.account_no), ', ') filter (where a.id is not null) as accounts
       from payments x left join bank_accounts a on a.id = x.bank_account_id where x.ref_id = i.id) pay on true
-    where ${sql.join(conds, sql` and `)}
+    where ${sql.join(conds, sql` and `)}`;
+  const limit = Math.min(Math.max(p.limit ?? 200, 1), 500);
+  const rows = await db.execute<Record<string, string | null>>(sql`${cte}
+    select i.kind, i.id, i.at, i.no, i.title, i.total::text as total, i.paid::text as paid, i.fin::text as financed, i.status, i.vehicle, i.discount::text as discount,
+      c.id as customer_id, c.code as customer_code, c.name as customer_name, c.phone as customer_phone, u.full_name as seller, cu.full_name as creator, b.name as branch_name, ret.nos as return_nos, ret.amt::text as returned,
+      pay.cash::text as cash, pay.bank::text as bank, pay.refs, pay.accounts
+    ${from}
     order by i.at desc
-    limit ${Math.min(Math.max(p.limit ?? 200, 1), 500)}`);
+    limit ${limit}`);
+  // Kiểm tra 13/12 (vòng 3, lỗi 8): dòng tổng tính trên TOÀN BỘ hóa đơn khớp bộ lọc, không chỉ các dòng đang hiện (tối đa 500).
+  // Lỗi 6: trừ phần khách đã trả hàng khỏi tổng và khỏi "còn nợ".
+  const agg = (
+    await db.execute<Record<string, string | null>>(sql`${cte}
+    select count(*)::text as n, coalesce(sum(i.total), 0)::text as total, coalesce(sum(i.discount), 0)::text as discount, coalesce(sum(i.paid), 0)::text as paid,
+      coalesce(sum(ret.amt), 0)::text as returned, coalesce(sum(greatest(0, i.total - i.paid - i.fin - coalesce(ret.amt, 0))), 0)::text as due
+    ${from} and i.status <> 'cancelled'`)
+  ).rows[0]!;
   const list = rows.rows.map((r) => ({
     kind: r.kind as 'vehicle' | 'goods' | 'workshop',
     id: r.id!,
@@ -143,7 +167,11 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
     creator: r.creator,
     branchName: r.branch_name,
     returnNos: r.return_nos,
+    /** Tiền hàng khách đã trả lại (chứng từ TH). */
+    returned: new Decimal(r.returned ?? '0').toFixed(0),
     paid: new Decimal(r.paid ?? '0').toFixed(0),
+    /** W47: phần đơn vị trả góp trả (không phải khách nợ). */
+    financed: new Decimal(r.financed ?? '0').toFixed(0),
     cash: new Decimal(r.cash ?? '0').toFixed(0),
     bank: new Decimal(r.bank ?? '0').toFixed(0),
     status: r.status!,
@@ -154,16 +182,19 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
     bankRefs: r.refs,
     accounts: r.accounts,
   }));
-  const live = list.filter((x) => x.status !== 'cancelled');
+  const D = (v: string | null | undefined) => new Decimal(v ?? '0');
   return {
     rows: list,
+    /** Còn hóa đơn khớp bộ lọc chưa hiện (danh sách cắt ở `limit` dòng); dòng tổng vẫn tính đủ. */
+    truncated: Number(agg.n) > list.filter((x) => x.status !== 'cancelled').length && list.length >= limit,
     summary: {
-      count: live.length,
-      total: live.reduce((s, x) => s.plus(x.total), new Decimal(0)).toFixed(0),
-      gross: live.reduce((s, x) => s.plus(x.gross), new Decimal(0)).toFixed(0),
-      discount: live.reduce((s, x) => s.plus(x.discount), new Decimal(0)).toFixed(0),
-      paid: live.reduce((s, x) => s.plus(x.paid), new Decimal(0)).toFixed(0),
-      due: live.reduce((s, x) => s.plus(Decimal.max(0, new Decimal(x.total).minus(x.paid))), new Decimal(0)).toFixed(0),
+      count: Number(agg.n),
+      total: D(agg.total).minus(D(agg.returned)).toFixed(0),
+      gross: D(agg.total).plus(D(agg.discount)).toFixed(0),
+      discount: D(agg.discount).toFixed(0),
+      returned: D(agg.returned).toFixed(0),
+      paid: D(agg.paid).toFixed(0),
+      due: D(agg.due).toFixed(0),
     },
   };
 }

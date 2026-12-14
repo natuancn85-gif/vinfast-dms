@@ -1,6 +1,6 @@
 /**
  * W45: trên điện thoại mỗi dòng bảng thành một thẻ, mỗi ô có nhãn cột đứng trước (CSS `td::before { content: attr(data-label) }`).
- * Nhiều bảng chưa gắn data-label: tự lấy chữ tiêu đề cột (th) điền vào, cho mọi bảng .table, kể cả bảng vẽ sau.
+ * Nhiều bảng chưa gắn data-label: tự lấy chữ tiêu đề cột (th) điền vào, cho mọi bảng .table (và giỏ hàng .cart, W49), kể cả bảng vẽ sau.
  */
 export function labelTable(table: HTMLTableElement) {
   const head = table.tHead?.rows[0];
@@ -24,7 +24,7 @@ export function startTableLabels(root: HTMLElement = document.body): () => void 
   let queued = false;
   const run = () => {
     queued = false;
-    root.querySelectorAll<HTMLTableElement>('table.table').forEach(labelTable);
+    root.querySelectorAll<HTMLTableElement>('table.table, table.cart').forEach(labelTable);
   };
   const obs = new MutationObserver(() => {
     if (queued) return;

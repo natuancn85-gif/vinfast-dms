@@ -6,6 +6,7 @@
  * chung mọi kho; phiếu chỉ trừ số ở chi nhánh chuyển, cộng ở chi nhánh nhận. Lưu tạm (chưa trừ kho) / Hoàn thành (xuất kho).
  * W28: người giao, người nhận, chứng từ kèm; bên nhận quét nhận (W18/W23: nhận thiếu, nhận tiếp).
  */
+import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DocInput, DocLinks } from '../components/Docs';
 import { Queued } from '../components/QueueResult';
@@ -342,10 +343,10 @@ export function Transfers() {
         <div>
           <div className="row">
             <div className="inv-search">
-              <span aria-hidden>⌕</span>
+              <Search size={18} strokeWidth={1.75} aria-hidden />
               <input aria-label="Tìm phiếu chuyển" placeholder="Theo mã phiếu chuyển, mã / tên hàng, số khung, chi nhánh, người giao, ghi chú…" value={text} onChange={(e) => setText(e.target.value)} />
               <button type="button" aria-label="Tìm theo điều kiện" title="Tìm theo điều kiện" className={adv ? 'on' : ''} onClick={() => setAdv((a) => !a)}>
-                ⚙
+                <SlidersHorizontal size={18} strokeWidth={1.75} aria-hidden />
               </button>
             </div>
             {can('transfer.create') && (
@@ -446,11 +447,26 @@ export function Transfers() {
 
 /** Chi tiết một phiếu: thông tin, dòng hàng; bên nhận nhận hàng; phiếu tạm mở để sửa / hoàn thành. */
 function TransferDetail({ id, onChange }: { id: string; onChange: () => void }) {
-  const { branch } = useSession();
+  const { branch, can } = useSession();
+  const [err, setErr] = useState<Error | null>(null);
   const r = useApi<Detail>(`/inventory/transfers/${id}`);
   if (!r.data) return <ErrorBox error={r.error} onRetry={r.reload} />;
   const t = r.data;
   const incoming = t.status === 'in_transit' && t.toBranchId === branch?.branchId;
+  /** Kiểm tra 13/12: bên gửi nhận lại phần hàng còn treo ở "Đang chuyển" (bên nhận không nhận / nhận thiếu). */
+  const outgoing = t.status === 'in_transit' && t.fromBranchId === branch?.branchId && can('transfer.cancel');
+  const takeBack = async () => {
+    const reason = window.prompt('Lý do nhận lại hàng chưa tới (ít nhất 5 ký tự):');
+    if (!reason || reason.trim().length < 5) return;
+    setErr(null);
+    try {
+      await api(`/inventory/transfers/${id}/return`, { body: { reason: reason.trim() }, idempotencyKey: crypto.randomUUID() });
+      r.reload();
+      onChange();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
   return (
     <div className="stack">
       <div className="tf-info">
@@ -499,6 +515,14 @@ function TransferDetail({ id, onChange }: { id: string; onChange: () => void }) 
           <Button onClick={() => navigate(`/transfers/${t.id}`)}>Mở phiếu tạm</Button>
         </div>
       )}
+      {outgoing && (
+        <div className="row">
+          <Button kind="secondary" onClick={() => void takeBack()}>
+            Nhận lại hàng chưa tới
+          </Button>
+        </div>
+      )}
+      <ErrorBox error={err} />
       {incoming && <Incoming t={{ ...t, lines: t.rawLines, status: 'in_transit', shipDocNo: t.code }} onDone={() => (r.reload(), onChange())} />}
     </div>
   );
@@ -539,7 +563,7 @@ export function TransferEditor({ id }: { id?: string }) {
   const stock = useApi<{ productCode: string; qty: string; serials: string[]; value?: string }[]>(canEdit && fromWh ? '/inventory/stock' : null, { warehouseId: fromWh });
   const codes = lines.map((l) => l.productCode).join(',');
   const recv = useApi<Record<string, string>>(canEdit && toBranch && codes ? '/inventory/transfers/stock' : null, { branchId: toBranch, kind, codes });
-  const people = useApi<{ id: string; name: string; username: string }[]>(canEdit && toBranch ? '/inventory/branch-users' : null, { branchId: toBranch });
+  const people = useApi<{ id: string; name: string }[]>(canEdit && toBranch ? '/inventory/branch-users' : null, { branchId: toBranch });
   const stockOf = (c: string) => stock.data?.find((s) => s.productCode === c);
   const costOf = (c: string) => {
     const s = stockOf(c);
@@ -767,7 +791,7 @@ export function TransferEditor({ id }: { id?: string }) {
                 <option value="">Chọn người nhận</option>
                 {(people.data ?? []).map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} ({u.username})
+                    {u.name}
                   </option>
                 ))}
               </Select>

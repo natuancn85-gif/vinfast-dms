@@ -34,6 +34,7 @@ describe.skipIf(!TEST_DB_URL)('T11: bảo hành W1', () => {
     for (const [user, role] of [
       ['covngia', 'service_advisor'],
       ['quanlygia', 'manager'],
+      ['chugia', 'owner'],
     ]) {
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
       await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, env.hb.branchId, role]);
@@ -64,7 +65,7 @@ describe.skipIf(!TEST_DB_URL)('T11: bảo hành W1', () => {
     app.setGlobalPrefix('api/v1');
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
-    for (const n of ['covngia', 'quanlygia']) {
+    for (const n of ['covngia', 'quanlygia', 'chugia']) {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
@@ -88,7 +89,11 @@ describe.skipIf(!TEST_DB_URL)('T11: bảo hành W1', () => {
   const sync = () => env.db.transaction((tx) => syncWarrantyAlerts(tx, env.hb.branchId, new Date()));
 
   it('hạn bảo hành theo ngày giao xe và chính sách mẫu xe', async () => {
+    // Kiểm tra 13/12 (vòng 4, lỗi 4): thời hạn bảo hành chỉ chủ đại lý thêm / đổi; gửi lại y nguyên thì quản lý vẫn được.
+    expect((await call('quanlygia', 'POST', '/workshop/warranty/policies', { modelPrefix: 'EH9M', months: 24, maxKm: 30000 })).body.code).toBe('NEEDS_OWNER_APPROVAL');
+    expect((await call('chugia', 'POST', '/workshop/warranty/policies', { modelPrefix: 'EH9M', months: 24, maxKm: 30000 })).status).toBe(201);
     expect((await call('quanlygia', 'POST', '/workshop/warranty/policies', { modelPrefix: 'EH9M', months: 24, maxKm: 30000 })).status).toBe(201);
+    expect((await call('quanlygia', 'POST', '/workshop/warranty/policies', { modelPrefix: 'EH9M', months: 240 })).status).toBe(403);
     expect((await call('covngia', 'GET', `/workshop/warranty/vehicles/${VIN_OK}?odometer=500`)).body.status).toBe('valid');
     expect((await call('covngia', 'GET', `/workshop/warranty/vehicles/${VIN_OK}?odometer=40000`)).body.status).toBe('expired');
     expect((await call('covngia', 'GET', `/workshop/warranty/vehicles/${VIN_OLD}`)).body.status).toBe('expired');

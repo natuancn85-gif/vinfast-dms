@@ -383,13 +383,13 @@ export function CustomerQuick({ value, onChange, draft, setDraft }: { value: Cus
 
 /** W39: chọn người phụ trách khách trong nhân viên đang làm ở chi nhánh. */
 export function OwnerPick({ value, onChange, label = 'Người phụ trách', emptyLabel = 'Chưa giao' }: { value: string; onChange: (id: string) => void; label?: string; emptyLabel?: string }) {
-  const r = useApi<{ id: string; name: string; username: string }[]>('/staff/sellers');
+  const r = useApi<{ id: string; name: string }[]>('/staff/sellers');
   return (
     <select className="input" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{emptyLabel}</option>
       {(r.data ?? []).map((u) => (
         <option key={u.id} value={u.id}>
-          {u.name} ({u.username})
+          {u.name}
         </option>
       ))}
     </select>

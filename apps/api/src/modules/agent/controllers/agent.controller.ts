@@ -52,7 +52,7 @@ export class AgentController {
   @Get('commands')
   @Can('agent.use')
   list(@Req() req: Req, @Query('status') status?: string) {
-    return listCommands(this.db, req.branchId, status);
+    return listCommands(this.db, req.branchId, status, { userId: req.user.id, can: (perm) => this.auth.can(req.user.id, req.branchId, perm) });
   }
 
   /** POST /agent/commands (Idempotency-Key) {kind, params, prompt?} — lệnh đọc chạy ngay; lệnh ghi chờ người khác duyệt. */

@@ -2,6 +2,8 @@
  * W26 — Menu dọc bên trái theo nhóm (anh dặn: 1 Tổng quan, 2 Bán hàng, 3 Kho, 4 Khách hàng, 5 Kế toán,
  * Bảo hành & sửa chữa, Claim VinFast). Mỗi mục cần một quyền ở chi nhánh đang chọn.
  */
+import { BadgeCheck, Bike, Boxes, Briefcase, IdCard, LayoutDashboard, Search, Settings, ShoppingCart, Users, Wallet, Wrench, type LucideIcon } from 'lucide-react';
+
 export interface MenuItem {
   path: string;
   label: string;
@@ -12,14 +14,15 @@ export interface MenuItem {
 }
 export interface MenuGroup {
   label: string;
-  icon: string;
+  /** W48: icon nét đều (Lucide), một bộ cho cả app — không dùng emoji (cẩm nang mục 6). */
+  icon: LucideIcon;
   items: MenuItem[];
 }
 
 export const MENU: MenuGroup[] = [
   {
     label: 'Tổng quan',
-    icon: '◧',
+    icon: LayoutDashboard,
     items: [
       { path: '/dashboard', label: 'Tổng quan bán hàng', perm: 'dashboard.view', ready: true },
       { path: '/dms', label: 'Việc DMS hôm nay (thả file)', perm: 'dms.view', ready: true },
@@ -30,7 +33,7 @@ export const MENU: MenuGroup[] = [
   {
     // W43 (anh dặn): "Bán hàng" đổi thành "Bán xe".
     label: 'Bán xe',
-    icon: '🛵',
+    icon: Bike,
     items: [
       { path: '/sales/vehicles/new', label: 'Bán xe (xe, đồ)', perm: ['vehicle_sale.create', 'invoice.create'], ready: true },
       { path: '/invoices', label: 'Hóa đơn', perm: 'invoice.view', ready: true },
@@ -38,8 +41,18 @@ export const MENU: MenuGroup[] = [
     ],
   },
   {
+    // W46 (anh dặn): menu riêng Tìm xe: chọn loại xe, màu ra số xe đang có; lọc theo nhóm.
+    label: 'Tìm xe',
+    icon: Search,
+    items: [
+      { path: '/find-car', label: 'Tìm xe trong kho', perm: 'vehicle_sale.view', mobile: true, ready: true },
+      // W46 (anh dặn): Tìm phụ tùng theo như Tìm xe.
+      { path: '/find-part', label: 'Tìm phụ tùng', perm: ['product.view', 'stock.view'], mobile: true, ready: true },
+    ],
+  },
+  {
     label: 'Sửa chữa, bảo hành',
-    icon: '🔧',
+    icon: Wrench,
     items: [
       // W32 (anh dặn): một danh sách gộp Sửa chữa + Bảo hành, có tìm, lọc; nút "+ Sửa chữa", "+ Bảo hành" mở khung lập lệnh.
       // W43 (anh dặn): bấm "Sửa chữa, bảo hành" là vào lập phiếu luôn (như Bán xe), góc trên chuyển Sửa chữa / Bảo hành.
@@ -49,7 +62,7 @@ export const MENU: MenuGroup[] = [
   },
   {
     label: 'Kho',
-    icon: '▦',
+    icon: Boxes,
     items: [
       // W28 (anh dặn): Hàng hóa, Thiết lập giá, Chuyển chi nhánh, Kiểm kho, Xuất dùng nội bộ, Xuất hủy. Thẻ kho, quét số khung giữ lại.
       { path: '/catalog', label: 'Hàng hóa', perm: 'product.view', ready: true },
@@ -64,16 +77,17 @@ export const MENU: MenuGroup[] = [
   },
   {
     label: 'Mua hàng',
-    icon: '🛒',
+    icon: ShoppingCart,
     items: [
-      { path: '/suppliers', label: 'Nhà cung cấp', perm: 'supplier.view', ready: true },
-      { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase_order.view', ready: true },
+      // W48: anh dặn bấm Mua hàng mở thẳng Nhập hàng; thứ tự Nhập hàng, Đặt hàng, Nhà cung cấp.
       { path: '/receiving', label: 'Nhập hàng', perm: 'receipt.view', mobile: true, ready: true },
+      { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase_order.view', ready: true },
+      { path: '/suppliers', label: 'Nhà cung cấp', perm: 'supplier.view', ready: true },
     ],
   },
   {
     label: 'Khách hàng',
-    icon: '☺',
+    icon: Users,
     items: [
       { path: '/customers', label: 'Khách hàng', perm: 'customer.view', ready: true },
       { path: '/online-leads', label: 'Khách để lại thông tin trên web', perm: 'lead.view', mobile: true, ready: true },
@@ -81,25 +95,26 @@ export const MENU: MenuGroup[] = [
   },
   {
     label: 'Kế toán',
-    icon: '₫',
+    icon: Wallet,
     items: [
       { path: '/cash', label: 'Thu ngân, ca', perm: 'shift.open', mobile: true, ready: true },
       { path: '/money', label: 'Sổ quỹ, công nợ khách', perm: 'cashbook.view', ready: true },
       { path: '/bank-accounts', label: 'Tài khoản ngân hàng', perm: ['report.bank', 'bank_account.update'], ready: true },
       { path: '/vf-ledger', label: 'Công nợ VinFast', perm: 'vf_ledger.view', ready: true },
+      { path: '/installments', label: 'Công nợ trả góp', perm: 'finance.view', ready: true },
       { path: '/reports/daily', label: 'Báo cáo cuối ngày', perm: 'report.daily', ready: true },
       { path: '/morning', label: 'Báo sáng', perm: 'report.morning', ready: true },
     ],
   },
   {
     label: 'Claim VinFast',
-    icon: '⇪',
+    icon: BadgeCheck,
     items: [{ path: '/claims', label: 'Claim VinFast, GSM, hồ sơ', perm: 'claim.view', ready: true }],
   },
   {
     // W34 (anh dặn): nhóm Nhân viên theo KiotViet.
     label: 'Nhân viên',
-    icon: '👥',
+    icon: IdCard,
     items: [
       { path: '/staff', label: 'Danh sách nhân viên', perm: 'user.view', ready: true },
       { path: '/commissions', label: 'Bảng hoa hồng', perm: 'commission.view', ready: true },
@@ -109,7 +124,7 @@ export const MENU: MenuGroup[] = [
   {
     // W41 (anh dặn): Cài đặt theo KiotViet "Thiết lập": người dùng, vai trò, lịch sử thao tác, khóa sổ.
     label: 'Cài đặt',
-    icon: '🔧',
+    icon: Settings,
     items: [
       { path: '/staff', label: 'Quản lý người dùng', perm: 'user.view', ready: true },
       { path: '/staff/roles', label: 'Vai trò, phân quyền', perm: 'user.view', ready: true },
@@ -119,7 +134,7 @@ export const MENU: MenuGroup[] = [
   },
   {
     label: 'Quản lý',
-    icon: '⚙',
+    icon: Briefcase,
     items: [
       { path: '/approvals', label: 'Chờ duyệt', perm: 'approve.manager', mobile: true, ready: true },
       { path: '/agent', label: 'Trợ lý', perm: 'agent.use', ready: true },

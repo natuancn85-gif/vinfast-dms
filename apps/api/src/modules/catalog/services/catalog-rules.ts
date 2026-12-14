@@ -43,6 +43,20 @@ export function priceDropRef<R extends PriceRow>(rows: readonly R[], branchId: s
   return ref;
 }
 
+/**
+ * Kiểm tra 13/12 (vòng 9, lỗi 2): giá CHUNG mới (mọi chi nhánh) mới hơn nên đè luôn giá riêng từng chi nhánh (`pickPrice`: giá mới nhất
+ * thắng). Mốc xét hạ giá của giá chung vì vậy = cao nhất giữa mốc giá chung và mốc của từng chi nhánh đang có giá riêng.
+ */
+export function priceDropRefWide<R extends PriceRow>(rows: readonly R[], now: Date): Money | null {
+  let ref = priceDropRef(rows, null, now);
+  for (const b of new Set(rows.map((r) => r.branchId))) {
+    if (b === null) continue;
+    const x = priceDropRef(rows, b, now);
+    if (x && (!ref || x.gt(ref))) ref = x;
+  }
+  return ref;
+}
+
 /** Mức hạ (%) so với giá tham chiếu; không hạ thì 0. */
 export function dropPct(ref: Money | null, price: Money): number {
   if (!ref || ref.isZero() || price.gte(ref)) return 0;

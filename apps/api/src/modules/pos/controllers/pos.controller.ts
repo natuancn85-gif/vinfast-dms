@@ -33,6 +33,11 @@ export class PosController {
     return createSale(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.can(req, 'approve.manager'), dto, now: new Date() });
   }
 
+  /** W41 + kiểm tra 13/12 (vòng 1, lỗi 5): tắt cờ "xem giao dịch nhân viên khác" → chỉ hóa đơn của mình. */
+  private async mineOnly(req: Req) {
+    return (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? undefined : req.user.id;
+  }
+
   private async can(req: Req, perm: string) {
     const b = (await this.auth.branchesOf(req.user.id)).find((x) => x.branchId === req.branchId);
     return !!b && hasPermission(b.permissions, perm);
@@ -48,16 +53,16 @@ export class PosController {
 
   @Get()
   @Can('invoice.view')
-  list(@Req() req: Req, @Query('day') day?: string) {
+  async list(@Req() req: Req, @Query('day') day?: string) {
     if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
-    return salesOfDay(this.db, req.branchId, day ?? vnDay(new Date()));
+    return salesOfDay(this.db, req.branchId, day ?? vnDay(new Date()), await this.mineOnly(req));
   }
 
   /** GET /api/v1/pos/sales/:id — W27: chi tiết hóa đơn bán đồ. */
   @Get(':id')
   @Can('invoice.view')
-  detail(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return saleDetail(this.db, req.branchId, id);
+  async detail(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return saleDetail(this.db, req.branchId, id, await this.mineOnly(req));
   }
 
   /** POST /api/v1/pos/sales/:id/cancel (Idempotency-Key) — hủy = chứng từ đảo, trả tiền ra ca người hủy. */

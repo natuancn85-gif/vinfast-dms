@@ -19,6 +19,7 @@ interface Summary {
   unknownColumns: string[];
   linked: number;
   alerts: { code: string; message: string }[];
+  notices?: string[];
 }
 interface Recent {
   items: { id: string; screen: string | null; dmsScreen: string | null; fileName: string; status: string; rowCount: number; errorRowCount: number; createdAt: string }[];
@@ -42,15 +43,20 @@ export function DmsToday() {
     for (const f of Array.from(files)) {
       const fd = new FormData();
       fd.append('file', f, f.name);
+      // W45 (kiểm tra vòng 5, lỗi 6): gửi kèm giờ sửa cuối của file để máy chủ nhận ra file cũ thả sau file mới.
+      if (f.lastModified) fd.append('fileModifiedAt', String(f.lastModified));
       try {
-        let s: Summary;
-        try {
-          s = await api<Summary>('/dms-imports', { body: fd });
-        } catch (e) {
-          // W21: file không có Mã đại lý thay cả bản DMS của chi nhánh → hỏi lại cho chắc.
-          if (!(e instanceof ApiError && e.code === 'DMS_BRANCH_CONFIRM') || !window.confirm(e.message)) throw e;
-          fd.append('confirmBranch', '1');
-          s = await api<Summary>('/dms-imports', { body: fd });
+        let s: Summary | undefined;
+        // W21: file không có Mã đại lý thay cả bản DMS của chi nhánh → hỏi lại. W45: file cũ hơn file đã thả → hỏi lại.
+        const asks: Record<string, string> = { DMS_BRANCH_CONFIRM: 'confirmBranch', DMS_FILE_OLDER: 'confirmOlder' };
+        for (let turn = 0; s === undefined; turn++) {
+          try {
+            s = await api<Summary>('/dms-imports', { body: fd });
+          } catch (e) {
+            const field = e instanceof ApiError && e.code ? asks[e.code] : undefined;
+            if (!field || turn >= 2 || fd.has(field) || !window.confirm((e as ApiError).message)) throw e;
+            fd.append(field, '1');
+          }
         }
         out.push({ name: f.name, ok: true, s });
       } catch (e) {
@@ -110,6 +116,9 @@ export function DmsToday() {
               )}
               {r.s.alerts.length > 0 && <span> · {r.s.alerts.length} cảnh báo mới trên Bảng lệch</span>}
               {/* W23: cột lạ (VinFast đổi mẫu) và từng dòng lỗi kèm lý do, không chỉ 5 số dòng. */}
+              {(r.s.notices ?? []).map((n) => (
+                <div key={n} className="error small">{n}</div>
+              ))}
               {r.s.unknownColumns.length > 0 && <div className="error small">Cột lạ, PM chưa đọc (VinFast có thể đã đổi mẫu file): {r.s.unknownColumns.join(', ')}</div>}
               {r.s.errorRows.length > 0 && (
                 <details>

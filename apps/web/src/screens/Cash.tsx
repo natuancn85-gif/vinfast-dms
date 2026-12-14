@@ -354,6 +354,7 @@ const SOURCE: Record<string, string> = {
   workshop: 'Lệnh xưởng',
   vehicle_sale: 'Thu tiền xe',
   vehicle_refund: 'Hoàn tiền xe',
+  finance_payment: 'Tiền trả góp về',
   debt: 'Thu nợ khách',
   expense: 'Chi phí',
   deposit_bank: 'Nộp tiền mặt vào NH',

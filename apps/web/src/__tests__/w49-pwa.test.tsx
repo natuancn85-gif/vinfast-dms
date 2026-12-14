@@ -1,4 +1,4 @@
-/** W44 (phương án 1): cài phần mềm lên điện thoại dạng PWA — manifest, biểu tượng PNG cho iPhone, service worker, camera. */
+/** W49 (phương án 1): cài phần mềm lên điện thoại dạng PWA — manifest, biểu tượng PNG cho iPhone, service worker, camera. */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,7 +11,7 @@ import { vi as t } from '@vin/shared';
 const web = (p: string) => resolve(process.cwd(), p);
 const pub = (p: string) => web(`public${p}`);
 
-describe('W44: tệp PWA', () => {
+describe('W49: tệp PWA', () => {
   const manifest = JSON.parse(readFileSync(pub('/manifest.webmanifest'), 'utf8')) as {
     display: string;
     start_url: string;
@@ -48,7 +48,7 @@ describe('W44: tệp PWA', () => {
   });
 });
 
-describe('W44: camera nói rõ lý do', () => {
+describe('W49: camera nói rõ lý do', () => {
   it('http (không https) → báo cần https', () => {
     expect(cameraError(new Error('x'), false)).toBe(t.scan.cameraNeedsHttps);
   });
@@ -59,7 +59,7 @@ describe('W44: camera nói rõ lý do', () => {
   });
 });
 
-describe('W44: khung mời cài', () => {
+describe('W49: khung mời cài', () => {
   const ua = navigator.userAgent;
   const setUa = (v: string) => Object.defineProperty(navigator, 'userAgent', { value: v, configurable: true });
   afterEach(() => {

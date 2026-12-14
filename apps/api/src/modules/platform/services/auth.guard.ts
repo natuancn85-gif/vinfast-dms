@@ -59,7 +59,8 @@ export class AuthGuard implements CanActivate {
     const rc = currentRequest();
     if (rc) Object.assign(rc, { userId: u.id, username: u.username, sessionId: claims.sid });
     // W20: mật khẩu tạm chưa đổi → chỉ được xem mình là ai và đổi mật khẩu (tải lại trang không lách được).
-    if (u.mustChangePassword && !/\/auth\/(me|change-password|logout)(\?|$)/.test(req.url ?? ''))
+    // Kiểm tra 13/12 (vòng 1, lỗi 3): chỉ xét phần đường dẫn, khớp đến hết (trước: thêm ?x=/auth/me vào đường dẫn bất kỳ là lọt).
+    if (u.mustChangePassword && !/\/api\/v1\/auth\/(me|change-password|logout)\/?$/.test((req.url ?? '').split('?')[0]!))
       throw new DomainError('PASSWORD_CHANGE_REQUIRED', 'Đổi mật khẩu tạm trước khi làm việc.', 403);
 
     const need = this.reflector.getAllAndOverride<string[] | string>(CAN_KEY, targets);

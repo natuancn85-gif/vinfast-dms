@@ -26,7 +26,11 @@ export class SuppliersController {
   @Get()
   @Can('supplier.view', 'receipt.create', 'purchase_order.create')
   async list(@Req() req: Req) {
-    return maskPhones(await listSuppliers(this.db, req.branchId), await this.canPhone(req));
+    const rows = maskPhones(await listSuppliers(this.db, req.branchId), await this.canPhone(req));
+    // Kiểm tra 13/12 (vòng 9, lỗi 3): Nợ cần trả, Tổng mua chỉ cho người được tick "Công nợ nhà cung cấp: xem" hoặc được lập phiếu chi
+    // (trước: người chỉ có quyền nhập hàng / đặt hàng mở danh sách NCC là thấy nợ từng NCC).
+    if (await this.auth.canAny(req.user.id, req.branchId, ['supplier_debt.view', 'cashbook.create'])) return rows;
+    return rows.map((r) => ({ ...r, debt: null, totalBought: null, lastAt: null }));
   }
 
   @Post()

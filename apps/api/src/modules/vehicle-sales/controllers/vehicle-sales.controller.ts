@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { createVehicleSaleDto, handoverDto, hasPermission, money, vehicleAttachmentDto, vehiclePayDto, vnDay } from '@vin/shared';
+import { createVehicleSaleDto, handoverDto, setInstallmentDto, hasPermission, money, vehicleAttachmentDto, vehiclePayDto, vnDay } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { assertSaleFields, AuthService, type CurrentUser } from '../../platform/index.js';
-import { attachToSale, sellableVehicles, vfProgramsFor, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
+import { attachToSale, sellableVehicles, sellableVehiclesAcross, vfProgramsFor, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery, setInstallment } from '../services/vehicle-sale.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
@@ -44,10 +44,15 @@ export class VehicleSalesController {
     return createVehicleSale(this.db, this.engine, { id: idempotencyKey(req.headers), branchId: req.branchId, userId: req.user.id, actor: req.user.username, canApprove: await this.canApprove(req), dto, now: new Date() });
   }
 
+  /** W41 + kiểm tra 13/12 (vòng 1, lỗi 5): tắt cờ "xem giao dịch nhân viên khác" → chỉ đơn của mình. */
+  private async mineOnly(req: Req) {
+    return (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? undefined : req.user.id;
+  }
+
   @Get()
   @Can('vehicle_sale.view')
-  list(@Req() req: Req, @Query('status') status?: string) {
-    return listVehicleSales(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, now: new Date() });
+  async list(@Req() req: Req, @Query('status') status?: string) {
+    return listVehicleSales(this.db, req.branchId, { status: status && STATUSES.has(status) ? status : undefined, now: new Date(), mineOnly: await this.mineOnly(req) });
   }
 
   /** GET /api/v1/vehicle-sales/stock?productCode= — W25: xe còn trong kho chi nhánh, chưa ghép đơn (lọc theo dòng xe + màu ở màn bán). */
@@ -55,6 +60,15 @@ export class VehicleSalesController {
   @Can('vehicle_sale.view')
   stock(@Req() req: Req, @Query('productCode') productCode?: string) {
     return sellableVehicles(this.db, req.branchId, productCode?.trim() || undefined);
+  }
+
+  /** GET /api/v1/vehicle-sales/stock-branches?branch=all|<id chi nhánh> — W46: màn Tìm xe xem xe ở các chi nhánh cùng cửa hàng. */
+  @Get('stock-branches')
+  @Can('vehicle_sale.view')
+  stockBranches(@Req() req: Req, @Query('branch') branch = 'all') {
+    const which = branch === 'all' ? 'all' : z.string().uuid().safeParse(branch).success ? branch : null;
+    if (!which) throw new DomainError('BAD_BRANCH', 'Chi nhánh không hợp lệ.');
+    return sellableVehiclesAcross(this.db, req.branchId, which);
   }
 
   /** GET /api/v1/vehicle-sales/vf-programs?productCode=&date= — W25: chương trình giảm giá VinFast áp được cho mã xe vào ngày lấy giá. */
@@ -67,8 +81,8 @@ export class VehicleSalesController {
 
   @Get(':id')
   @Can('vehicle_sale.view')
-  one(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
-    return getVehicleSale(this.db, req.branchId, id);
+  async one(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    return getVehicleSale(this.db, req.branchId, id, await this.mineOnly(req));
   }
 
   /** GET /api/v1/vehicle-sales/:id/dms-copy — bảng chép sang form Tạo mới Đơn hàng XMĐ & Pin. */
@@ -104,6 +118,13 @@ export class VehicleSalesController {
   @Can('vehicle_sale.update')
   vin(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return matchVin(this.db, { saleId: id, branchId: req.branchId, vin: parseBody(vinDto, body).vin, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/installment {installment: {...} | null} — W47: đổi trả thẳng / trả góp trên đơn chưa giao. */
+  @Post(':id/installment')
+  @Can('vehicle_sale.update')
+  installment(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return setInstallment(this.db, { saleId: id, branchId: req.branchId, actor: req.user.username, installment: parseBody(setInstallmentDto, body).installment, now: new Date() });
   }
 
   /** POST /api/v1/vehicle-sales/:id/approve — quản lý duyệt ưu đãi vượt ngưỡng (trên điện thoại). */

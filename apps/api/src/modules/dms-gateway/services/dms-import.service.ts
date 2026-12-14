@@ -43,14 +43,23 @@ export interface ImportSummary {
   /** Số chứng từ PM vừa được tự gắn mã DMS. */
   linked: number;
   alerts: Alert[];
+  /** Câu báo thêm cho người thả file (vòng 12). */
+  notices?: string[];
 }
 
 /** W40 (Gemini vòng 6): thả lại file không có Mã đại lý (chi nhánh trống) không xóa chi nhánh đã gắn của dòng cũ. */
-const keepBranch = (col: AnyPgColumn) => sql`coalesce(excluded.branch_id, ${col})`;
+/**
+ * Kiểm tra 13/12 (vòng 5, lỗi 2): file không có Mã đại lý (chi nhánh lấy theo chi nhánh người thả đang chọn, `soft`) thì KHÔNG
+ * đổi chi nhánh của dòng đã thuộc chi nhánh khác (thả nhầm file của chi nhánh A khi đang đứng ở B không kéo đơn của A sang B).
+ */
+const keepBranch = (col: AnyPgColumn, soft = false) => (soft ? sql`coalesce(${col}, excluded.branch_id)` : sql`coalesce(excluded.branch_id, ${col})`);
+
+/** Giờ Việt Nam dd/mm/yyyy hh:mm (cho câu báo file cũ). */
+const formatDateTime = (d: Date) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 
 export class DmsImportError extends Error {
   constructor(
-    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_BRANCH_CONFIRM' | 'DMS_FILE_MULTI_DEALER',
+    readonly code: 'DMS_FILE_UNKNOWN' | 'DMS_FILE_MISSING_COLUMNS' | 'DMS_FILE_BAD' | 'DMS_BRANCH_UNKNOWN' | 'DMS_BRANCH_MISMATCH' | 'DMS_BRANCH_REQUIRED' | 'DMS_BRANCH_CONFIRM' | 'DMS_FILE_MULTI_DEALER' | 'DMS_FILE_OLDER',
     message: string,
   ) {
     super(message);
@@ -104,7 +113,7 @@ export class DmsImportService {
     };
   }
 
-  async importFile(fileName: string, buf: Uint8Array, opts: { uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string; /** W21: đã xác nhận file không có Mã đại lý là của chi nhánh đang chọn. */ confirmBranch?: boolean } = {}): Promise<ImportSummary> {
+  async importFile(fileName: string, buf: Uint8Array, opts: { /** W45: giờ sửa cuối của file trên máy người thả. */ fileModifiedAt?: Date; /** W45: đã xác nhận vẫn thả file cũ hơn. */ confirmOlder?: boolean; uploadedBy?: string; screen?: string; /** Chi nhánh người dùng đang chọn. */ branchId?: string; /** W21: đã xác nhận file không có Mã đại lý là của chi nhánh đang chọn. */ confirmBranch?: boolean } = {}): Promise<ImportSummary> {
     const sha = createHash('sha256').update(buf).digest('hex');
     // Trùng file theo từng chi nhánh (W10b): thả nhầm chi nhánh (file không có cột Mã đại lý) thì vẫn thả lại được ở chi nhánh đúng.
     const same = await this.db.select().from(dmsImportBatches).where(eq(dmsImportBatches.fileSha256, sha));
@@ -172,6 +181,28 @@ export class DmsImportService {
       if (opts.branchId && branch && branch.id !== opts.branchId) {
         throw new DmsImportError('DMS_BRANCH_MISMATCH', `File này của Mã đại lý ${branch.dmsDealerCode}, khác chi nhánh đang chọn. Đổi chi nhánh rồi thả lại.`);
       }
+      // W45 (kiểm tra vòng 5, lỗi 6; anh bảo sửa): file DMS không ghi ngày xuất, nên so giờ sửa cuối của file (trình duyệt gửi kèm)
+      // với file cùng màn hình, cùng chi nhánh đã thả trước đó. File cũ hơn thì hỏi lại, không lặng lẽ đè trạng thái mới bằng trạng thái cũ.
+      if (opts.fileModifiedAt && !opts.confirmOlder) {
+        const [newer] = await tx
+          .select({ at: dmsImportBatches.fileModifiedAt, name: dmsImportBatches.fileName })
+          .from(dmsImportBatches)
+          .where(
+            and(
+              eq(dmsImportBatches.screen, parsed.screen.code),
+              branch ? eq(dmsImportBatches.branchId, branch.id) : isNull(dmsImportBatches.branchId),
+              sql`${dmsImportBatches.status} <> 'failed'`,
+              sql`${dmsImportBatches.fileModifiedAt} > ${opts.fileModifiedAt.toISOString()}::timestamptz`,
+            ),
+          )
+          .orderBy(desc(dmsImportBatches.fileModifiedAt))
+          .limit(1);
+        if (newer)
+          throw new DmsImportError(
+            'DMS_FILE_OLDER',
+            `File này (lưu lúc ${formatDateTime(opts.fileModifiedAt)}) cũ hơn file ${parsed.screen.dmsScreen} đã thả trước đó («${newer.name}», lưu lúc ${formatDateTime(newer.at!)}). Thả tiếp thì trạng thái cũ sẽ đè trạng thái mới. Vẫn thả?`,
+          );
+      }
       const errorRows = parsed.rows.filter((r) => r.errors.length).map((r) => ({ rowNo: r.rowNo, errors: r.errors }));
       const [batch] = await tx
         .insert(dmsImportBatches)
@@ -185,6 +216,7 @@ export class DmsImportService {
           errorRowCount: errorRows.length,
           notes: { missingRequired: parsed.missingRequired, unknownColumns: parsed.unknownColumns },
           uploadedBy: opts.uploadedBy ?? null,
+          fileModifiedAt: opts.fileModifiedAt ?? null,
         })
         .returning({ id: dmsImportBatches.id });
       const batchId = batch!.id;
@@ -196,7 +228,7 @@ export class DmsImportService {
       }
 
       const good = parsed.rows.filter((r) => !r.errors.length).map((r) => r.data);
-      const ctx = { tx, batchId, branchId: branch?.id ?? null };
+      const ctx = { tx, batchId, branchId: branch?.id ?? null, soft: !inFile && !parsed.dealerCode && !opts.confirmBranch };
       switch (parsed.screen.code) {
         case 'delivery_orders':
           await this.upsertDeliveryLines(ctx, good);
@@ -250,13 +282,14 @@ export class DmsImportService {
         unknownColumns: parsed.unknownColumns,
         linked: matched.linked,
         alerts: matched.alerts,
+        notices: matched.notices ?? [],
       };
     });
   }
 
   // ---------------------------------------------------------------- bản sao DMS
 
-  private async upsertDeliveryLines(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+  private async upsertDeliveryLines(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
     const uk = lineKeys();
     for (const r of rows) {
       const v = {
@@ -281,11 +314,11 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsDeliveryOrderLines).values(v).onConflictDoUpdate({ target: [dmsDeliveryOrderLines.dmsDoNo, dmsDeliveryOrderLines.lineKey], set: { ...v, branchId: keepBranch(dmsDeliveryOrderLines.branchId) } });
+      await c.tx.insert(dmsDeliveryOrderLines).values(v).onConflictDoUpdate({ target: [dmsDeliveryOrderLines.dmsDoNo, dmsDeliveryOrderLines.lineKey], set: { ...v, branchId: keepBranch(dmsDeliveryOrderLines.branchId, c.soft) } });
     }
   }
 
-  private async upsertSalesOrders(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+  private async upsertSalesOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
     for (const r of rows) {
       const v = {
         dmsSoCode: r.dmsSoCode,
@@ -308,11 +341,11 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsSalesOrders).values(v).onConflictDoUpdate({ target: dmsSalesOrders.dmsSoCode, set: { ...v, branchId: keepBranch(dmsSalesOrders.branchId) } });
+      await c.tx.insert(dmsSalesOrders).values(v).onConflictDoUpdate({ target: dmsSalesOrders.dmsSoCode, set: { ...v, branchId: keepBranch(dmsSalesOrders.branchId, c.soft) } });
     }
   }
 
-  private async upsertWorkOrders(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+  private async upsertWorkOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
     for (const r of rows) {
       const v = {
         dmsRoNo: r.dmsRoNo,
@@ -328,7 +361,7 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsWorkOrders).values(v).onConflictDoUpdate({ target: dmsWorkOrders.dmsRoNo, set: { ...v, branchId: keepBranch(dmsWorkOrders.branchId) } });
+      await c.tx.insert(dmsWorkOrders).values(v).onConflictDoUpdate({ target: dmsWorkOrders.dmsRoNo, set: { ...v, branchId: keepBranch(dmsWorkOrders.branchId, c.soft) } });
     }
   }
 
@@ -355,7 +388,7 @@ export class DmsImportService {
   }
 
   // ---------------------------------------------------------------- file thứ Hai: tiền VinFast còn nợ
-  private async upsertMoneyClaims(screen: string, c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+  private async upsertMoneyClaims(screen: string, c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
     const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
     for (const r of rows) {
       if (screen === 'warranty_claims') {
@@ -377,7 +410,7 @@ export class DmsImportService {
           reason: r.reason,
           dmsWcsNo: r.dmsWcsNo,
         };
-        await c.tx.insert(dmsWarrantyClaims).values(v).onConflictDoUpdate({ target: dmsWarrantyClaims.dmsWcNo, set: { ...v, branchId: keepBranch(dmsWarrantyClaims.branchId) } });
+        await c.tx.insert(dmsWarrantyClaims).values(v).onConflictDoUpdate({ target: dmsWarrantyClaims.dmsWcNo, set: { ...v, branchId: keepBranch(dmsWarrantyClaims.branchId, c.soft) } });
       } else if (screen === 'wcs') {
         const v = {
           ...common,
@@ -389,7 +422,7 @@ export class DmsImportService {
           requestStatus: r.requestStatus,
           lockStatus: r.lockStatus,
         };
-        await c.tx.insert(dmsWcs).values(v).onConflictDoUpdate({ target: dmsWcs.dmsWcsNo, set: { ...v, branchId: keepBranch(dmsWcs.branchId) } });
+        await c.tx.insert(dmsWcs).values(v).onConflictDoUpdate({ target: dmsWcs.dmsWcsNo, set: { ...v, branchId: keepBranch(dmsWcs.branchId, c.soft) } });
       } else if (screen === 'claim_dc') {
         const v = {
           ...common,
@@ -402,7 +435,7 @@ export class DmsImportService {
           lastApprovedAt: r.lastApprovedAt,
           reason: r.reason,
         };
-        await c.tx.insert(dmsDcClaims).values(v).onConflictDoUpdate({ target: dmsDcClaims.dmsDcNo, set: { ...v, branchId: keepBranch(dmsDcClaims.branchId) } });
+        await c.tx.insert(dmsDcClaims).values(v).onConflictDoUpdate({ target: dmsDcClaims.dmsDcNo, set: { ...v, branchId: keepBranch(dmsDcClaims.branchId, c.soft) } });
       } else if (screen === 'gsm') {
         const v = {
           ...common,
@@ -416,13 +449,13 @@ export class DmsImportService {
           invoiceNoToVf: r.invoiceNoToVf,
           dmsSapFiDoc: r.dmsSapFiDoc,
         };
-        await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: { ...v, branchId: keepBranch(dmsGsmClaims.branchId) } });
+        await c.tx.insert(dmsGsmClaims).values(v).onConflictDoUpdate({ target: dmsGsmClaims.dmsGsmNo, set: { ...v, branchId: keepBranch(dmsGsmClaims.branchId, c.soft) } });
       }
     }
   }
 
   /** T12B: Danh sách đơn hàng claim — cập nhật theo Mã đơn hàng. */
-  private async upsertClaimOrders(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+  private async upsertClaimOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
     for (const r of rows) {
       const v = {
         dmsSoCode: r.dmsSoCode as string,
@@ -437,7 +470,7 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsClaimOrders).values(v).onConflictDoUpdate({ target: dmsClaimOrders.dmsSoCode, set: { ...v, branchId: keepBranch(dmsClaimOrders.branchId) } });
+      await c.tx.insert(dmsClaimOrders).values(v).onConflictDoUpdate({ target: dmsClaimOrders.dmsSoCode, set: { ...v, branchId: keepBranch(dmsClaimOrders.branchId, c.soft) } });
     }
   }
 
@@ -517,7 +550,7 @@ export class DmsImportService {
     await c.tx.delete(t).where(and(eq(t.branchId, c.branchId), ne(t.lastBatchId, c.batchId)));
   }
 
-  private async upsertPoso(c: { tx: Tx; batchId: string; branchId: string | null }, rows: Record<string, any>[]) {
+  private async upsertPoso(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
     const uk = lineKeys();
     for (const r of rows) {
       const v = {
@@ -538,7 +571,7 @@ export class DmsImportService {
         lastBatchId: c.batchId,
         updatedAt: this.clock(),
       };
-      await c.tx.insert(dmsPosoLines).values(v).onConflictDoUpdate({ target: [dmsPosoLines.dmsPoNo, dmsPosoLines.lineKey], set: { ...v, branchId: keepBranch(dmsPosoLines.branchId) } });
+      await c.tx.insert(dmsPosoLines).values(v).onConflictDoUpdate({ target: [dmsPosoLines.dmsPoNo, dmsPosoLines.lineKey], set: { ...v, branchId: keepBranch(dmsPosoLines.branchId, c.soft) } });
     }
   }
 }

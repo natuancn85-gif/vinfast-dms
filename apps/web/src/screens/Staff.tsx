@@ -2,6 +2,7 @@
  * W33 — Phân quyền nhân viên (anh dặn): danh sách nhân viên, vai trò (Quản lý, Kế toán, Bán hàng, Kỹ thuật, Kho…), tick bật / tắt quyền.
  * Màn chỉ giúp làm đúng (khóa ô không được bật, tự bật quyền đi kèm); luật thật kiểm ở máy chủ.
  */
+import { Lock } from 'lucide-react';
 import { accessHoursText, ACTION_COLS, ALL, cardKeys, dependentsOf, effectivePermissions, isPermission, OWNER_ONLY_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_TREE, PERMISSIONS, permLabel, withRequires, type PermCard, type PermGroup, type Permission } from '@vin/shared';
 import { Fragment, useMemo, useState } from 'react';
 import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, matchText, usePager } from '../components/ListKit';
@@ -118,7 +119,7 @@ function RoleGrid({ meta, roles, value, onChange, disabled }: { meta: Meta; role
                     {roles.map((r) => (
                       <option key={r.id} value={r.id} disabled={!r.assignable && r.id !== cur} title={r.assignable ? '' : 'Vai trò có quyền bạn không được cấp'}>
                         {r.name}
-                        {!r.assignable ? ' 🔒' : ''}
+                        {!r.assignable && <Lock size={14} strokeWidth={2} aria-label="Khóa" style={{ verticalAlign: -2, marginLeft: 4 }} />}
                       </option>
                     ))}
                   </select>
@@ -130,7 +131,7 @@ function RoleGrid({ meta, roles, value, onChange, disabled }: { meta: Meta; role
                       {(mine[0]?.extra ?? []).length > 0 && <span className="small">{(mine[0]?.extra ?? []).filter(isPermission).map(permLabel).join(', ')}</span>}
                       <span>
                         <Button kind="ghost" disabled={disabled} onClick={() => setExtraAt(b.id)}>
-                          {(mine[0]?.extra ?? []).length ? `✎ Sửa quyền riêng (${(mine[0]?.extra ?? []).length})` : '+ Tick thêm quyền'}
+                          {(mine[0]?.extra ?? []).length ? `Sửa quyền riêng (${(mine[0]?.extra ?? []).length})` : '+ Tick thêm quyền'}
                         </Button>
                       </span>
                     </div>
@@ -224,7 +225,7 @@ function StaffDetail({ s, meta, roles, onDone, onEdit }: { s: Staff; meta: Meta;
       {(!locked || s.isMe) && (
         <div className="row">
           <Button kind="secondary" onClick={onEdit}>
-            ✎ Sửa thông tin
+            Sửa thông tin
           </Button>
         </div>
       )}
@@ -737,7 +738,7 @@ export function Staff() {
                         {!!s.accessHours?.length && <span className="tag tag-muted"> ⏰ {hoursText(s.accessHours)}</span>}
                       </td>
                       <td className="small">{s.lastSeenAt ? fmtDateTime(s.lastSeenAt) : <span className="muted">Chưa</span>}</td>
-                      <td className="small muted">{s.editBlock ? '🔒 Không' : 'Được'}</td>
+                      <td className="small muted">{s.editBlock ? 'Không' : 'Được'}</td>
                     </tr>
                     {open === s.id && (
                       <tr>
@@ -868,7 +869,7 @@ function PermTicks({ meta, value, onChange, disabled, fixed }: { meta: Meta; val
                                 <input type="checkbox" checked={has.has(it.key)} disabled={disabled || (lock && !has.has(it.key))} onChange={() => (has.has(it.key) ? turnOff([it.key]) : turnOn([it.key]))} />
                                 <span>
                                   {it.label}
-                                  {fixed?.has(it.key) ? ' (vai trò)' : lock && ' 🔒'}
+                                  {fixed?.has(it.key) ? ' (vai trò)' : lock && <Lock size={14} strokeWidth={2} aria-label="Khóa" style={{ verticalAlign: -2, marginLeft: 4 }} />}
                                 </span>
                               </label>
                             );
@@ -988,7 +989,7 @@ export function StaffRoles() {
                 onChange={setView}
               />
             </FilterGroup>
-            <p className="small muted">Bấm một vai trò để tick quyền theo từng chức năng (Xem / Tạo / Sửa / Hủy / Khác). Tick Tạo, Sửa, Hủy thì tự tick Xem; ô khóa 🔒 là quyền bạn không được cấp. Mỗi nhân viên một vai trò ở mỗi chi nhánh.</p>
+            <p className="small muted">Bấm một vai trò để tick quyền theo từng chức năng (Xem / Tạo / Sửa / Hủy / Khác). Tick Tạo, Sửa, Hủy thì tự tick Xem; ô có hình ổ khóa là quyền bạn không được cấp. Mỗi nhân viên một vai trò ở mỗi chi nhánh.</p>
           </>
         }
         search={<SearchBar label="Tìm vai trò" placeholder="Theo tên vai trò, tên quyền…" value={text} onChange={setText} />}
@@ -1022,7 +1023,7 @@ export function StaffRoles() {
                     </td>
                     <td className="num">{r.users}</td>
                     <td className="small">{r.permissions.includes(ALL) ? 'Toàn quyền' : roleSummary(r.permissions)}</td>
-                    <td className="small muted">{r.editBlock ? '🔒 Không' : 'Được'}</td>
+                    <td className="small muted">{r.editBlock ? 'Không' : 'Được'}</td>
                     <td>
                       {!r.permissions.includes(ALL) && r.assignable && (
                         <Button

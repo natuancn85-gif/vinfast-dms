@@ -9,7 +9,7 @@ import { CccdQrError, Decimal, formatDate, money, moneyToDb, parseCccdQr, toTwoL
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
-import { assertApproveDomain, assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
+import { assertApproveDomain, assertApproveLevel, hasBranchPermission, releaseSelfApproval, requireApproval, selfApprovedToday } from '../../approvals/index.js';
 import { audit, snapshot } from '../../platform/index.js';
 import { companyOf } from '../../catalog/index.js';
 import { getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
@@ -787,8 +787,14 @@ export async function postVoucher(
       if (!refUsable(bankRef)) throw new DomainError('BANK_REF_TOO_SHORT', 'Số phiếu nộp quá ngắn: ghi đủ số trên phiếu nộp tiền của ngân hàng (ít nhất 6 chữ / số).');
       await assertDepositRefFree(tx, p.branchId, bankRef!);
     }
-    const approve = (kind: 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay', summary: string, code: string, message: string) =>
-      requireApproval(tx, { branchId: p.branchId, userId: p.userId, canApprove: !!p.canApprove, approvalId: p.approvalId, kind, amount: amt, summary, code, message, now });
+    // Kiểm tra 13/12 (vòng 7, lỗi 2): trả NCC, trả cọc cũng xét cấp duyệt theo tổng các phiếu cùng loại người này TỰ duyệt trong ngày
+    // cộng phiếu này (như phiếu chi): chia 30 triệu thành hai phiếu 15 triệu không né được ngưỡng chủ đại lý.
+    const approve = async (kind: 'expense' | 'deposit_bank' | 'deposit_refund' | 'supplier_pay', summary: string, code: string, message: string, levelAmount?: Decimal) =>
+      requireApproval(tx, {
+        branchId: p.branchId, userId: p.userId, canApprove: !!p.canApprove, approvalId: p.approvalId, kind, amount: amt,
+        levelAmount: levelAmount ?? (kind === 'supplier_pay' || kind === 'deposit_refund' ? (await selfApprovedToday(tx, { branchId: p.branchId, userId: p.userId, kind, now })).plus(amt) : undefined),
+        summary, code, message, now,
+      });
     let lines: MoneyLine[];
     let docType: 'PT' | 'PC' | 'HX';
     let pay: PaymentIn[];
@@ -847,6 +853,12 @@ export async function postVoucher(
           // W43 (Gemini H7): phiếu chi đã hủy không tính vào hạn mức ngày (lập nhầm, hủy, lập lại bị chặn oan).
           sql`not exists (select 1 from documents d where d.id = ${payments.docId} and d.status = 'cancelled')`));
       const today = new Decimal(r!.s).plus(amt);
+      const [sf] = (
+        await tx.execute<{ s: string }>(sql`
+          select coalesce(sum(amount), 0)::text s from approval_requests
+          where branch_id = ${p.branchId} and requested_by = ${p.userId} and kind = 'expense' and self and status = 'used' and used_at >= ${vnToUtc(y, m, d).toISOString()}::timestamptz`)
+      ).rows;
+      const selfToday = Decimal.max(0, new Decimal(sf?.s ?? '0'));
       if (today.gt(CASH_THRESHOLDS.expensePerDay))
         await approve(
           'expense',
@@ -854,6 +866,9 @@ export async function postVoucher(
           `Chi ${amt.toFixed(0)}đ: ${p.note.trim()}`,
           'EXPENSE_NEEDS_APPROVAL',
           `Phiếu chi trong ngày của bạn sẽ thành ${today.toFixed(0)}đ, quá ${CASH_THRESHOLDS.expensePerDay.toFixed(0)}đ: cần quản lý duyệt.`,
+          // Kiểm tra 13/12 (vòng 3, lỗi 2): ai duyệt xét theo tổng các phiếu chi người này TỰ duyệt trong ngày cộng phiếu này
+          // (chia nhỏ phiếu không né được ngưỡng chủ đại lý). Phiếu đã được người khác duyệt thì không cộng dồn.
+          selfToday.plus(amt),
         );
       if (method === 'cash') await assertTillHas(tx, p.branchId, p.userId, amt, 'chi');
       docType = 'PC';
@@ -1013,13 +1028,25 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
     if (rows.some((r) => r.reconciledAt)) throw new DomainError('PAYMENT_RECONCILED', 'Phiếu đã khớp sao kê ngân hàng, không hủy được. Tiền trả lại khách thì lập phiếu chi mới.');
     // W13: hủy phiếu THU tiền mặt = lấy tiền ra khỏi két người hủy: két phải đủ.
     const cashBack = rows.filter((r) => r.direction === 'in' && r.method === 'cash').reduce((a, r) => a.plus(r.amount), new Decimal(0));
-    if (cashBack.gt(0)) await assertTillHas(tx, p.branchId, p.userId, cashBack, 'hoàn');
+    if (cashBack.gt(0)) {
+      // Kiểm tra 13/12 (vòng 7, lỗi 1): hủy phiếu thu tiền mặt là tiền mặt rời két như một phiếu chi → quá ngưỡng quản lý thì chủ
+      // đại lý hủy; người lập phiếu thu không tự hủy phiếu của mình (thu nợ khách xong tự hủy phiếu để lấy tiền, nợ khách hiện lại).
+      await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'expense', amount: cashBack });
+      if (d.createdBy === p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
+        throw new DomainError('VOUCHER_CANCEL_SELF', 'Không tự hủy phiếu thu tiền mặt mình lập (tiền rời két). Nhờ quản lý khác hoặc chủ đại lý hủy.', 403);
+      await assertTillHas(tx, p.branchId, p.userId, cashBack, 'hoàn');
+    }
     await recordPayments(tx, {
       branchId: p.branchId,
       userId: p.userId,
       docId: rev.doc.id,
       rows: rows.map((r) => ({ direction: r.direction === 'in' ? 'out' : 'in', method: r.method, amount: new Decimal(r.amount), source: 'cancel', refId: d.id, customerId: r.customerId, note: p.reason, bankRef: r.bankRef ?? `HUY-${d.docNo}`, bankAccountId: r.bankAccountId })),
     });
+    // Kiểm tra 13/12 (vòng 8, lỗi 4): phiếu chi / trả NCC / trả cọc tự duyệt bị hủy thì trả lại hạn mức tự duyệt trong ngày của người lập.
+    if (d.createdBy && (kind === 'expense' || kind === 'supplier_pay' || kind === 'deposit_refund')) {
+      const out = rows.filter((r) => r.direction === 'out').reduce((a, r) => a.plus(r.amount), new Decimal(0));
+      if (out.gt(0)) await releaseSelfApproval(tx, { branchId: p.branchId, userId: d.createdBy, kind, amount: out, by: p.userId, note: `${d.docNo} (${p.reason})` });
+    }
     await audit(tx, { actor: p.actor, action: 'cancel', entity: 'documents', entityId: d.id, before: snapshot(d), after: { status: 'cancelled', docNo: d.docNo, reversal: rev.doc.docNo, reason: p.reason } });
     return { docNo: rev.doc.docNo, duplicate: false };
   });
@@ -1035,6 +1062,8 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     // lần sau thấy kết quả lần trước (trước: hủy + sửa hình thức cùng lúc → tiền mặt rời két 2 lần; khớp sao kê dòng vừa sửa / hủy).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bank-reconcile:' + p.branchId}))`);
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.key) });
+    // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu sửa hình thức của chi nhánh này.
+    if (old && (old.branchId !== p.branchId || old.docType !== 'SK')) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     if (old) return { docNo: old.docNo, duplicate: true };
     const [pay] = await tx.select().from(payments).where(eq(payments.id, p.paymentId)).for('update');
     if (!pay || pay.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy dòng thu/chi.', 404);
@@ -1105,7 +1134,15 @@ async function bankCandidates(q: Q, branchId: string) {
     .select({ p: payments, docStatus: documents.status })
     .from(payments)
     .leftJoin(documents, eq(documents.id, payments.docId))
-    .where(and(eq(payments.branchId, branchId), sql`${payments.reconciledAt} is null`, sql`(${payments.method} = 'bank' or ${payments.source} = 'deposit_bank')`))
+    .where(
+      and(
+        eq(payments.branchId, branchId),
+        sql`${payments.reconciledAt} is null`,
+        sql`(${payments.method} = 'bank' or ${payments.source} = 'deposit_bank')`,
+        // Kiểm tra 13/12 (vòng 6, lỗi 1): dòng đảo của phiếu VinFast đã hủy: tiền chưa từng qua ngân hàng, không chờ khớp sao kê.
+        sql`not (${payments.source} = 'cancel' and exists (select 1 from documents o where o.id = ${payments.refId} and o.doc_type = 'TV'))`,
+      ),
+    )
     .orderBy(asc(payments.createdAt));
   // W13: bỏ các cặp tiền chưa từng qua ngân hàng — dòng đã sửa hình thức + dòng đảo của nó; phiếu đã hủy (chưa khớp sao kê) + dòng hủy cùng mã, cùng số tiền.
   const fixed = new Set(rows.filter((r) => r.p.source === 'method_fix' && r.p.refId).map((r) => r.p.refId!));
@@ -1234,7 +1271,10 @@ export async function listBankAccounts(q: Q, branchId: string) {
     select a.id, a.bank_name, a.account_no, a.account_name, a.branch_id, a.is_default, a.active,
       coalesce(sum(p.amount) filter (where (p.direction = 'in' and p.source not in ('deposit_bank', 'vf_payment')) or (p.source = 'deposit_bank' and d.status = 'posted') or (p.source = 'vf_payment' and p.direction = 'in' and d.status = 'posted')), 0)::text as money_in,
       coalesce(sum(p.amount) filter (where (p.direction = 'out' and p.source not in ('deposit_bank', 'vf_payment')) or (p.source = 'vf_payment' and p.direction = 'out' and d.status = 'posted')), 0)::text as money_out
-    from bank_accounts a left join payments p on p.bank_account_id = a.id left join documents d on d.id = p.doc_id
+    from bank_accounts a
+      -- Kiểm tra 13/12 (vòng 6, lỗi 1): dòng đảo của phiếu VinFast đã hủy không tính (dòng gốc đã bị loại khi phiếu hủy; tính dòng đảo là lệch số dư).
+      left join payments p on p.bank_account_id = a.id and not (p.source = 'cancel' and exists (select 1 from documents o where o.id = p.ref_id and o.doc_type = 'TV'))
+      left join documents d on d.id = p.doc_id
     where a.company_id = ${companyId}
     group by a.id order by a.active desc, a.is_default desc, a.bank_name`);
   return rows.rows.map((r) => ({ id: r.id, bankName: r.bank_name, accountNo: r.account_no, accountName: r.account_name, branchId: r.branch_id, isDefault: r.is_default, active: r.active, moneyIn: r.money_in, moneyOut: r.money_out, balance: new Decimal(r.money_in).minus(r.money_out).toFixed(0) }));
@@ -1292,6 +1332,9 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
       (select count(*) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')::text vehicles,
       ((select coalesce(sum(total), 0) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')
         + (select coalesce(sum(total), 0) from retail_sales r where r.customer_id = c.id and r.status = 'posted')
+        -- Kiểm tra 14/12 (vòng 23, lỗi 1): trừ hàng khách đã trả lại (chứng từ TH), như màn Hóa đơn. Trước: trả hàng rồi "tổng mua" vẫn nguyên.
+        - (select coalesce(sum(ml.amount), 0) from retail_sales r join documents d on d.doc_type = 'TH' and d.status <> 'cancelled' and d.payload->>'saleId' = r.id::text
+            join money_ledger ml on ml.doc_id = d.id and ml.account in ('revenue_retail', 'vat_output') where r.customer_id = c.id and r.status = 'posted')
         + (select coalesce(sum(customer_total), 0) from repair_orders o where o.customer_id = c.id and o.closed_at is not null))::text spent,
       (select coalesce(sum(amount), 0) from money_ledger m where m.account = 'ar_customer' and m.partner = c.id::text)::text debt
     from customers c left join users u on u.id = c.created_by left join users ow on ow.id = c.owner_user_id
@@ -1301,17 +1344,20 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
 }
 
 /** Lịch sử mua của một khách: xe, hàng quầy, sửa chữa (mới nhất trước). */
-export async function customerHistory(q: Q, branchId: string, id: string) {
+export async function customerHistory(q: Q, branchId: string, id: string, scope?: { branchIds: string[]; mineOnly?: string }) {
   await getCustomer(q, branchId, id);
+  // Kiểm tra 13/12 (vòng 6, lỗi 5): chỉ giao dịch ở chi nhánh người xem có vai trò; tắt cờ "xem giao dịch người khác" thì chỉ giao dịch của mình.
+  const br = (col: ReturnType<typeof sql>) => (scope ? sql`and ${col} in (${sql.join([...scope.branchIds, '00000000-0000-0000-0000-000000000000'].map((b) => sql`${b}::uuid`), sql`, `)})` : sql``);
+  const me = scope?.mineOnly;
   const rows = await q.execute<{ kind: string; id: string; at: string; title: string; amount: string; status: string }>(sql`
     select 'vehicle' kind, v.id, v.created_at at, concat(v.model, coalesce(' · ' || v.color, ''), coalesce(' · ' || v.vin, '')) title, v.total::text amount, v.status::text status
-      from vehicle_sales v where v.customer_id = ${id}
+      from vehicle_sales v where v.customer_id = ${id} ${br(sql`v.branch_id`)} ${me ? sql`and (v.created_by = ${me} or v.salesperson_id = ${me})` : sql``}
     union all
     select 'pos', r.id, r.created_at, coalesce(d.doc_no, 'Bán quầy'), r.total::text, r.status::text
-      from retail_sales r left join documents d on d.id = r.doc_id where r.customer_id = ${id}
+      from retail_sales r left join documents d on d.id = r.doc_id where r.customer_id = ${id} ${br(sql`r.branch_id`)} ${me ? sql`and (r.created_by = ${me} or r.seller_id = ${me})` : sql``}
     union all
     select 'workshop', o.id, o.opened_at, concat(o.ro_no, ' · ', coalesce(o.plate_no, o.vin)), coalesce(o.customer_total, 0)::text, o.status::text
-      from repair_orders o where o.customer_id = ${id}
+      from repair_orders o where o.customer_id = ${id} ${br(sql`o.branch_id`)} ${me ? sql`and o.advisor_id = ${me}` : sql``}
     order by 3 desc limit 200`);
   return rows.rows;
 }

@@ -6,6 +6,7 @@
  * Bố cục theo màn Hóa đơn KiotViet / kiot-dvnn: cột lọc bên trái (thời gian, loại, trạng thái, hình thức trả, tài khoản nhận,
  * người bán), ô tìm chung + tìm nâng cao (mã hóa đơn, khách, hàng, số khung / biển số, mã giao dịch), dòng tổng, bảng hóa đơn.
  */
+import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { FilterPane } from '../components/ListKit';
 import { hasPermission } from '@vin/shared';
@@ -27,6 +28,8 @@ interface Inv {
   vehicle: string | null;
   total: string;
   paid: string;
+  /** W47: phần đơn vị trả góp trả, không tính là khách nợ. */
+  financed?: string;
   cash: string;
   bank: string;
   status: string;
@@ -182,7 +185,7 @@ export function Invoices() {
     ...applied,
   };
   const clean = Object.fromEntries(Object.entries(query).filter(([, v]) => v)) as Record<string, string>;
-  const r = useApi<{ rows: Inv[]; summary: { count: number; total: string; paid: string; due: string; gross: string; discount: string } }>('/reports/invoices', clean);
+  const r = useApi<{ rows: Inv[]; summary: { count: number; total: string; paid: string; due: string; gross: string; discount: string }; truncated?: boolean }>('/reports/invoices', clean);
   const accounts = useApi<BankAccount[]>('/bank-accounts');
   const sellers = useApi<{ id: string; name: string }[]>('/reports/invoices/sellers');
   const search = () => setApplied({ q: text.trim(), ...f });
@@ -222,7 +225,7 @@ export function Invoices() {
   const s = r.data?.summary;
   const sumCell = (c: Col) => (!s ? '' : c === 'gross' ? fmtMoney(s.gross) : c === 'disc' ? fmtMoney(s.discount) : c === 'total' ? fmtMoney(s.total) : c === 'paid' ? fmtMoney(s.paid) : c === 'due' ? fmtMoney(s.due) : '');
   const cell = (x: Inv, c: Col) => {
-    const due = Number(x.total) - Number(x.paid);
+    const due = Number(x.total) - Number(x.paid) - Number(x.financed ?? 0);
     switch (c) {
       case 'no':
         return <strong>{x.no}</strong>;
@@ -394,7 +397,7 @@ export function Invoices() {
         <div>
           <div className="row" style={{ position: 'relative' }}>
             <div className="inv-search">
-              <span aria-hidden>⌕</span>
+              <Search size={18} strokeWidth={1.75} aria-hidden />
               <input
                 aria-label="Tìm hóa đơn"
                 placeholder="Theo mã hóa đơn, mã KH, tên / SĐT / CCCD khách, hàng, số khung, biển số, mã giao dịch, số tiền…"
@@ -403,7 +406,7 @@ export function Invoices() {
                 onKeyDown={enter}
               />
               <button type="button" aria-label="Tìm theo điều kiện" title="Tìm theo điều kiện" className={adv ? 'on' : ''} onClick={() => setAdv((a) => !a)}>
-                ⚙
+                <SlidersHorizontal size={18} strokeWidth={1.75} aria-hidden />
               </button>
             </div>
             <Link to="/sales/vehicles/new" className="btn btn-primary">
@@ -432,6 +435,7 @@ export function Invoices() {
             </div>
           )}
           <ErrorBox error={r.error} onRetry={r.reload} />
+          {r.data?.truncated && <p className="small muted">Danh sách chỉ hiện {rows.length} hóa đơn mới nhất; dòng tổng đã tính đủ mọi hóa đơn khớp bộ lọc. Thu hẹp thời gian để xem hết từng dòng.</p>}
           {r.loading && !r.data && <Loading />}
           {r.data && (
             <div className="inv-table card">

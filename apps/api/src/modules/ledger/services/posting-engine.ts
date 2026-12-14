@@ -64,7 +64,9 @@ export class PostingEngine {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'doc:' + cmd.id}))`);
     const old = await this.existing(tx, cmd.id);
     if (old) {
-      if (old.docType !== cmd.docType || old.branchId !== cmd.branchId) {
+      // Kiểm tra 14/12 (vòng 19, lỗi 1): chứng từ ĐẢO mang cùng loại với chứng từ gốc và có id = khóa của lần hủy. Gửi lệnh ghi mới
+      // bằng chính khóa đó thì trước đây trả "trùng" (không ghi sổ) mà nơi gọi vẫn lưu phiếu của mình như đã ghi. Lệnh ghi không bao giờ trùng với chứng từ đảo.
+      if (old.docType !== cmd.docType || old.branchId !== cmd.branchId || old.reversesId) {
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
       }
       // W43 (Gemini H4): khóa của chứng từ ĐÃ HỦY (mở lại lệnh / đợt claim rồi đóng lại trên cùng màn hình) không trả

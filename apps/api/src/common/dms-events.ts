@@ -18,6 +18,8 @@ export interface DmsMatchResult {
   /** Số chứng từ PM vừa được gắn mã DMS. */
   linked: number;
   alerts: Alert[];
+  /** Kiểm tra 13/12 (vòng 12, lỗi 2): câu báo cho người thả file (VD giá hạ quá 10% chưa áp dụng). */
+  notices?: string[];
 }
 
 export type DmsMatcher = (e: DmsUpsertedEvent) => Promise<DmsMatchResult>;
@@ -34,11 +36,12 @@ export class DmsEventBus {
   }
 
   async emit(e: DmsUpsertedEvent): Promise<DmsMatchResult> {
-    const out: DmsMatchResult = { linked: 0, alerts: [] };
+    const out: DmsMatchResult & { notices: string[] } = { linked: 0, alerts: [], notices: [] };
     for (const h of this.handlers.get(dmsEventName(e.screen)) ?? []) {
       const r = await h(e);
       out.linked += r.linked;
       out.alerts.push(...r.alerts);
+      out.notices.push(...(r.notices ?? []));
     }
     return out;
   }

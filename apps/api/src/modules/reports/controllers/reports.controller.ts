@@ -34,8 +34,13 @@ export class ReportsController {
     const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : `${day.slice(0, 8)}01`;
     const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : day;
     if (f > t) throw new DomainError('VALIDATION_FAILED', 'Từ ngày phải trước đến ngày.');
+    // Kiểm tra 13/12 (vòng 11, lỗi 4): kỳ xem tối đa 366 ngày (trước: gõ từ năm 0001 đến 9999 là máy chủ tính từng ngày của gần 10.000 năm).
+    if (!(Date.parse(t) - Date.parse(f) <= 366 * 86_400_000)) throw new DomainError('VALIDATION_FAILED', 'Kỳ xem tối đa 1 năm. Chọn khoảng ngày ngắn hơn.');
     const ids = all === '1' ? (await this.auth.branchesOf(req.user.id)).filter((b) => hasPermission(b.permissions, 'dashboard.view')).map((b) => b.branchId) : [req.branchId];
-    return dashboard(this.db, { branchIds: ids, from: f, to: t });
+    // Kiểm tra 13/12 (vòng 6, lỗi 10): xem nhiều chi nhánh thì xét cờ ở từng chi nhánh; có nơi tắt cờ → chỉ dòng của chính mình.
+    const scopes = await Promise.all(ids.map((b) => this.auth.dataScope(req.user.id, b)));
+    const sellerOnly = scopes.every((s) => s.othersTrans) ? undefined : req.user.id;
+    return dashboard(this.db, { branchIds: ids, from: f, to: t, sellerOnly });
   }
 
   /** GET /api/v1/reports/invoices — W27: mọi hóa đơn (xe, bán đồ, sửa chữa) của chi nhánh, tìm theo mọi thông tin trên hóa đơn. */
@@ -61,7 +66,8 @@ export class ReportsController {
       returned: pick(q.returned, ['yes', 'no'] as const),
       methods: many(q.methods, ['cash', 'bank', 'debt'] as const),
       // W41: tắt cờ "xem giao dịch nhân viên khác" → chỉ hóa đơn mình tạo.
-      creatorId: (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? uuid(q.creatorId) : req.user.id,
+      // Kiểm tra 13/12 (vòng 11, lỗi 3): lọc nhiều chi nhánh thì xét cờ ở từng chi nhánh (như Tổng quan, vòng 6).
+      creatorId: (await Promise.all((branchIds ?? [req.branchId]).map((b) => this.auth.dataScope(req.user.id, b)))).every((x) => x.othersTrans) ? uuid(q.creatorId) : req.user.id,
       q: q.q?.slice(0, 100),
       from: day(q.from),
       to: day(q.to),
@@ -76,6 +82,7 @@ export class ReportsController {
       vehicle: q.vehicle?.slice(0, 40),
       bankRef: q.bankRef?.slice(0, 60),
       limit: q.limit ? Number(q.limit) || 200 : 200,
+      phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone'),
     };
     return listInvoices(this.db, p);
   }

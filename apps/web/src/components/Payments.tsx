@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { Button, Input } from './ui';
+import { VietQr } from './VietQr';
 
 export interface PayRow {
   /** `deposit` = trừ tiền cọc khách còn lại (W10): không vào két. */
@@ -65,7 +66,7 @@ function useFreeDeposit(customerId: string | null | undefined) {
  * W25/W27: một hóa đơn trả được bằng tiền mặt, chuyển khoản, hoặc cả hai; chuyển khoản được nhiều lần vào nhiều tài khoản khác nhau
  * (mỗi dòng: số tiền, tài khoản nhận, mã giao dịch). `due` (số phải thu) → nút điền nhanh và dòng tổng khách trả.
  */
-export function PaymentsInput({ value, onChange, customerId, due }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null; due?: string }) {
+export function PaymentsInput({ value, onChange, customerId, due, qrNote }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null; due?: string; /** W49: nội dung chuyển khoản trên mã QR. */ qrNote?: string }) {
   const free = useFreeDeposit(customerId);
   const accounts = useBankAccounts();
   // Dòng chuyển khoản mới chưa gõ tiền (chưa vào `value`).
@@ -136,6 +137,11 @@ export function PaymentsInput({ value, onChange, customerId, due }: { value: Pay
               )}
             </label>
           )}
+          {/* W49: mã QR có sẵn số tiền của dòng chuyển khoản này, khách quét là chuyển đúng tài khoản, đúng tiền. */}
+          {r && accounts && BigInt(r.amount || '0') > 0n && (() => {
+            const acc = accounts.find((a) => a.id === (r.bankAccountId ?? defAcc));
+            return acc ? <VietQr account={acc} amount={r.amount} {...(qrNote ? { note: qrNote } : {})} /> : null;
+          })()}
           {r && (
             <label className="field">
               <span className="field-label">{label('Mã giao dịch', i)} (trên điện thoại khách / sao kê)</span>

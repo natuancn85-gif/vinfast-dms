@@ -197,7 +197,7 @@ function Detail({ s, canEdit, canPay, onEdit, onChanged }: { s: Supplier; canEdi
         {canEdit && (
           <>
             <Button kind="secondary" onClick={onEdit}>
-              ✎ Chỉnh sửa
+              Chỉnh sửa
             </Button>
             <Button kind="ghost" onClick={toggle}>
               {s.active ? 'Ngừng hoạt động' : 'Cho hoạt động lại'}

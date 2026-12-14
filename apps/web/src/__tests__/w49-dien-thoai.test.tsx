@@ -1,4 +1,4 @@
-/** W45 (anh dặn): giao diện điện thoại theo màu web — thanh dưới, bảng "Thêm", bảng tự có nhãn cột, bộ lọc gập. */
+/** W49 (anh dặn): giao diện điện thoại theo màu web — thanh dưới, bảng "Thêm", bảng tự có nhãn cột, bộ lọc gập. */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FilterPane } from '../components/ListKit';
@@ -6,7 +6,7 @@ import { MobileNav } from '../components/MobileNav';
 import { ALL_ITEMS } from '../menu';
 import { labelTable } from '../lib/table-labels';
 
-const allowed = new Set(['dashboard.view', 'vehicle_sale.create', 'ro.create', 'ro.view', 'product.view', 'cashbook.view']);
+const allowed = new Set(['dashboard.view', 'vehicle_sale.create', 'vehicle_sale.view', 'ro.create', 'ro.view', 'product.view', 'cashbook.view']);
 const logout = vi.fn();
 vi.mock('../lib/session', () => ({
   useSession: () => ({
@@ -18,13 +18,13 @@ vi.mock('../lib/session', () => ({
 
 afterEach(cleanup);
 
-describe('W45: thanh dưới điện thoại', () => {
+describe('W49: thanh dưới điện thoại', () => {
   it('chỉ hiện nhóm được quyền + nút Thêm; mục đang mở sáng đúng nhóm', () => {
     const active = ALL_ITEMS.find((i) => i.path === '/catalog')!;
     render(<MobileNav path="/catalog" active={active} />);
     const tabs = screen.getByRole('navigation', { name: 'Menu điện thoại' });
     const names = Array.from(tabs.querySelectorAll('button')).map((b) => b.textContent);
-    expect(names).toEqual(['Tổng quan', 'Bán xe', 'Sửa chữa', 'Kho', 'Thêm']);
+    expect(names).toEqual(['Tổng quan', 'Bán xe', 'Tìm xe, PT', 'Kho', 'Thêm']);
     expect(screen.getByRole('button', { name: 'Kho' }).getAttribute('aria-current')).toBe('page');
   });
 
@@ -39,7 +39,7 @@ describe('W45: thanh dưới điện thoại', () => {
   });
 });
 
-describe('W45: bảng thành thẻ có nhãn', () => {
+describe('W49: bảng thành thẻ có nhãn', () => {
   it('ô lấy nhãn theo tiêu đề cột; ô gộp cột và ô đã có nhãn giữ nguyên', () => {
     document.body.innerHTML = `<table class="table"><thead><tr><th>Mã</th><th colspan="2">Tên</th><th>Tồn</th></tr></thead>
       <tbody><tr><td>A1</td><td>Xe</td><td>đỏ</td><td data-label="Riêng">3</td></tr><tr><td colspan="4">Chưa có gì.</td></tr></tbody></table>`;
@@ -50,7 +50,7 @@ describe('W45: bảng thành thẻ có nhãn', () => {
   });
 });
 
-describe('W45: bộ lọc gập', () => {
+describe('W49: bộ lọc gập', () => {
   it('nút Bộ lọc mở / ẩn cột lọc', () => {
     render(
       <FilterPane>

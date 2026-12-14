@@ -156,6 +156,10 @@ describe.skipIf(!TEST_DB_URL)('W29: khách hàng và sửa chữa, bảo hành g
     const row = byCode.rows[0];
     expect([row.kind, row.customerCode, row.gross, row.discount, row.total, row.paid]).toEqual(['goods', c.body.code, '150000', '50000', '100000', '100000']);
     expect(row.returnNos).toBeTruthy();
+    // Kiểm tra 14/12 (vòng 23): danh sách khách: tổng mua đã trừ hàng trả lại (bằng tổng hóa đơn trừ cột đã trả của màn Hóa đơn).
+    const cust = (await call('chu', 'GET', `/customers/list?text=${c.body.code}`)).body.find((x: any) => x.id === c.body.id);
+    expect(Number(row.returned)).toBeGreaterThan(0);
+    expect(cust.spent).toBe(String(100000 - Number(row.returned)));
     expect(row.creator).toBe('Người chu');
     expect((await find('returned=yes')).rows.map((x: any) => x.id)).toEqual([saleId]);
     expect((await find('returned=no')).rows.some((x: any) => x.id === saleId)).toBe(false);

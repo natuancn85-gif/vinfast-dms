@@ -3,7 +3,7 @@
  * tìm theo mã / tên / SĐT, lọc nhóm, nợ hiện tại, trạng thái. Công nợ NCC đọc từ sổ tiền (`ap_supplier`, partner `supplier:<id>`):
  * nhập hàng ghi Có (tăng nợ), phiếu chi trả NCC ghi Nợ (giảm nợ). Không sửa số dư trực tiếp.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { suppliers, type Db, type Tx } from '@vin/db';
 import { Decimal, type SupplierIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -74,6 +74,19 @@ export async function updateSupplier(db: Db, p: { branchId: string; id: string; 
   });
 }
 
+/**
+ * Kiểm tra 13/12 (vòng 2, lỗi 5): phiếu nhập gõ tên NCC tay (không chọn trong danh mục) → tìm NCC cùng tên của công ty, chưa có thì
+ * tạo mới. Công nợ luôn ghi theo NCC trong danh mục (trước: ghi theo tên gõ tay, không hiện ở Nhà cung cấp, không trả được).
+ */
+export async function ensureSupplierByName(tx: Tx, p: { companyId: string; name: string; branchId: string; userId: string }) {
+  const name = p.name.trim();
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'supplier-name:' + p.companyId + ':' + name.toLowerCase()}))`);
+  const [old] = await tx.select().from(suppliers).where(and(eq(suppliers.companyId, p.companyId), sql`lower(${suppliers.name}) = lower(${name})`)).orderBy(desc(suppliers.active)).limit(1);
+  if (old) return old;
+  const [r] = await tx.insert(suppliers).values({ companyId: p.companyId, name, createdBranchId: p.branchId, createdBy: p.userId }).returning();
+  return r!;
+}
+
 export async function getSupplier(q: Q, companyId: string, id: string) {
   const [s] = await q.select().from(suppliers).where(and(eq(suppliers.id, id), eq(suppliers.companyId, companyId)));
   if (!s) throw new DomainError('SUPPLIER_NOT_FOUND', 'Không tìm thấy nhà cung cấp.', 404);
@@ -90,8 +103,10 @@ export async function supplierDebt(q: Q, id: string) {
 export async function listSuppliers(db: Db, branchId: string) {
   const companyId = await companyOf(db, branchId);
   const r = await db.execute<Record<string, unknown>>(sql`
+    -- Kiểm tra 14/12 (vòng 20, lỗi 1): Tổng mua tính cả dòng đảo của phiếu nhập đã hủy (chứng từ đảo cùng loại GRN, số dương);
+    -- trước chỉ cộng dòng âm nên phiếu nhập đã hủy vẫn nằm trong Tổng mua.
     with m as (
-      select partner, -sum(amount) debt, -sum(amount) filter (where amount < 0 and d.doc_type = 'GRN') bought, max(m.txn_time) last_at
+      select partner, -sum(amount) debt, -sum(amount) filter (where d.doc_type = 'GRN') bought, max(m.txn_time) last_at
       from money_ledger m join documents d on d.id = m.doc_id
       where m.account = 'ap_supplier' and m.partner like 'supplier:%' group by partner)
     select s.*, b.name branch_name, coalesce(u.full_name, u.username) created_by_name,

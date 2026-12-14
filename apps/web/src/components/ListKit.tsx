@@ -2,6 +2,7 @@
  * W31 — Khuôn chung mọi mục (anh dặn, theo KiotViet): cột lọc bên trái, ô tìm ở trên, nút "+ Thêm" góc trên phải,
  * bảng có dòng tổng, chân bảng chọn số dòng và chuyển trang. Màn nào cũng dùng các mảnh ở đây cho giống nhau.
  */
+import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { periodRange } from '../screens/Dashboard';
 import { Button, Input, Select } from './ui';
@@ -69,11 +70,11 @@ export function ListLayout({ filters, search, actions, children }: { filters: Re
 export function SearchBar({ label, placeholder, value, onChange, adv, onAdv }: { label: string; placeholder: string; value: string; onChange: (v: string) => void; adv?: boolean; onAdv?: () => void }) {
   return (
     <div className="inv-search">
-      <span aria-hidden>⌕</span>
+      <Search size={18} strokeWidth={1.75} aria-hidden />
       <input aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
       {onAdv && (
         <button type="button" aria-label="Tìm theo điều kiện" title="Tìm theo điều kiện" className={adv ? 'on' : ''} onClick={onAdv}>
-          ⚙
+          <SlidersHorizontal size={18} strokeWidth={1.75} aria-hidden />
         </button>
       )}
     </div>

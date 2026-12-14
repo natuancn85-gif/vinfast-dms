@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
+import { MaxBodyInterceptor } from '../../../common/max-body.interceptor.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
@@ -35,6 +36,8 @@ import { vnDay } from '@vin/shared';
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 type Res = { setHeader: (k: string, v: string) => void };
 const MAX = 20 * 1024 * 1024;
+/** Tổng một lần gửi file claim: 150 MB (hóa đơn PDF vài trăm KB mỗi file, 200 file vẫn dư). */
+const MAX_UPLOAD_TOTAL = 150 * 1024 * 1024;
 const fileName = (f: Express.Multer.File) => Buffer.from(f.originalname, 'latin1').toString('utf8');
 
 /** T12B — claim VinFast: chính sách, đợt claim DC tuần, bộ hồ sơ, GSM. Quyền `claims.manage` (kế toán, quản lý). */
@@ -147,7 +150,8 @@ export class ClaimBatchesController {
   /** POST /claim-files?kind=invoice|thanks (nhiều file PDF, trường `files`) — tự gắn theo số hóa đơn / số khung trong tên file. */
   @Post('claim-files')
   @Can('claim.create')
-  @UseInterceptors(FilesInterceptor('files', 200, { limits: { fileSize: MAX } }))
+  // Kiểm tra 13/12 (vòng 5, lỗi 8): file nằm trong bộ nhớ → chặn tổng dung lượng một lần gửi trước khi đọc (trước: tới 200 × 20 MB).
+  @UseInterceptors(new MaxBodyInterceptor(MAX_UPLOAD_TOTAL), FilesInterceptor('files', 200, { limits: { fileSize: MAX } }))
   upload(@Req() req: Req, @UploadedFiles() files: Express.Multer.File[] | undefined, @Query('kind') kind: string) {
     if (kind !== 'invoice' && kind !== 'thanks') throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'kind phải là invoice hoặc thanks' });
     if (!files?.length) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chưa chọn file' });
