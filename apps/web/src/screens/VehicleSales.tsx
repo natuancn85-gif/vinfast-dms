@@ -6,7 +6,7 @@ import { parseVersionName, type DmsFieldKey } from '@vin/shared';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { DocInput, DocLinks, uploadDoc } from '../components/Docs';
-import { CustomerForm, customerBody, emptyForm, type CccdScan, type Customer, type CustomerDraft } from '../components/CustomerPicker';
+import { CustomerForm, createCustomerOnce, emptyForm, type CccdScan, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { looksLikeCccdQr, readQrFromImage } from '../lib/qr';
 import { useWarehouses } from '../lib/warehouses';
 import { PhotoInput, uploadPhoto } from '../components/Photos';
@@ -544,6 +544,9 @@ interface SaleSnap {
   dueDate: string;
   inst: InstallmentDraft;
   partsOnly: boolean;
+  /** QA 14/12 vòng 2 (lỗi 2): khóa gửi của đơn (Idempotency-Key). Lưu tạm sau khi bấm Thanh toán bị rớt mạng mà máy chủ đã ghi:
+   * mở lại gửi cùng khóa → máy chủ trả đơn đã ghi, không ghi đơn thứ hai. */
+  key?: string;
 }
 
 export function NewVehicleSale() {
@@ -605,7 +608,7 @@ export function NewVehicleSale() {
   const [dueDate, setDueDate] = useState('');
   const [pays, setPays] = useState<PayRow[]>([]);
   const [inst, setInst] = useState<InstallmentDraft>(noInstallment);
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [key, setKey] = useState<string>(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -725,7 +728,7 @@ export function NewVehicleSale() {
   };
 
   // W49: Lưu tạm / mở lại đơn đang làm dở (trên máy này, chưa ghi sổ).
-  const snap = (): SaleSnap => ({ seller, cust, draft, adding, model, modelQ, color, carId, vin, vinQ, vfCode, battery, service, discount, extras, giftRows, docs, bookId, dueDate, inst, partsOnly });
+  const snap = (): SaleSnap => ({ seller, cust, draft, adding, model, modelQ, color, carId, vin, vinQ, vfCode, battery, service, discount, extras, giftRows, docs, bookId, dueDate, inst, partsOnly, key });
   const itemCount = extras.reduce((a, r) => a + (Number(r.qty) || 0), 0) + (car ? 1 : 0);
   const hasCart = !!car || extras.length > 0 || giftRows.length > 0;
   const saveTemp = () => {
@@ -741,6 +744,7 @@ export function NewVehicleSale() {
     reset();
     (setSeller(x.seller), setCust(x.cust), setDraft(x.draft), setAdding(x.adding), setModel(x.model), setModelQ(x.modelQ), setColor(x.color), setCarId(x.carId), setVin(x.vin), setVinQ(x.vinQ), setVfCode(x.vfCode));
     (setBattery(x.battery), setService(x.service), setDiscount(x.discount), setExtras(x.extras), setGiftRows(x.giftRows), setDocs(x.docs), setBookId(x.bookId), setDueDate(x.dueDate), setInst(x.inst), setPartsOnly(x.partsOnly));
+    if (x.key) setKey(x.key);
     setDraftId(d.id);
     setDraftsOpen(false);
     setDone(null);
@@ -756,9 +760,15 @@ export function NewVehicleSale() {
   const guardRef = useRef({ hasCart, saveTemp });
   guardRef.current = { hasCart, saveTemp };
   useEffect(() => setLeaveGuard({ dirty: () => guardRef.current.hasCart, save: () => guardRef.current.saveTemp() }), []);
+  // QA 14/12 vòng 2 (lỗi 9): quay lại sửa giỏ rồi vào Thanh toán lần nữa: số tự điền lần trước đổi theo tổng mới.
+  const autoPay = useRef<string | null>(null);
   const goPay = () => {
     // Bán đồ: vào màn thanh toán điền sẵn khách trả đủ tiền mặt (như KiotViet), sửa lại được.
-    if (!car && pays.length === 0 && total > 0n) setPays([{ method: 'cash', amount: total.toString() }]);
+    const auto = pays.length === 1 && pays[0]!.method === 'cash' && pays[0]!.amount === autoPay.current;
+    if (!car && (pays.length === 0 || auto) && total > 0n) {
+      setPays([{ method: 'cash', amount: total.toString() }]);
+      autoPay.current = total.toString();
+    }
     setStep('pay');
   };
 
@@ -769,16 +779,8 @@ export function NewVehicleSale() {
     try {
       let c = cust;
       if (!c && adding && draftOk) {
-        try {
-          c = await api<Customer>('/customers', { body: customerBody(draft) });
-        } catch (e) {
-          // Kiểm tra 14/12 (QA lỗi 10): rớt mạng sau khi máy chủ đã tạo khách → bấm lại báo "SĐT đã có khách" và kẹt đơn.
-          // Khách vừa tạo (cùng SĐT, cùng tên) thì dùng luôn khách đó.
-          if (!(e instanceof ApiError && e.code === 'CUSTOMER_PHONE_TAKEN')) throw e;
-          const same = (await api<Customer[]>('/customers', { query: { q: draft.phone.trim() } }).catch(() => [])).filter((x) => x.name.trim().toLowerCase() === draft.name.trim().toLowerCase());
-          if (same.length !== 1) throw e;
-          c = same[0]!;
-        }
+        // Kiểm tra 14/12 (QA lỗi 10): rớt mạng sau khi máy chủ đã tạo khách: dùng lại khách vừa tạo (createCustomerOnce).
+        c = await createCustomerOnce(draft);
         setCust(c);
         setAdding(false);
       }

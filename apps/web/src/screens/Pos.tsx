@@ -69,8 +69,9 @@ function ReturnPanel({ sale, onDone }: { sale: RetailSale; onDone: () => void })
     setBusy(true);
     setErr(null);
     try {
-      const r = await api<{ docNo: string; refund: string }>(`/pos/sales/${sale.id}/return`, { body: { lines, reason, method, bankRef: method === 'bank' ? ref : undefined, approvalId }, idempotencyKey: key });
-      setOk(`Đã ghi phiếu trả hàng ${r.docNo}, ${method === 'deposit' ? 'giữ làm tiền cọc' : 'hoàn'} ${fmtMoney(r.refund)}.`);
+      const r = await api<{ docNo: string; refund?: string }>(`/pos/sales/${sale.id}/return`, { body: { lines, reason, method, bankRef: method === 'bank' ? ref : undefined, approvalId }, idempotencyKey: key });
+      // QA 14/12 vòng 2: bấm lại sau rớt mạng, máy chủ trả phiếu đã ghi (không kèm số tiền): không hiện "hoàn NaN".
+      setOk(r.refund ? `Đã ghi phiếu trả hàng ${r.docNo}, ${method === 'deposit' ? 'giữ làm tiền cọc' : 'hoàn'} ${fmtMoney(r.refund)}.` : `Đã ghi phiếu trả hàng ${r.docNo}.`);
       onDone();
     } catch (e) {
       setErr(e as Error);

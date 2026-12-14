@@ -461,6 +461,13 @@ export async function recordPayments(tx: Tx, p: { branchId: string; userId: stri
   const usable = rows.some((r) => r.method === 'bank' || r.source === 'deposit_bank') ? await usableBankAccounts(tx, p.branchId) : [];
   const accounts = new Map(usable.map((a) => [a.id, a.id]));
   const defaultAccount = usable.find((a) => a.isDefault)?.id ?? (usable.length === 1 ? usable[0]!.id : null);
+  // QA 14/12 vòng 2 (lỗi 10): tiền trả lại / dòng đảo (hủy phiếu, trả hàng, hủy đơn xe) đi ra đúng tài khoản đã nhận, kể cả tài khoản
+  // nay đã ngừng dùng (máy chủ tự lấy, không phải người dùng chọn). Trước: báo "tài khoản không dùng được" → không hủy / trả hàng được.
+  const REVERSAL = new Set(['cancel', 'refund', 'vehicle_refund']);
+  const own = rows.some((r) => r.bankAccountId && REVERSAL.has(r.source) && !accounts.has(r.bankAccountId))
+    ? new Set((await tx.select({ id: bankAccounts.id }).from(bankAccounts).where(eq(bankAccounts.companyId, await companyOfBranch(tx, p.branchId)))).map((a) => a.id))
+    : new Set<string>();
+  for (const r of rows) if (r.bankAccountId && REVERSAL.has(r.source) && own.has(r.bankAccountId)) accounts.set(r.bankAccountId, r.bankAccountId);
   for (const r of rows)
     if ((r.method === 'bank' || r.source === 'deposit_bank') && r.bankAccountId && !accounts.has(r.bankAccountId)) throw new DomainError('BANK_ACCOUNT_INVALID', 'Tài khoản ngân hàng không dùng được ở chi nhánh này.');
   await tx.insert(payments).values(
@@ -783,7 +790,18 @@ export async function postVoucher(
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.id) });
     // W43 (Gemini G5): khóa gửi trùng chỉ trả kết quả cũ khi đúng là phiếu thu / chi của chi nhánh này.
     if (old && (old.branchId !== p.branchId || !['PT', 'PC', 'HX'].includes(old.docType))) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
-    if (old) return { docNo: old.docNo, duplicate: true };
+    if (old) {
+      // QA 14/12 vòng 2 (lỗi 5): rớt mạng sau khi máy chủ đã ghi, người lập sửa số tiền / hình thức / khách rồi bấm lại cùng khóa:
+      // trước trả "Đã ghi phiếu" như thể ghi theo nội dung mới (két, nợ khách lệch với điều người lập thấy). Khác nội dung → báo.
+      const rows = await tx.select({ method: payments.method, amount: payments.amount, customerId: payments.customerId }).from(payments).where(and(eq(payments.docId, old.id), sql`${payments.source} <> 'cancel'`));
+      const total = rows.reduce((a, r) => a.plus(r.amount), new Decimal(0));
+      const oldKind = (old.payload as { kind?: string } | null)?.kind;
+      const wantMethod = p.kind === 'deposit_bank' ? 'cash' : p.method;
+      const sameCustomer = p.kind === 'deposit_bank' || p.kind === 'supplier_pay' || rows.every((r) => (r.customerId ?? null) === (p.customerId ?? null));
+      if ((oldKind && oldKind !== p.kind) || (rows.length > 0 && (!total.eq(money(p.amount)) || rows.some((r) => r.method !== wantMethod) || !sameCustomer)))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${old.docNo} với số tiền / hình thức / khách khác. Tải lại trang, xem phiếu ${old.docNo} ở Sổ quỹ: sai thì hủy phiếu rồi lập lại.`, 409);
+      return { docNo: old.docNo, duplicate: true };
+    }
     const now = p.now ?? new Date();
     const amt = money(p.amount);
     if (amt.lte(0)) throw new DomainError('VALIDATION_FAILED', 'Số tiền phải lớn hơn 0.');

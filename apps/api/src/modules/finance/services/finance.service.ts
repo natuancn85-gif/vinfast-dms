@@ -183,6 +183,12 @@ export async function recordFinanceReceipt(db: Db, engine: PostingEngine, p: { k
       if (!old) return null;
       if (old.branchId !== p.branchId || old.financeCompanyId !== p.dto.financeCompanyId || !new Decimal(old.amount).eq(p.dto.amount))
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi một phiếu khác với khóa này. Tải lại trang rồi xem phiếu vừa ghi.', 409);
+      // QA 14/12 vòng 2 (lỗi 4): cùng số tiền nhưng đã sửa mã giao dịch hoặc cách chia tiền vào từng xe sau khi rớt mạng → báo,
+      // không trả "đã ghi" (phiếu đã ghi theo cách chia cũ: xe trên màn và xe trên sổ khác nhau).
+      const had = await tx.select({ id: financeReceiptLines.vehicleSaleId, amount: financeReceiptLines.amount }).from(financeReceiptLines).where(eq(financeReceiptLines.receiptId, old.id));
+      const sig = (xs: { id: string; amount: string }[]) => xs.map((x) => `${x.id}:${new Decimal(x.amount).toFixed(0)}`).sort().join('|');
+      if (old.bankRef !== p.dto.bankRef.trim() || sig(had) !== sig(p.dto.lines.map((l) => ({ id: l.vehicleSaleId, amount: l.amount }))))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu này với mã giao dịch / cách chia vào xe khác. Tải lại trang, xem phiếu vừa ghi: sai thì hủy phiếu rồi ghi lại.', 409);
       const [d] = (await tx.execute<{ doc_no: string }>(sql`select doc_no from documents where id = ${old.docId}`)).rows;
       return { id: old.id, docNo: d!.doc_no, duplicate: true };
     };

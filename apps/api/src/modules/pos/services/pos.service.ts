@@ -292,7 +292,20 @@ export async function returnSale(
     const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
     // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu trả hàng của chính đơn này.
     if (old && (old.branchId !== p.branchId || old.docType !== 'TH' || (old.payload as { saleId?: string } | null)?.saleId !== p.saleId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
-    if (old) return { docNo: old.docNo, duplicate: true };
+    if (old) {
+      // QA 14/12 vòng 2 (lỗi 6): bấm lại sau rớt mạng mà đã sửa số lượng trả / cách hoàn → báo (trước trả "đã ghi" như thể theo số mới).
+      const back = await tx.select({ c: stockLedger.productCode, q: stockLedger.qty }).from(stockLedger).where(and(eq(stockLedger.docId, old.id), sql`${stockLedger.qty} > 0`));
+      const sig = (xs: { c: string; q: string | Decimal }[]) => {
+        const m = new Map<string, Decimal>();
+        for (const x of xs) m.set(x.c, (m.get(x.c) ?? new Decimal(0)).plus(x.q));
+        return [...m].map(([c, q]) => `${c}:${q.toString()}`).sort().join('|');
+      };
+      const outs = await tx.select({ method: payments.method }).from(payments).where(and(eq(payments.docId, old.id), eq(payments.direction, 'out')));
+      const sameMethod = p.dto.method === 'deposit' ? outs.length === 0 : outs.every((x) => x.method === p.dto.method);
+      if (sig(back) !== sig(p.dto.lines.map((l) => ({ c: l.productCode, q: l.qty }))) || !sameMethod)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu trả hàng ${old.docNo} với số lượng / cách hoàn khác. Tải lại đơn để xem số đã trả.`, 409);
+      return { docNo: old.docNo, duplicate: true };
+    }
     const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');

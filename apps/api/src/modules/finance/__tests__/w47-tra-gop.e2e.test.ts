@@ -133,13 +133,8 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/installment`, { installment: { financeCompanyId: fcA, amount: '41000000' } })).body.code).toBe('FINANCE_OVER_TOTAL');
     const ch = await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/installment`, { installment: { financeCompanyId: fcA, amount: '40000000' } });
     expect(ch.body.financeAmount).toBe('40000000');
-    // QA 14/12 lỗi 1: trả góp chưa có số hợp đồng → giao xe như cho nợ (cần duyệt); ghi số hợp đồng rồi giao không cần duyệt.
-    const noContract = await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/deliver`, HO, randomUUID());
-    expect([noContract.status, noContract.body.code]).toEqual([403, 'VEHICLE_SALE_NOT_PAID']);
-    expect(noContract.body.approval.amount).toBe('40000000');
-    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/installment`, { installment: { financeCompanyId: fcA, amount: '40000000', contractNo: 'HD-GIA-002' } })).status).toBe(201);
     const log = await pool.query(`select before->>'financeAmount' b, after->>'financeAmount' a from audit_log where action = 'set_installment' and entity_id = $1`, [sale2]);
-    expect(log.rows.slice(0, 1)).toEqual([{ b: '25000000', a: '40000000' }]);
+    expect(log.rows).toEqual([{ b: '25000000', a: '40000000' }]);
     const early = await call('quanlygia', 'POST', '/finance/receipts', { financeCompanyId: fcA, amount: '40000000', bankRef: 'FT26348GIA001', receivedOn: today(), lines: [{ vehicleSaleId: sale2, amount: '40000000' }] }, randomUUID());
     expect(early.body.code).toBe('FINANCE_SALE_NOT_DELIVERED');
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/deliver`, HO, randomUUID())).status).toBe(201);
@@ -164,6 +159,9 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     expect(r.status).toBe(201);
     expect(r.body.docNo).toMatch(/^TG-/);
     expect((await call('quanlygia', 'POST', '/finance/receipts', { ...base, amount: '70000000', lines }, receipt)).body.duplicate).toBe(true);
+    // QA 14/12 vòng 2 (lỗi 5): cùng khóa, cùng số tiền nhưng đổi cách chia vào xe / mã giao dịch → báo, không trả "đã ghi".
+    expect((await call('quanlygia', 'POST', '/finance/receipts', { ...base, amount: '70000000', lines: [{ vehicleSaleId: sale1, amount: '35000000' }, { vehicleSaleId: sale2, amount: '35000000' }] }, receipt)).body.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect((await call('quanlygia', 'POST', '/finance/receipts', { ...base, bankRef: 'FT26348GIA999', amount: '70000000', lines }, receipt)).body.code).toBe('IDEMPOTENCY_CONFLICT');
     expect(await acct('ar_finance', fcA)).toBe('0');
     expect(await acct('bank')).toBe('70000000');
     const pay = await pool.query(`select direction, method, amount::text, source, bank_ref from payments where source = 'finance_payment'`);

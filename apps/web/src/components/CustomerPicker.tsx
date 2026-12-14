@@ -5,7 +5,7 @@
  * Khách đã chọn: bấm "Bổ sung thông tin" để điền thêm sau.
  */
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { maskPhone } from '../lib/format';
 import { ScanInput } from './ScanInput';
 import { Button, ErrorBox, Field, Input, Notice, Select } from './ui';
@@ -124,6 +124,21 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
 }
 
 /** Thân gửi API: bỏ ô trống khi tạo; khi sửa gửi cả ô trống (= xóa ô). */
+/**
+ * Kiểm tra 14/12 (QA lỗi 10, vòng 2 dùng chung): tạo khách mới. Rớt mạng sau khi máy chủ đã tạo khách → bấm lại báo
+ * "SĐT đã có khách" và kẹt. Khách trùng SĐT mà đúng tên vừa gõ (chỉ một người) thì dùng luôn khách đó.
+ */
+export async function createCustomerOnce(form: Form): Promise<Customer> {
+  try {
+    return await api<Customer>('/customers', { body: customerBody(form) });
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === 'CUSTOMER_PHONE_TAKEN')) throw e;
+    const same = (await api<Customer[]>('/customers', { query: { q: form.phone.trim() } }).catch(() => [] as Customer[])).filter((x) => x.name.trim().toLowerCase() === form.name.trim().toLowerCase());
+    if (same.length !== 1) throw e;
+    return same[0]!;
+  }
+}
+
 export function customerBody(form: Form, forUpdate = false) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(form)) {
@@ -231,7 +246,7 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
     setBusy(true);
     setErr(null);
     try {
-      const c = await api<Customer>('/customers', { body: customerBody(form) });
+      const c = await createCustomerOnce(form);
       onChange(c);
     } catch (e) {
       setErr(e as Error);

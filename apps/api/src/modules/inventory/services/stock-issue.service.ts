@@ -20,7 +20,16 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
     const [old] = await tx.select().from(stockIssues).where(eq(stockIssues.id, p.id));
     // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
     if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
-    if (old) return { issue: old, duplicate: true };
+    if (old) {
+      // QA 14/12 vòng 2 (lỗi 8): bấm lại sau rớt mạng mà đã sửa kho / loại phiếu / dòng hàng → báo, không trả "đã xuất" như thể theo phiếu mới.
+      const sig = (xs: { productCode?: string; serial?: string | null; qty?: string }[]) =>
+        xs.map((x) => (x.serial ? `#${x.serial.toUpperCase()}` : `${x.productCode}:${new Decimal(x.qty ?? '0').toString()}`)).sort().join('|');
+      const was = (old.lines as { productCode: string; serial: string | null; qty: string }[]) ?? [];
+      const want = p.dto.lines.map((l) => ('serial' in l ? { serial: l.serial } : { productCode: l.productCode, qty: l.qty }));
+      if (old.warehouseId !== p.dto.warehouseId || old.kind !== p.dto.kind || sig(was) !== sig(want))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu xuất này với kho / hàng khác. Tải lại danh sách phiếu xuất để xem phiếu đã ghi.', 409);
+      return { issue: old, duplicate: true };
+    }
     const wh = await warehouseOf(tx, p.dto.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Chỉ xuất từ kho của chi nhánh đang chọn.', 403);
     if (wh.kind === 'in_transit') throw new DomainError('VALIDATION_FAILED', 'Không xuất từ kho Đang chuyển.');

@@ -6,7 +6,7 @@
 import { PAY_TYPE_LABEL, type PayType } from '@vin/shared';
 import { useEffect, useRef, useState } from 'react';
 import { AskApproval } from '../components/AskApproval';
-import { customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
+import { createCustomerOnce, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { MoneyInput, missingRef, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
 import { setLeaveGuard } from '../lib/task-mode';
@@ -162,8 +162,15 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
   const dirtyRef = useRef(false);
   dirtyRef.current = !!rec || lines.length > 0;
   useEffect(() => setLeaveGuard({ dirty: () => dirtyRef.current }), []);
+  // QA 14/12 vòng 2 (lỗi 9): số tự điền lần trước (khách trả đủ tiền mặt). Quay lại thêm / bớt hàng rồi vào Thanh toán lần nữa thì
+  // điền lại theo tổng mới (trước: giữ số cũ → bấm "Xong, thu tiền" là khách nợ phần thêm mà không ai để ý).
+  const autoPay = useRef<string | null>(null);
   const goPay = () => {
-    if (pays.length === 0 && total > 0n) setPays([{ method: 'cash', amount: total.toString() }]);
+    const auto = pays.length === 1 && pays[0]!.method === 'cash' && pays[0]!.amount === autoPay.current;
+    if ((pays.length === 0 || auto) && total > 0n) {
+      setPays([{ method: 'cash', amount: total.toString() }]);
+      autoPay.current = total.toString();
+    }
     setStep('pay');
   };
 
@@ -177,7 +184,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
     try {
       let c = cust;
       if (!c && adding && draftOk) {
-        c = await api<Customer>('/customers', { body: customerBody(draft) });
+        c = await createCustomerOnce(draft);
         setCust(c);
         setAdding(false);
       }

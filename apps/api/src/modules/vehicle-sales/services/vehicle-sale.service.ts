@@ -335,9 +335,15 @@ async function collect(tx: Tx, engine: PostingEngine, p: { docId: string; sale: 
 export async function payVehicleSale(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; rows: Pay[]; now: Date }) {
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
-    const [old] = await tx.select({ docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+    const [old] = await tx.select({ id: documents.id, docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
     if (old) {
       if ((old.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      // QA 14/12 vòng 2 (lỗi 2): bấm lại sau rớt mạng mà đã sửa số tiền / cách trả → báo, không coi là đã thu theo số mới.
+      const got = await tx.select({ method: payments.method, amount: payments.amount }).from(payments).where(and(eq(payments.docId, old.id), eq(payments.direction, 'in')));
+      const sumBy = (xs: { method: string; amount: string | Decimal }[], m: string) => xs.filter((x) => x.method === m).reduce((a, x) => a.plus(x.amount), new Decimal(0));
+      const want = tillRows(p.rows).map((r) => ({ method: r.method, amount: money(r.amount) }));
+      if (!sumBy(got, 'cash').eq(sumBy(want, 'cash')) || !sumBy(got, 'bank').eq(sumBy(want, 'bank')))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã thu phiếu ${old.docNo} với số tiền / cách trả khác. Tải lại đơn để xem số đã thu.`, 409);
       return { sale: s, docNo: old.docNo, duplicate: true };
     }
     if (s.status === 'cancelled' || s.status === 'delivered') throw new DomainError('VEHICLE_SALE_CLOSED', 'Đơn đã giao hoặc đã hủy: không thu thêm trên đơn này.');
@@ -462,26 +468,20 @@ export async function deliverVehicleSale(
     const due = total.minus(paid).minus(financed);
     // Kiểm tra 14/12 (vòng 18, lỗi 1) rồi anh dặn lại (14/12 15:55): đơn có đơn vị trả góp thì KHÔNG cần duyệt khi giao xe;
     // phần trả góp là nợ của đơn vị trả góp, anh đòi sau. Chỉ phần KHÁCH còn nợ mới cần duyệt.
-    // Kiểm tra 14/12 (QA lỗi 1): số tiền trả góp là ô người bán tự gõ (cả lúc chốt và "Đổi trả góp"). Chưa có số hợp đồng trả góp
-    // (ngân hàng / công ty tài chính chưa duyệt vay) mà không duyệt thì gõ trả góp = cả đơn là giao xe không thu đồng nào, không ai duyệt.
-    // Có số hợp đồng: giữ như anh dặn (không duyệt). Chưa có: phần trả góp tính như khách nợ, cùng ngưỡng duyệt giao xe cho nợ.
-    const finUnsigned = financed.gt(0) && !s.financeContractNo?.trim();
-    const needOk = finUnsigned ? due.plus(financed) : due;
-    if (needOk.gt(0))
+    // Kiểm tra 14/12 (vòng 18, lỗi 1) rồi anh dặn lại (14/12 15:55): đơn có đơn vị trả góp thì KHÔNG cần duyệt khi giao xe;
+    // phần trả góp là nợ của đơn vị trả góp, anh đòi sau. Chỉ phần KHÁCH còn nợ mới cần duyệt.
+    // (QA 14/12 lỗi 1 đã thêm duyệt khi chưa có số HĐ vay: gỡ ở vòng QA 2 vì trái lời anh.)
+    if (due.gt(0))
       await requireApproval(tx, {
         branchId: p.branchId,
         userId: p.userId,
         canApprove: p.canApprove,
         approvalId: p.approvalId,
         kind: 'vehicle_debt',
-        amount: needOk,
-        summary: finUnsigned
-          ? `Giao xe ${s.vin}: trả góp ${financed.toFixed(0)}đ chưa có số hợp đồng${due.gt(0) ? `, khách còn nợ ${due.toFixed(0)}đ` : ''}`
-          : `Giao xe ${s.vin} khi khách còn nợ ${due.toFixed(0)}đ`,
+        amount: due,
+        summary: `Giao xe ${s.vin} khi khách còn nợ ${due.toFixed(0)}đ`,
         code: 'VEHICLE_SALE_NOT_PAID',
-        message: finUnsigned
-          ? `Trả góp ${financed.toFixed(0)}đ chưa có số hợp đồng: ghi số hợp đồng trả góp (Đổi trả góp) hoặc quản lý duyệt giao xe.`
-          : `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`,
+        message: `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`,
         now: p.now,
       });
     const at = await whereIsSerial(tx, s.vin);
