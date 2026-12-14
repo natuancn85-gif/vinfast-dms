@@ -6,7 +6,7 @@
  * - Hủy phiếu ghi nhầm = chứng từ đảo, chỉ khi chưa khớp sao kê.
  * Còn nợ từng xe = finance_amount − tiền đã chia vào xe (phiếu chưa hủy). Chỉ chia vào xe đã giao (lúc đó mới ghi công nợ).
  */
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { financeCompanies, financeReceiptLines, financeReceipts, payments, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, money, vnDay, type FinanceReceiptIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -177,16 +177,22 @@ export async function listFinanceReceipts(q: Q, branchId: string, opts: { financ
 /** Ghi tiền đơn vị trả góp chuyển về, chia vào từng xe. Gửi lại cùng khóa → trả phiếu cũ. */
 export async function recordFinanceReceipt(db: Db, engine: PostingEngine, p: { key: string; branchId: string; userId: string; actor: string; dto: FinanceReceiptIn; now: Date }) {
   return db.transaction(async (tx) => {
-    const [old] = await tx.select().from(financeReceipts).where(eq(financeReceipts.id, p.key));
-    if (old) {
+    const replay = async () => {
+      const [old] = await tx.select().from(financeReceipts).where(eq(financeReceipts.id, p.key));
+      if (!old) return null;
       if (old.branchId !== p.branchId || old.financeCompanyId !== p.dto.financeCompanyId || !new Decimal(old.amount).eq(p.dto.amount))
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi một phiếu khác với khóa này. Tải lại trang rồi xem phiếu vừa ghi.', 409);
       const [d] = (await tx.execute<{ doc_no: string }>(sql`select doc_no from documents where id = ${old.docId}`)).rows;
       return { id: old.id, docNo: d!.doc_no, duplicate: true };
-    }
+    };
+    const before = await replay();
+    if (before) return before;
     const fc = await financeCompanyOf(tx, p.branchId, p.dto.financeCompanyId, false);
     // Cùng một đơn vị trả góp ở chi nhánh: ghi lần lượt (hai người cùng chia tiền vào một xe không vượt số còn nợ).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'finance:' + p.branchId + ':' + fc.id}))`);
+    // Kiểm tra 14/12 (vòng 19, lỗi 2): hai lần bấm cùng lúc: lần sau chờ khóa xong phải xem lại (trước: lần sau báo lỗi máy chủ vì trùng mã phiếu).
+    const after = await replay();
+    if (after) return after;
     const today = vnDay(p.now);
     if (p.dto.receivedOn > today || p.dto.receivedOn < vnDay(new Date(p.now.getTime() - 92 * 86_400_000)))
       throw new DomainError('FINANCE_DATE', 'Ngày tiền về không được sau hôm nay hay cũ hơn 3 tháng.');
@@ -199,6 +205,9 @@ export async function recordFinanceReceipt(db: Db, engine: PostingEngine, p: { k
     if (new Set(ids).size !== ids.length) throw new DomainError('FINANCE_LINE_DUPLICATE', 'Một xe chỉ ghi một dòng trong phiếu.');
     const sum = p.dto.lines.reduce((a, l) => a.plus(money(l.amount)), new Decimal(0));
     if (!sum.eq(amount)) throw new DomainError('FINANCE_SPLIT_MISMATCH', `Tổng tiền chia cho các xe ${sum.toFixed(0)}đ phải bằng số tiền về ${amount.toFixed(0)}đ.`);
+    // Kiểm tra 14/12 (vòng 18, lỗi 3): khóa các đơn xe trong phiếu trước khi đọc trạng thái. "Nhận lại xe" khóa đơn rồi mới kiểm tiền trả góp đã về;
+    // không khóa ở đây thì hai việc chạy cùng lúc đều qua: xe đã về kho, công nợ đã đảo mà vẫn ghi tiền về (sổ đơn vị trả góp thành âm).
+    await tx.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.branchId, p.branchId), inArray(vehicleSales.id, ids))).orderBy(asc(vehicleSales.id)).for('update');
     const open = new Map((await financeSales(tx, p.branchId, { financeCompanyId: fc.id, now: p.now })).map((s) => [s.id, s]));
     const lines: MoneyLine[] = [];
     for (const l of p.dto.lines) {
@@ -213,6 +222,8 @@ export async function recordFinanceReceipt(db: Db, engine: PostingEngine, p: { k
       { id: p.key, docType: 'TG', branchId: p.branchId, createdBy: p.userId, stock: [], money: lines, payload: { financeCompanyId: fc.id, bankRef: p.dto.bankRef, receivedOn: p.dto.receivedOn } },
       tx,
     );
+    // Chứng từ với khóa này đã có mà không có phiếu tiền về tương ứng: không coi là đã ghi.
+    if (doc.duplicate) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     await tx.insert(financeReceipts).values({
       id: p.key,
       branchId: p.branchId,

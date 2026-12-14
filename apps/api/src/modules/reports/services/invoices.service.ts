@@ -64,13 +64,13 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   if (p.methods?.length)
     conds.push(
       sql`(${sql.join(
-        p.methods.map((m) => (m === 'debt' ? sql`(i.total > i.paid and i.status <> 'cancelled')` : sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${m})`)),
+        p.methods.map((m) => (m === 'debt' ? sql`(i.total > i.paid + i.fin and i.status <> 'cancelled')` : sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${m})`)),
         sql` or `,
       )})`,
     );
   if (p.creatorId) conds.push(sql`i.cid = ${p.creatorId}::uuid`);
   if (p.status) conds.push(sql`i.status = ${p.status}`);
-  if (p.method === 'debt') conds.push(sql`i.total > i.paid and i.status <> 'cancelled'`);
+  if (p.method === 'debt') conds.push(sql`i.total > i.paid + i.fin and i.status <> 'cancelled'`);
   else if (p.method) conds.push(sql`exists (select 1 from payments x where x.ref_id = i.id and x.direction = 'in' and x.method = ${p.method})`);
   if (p.bankAccountId) conds.push(sql`exists (select 1 from payments x where x.ref_id = i.id and x.bank_account_id = ${p.bankAccountId}::uuid)`);
   if (p.sellerId) conds.push(sql`i.uid = ${p.sellerId}::uuid`);
@@ -95,7 +95,8 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   const cte = sql`
     with i as (
       select 'vehicle' as kind, v.id, v.created_at as at, 'XE' || upper(substr(v.id::text, 1, 6)) as no, v.customer_id, v.salesperson_id as uid, v.created_by as cid, v.branch_id,
-        v.total, v.paid, v.status::text as status, v.discount + v.vf_discount as discount,
+        -- Kiểm tra 14/12 (vòng 18, lỗi 2): phần đơn vị trả góp trả (W47) không phải khách nợ: tách cột riêng, không tính vào "Còn nợ".
+        v.total, v.paid, v.finance_amount as fin, v.status::text as status, v.discount + v.vf_discount as discount,
         concat_ws(' · ', v.model, v.color) as title,
         concat_ws(' ', v.product_code, v.model, v.color, v.battery_service,
           (select string_agg(concat_ws(' ', e->>'productCode', e->>'name'), ' ') from jsonb_array_elements(coalesce(v.extras, '[]'::jsonb)) e)) as items,
@@ -104,14 +105,14 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
       from vehicle_sales v where ${inB(sql`v.branch_id`)}
       union all
       select 'goods', r.id, r.created_at, coalesce(d.doc_no, 'BL' || upper(substr(r.id::text, 1, 6))), r.customer_id, coalesce(r.seller_id, r.created_by), r.created_by, r.branch_id,
-        r.total, r.paid, r.status::text, r.discount,
+        r.total, r.paid, 0::numeric, r.status::text, r.discount,
         (select string_agg(l.name || case when l.qty <> 1 then ' x' || trim_scale(l.qty)::text else '' end, ', ') from retail_sale_lines l where l.sale_id = r.id),
         (select string_agg(l.product_code || ' ' || l.name, ' ') from retail_sale_lines l where l.sale_id = r.id),
         null, concat_ws(' ', r.invoice_no, r.cancel_reason)
       from retail_sales r left join documents d on d.id = r.doc_id where ${inB(sql`r.branch_id`)}
       union all
       select 'workshop', o.id, coalesce(o.closed_at, o.opened_at), o.ro_no, o.customer_id, o.advisor_id, o.advisor_id, o.branch_id,
-        coalesce(o.customer_total, o.total_amount, 0), coalesce(o.paid, 0), o.status::text,
+        coalesce(o.customer_total, o.total_amount, 0), coalesce(o.paid, 0), 0::numeric, o.status::text,
         (select coalesce(sum(l.discount), 0) from repair_order_lines l where l.ro_id = o.id and l.pay_type = 'customer'),
         concat_ws(' · ', o.service_type, o.plate_no),
         concat_ws(' ', o.service_type, o.dms_ro_no, (select string_agg(l.product_code || ' ' || l.name, ' ') from repair_order_lines l where l.ro_id = o.id)),
@@ -137,7 +138,7 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
     where ${sql.join(conds, sql` and `)}`;
   const limit = Math.min(Math.max(p.limit ?? 200, 1), 500);
   const rows = await db.execute<Record<string, string | null>>(sql`${cte}
-    select i.kind, i.id, i.at, i.no, i.title, i.total::text as total, i.paid::text as paid, i.status, i.vehicle, i.discount::text as discount,
+    select i.kind, i.id, i.at, i.no, i.title, i.total::text as total, i.paid::text as paid, i.fin::text as financed, i.status, i.vehicle, i.discount::text as discount,
       c.id as customer_id, c.code as customer_code, c.name as customer_name, c.phone as customer_phone, u.full_name as seller, cu.full_name as creator, b.name as branch_name, ret.nos as return_nos, ret.amt::text as returned,
       pay.cash::text as cash, pay.bank::text as bank, pay.refs, pay.accounts
     ${from}
@@ -148,7 +149,7 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   const agg = (
     await db.execute<Record<string, string | null>>(sql`${cte}
     select count(*)::text as n, coalesce(sum(i.total), 0)::text as total, coalesce(sum(i.discount), 0)::text as discount, coalesce(sum(i.paid), 0)::text as paid,
-      coalesce(sum(ret.amt), 0)::text as returned, coalesce(sum(greatest(0, i.total - i.paid - coalesce(ret.amt, 0))), 0)::text as due
+      coalesce(sum(ret.amt), 0)::text as returned, coalesce(sum(greatest(0, i.total - i.paid - i.fin - coalesce(ret.amt, 0))), 0)::text as due
     ${from} and i.status <> 'cancelled'`)
   ).rows[0]!;
   const list = rows.rows.map((r) => ({
@@ -169,6 +170,8 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
     /** Tiền hàng khách đã trả lại (chứng từ TH). */
     returned: new Decimal(r.returned ?? '0').toFixed(0),
     paid: new Decimal(r.paid ?? '0').toFixed(0),
+    /** W47: phần đơn vị trả góp trả (không phải khách nợ). */
+    financed: new Decimal(r.financed ?? '0').toFixed(0),
     cash: new Decimal(r.cash ?? '0').toFixed(0),
     bank: new Decimal(r.bank ?? '0').toFixed(0),
     status: r.status!,

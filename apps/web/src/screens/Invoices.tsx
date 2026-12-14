@@ -27,6 +27,8 @@ interface Inv {
   vehicle: string | null;
   total: string;
   paid: string;
+  /** W47: phần đơn vị trả góp trả, không tính là khách nợ. */
+  financed?: string;
   cash: string;
   bank: string;
   status: string;
@@ -222,7 +224,7 @@ export function Invoices() {
   const s = r.data?.summary;
   const sumCell = (c: Col) => (!s ? '' : c === 'gross' ? fmtMoney(s.gross) : c === 'disc' ? fmtMoney(s.discount) : c === 'total' ? fmtMoney(s.total) : c === 'paid' ? fmtMoney(s.paid) : c === 'due' ? fmtMoney(s.due) : '');
   const cell = (x: Inv, c: Col) => {
-    const due = Number(x.total) - Number(x.paid);
+    const due = Number(x.total) - Number(x.paid) - Number(x.financed ?? 0);
     switch (c) {
       case 'no':
         return <strong>{x.no}</strong>;

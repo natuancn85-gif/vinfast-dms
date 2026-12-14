@@ -453,7 +453,12 @@ export async function deliverVehicleSale(
     if (financed.gt(0) && !s.financeCompanyId) throw new DomainError('FINANCE_COMPANY_MISSING', 'Đơn trả góp chưa chọn đơn vị trả góp.');
     if (paid.plus(financed).gt(total)) throw new DomainError('FINANCE_OVER_TOTAL', `Khách đã trả ${paid.toFixed(0)}đ + trả góp ${financed.toFixed(0)}đ vượt tổng đơn ${total.toFixed(0)}đ: sửa số tiền trả góp trước khi giao xe.`);
     const due = total.minus(paid).minus(financed);
-    if (due.gt(0))
+    // Kiểm tra 14/12 (vòng 18, lỗi 1): phần trả góp cũng là tiền chưa về lúc xe rời cửa hàng. Trước đây chỉ xét nợ khách, nên người bán
+    // khai phần khách còn thiếu là "trả góp" (số HĐ vay không bắt buộc) rồi giao xe không ai duyệt. Giờ đơn có trả góp thì quản lý xác nhận
+    // trước khi giao; ngưỡng chủ đại lý vẫn chỉ xét phần KHÁCH nợ (số tiền của phiếu duyệt), tên đơn vị + số tiền trả góp nằm trong nội dung.
+    if (due.gt(0) || financed.gt(0)) {
+      const [fc] = financed.gt(0) ? await tx.select({ name: financeCompanies.name }).from(financeCompanies).where(eq(financeCompanies.id, s.financeCompanyId!)) : [];
+      const finText = `${fc?.name ?? 'đơn vị trả góp'} trả góp ${financed.toFixed(0)}đ${s.financeContractNo ? ` (HĐ vay ${s.financeContractNo})` : ' (chưa có số HĐ vay)'}`;
       await requireApproval(tx, {
         branchId: p.branchId,
         userId: p.userId,
@@ -461,11 +466,14 @@ export async function deliverVehicleSale(
         approvalId: p.approvalId,
         kind: 'vehicle_debt',
         amount: due,
-        summary: `Giao xe ${s.vin} khi khách còn nợ ${due.toFixed(0)}đ`,
-        code: 'VEHICLE_SALE_NOT_PAID',
-        message: `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`,
+        summary: financed.gt(0) ? `Giao xe ${s.vin}: ${finText}${due.gt(0) ? `, khách còn nợ ${due.toFixed(0)}đ` : ''}`.slice(0, 300) : `Giao xe ${s.vin} khi khách còn nợ ${due.toFixed(0)}đ`,
+        code: due.gt(0) ? 'VEHICLE_SALE_NOT_PAID' : 'VEHICLE_SALE_FINANCE_CONFIRM',
+        message: financed.gt(0)
+          ? `Đơn trả góp: ${finText}${due.gt(0) ? `, khách còn nợ ${due.toFixed(0)}đ` : ''}. Cần quản lý duyệt trước khi giao xe.`
+          : `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`,
         now: p.now,
       });
+    }
     const at = await whereIsSerial(tx, s.vin);
     if (!at || at.branchId !== s.branchId) throw new DomainError('VIN_NOT_IN_STOCK', `Xe ${s.vin} không còn trong kho chi nhánh.`);
     // Kiểm tra 13/12 (vòng 7, lỗi 6): lúc ghép số khung đã chặn kho Đang chuyển / Kho xác; lúc giao kiểm lại (xe có thể đã bị chuyển kho sau khi ghép).

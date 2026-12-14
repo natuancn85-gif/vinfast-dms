@@ -1219,6 +1219,7 @@ function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
     <div className="card stack">
       <h2>Giao xe</h2>
       {sale.due !== '0' && <Notice tone="warn">Khách còn {fmtMoney(sale.due)}: thu đủ trước, hoặc quản lý giao nợ.</Notice>}
+      {sale.paymentMode === 'installment' && <Notice>Đơn trả góp: quản lý duyệt trước khi giao xe (kiểm đơn vị trả góp đã nhận hồ sơ vay).</Notice>}
       {HANDOVER_CHECKLIST.map((c) => (
         <label key={c} className="row">
           <input type="checkbox" checked={checked.includes(c)} onChange={(e) => setChecked((xs) => (e.target.checked ? [...xs, c] : xs.filter((x) => x !== c)))} /> {c}
