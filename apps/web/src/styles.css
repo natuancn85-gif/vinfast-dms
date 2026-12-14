@@ -777,7 +777,17 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
 .vietqr.big .vietqr__code { width: min(300px, 80vw); cursor: zoom-out; }
 
 /* W49 Bán xe trên điện thoại: gọn, ít vuốt. */
-.sale-sticky { display: none; }
+/* W49 bán 2 bước: thanh dưới + đầu màn thanh toán chỉ dùng trên điện thoại. */
+.pick-bar, .pay-head { display: none; }
+.pick-bar__count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; margin-left: 4px; border: 1.5px solid var(--accent); border-radius: var(--r-pill); color: var(--accent); font-size: var(--fs-caption); font-weight: var(--fw-semibold); }
+.pay-head h2 { margin: 0; font-size: var(--fs-title); }
+.pay-head__back { display: inline-flex; align-items: center; gap: 2px; align-self: flex-start; min-height: 40px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.pay-head__items { border-radius: var(--r-inner); background: var(--fill); padding: var(--s-3); }
+.pay-head__items summary { cursor: pointer; font-weight: var(--fw-semibold); }
+.pay-head__items .stack { margin-top: var(--s-2); }
+.pay-item { display: flex; justify-content: space-between; gap: var(--s-3); font-size: var(--fs-body); }
+.pay-tabs { margin-bottom: var(--s-1); }
+.drafts-chip { display: inline-flex; align-items: center; gap: var(--s-1); align-self: flex-start; min-height: 40px; margin-bottom: var(--s-3); padding: 0 var(--s-4); border: 0; border-radius: var(--r-pill); background: var(--fill); color: var(--accent); font: inherit; font-weight: var(--fw-semibold); cursor: pointer; }
 @media (max-width: 760px) {
   .mode-switch { width: 100%; }
   .sale-main { gap: var(--s-3); }
@@ -789,11 +799,25 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   /* Quà tặng chưa chọn xe thì ẩn hẳn (máy tính vẫn hiện mờ). */
   .sale-gifts.is-off { display: none; }
   /* Thanh tổng tiền: dải phẳng liền trên thanh dưới (không nổi đè lên ô nhập); trang chừa chỗ để cuộn qua. */
-  .sale-grid { padding-bottom: 64px; }
-  .sale-sticky { display: flex; align-items: center; gap: var(--s-2); position: fixed; left: 0; right: 0; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 60; height: 56px; padding: 0 var(--s-3) 0 var(--s-4); background: var(--elevated); border-top: 1px solid var(--separator); }
-  .sale-sticky strong { color: var(--accent); font-size: var(--fs-title); }
-  .sale-sticky .btn { min-height: 40px; }
-  .sale-sticky.hide { display: none; }
+  /* W49 bán 2 bước (kiểu KiotViet): bước chọn hàng ẩn phần thanh toán, bước thanh toán ẩn phần chọn hàng. */
+  .sale-grid { padding-bottom: 128px; }
+  .sale-grid.step-pick .sale-pay { display: none; }
+  .sale-grid.step-pay .sale-main { display: none; }
+  .sale-grid.step-pay { padding-bottom: var(--s-4); }
+  .sale-grid.step-pay .sale-pay { overflow: visible; }
+  .pick-bar { display: flex; flex-direction: column; gap: var(--s-2); position: fixed; left: 0; right: 0; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 60; padding: var(--s-3) var(--s-4); background: var(--elevated); border-top: 1px solid var(--separator); box-shadow: var(--shadow-float); }
+  .pick-bar__sum { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+  .pick-bar__sum strong { font-size: var(--fs-title); }
+  .pick-bar__btns { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+  .pick-bar__btns .btn { min-height: 48px; }
+  .pay-head { display: flex; flex-direction: column; gap: var(--s-2); }
+  .sale-pay .pay-actions { position: sticky; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 5; margin: 0 calc(-1 * var(--s-4)); padding: var(--s-3) var(--s-4); background: var(--card); border-top: 1px solid var(--separator); }
+  .pay-tabs { display: flex; width: 100%; }
+  .pay-tabs .seg__btn { flex: 1 1 0; min-width: 0; padding: 0 var(--s-1); white-space: nowrap; font-size: var(--fs-caption); }
+  /* Màn thanh toán (như KiotViet): hàng trong đơn, tiền, cách trả lên trước; người tạo, người bán xuống dưới. */
+  .sale-pay > .row.small.muted, .sale-pay > label.row.small, .sale-pay > .pay-cust { order: 8; }
+  .sale-pay > .pay-actions { order: 9; }
+  .sale-pay > p.small.muted { order: 10; }
   /* Khách hàng: hai nút một hàng chia đôi, quét QR căn cước dòng dưới; câu nhắc nhỏ. */
   .cccd-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2); }
   .cccd-row > .btn { width: 100%; min-height: 44px; padding: 0 var(--s-2); white-space: nowrap; }

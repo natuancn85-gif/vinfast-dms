@@ -117,6 +117,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | Khác | Trang đầu `/`, Đăng nhập, Đổi mật khẩu, Chọn chi nhánh, Hàng đợi `/queue` | Home, Login, ChangePassword, BranchPicker, Queue | `/auth` (platform) |
 | (W49 điện thoại) | Thanh dưới 5 nút (Tổng quan, Bán xe, Tìm xe/PT, Kho, Thêm) + bảng "Thêm" (≤760px); bảng, giỏ hàng tự nhãn cột; bộ lọc gập `FilterPane`; nút chuyển `ModeSwitch` (Bán xe / Phụ tùng / Bảo hành; Tìm xe / Tìm phụ tùng) | components/MobileNav.tsx, ModeSwitch.tsx, lib/table-labels.ts, ListKit.tsx | — |
 | (W49 PWA) | Cài lên điện thoại: khung mời cài (đăng nhập + trang đầu) | components/InstallApp.tsx; public/manifest.webmanifest, sw.js, icons/, apple-touch-icon.png | — |
+| (W49 bán 2 bước) | Điện thoại: chọn hàng (thanh dưới Lưu tạm / Thanh toán) → màn Thanh toán riêng (thẻ Tiền mặt / Chuyển khoản / Nhiều cách); Lưu tạm đơn trên máy | components/CheckoutSteps.tsx, lib/sale-drafts.ts; VehicleSales.tsx, WorkshopDesk.tsx | — |
 | (W49 QR) | Mã QR chuyển khoản có sẵn số tiền (VietQR, tạo trên máy) dưới mỗi dòng chuyển khoản ở mọi màn thu tiền | components/VietQr.tsx, lib/vietqr.ts (bảng mã BIN ngân hàng), Payments.tsx | — |
 
 ### 3.3 Phiếu / form mở khung riêng (kiểu KiotViet, W38)

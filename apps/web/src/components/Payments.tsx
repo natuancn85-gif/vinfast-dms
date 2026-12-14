@@ -66,8 +66,9 @@ function useFreeDeposit(customerId: string | null | undefined) {
  * W25/W27: một hóa đơn trả được bằng tiền mặt, chuyển khoản, hoặc cả hai; chuyển khoản được nhiều lần vào nhiều tài khoản khác nhau
  * (mỗi dòng: số tiền, tài khoản nhận, mã giao dịch). `due` (số phải thu) → nút điền nhanh và dòng tổng khách trả.
  */
-export function PaymentsInput({ value, onChange, customerId, due, qrNote }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null; due?: string; /** W49: nội dung chuyển khoản trên mã QR. */ qrNote?: string }) {
+export function PaymentsInput({ value, onChange, customerId, due, qrNote, tabs }: { value: PayRow[]; onChange: (v: PayRow[]) => void; customerId?: string | null; due?: string; /** W49: nội dung chuyển khoản trên mã QR. */ qrNote?: string; /** W49 (kiểu KiotViet): thẻ chọn cách trả Tiền mặt / Chuyển khoản / Nhiều cách. */ tabs?: boolean }) {
   const free = useFreeDeposit(customerId);
+  const [mode, setMode] = useState<PayMode>(() => modeOf(value));
   const accounts = useBankAccounts();
   // Dòng chuyển khoản mới chưa gõ tiền (chưa vào `value`).
   const [blank, setBlank] = useState(0);
@@ -102,13 +103,33 @@ export function PaymentsInput({ value, onChange, customerId, due, qrNote }: { va
   };
   const paidOther = BigInt(get('cash') || '0') + BigInt(get('deposit') || '0');
   const label = (s: string, i: number) => (i === 0 ? s : `${s} ${i + 1}`);
+  const show = { cash: !tabs || mode !== 'bank', bank: !tabs || mode !== 'cash', quick: !tabs || mode === 'mix' };
+  const hasDue = due !== undefined && BigInt(due || '0') > 0n;
+  const pickMode = (m: PayMode) => {
+    setMode(m);
+    setBlank(0);
+    // Chọn một cách trả: điền luôn đủ số khách cần trả (như KiotViet), sửa lại được.
+    if (m === 'cash') onChange(hasDue ? [{ method: 'cash', amount: due! }] : []);
+    if (m === 'bank') onChange(hasDue ? [bankRow(due!, banks[0]?.ref ?? '')] : []);
+  };
   return (
     <div className="stack">
+      {tabs && (
+        <div className="seg pay-tabs" role="tablist" aria-label="Cách trả">
+          {PAY_MODES.map(([k, t]) => (
+            <button key={k} type="button" role="tab" aria-selected={mode === k} className={`seg__btn${mode === k ? ' on' : ''}`} onClick={() => pickMode(k)}>
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+      {show.cash && (
       <label className="field">
         <span className="field-label">Tiền mặt</span>
         <MoneyInput label="Tiền mặt" value={get('cash')} onChange={(a) => setOne('cash', a)} />
       </label>
-      {rows.map((r, i) => (
+      )}
+      {show.bank && rows.map((r, i) => (
         <div key={i} className="bank-row">
           <div className="row">
             <label className="field" style={{ flex: 1 }}>
@@ -150,7 +171,7 @@ export function PaymentsInput({ value, onChange, customerId, due, qrNote }: { va
           )}
         </div>
       ))}
-      {banks.length > 0 && (
+      {show.bank && banks.length > 0 && (
         <Button kind="ghost" onClick={() => setBlank((b) => b + 1)}>
           + Thêm chuyển khoản (tài khoản khác)
         </Button>
@@ -161,7 +182,7 @@ export function PaymentsInput({ value, onChange, customerId, due, qrNote }: { va
           <MoneyInput label="Trừ tiền cọc" value={get('deposit')} onChange={(a) => setOne('deposit', BigInt(a || '0') > BigInt(free || '0') ? free : a)} />
         </label>
       )}
-      {due !== undefined && BigInt(due || '0') > 0n && (
+      {show.quick && hasDue && (
         <div className="row small">
           <Button kind="ghost" onClick={() => (setBlank(0), onChange([{ method: 'cash', amount: due }]))}>
             Trả hết tiền mặt
@@ -184,6 +205,18 @@ export function PaymentsInput({ value, onChange, customerId, due, qrNote }: { va
     </div>
   );
 }
+
+type PayMode = 'cash' | 'bank' | 'mix';
+const PAY_MODES: [PayMode, string][] = [
+  ['cash', 'Tiền mặt'],
+  ['bank', 'Chuyển khoản'],
+  ['mix', 'Nhiều cách'],
+];
+const modeOf = (v: readonly PayRow[]): PayMode => {
+  const ms = new Set(v.map((p) => p.method));
+  if (ms.size > 1 || ms.has('deposit')) return 'mix';
+  return ms.has('bank') ? 'bank' : 'cash';
+};
 
 /** Chuyển khoản mà chưa ghi mã giao dịch (khóa nút ghi). */
 export const missingRef = (v: readonly PayRow[]) => v.some((p) => p.method === 'bank' && (p.ref ?? '').trim().length < 3);

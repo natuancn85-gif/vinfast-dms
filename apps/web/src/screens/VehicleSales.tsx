@@ -22,6 +22,8 @@ import { useSession } from '../lib/session';
 import { ModeSwitch } from '../components/ModeSwitch';
 import { useApi } from '../lib/use-api';
 import { Modal } from '../components/Modal';
+import { PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
+import { listDrafts, removeDraft, saveDraft, type SaleDraft } from '../lib/sale-drafts';
 import type { CatalogItem } from './Pos';
 
 export interface VehicleSale {
@@ -517,10 +519,41 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
  * W27 — Bán hàng (một màn cho cả bán xe và bán đồ, anh dặn): có chọn xe = đơn bán xe (khách bắt buộc, có quà tặng);
  * không chọn xe mà có hàng bán kèm = hóa đơn bán đồ (khách lẻ được), quà tặng mờ đi.
  */
+/** W49: đơn lưu tạm (mọi ô đã chọn, trừ tiền khách trả). */
+interface SaleSnap {
+  seller: string;
+  cust: Customer | null;
+  draft: CustomerDraft;
+  adding: boolean;
+  model: string;
+  modelQ: string;
+  color: string;
+  carId: string;
+  vin: string;
+  vinQ: string;
+  vfCode: string;
+  battery: CatalogItem | null;
+  service: string;
+  discount: string;
+  extras: ExtraRow[];
+  giftRows: ExtraRow[];
+  docs: { ref: string; name: string }[];
+  bookId: string;
+  dueDate: string;
+  inst: InstallmentDraft;
+  partsOnly: boolean;
+}
+
 export function NewVehicleSale() {
   const [q] = useState(() => queryOf(currentPath()));
-  const { user, can } = useSession();
+  const { user, can, branch } = useSession();
   const w = useWarehouses();
+  // W49 (anh dặn, như KiotViet): điện thoại bán 2 bước: chọn hàng → Thanh toán (màn riêng); Lưu tạm đơn để mở lại.
+  const [step, setStep] = useCheckoutStep();
+  const [drafts, setDrafts] = useState<SaleDraft<SaleSnap>[]>(() => listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]);
+  const [draftsOpen, setDraftsOpen] = useState(false);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  useEffect(() => setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]), [branch?.branchId]);
   // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
   const sellers = useApi<{ id: string; name: string }[]>('/staff/sellers');
   const [seller, setSeller] = useState('');
@@ -589,15 +622,6 @@ export function NewVehicleSale() {
   const selling = car ? 'vehicle' : 'goods';
   // W49 (anh dặn sau khi thử iPhone): trong Bán xe chọn luôn Bán phụ tùng (ẩn phần xe, chỉ bán đồ) hoặc sang lập phiếu Bảo hành.
   const [partsOnly, setPartsOnly] = useState(false);
-  // Thanh tổng tiền dính đáy (điện thoại) tự ẩn khi phần trả tiền đã hiện trên màn, để không che ô nhập.
-  const [payInView, setPayInView] = useState(false);
-  useEffect(() => {
-    const el = document.querySelector('.sale-pay');
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver(([e]) => setPayInView(!!e?.isIntersecting), { threshold: 0 });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
 
   const preset = useRef(false);
   useEffect(() => {
@@ -689,6 +713,36 @@ export function NewVehicleSale() {
     setDiscount('');
     setDueDate('');
     setKey(crypto.randomUUID());
+    setDraftId(null);
+    setStep('pick');
+  };
+
+  // W49: Lưu tạm / mở lại đơn đang làm dở (trên máy này, chưa ghi sổ).
+  const snap = (): SaleSnap => ({ seller, cust, draft, adding, model, modelQ, color, carId, vin, vinQ, vfCode, battery, service, discount, extras, giftRows, docs, bookId, dueDate, inst, partsOnly });
+  const itemCount = extras.reduce((a, r) => a + (Number(r.qty) || 0), 0) + (car ? 1 : 0);
+  const hasCart = !!car || extras.length > 0 || giftRows.length > 0;
+  const saveTemp = () => {
+    const name = cust?.name ?? (adding ? draft.name : '') ?? '';
+    const what = car ? `${modelOf(car)} ${carInfo(car).color}`.trim() : extras.map((r) => r.item.name).slice(0, 2).join(', ');
+    saveDraft<SaleSnap>({ ...(draftId ? { id: draftId } : {}), branchId: branch?.branchId ?? '', title: [name || 'Khách lẻ', what].filter(Boolean).join(' · '), total: total.toString(), count: itemCount, data: snap() });
+    reset();
+    setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]);
+    setDone('Đã lưu tạm đơn. Mở lại ở nút "Đơn lưu tạm".');
+  };
+  const openDraft = (d: SaleDraft<SaleSnap>) => {
+    const x = d.data;
+    reset();
+    (setSeller(x.seller), setCust(x.cust), setDraft(x.draft), setAdding(x.adding), setModel(x.model), setModelQ(x.modelQ), setColor(x.color), setCarId(x.carId), setVin(x.vin), setVinQ(x.vinQ), setVfCode(x.vfCode));
+    (setBattery(x.battery), setService(x.service), setDiscount(x.discount), setExtras(x.extras), setGiftRows(x.giftRows), setDocs(x.docs), setBookId(x.bookId), setDueDate(x.dueDate), setInst(x.inst), setPartsOnly(x.partsOnly));
+    setDraftId(d.id);
+    setDraftsOpen(false);
+    setDone(null);
+  };
+  const dropDraft = (id: string) => (removeDraft(id), setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]));
+  const goPay = () => {
+    // Bán đồ: vào màn thanh toán điền sẵn khách trả đủ tiền mặt (như KiotViet), sửa lại được.
+    if (!car && pays.length === 0 && total > 0n) setPays([{ method: 'cash', amount: total.toString() }]);
+    setStep('pay');
   };
 
   const submit = async (approvalId?: string) => {
@@ -731,6 +785,7 @@ export function NewVehicleSale() {
           },
           idempotencyKey: key,
         });
+        if (draftId) dropDraft(draftId);
         navigate(`/sales/vehicles/${r.sale.id}`);
         return;
       }
@@ -745,6 +800,7 @@ export function NewVehicleSale() {
         return { productCode: r.item.productCode, qty: r.qty, ...(d > 0n ? { discount: d.toString() } : {}) };
       });
       await api('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, sellerId: seller || undefined, approvalId }, idempotencyKey: key });
+      if (draftId) dropDraft(draftId);
       reset();
       setDone(`Đã bán đồ ${fmtMoney(total.toString())} cho ${c?.name ?? 'khách lẻ'}. Xem ở mục Hóa đơn.`);
     } catch (e) {
@@ -831,7 +887,34 @@ export function NewVehicleSale() {
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
       <AskApproval error={err} onApproved={(id) => void submit(id)} />
-      <div className="sale-grid">
+      {drafts.length > 0 && step === 'pick' && (
+        <button type="button" className="drafts-chip" onClick={() => setDraftsOpen(true)}>
+          Đơn lưu tạm <span className="pick-bar__count">{drafts.length}</span>
+        </button>
+      )}
+      {draftsOpen && (
+        <Modal title="Đơn lưu tạm" note="Đơn làm dở lưu trên máy này (giữ 3 ngày). Mở đơn thì đơn đang làm được thay bằng đơn đã lưu." onClose={() => setDraftsOpen(false)}>
+          <div className="glist">
+            {drafts.map((d) => (
+              <div key={d.id} className="glist-row">
+                <div className="glist-main">
+                  <strong>{d.title}</strong>
+                  <span className="glist-sub">
+                    {fmtDateTime(d.at)} · {d.count} món · {fmtMoney(d.total)}
+                  </span>
+                </div>
+                <Button kind="danger" onClick={() => dropDraft(d.id)}>
+                  Xóa
+                </Button>
+                <Button kind="secondary" onClick={() => openDraft(d)}>
+                  Mở
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+      <div className={`sale-grid step-${step}`}>
         <div className="sale-main">
           <section className="card stack">
             <h2>Khách hàng</h2>
@@ -1012,6 +1095,16 @@ export function NewVehicleSale() {
         </div>
 
         <aside className="sale-pay card">
+          <PayHead onBack={() => setStep('pick')} count={itemCount + giftRows.length}>
+            {car && <PayItem name={`${modelOf(car)} · ${carInfo(car).color || 'chưa rõ màu'}${vin ? ` · ${vin}` : ''}`} amount={carPrice} />}
+            {buy && battery && <PayItem name={battery.name} amount={batPrice} />}
+            {extras.map((r) => (
+              <PayItem key={r.item.id} name={r.item.name} qty={r.qty} amount={lineAmount(r)} />
+            ))}
+            {giftRows.map((r) => (
+              <PayItem key={r.item.id} name={`Quà: ${r.item.name}`} qty={r.qty} amount={0n} />
+            ))}
+          </PayHead>
           <div className="row small muted">
             <span title="Người tạo đơn (tài khoản đang đăng nhập)">Người tạo: {user?.username}</span>
             <span className="spacer" />
@@ -1088,10 +1181,10 @@ export function NewVehicleSale() {
             </tbody>
           </table>
           {/* W48 (anh hỏi "sao không có trả góp"): ô Cách trả luôn hiện; chưa chọn xe thì mờ, kèm câu nhắc chọn xe trước. */}
-          <InstallmentBox value={car ? inst : { ...inst, on: false }} onChange={setInst} rest={total > paidNow ? total - paidNow : 0n} disabled={!car} hint={car ? undefined : 'Trả góp: chọn xe ở ô Xe trước, rồi tick Trả góp ở đây.'} />
+          {!partsOnly && <InstallmentBox value={car ? inst : { ...inst, on: false }} onChange={setInst} rest={total > paidNow ? total - paidNow : 0n} disabled={!car} hint={car ? undefined : 'Trả góp: chọn xe ở ô Xe trước, rồi tick Trả góp ở đây.'} />}
           <div className="stack">
             <span className="field-label">{inst.on && car ? 'Khách trả trước' : 'Phương thức thanh toán'}</span>
-            <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={(total > financed ? total - financed : 0n).toString()} qrNote={`${car ? 'Mua xe' : 'Mua hang'} ${custName}`} />
+            <PaymentsInput tabs value={pays} onChange={setPays} customerId={cust?.id} due={(total > financed ? total - financed : 0n).toString()} qrNote={`${car ? 'Mua xe' : 'Mua hang'} ${custName}`} />
           </div>
           <table className="pay-table">
             <tbody>
@@ -1149,6 +1242,9 @@ export function NewVehicleSale() {
           {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Hàng hóa.</Notice>}
           {car ? (
             <div className="pay-actions">
+              <Button kind="ghost" disabled={busy} onClick={saveTemp}>
+                Lưu tạm
+              </Button>
               <Button kind="secondary" busy={busy} disabled={!vehicleOk || !installmentOk || paidNow + financed >= total} onClick={() => submit()}>
                 Lưu đơn cọc
               </Button>
@@ -1161,6 +1257,9 @@ export function NewVehicleSale() {
               <Button kind="ghost" onClick={reset}>
                 Làm lại
               </Button>
+              <Button kind="ghost" disabled={busy || !hasCart} onClick={saveTemp}>
+                Lưu tạm
+              </Button>
               <Button busy={busy} disabled={!goodsOk} onClick={() => submit()}>
                 Thanh toán
               </Button>
@@ -1169,13 +1268,8 @@ export function NewVehicleSale() {
           <p className="small muted">{car ? (inst.on ? 'Trả góp: khách trả đủ phần trả trước thì bấm Thanh toán; phần đơn vị trả góp trả theo dõi ở Kế toán → Công nợ trả góp.' : 'Khách trả đủ thì bấm Thanh toán; trả một phần là tiền cọc, bấm Lưu đơn cọc.') : 'Hóa đơn bán đồ ghi vào mục Hóa đơn, hàng xuất từ Kho phụ tùng (hết thì Kho quà tặng).'}</p>
         </aside>
       </div>
-      {/* W49: điện thoại — thanh tổng tiền dính đáy, bấm "Thanh toán" là cuộn thẳng xuống phần trả tiền (khỏi vuốt). */}
-      <div className={`sale-sticky${payInView ? ' hide' : ''}`}>
-        <span className="small muted">{car ? 'Đơn xe' : 'Hóa đơn'}</span>
-        <strong>{fmtMoney(total.toString())}</strong>
-        <span className="spacer" />
-        <Button onClick={() => document.querySelector('.sale-pay')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Trả tiền ↓</Button>
-      </div>
+      {/* W49: điện thoại — bước 1: thanh dưới Tổng tiền hàng + Lưu tạm / Thanh toán (sang màn thanh toán riêng). */}
+      <PickBar step={step} count={itemCount} total={total} label={car ? 'Đơn xe' : 'Tổng tiền hàng'} onSave={saveTemp} saveDisabled={!hasCart} onPay={goPay} payDisabled={!hasCart} />
     </Page>
   );
 }
