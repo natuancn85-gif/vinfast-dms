@@ -41,9 +41,9 @@ export function KvCol({ children }: { children: ReactNode }) {
   return <div className="kv-col">{children}</div>;
 }
 /** Một dòng: nhãn bên trái, ô bên phải. `req` = bắt buộc (dấu *). */
-export function KvRow({ label, hint, req, children }: { label: string; hint?: ReactNode; req?: boolean; children: ReactNode }) {
+export function KvRow({ label, hint, req, half, className, children }: { label: string; hint?: ReactNode; req?: boolean; /** W49: điện thoại xếp 2 ô một hàng. */ half?: boolean; className?: string; children: ReactNode }) {
   return (
-    <label className="kv-row">
+    <label className={`kv-row${half ? ' kv-row--half' : ''}${className ? ` ${className}` : ''}`}>
       <span className="kv-label">
         {label}
         {req && <span className="req"> *</span>}

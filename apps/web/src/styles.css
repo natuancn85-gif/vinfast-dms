@@ -907,3 +907,25 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   /* Bỏ chú thích, câu hướng dẫn: giao diện gọn (vẫn giữ cảnh báo, lỗi, kết quả). */
   .w-body p.small.muted:not([role]), .w-body p.muted.small:not([role]), .w-body .field-hint { display: none; }
 }
+
+/* ===== W49 phiếu / form mở khung trên điện thoại (anh dặn): tiêu đề cố định trên, 2 nút cố định dưới, nhãn trên ô ===== */
+@media (max-width: 760px) {
+  .modal-back:has(.modal-md, .modal-lg) { padding: 0; align-items: stretch; overflow: hidden; }
+  .modal.modal-md, .modal.modal-lg { height: 100dvh; min-height: 0; max-width: none; gap: 0; padding: 0; border-radius: 0; }
+  .modal-md > .modal-head, .modal-lg > .modal-head { flex: none; padding: calc(var(--s-3) + env(safe-area-inset-top)) var(--s-4) var(--s-3); border-bottom: 1px solid var(--separator); }
+  .modal-md > .modal-note, .modal-lg > .modal-note { display: none; }
+  .modal-md > .modal-body, .modal-lg > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: var(--s-4); }
+  .modal-md > .modal-foot, .modal-lg > .modal-foot { position: static; flex: none; padding: var(--s-3) var(--s-4) calc(var(--s-3) + env(safe-area-inset-bottom)); }
+  .modal-foot .btn { flex: 1; min-height: 48px; }
+  /* Nhãn trên ô; ô ngắn xếp 2 ô một hàng. */
+  .modal .kv-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--s-3); }
+  .modal .kv-row { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); gap: var(--s-1); align-items: start; min-height: 0; padding: var(--s-2) 0; }
+  .modal .kv-row--half { grid-column: auto; }
+  .modal .kv-label { font-size: var(--fs-caption); }
+  .modal .kv-ctl { min-width: 0; }
+  .modal .kv-ctl > .small.muted, .modal .modal-body .field > .field-hint { display: none; }
+  .modal-body .field { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); align-items: start; min-height: 0; }
+  .modal-body .field > .field-label { font-size: var(--fs-caption); }
+  .m-hide, .modal .kv-row:has(input:disabled[placeholder^='Mã tự']) { display: none !important; }
+  input[type='date'].input, .input[type='date'] { display: block; width: 100%; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; }
+}

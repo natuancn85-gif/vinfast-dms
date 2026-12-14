@@ -58,26 +58,23 @@ const SOURCES = ['Khách đi ngang', 'Người quen giới thiệu', 'Facebook',
  */
 export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setForm: (f: Form) => void; requirePhone?: boolean; openExtra?: boolean }) {
   const set = (k: FormKey) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
-  const org = form.customerType === 'Tổ chức';
+  // W49 (anh dặn): bỏ SĐT phụ / Zalo, Facebook, Cá nhân / Tổ chức (dữ liệu cũ vẫn giữ, chỉ không nhập nữa).
   return (
     <div className="kv-grid">
       <div className="kv-col">
-        <KvRow label="Mã khách hàng">
+        <KvRow label="Mã khách hàng" className="m-hide">
           <Input aria-label="Mã khách hàng" disabled placeholder="Mã tự động" />
         </KvRow>
         <KvRow req label="Tên khách hàng">
           <Input aria-label="Tên khách hàng" value={form.name} onChange={set('name')} autoFocus maxLength={120} />
         </KvRow>
-        <KvRow req={requirePhone} label="Điện thoại">
+        <KvRow half req={requirePhone} label="Điện thoại">
           <Input aria-label="Điện thoại" inputMode="tel" value={form.phone} onChange={set('phone')} maxLength={14} />
         </KvRow>
-        <KvRow label="SĐT phụ, Zalo">
-          <Input aria-label="SĐT phụ" inputMode="tel" value={form.subPhone} onChange={set('subPhone')} maxLength={14} />
-        </KvRow>
-        <KvRow label="Ngày sinh">
+        <KvRow half label="Ngày sinh">
           <Input aria-label="Ngày sinh" type="date" value={form.birthDate} onChange={set('birthDate')} />
         </KvRow>
-        <KvRow label="Giới tính">
+        <KvRow half label="Giới tính">
           <span className="kv-inline" role="group" aria-label="Giới tính">
             {['Nam', 'Nữ'].map((g) => (
               <label key={g} className="row">
@@ -86,7 +83,7 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
             ))}
           </span>
         </KvRow>
-        <KvRow label="Số CCCD" hint="12 số, cần khi khai DMS">
+        <KvRow half label="Số CCCD" hint="12 số, cần khi khai DMS">
           <Input aria-label="Số CCCD" inputMode="numeric" value={form.idNo} onChange={set('idNo')} maxLength={12} />
         </KvRow>
         <KvRow label="Email">
@@ -94,26 +91,7 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
         </KvRow>
       </div>
       <div className="kv-col">
-        <KvRow label="Loại khách">
-          <span className="kv-inline">
-            {['Cá nhân', 'Tổ chức'].map((t) => (
-              <label key={t} className="row">
-                <input type="radio" name="kh-loai" checked={(form.customerType || 'Cá nhân') === t} onChange={() => setForm({ ...form, customerType: t === 'Cá nhân' ? '' : t })} /> {t}
-              </label>
-            ))}
-          </span>
-        </KvRow>
-        {org && (
-          <>
-            <KvRow label="Tên công ty" hint="Để xuất hóa đơn">
-              <Input aria-label="Tên công ty" value={form.companyName} onChange={set('companyName')} />
-            </KvRow>
-            <KvRow label="Mã số thuế">
-              <Input aria-label="Mã số thuế" value={form.taxCode} onChange={set('taxCode')} />
-            </KvRow>
-          </>
-        )}
-        <KvRow label="Khu vực">
+        <KvRow half label="Khu vực">
           <Input aria-label="Khu vực" list="khu-vuc" value={form.area} onChange={set('area')} placeholder="VD: TP Hòa Bình, Kim Bôi…" />
           <datalist id="khu-vuc">
             {AREAS.map((x) => (
@@ -121,7 +99,7 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
             ))}
           </datalist>
         </KvRow>
-        <KvRow label="Nhóm khách">
+        <KvRow half label="Nhóm khách">
           <Input aria-label="Nhóm khách" list="customer-groups" value={form.groupName} onChange={set('groupName')} placeholder="Khách VIP, Khách sỉ…" />
           <datalist id="customer-groups">
             {['Khách lẻ', 'Khách VIP', 'Khách sỉ', 'Shipper', 'Nhân viên'].map((x) => (
@@ -139,9 +117,6 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
         </KvRow>
         <KvRow label="Người phụ trách" hint="Nhân viên chăm sóc khách này.">
           <OwnerPick value={form.ownerUserId} onChange={(v) => set('ownerUserId')({ target: { value: v } })} />
-        </KvRow>
-        <KvRow label="Facebook">
-          <Input aria-label="Facebook khách" placeholder="Tên hoặc đường dẫn Facebook" value={form.facebook} onChange={set('facebook')} maxLength={200} />
         </KvRow>
         <KvRow label="Ghi chú">
           <Input aria-label="Ghi chú khách" value={form.note} onChange={set('note')} maxLength={500} />
