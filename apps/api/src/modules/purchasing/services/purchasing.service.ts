@@ -79,7 +79,13 @@ export async function createOrder(db: Db, p: { id: string; branchId: string; dto
     const old = await tx.query.purchaseOrders.findFirst({ where: eq(purchaseOrders.id, p.id) });
     // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
     if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
-    if (old) return { order: old, duplicate: true };
+    if (old) {
+      // QA 14/12 vòng 5 (lỗi 5): bấm lại cùng khóa (màn giữ một khóa) mà đã sửa mã / số lượng → báo, không trả phiếu cũ như đã lưu số mới.
+      const had = await tx.select({ c: purchaseOrderLines.productCode, q: purchaseOrderLines.qty }).from(purchaseOrderLines).where(eq(purchaseOrderLines.orderId, old.id));
+      const sig = (xs: { c: string; q: string | number }[]) => xs.map((x) => `${x.c}:${new Decimal(x.q).toString()}`).sort().join('|');
+      if (sig(had) !== sig(p.dto.lines.map((l) => ({ c: l.productCode, q: l.qty })))) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã lưu phiếu đặt với dòng khác. Mở phiếu đó để sửa.', 409);
+      return { order: old, duplicate: true };
+    }
     const codes = [...new Set(p.dto.lines.map((l) => l.productCode))];
     if (codes.length !== p.dto.lines.length) throw new DomainError('PURCHASE_DUP_CODE', 'Một mã chỉ ghi một dòng trên phiếu đặt.');
     const kinds = await itemKindsOf(tx, await companyOf(tx, p.branchId), codes);

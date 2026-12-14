@@ -384,7 +384,16 @@ export async function bulkSetPrices(db: Db, branchId: string, key: string, dto: 
     // Chống gửi trùng (W11b): cùng Idempotency-Key → trả kết quả cũ, không thêm dòng giá.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'price-bulk:' + key}))`);
     const [done] = await tx.select({ after: auditLog.after }).from(auditLog).where(and(eq(auditLog.entity, 'price_bulk'), eq(auditLog.entityId, key)));
-    if (done) return { ...(done.after as { saved: number; effectiveFrom: string; branchOnly: boolean }), duplicate: true };
+    if (done) {
+      const a = done.after as { saved: number; effectiveFrom: string; branchOnly: boolean; kind?: string; lines?: { productCode: string; price: string }[] };
+      // QA 14/12 vòng 5 (lỗi 2): bấm lại cùng khóa mà đã đổi "chỉ chi nhánh này" / ngày áp dụng / mã, giá → báo, không trả "đã lưu"
+      // (giá đã ghi cho cả công ty trong khi người làm tưởng chỉ chi nhánh mình, hoặc giá cũ còn nguyên mà màn báo đã lưu giá mới).
+      const sig = (xs: { productCode: string; price: string }[]) => xs.map((l) => `${l.productCode.toUpperCase()}:${new Decimal(l.price).toFixed(0)}`).sort().join('|');
+      const sameDay = !dto.effectiveFrom || new Date(a.effectiveFrom).getTime() === effectiveFrom.getTime();
+      if (!!a.branchOnly !== !!dto.branchOnly || (a.kind && a.kind !== dto.kind) || !sameDay || (a.lines ? sig(a.lines) !== sig(dto.lines) : a.saved !== dto.lines.length))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã lưu ${a.saved} giá (${a.branchOnly ? 'chỉ chi nhánh này' : 'cả công ty'}) với nội dung khác. Tải lại để xem giá đã lưu.`, 409);
+      return { ...a, duplicate: true };
+    }
     const companyId = await companyOf(tx, branchId);
     if (!dto.branchOnly) await assertCompanyPrice(tx, companyId, by.userId);
     const codes = dto.lines.map((l) => l.productCode.toUpperCase());

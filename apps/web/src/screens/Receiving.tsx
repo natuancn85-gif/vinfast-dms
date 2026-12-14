@@ -20,6 +20,7 @@ import { ItemSearch, specOf } from '../components/ItemSearch';
 import type { ProductRow } from './Products';
 import { useWarehouses, whLabel } from '../lib/warehouses';
 import { NewItem } from './Catalog';
+import { moneyPaste } from '../components/Payments';
 
 interface ScannedVehicle {
   vin: string;
@@ -609,7 +610,7 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
                     <Input aria-label={`Số lượng ${l.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 80, textAlign: 'center' }} />
                   </td>
                   <td>
-                    <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} style={{ width: 120, textAlign: 'right' }} />
+                    <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} onPaste={moneyPaste((v) => set(i, { unitCost: v }))} style={{ width: 120, textAlign: 'right' }} />
                   </td>
                   <td className="num">{fmtMoney(lineValue(l).toFixed(0))}</td>
                   <td>

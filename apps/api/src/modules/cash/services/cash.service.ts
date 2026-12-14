@@ -582,7 +582,13 @@ export async function handoverShifts(db: Db, engine: PostingEngine, p: { key: st
     if (ss.length !== ids.length || ss.some((s) => s.branchId !== p.branchId)) throw new DomainError('SHIFT_NOT_FOUND', 'Không tìm thấy ca.', 404);
     const handed = ss.filter((s) => s.handedAt);
     if (handed.length) {
-      if (handed.length === ss.length && handed.every((s) => s.handedBy === p.userId)) return { shifts: ss, duplicate: true, docId: ss[0]!.handoverDocId };
+      if (handed.length === ss.length && handed.every((s) => s.handedBy === p.userId)) {
+        // QA 14/12 vòng 5 (lỗi 3): bấm lại mà đã sửa mã phiếu nộp ngân hàng → báo, không giữ im mã cũ (sao kê không khớp được).
+        const ref = p.bankRef?.trim() || null;
+        if (ref && handed.some((s) => s.handoverBankRef && s.handoverBankRef !== ref))
+          throw new DomainError('IDEMPOTENCY_CONFLICT', `Tiền ca này đã nộp với mã ${handed[0]!.handoverBankRef}. Mã sai thì hủy phiếu nộp rồi nộp lại.`, 409);
+        return { shifts: ss, duplicate: true, docId: ss[0]!.handoverDocId };
+      }
       throw new DomainError('SHIFT_ALREADY_HANDED', 'Tiền ca này đã nộp kế toán rồi.', 409);
     }
     for (const s of ss) {

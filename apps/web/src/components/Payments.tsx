@@ -38,10 +38,34 @@ export function useBankAccounts() {
   return v;
 }
 export const onlyDigits = (s: string) => s.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+/**
+ * QA 14/12 vòng 5 (lỗi 9): DÁN số tiền có phần lẻ ("1.500.000,00", "500000.00 VND" từ tin nhắn ngân hàng) → bỏ phần lẻ 1–2 số cuối.
+ * Trước: bỏ hết dấu rồi ghép số → 150.000.000 (gấp 100 lần), dễ thu / chi nhầm. Chỉ áp khi dán (gõ, xóa từng số vẫn như cũ).
+ */
+export const pastedMoney = (s: string) => onlyDigits(s.trim().replace(/[.,]\d{1,2}\s*(?:đ|₫|vnd)?$/i, ''));
+/** Gắn vào ô tiền gõ tay khác (giá nhập, giá bán): dán số có phần lẻ thì bỏ phần lẻ. */
+export const moneyPaste = (set: (v: string) => void) => (e: { clipboardData: DataTransfer; preventDefault: () => void }) => {
+  const t = e.clipboardData.getData('text');
+  if (/[.,]\d{1,2}\s*(?:đ|₫|vnd)?\s*$/i.test(t.trim())) {
+    e.preventDefault();
+    set(pastedMoney(t));
+  }
+};
 export const dots = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 export function MoneyInput({ value, onChange, label, disabled, title }: { value: string; onChange: (v: string) => void; label: string; disabled?: boolean; title?: string }) {
-  return <Input inputMode="numeric" aria-label={label} placeholder="0" value={dots(value)} disabled={disabled} title={title} onChange={(e) => onChange(onlyDigits(e.target.value))} />;
+  return (
+    <Input
+      inputMode="numeric"
+      aria-label={label}
+      placeholder="0"
+      value={dots(value)}
+      disabled={disabled}
+      title={title}
+      onChange={(e) => onChange(onlyDigits(e.target.value))}
+      onPaste={moneyPaste(onChange)}
+    />
+  );
 }
 
 /** Tiền cọc khách còn dùng được (không tính tiền đã gắn vào đơn xe chưa giao). */

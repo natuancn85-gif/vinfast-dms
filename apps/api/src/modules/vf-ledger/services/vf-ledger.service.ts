@@ -189,6 +189,8 @@ async function bookWarrantyIn(tx: Tx, engine: PostingEngine, p: { key: string; b
   {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'wty-book:' + p.dmsWcNo}))`);
     const [done] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
+    // QA 14/12 vòng 5 (lỗi 4): ĐXBH của chi nhánh khác: không trả số duyệt, giá vốn của chi nhánh đó.
+    if (done && done.branchId !== p.branchId) throw new DomainError('WTY_CLAIM_NO_RO', `ĐXBH ${p.dmsWcNo} không thuộc chi nhánh này.`, 404);
     if (done) return { booking: done, duplicate: true };
     const [wc] = await tx.select().from(dmsWarrantyClaims).where(eq(dmsWarrantyClaims.dmsWcNo, p.dmsWcNo));
     if (!wc) throw new DomainError('WTY_CLAIM_NOT_FOUND', `Không có ĐXBH ${p.dmsWcNo} trong file DMS.`, 404);
@@ -237,6 +239,7 @@ export async function rebookWarranty(db: Db, engine: PostingEngine, p: { key: st
     const [again] = (await tx.execute(sql`select 1 from documents where id = ${p.key}`)).rows;
     if (again) {
       const [b] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));
+      if (b && b.branchId !== p.branchId) throw new DomainError('WTY_NOT_BOOKED', `ĐXBH ${p.dmsWcNo} không thuộc chi nhánh này.`, 404);
       return { duplicate: true, booking: b ?? null };
     }
     const [done] = await tx.select().from(wtyBookings).where(eq(wtyBookings.dmsWcNo, p.dmsWcNo));

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { missingRef, PaymentsInput, dots, onlyDigits, sumMoney, type PayRow } from '../components/Payments';
+import { missingRef, PaymentsInput, dots, onlyDigits, pastedMoney, sumMoney, type PayRow } from '../components/Payments';
 import { lineAmount } from '../screens/Pos';
 import { useState } from 'react';
 
@@ -18,6 +18,10 @@ describe('Tiền ở màn bán hàng', () => {
   it('ô tiền: chỉ giữ chữ số, hiện dấu chấm; cộng bằng BigInt', () => {
     expect(onlyDigits('1.250.000đ')).toBe('1250000');
     expect(onlyDigits('007')).toBe('7');
+    // QA 14/12 vòng 5 (lỗi 9): dán số có phần lẻ không thành gấp 100 lần.
+    expect(pastedMoney('1.500.000,00')).toBe('1500000');
+    expect(pastedMoney('500000.00 VND')).toBe('500000');
+    expect(pastedMoney('1.250.000đ')).toBe('1250000');
     expect(dots('1250000')).toBe('1.250.000');
     expect(sumMoney(['900000000000001', '1', ''])).toBe('900000000000002');
   });

@@ -212,8 +212,12 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') {
       // W22: bấm lại sau khi mạng rớt (cùng khóa) → trả kết quả cũ.
-      const [doc] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
-      if (doc || s.cancelReason === p.reason) return { docNo: doc?.docNo ?? null, duplicate: true };
+      const [doc] = await tx.select({ docNo: documents.docNo, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
+      // QA 14/12 vòng 5 (lỗi 7): chỉ coi là "đã hủy" khi khóa đúng là chứng từ đảo của đơn này, hoặc cùng người hủy cùng lý do.
+      // Trước: khóa của chứng từ khác, hay người khác đã hủy với lý do giống (VD "khách đổi ý") cũng trả "đã hủy, đã hoàn tiền".
+      if (doc && doc.reversesId !== s.docId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      const [mine] = doc ? [] : await tx.select({ id: documents.id }).from(documents).where(and(eq(documents.reversesId, s.docId!), eq(documents.createdBy, p.userId)));
+      if (doc || (s.cancelReason === p.reason && mine)) return { docNo: doc?.docNo ?? null, duplicate: true };
       throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
     }
     if (s.invoiceNo) throw new DomainError('SALE_INVOICED', `Đơn đã xuất hóa đơn ${s.invoiceNo}: hủy hóa đơn trước.`);

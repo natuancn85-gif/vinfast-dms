@@ -609,8 +609,15 @@ export async function cancelVehicleSale(
     const s = await lockSale(tx, p.branchId, p.saleId);
     // W22: bấm lại sau khi mạng rớt (cùng khóa / cùng lý do) → trả kết quả cũ, không báo lỗi.
     if (s.status === 'cancelled') {
-      const [doc] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
-      if (doc || s.cancelReason === p.reason) return { sale: s, refundDocNo: doc?.docNo ?? null, duplicate: true };
+      const [doc] = await tx.select({ docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+      // QA 14/12 vòng 5 (lỗi 1): khóa của chứng từ khác không phải "đã hủy đơn này"; bấm lại mà đổi "hoàn tiền" ↔ "giữ cọc" thì báo,
+      // không trả "đã hủy" như thể đã làm theo lựa chọn mới (thu ngân đưa tiền cho khách mà sổ ghi giữ cọc, hoặc ngược lại).
+      if (doc && (doc.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      if (doc || s.cancelReason === p.reason) {
+        if ((doc && !p.refund) || (!doc && p.refund && new Decimal(s.paid).gt(0)))
+          throw new DomainError('IDEMPOTENCY_CONFLICT', doc ? `Đơn đã hủy và ĐÃ HOÀN tiền (phiếu ${doc.docNo}).` : 'Đơn đã hủy và tiền khách đã trả đang GIỮ Ở TIỀN CỌC (chưa hoàn). Muốn trả lại khách thì lập phiếu trả cọc.', 409);
+        return { sale: s, refundDocNo: doc?.docNo ?? null, duplicate: true };
+      }
       throw new DomainError('VEHICLE_SALE_CANCELLED', 'Đơn đã hủy.');
     }
     if (s.status === 'delivered') throw new DomainError('VEHICLE_SALE_DELIVERED', 'Xe đã giao: làm phiếu trả xe, không hủy đơn.');
@@ -674,7 +681,12 @@ export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: st
     const [again] = await tx.select({ id: documents.id, branchId: documents.branchId, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
     // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng chỉ coi là "đã nhận lại" khi đúng là chứng từ đảo của chi nhánh này.
     if (again && (again.branchId !== p.branchId || !again.reversesId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
-    if (again) return { sale: s, duplicate: true };
+    if (again) {
+      // QA 14/12 vòng 5 (lỗi 8): chứng từ đảo của đơn KHÁC (khóa dùng lại) không phải "đã nhận lại xe của đơn này".
+      const [orig] = await tx.select({ payload: documents.payload }).from(documents).where(eq(documents.id, again.reversesId!));
+      if ((orig?.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      return { sale: s, duplicate: true };
+    }
     if (s.status !== 'delivered' || !s.deliveryDocId) throw new DomainError('VEHICLE_SALE_NOT_DELIVERED', 'Chỉ nhận lại xe của đơn đã giao.');
     const [inBatch] = await tx
       .select({ no: claimBatches.batchNo })

@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ITEM_KIND_LABEL, vnDay, type ItemKind } from '@vin/shared';
 import { CheckList, FilterGroup, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager, FilterPane } from '../components/ListKit';
 import { AskApproval } from '../components/AskApproval';
-import { MoneyInput } from '../components/Payments';
+import { MoneyInput, moneyPaste } from '../components/Payments';
 import { Button, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
@@ -294,6 +294,7 @@ function PriceBooks() {
         value={v ? dots(v) : ''}
         disabled={!can('pricebook.update')}
         onChange={(e) => setEdits((x) => ({ ...x, [k]: e.target.value.replace(/\D/g, '').slice(0, 12) }))}
+        onPaste={moneyPaste((v) => setEdits((x) => ({ ...x, [k]: v.slice(0, 12) })))}
         onBlur={() => void save(col, it)}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       />
