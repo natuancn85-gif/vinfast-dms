@@ -193,7 +193,21 @@ export async function createTransfer(
     const old = await tx.query.transfers.findFirst({ where: eq(transfers.id, p.id) });
     // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
     if (old && old.fromBranchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
-    if (old) return { transfer: old, duplicate: true };
+    if (old) {
+      // QA 14/12 vòng 3 (lỗi 8): bấm lại cùng khóa mà đã sửa kho / hàng / số lượng → báo, không trả phiếu cũ như đã chuyển theo số mới.
+      const sig = (xs: { serial?: string | null; productCode?: string; qty?: string }[]) => {
+        const m = new Map<string, Decimal>();
+        for (const x of xs) {
+          const k = x.serial ? `S:${x.serial.trim().toUpperCase()}` : `P:${x.productCode}`;
+          m.set(k, (m.get(k) ?? new Decimal(0)).plus(x.serial ? 1 : (x.qty ?? '0')));
+        }
+        return [...m].map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
+      };
+      const saved = (old.status === 'draft' ? old.draftLines : old.lines) as { serial?: string | null; productCode?: string; qty?: string }[];
+      if (old.fromWarehouseId !== p.dto.fromWarehouseId || sig(saved ?? []) !== sig(p.dto.lines as { serial?: string; productCode?: string; qty?: string }[]))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu chuyển ${old.code} với nội dung khác. Mở phiếu đó để kiểm tra.`, 409);
+      return { transfer: old, duplicate: true };
+    }
     if (p.dto.draft) {
       const [t] = await tx.insert(transfers).values({ id: p.id, ...(await draftValues(tx, p)), createdBy: p.userId, createdAt: p.now }).returning();
       await audit(tx, { actor: p.actor, action: 'create_draft', entity: 'transfers', entityId: t!.id, after: { lines: p.dto.lines.length } });

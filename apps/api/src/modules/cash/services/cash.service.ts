@@ -205,6 +205,19 @@ export async function depositLines(tx: Tx, p: { customerId: string | null | unde
 /** Bỏ dòng "Trừ tiền cọc" khỏi danh sách tiền vào ca. */
 export const tillRows = <T extends { method: string }>(rows: readonly T[]) => rows.filter((r): r is T & { method: 'cash' | 'bank' } => r.method === 'cash' || r.method === 'bank');
 
+/**
+ * QA 14/12 vòng 3: bấm lại cùng khóa (sau rớt mạng) mà số tiền / cách trả khác lần đã ghi → báo 409, không coi như đã thu theo số mới.
+ * So tổng tiền mặt và tổng chuyển khoản thu vào của chứng từ cũ với các dòng gửi lần này.
+ */
+export async function assertSamePaySums(q: Q, p: { docId: string; docNo: string; rows: readonly { method: string; amount: string | Decimal }[]; direction?: 'in' | 'out' }) {
+  const got = await q.select({ method: payments.method, amount: payments.amount, source: payments.source }).from(payments).where(and(eq(payments.docId, p.docId), eq(payments.direction, p.direction ?? 'in')));
+  const kept = got.filter((x) => x.source !== 'cancel' && x.source !== 'method_fix');
+  const sum = (xs: readonly { method: string; amount: string | Decimal }[], m: string) => xs.filter((x) => x.method === m).reduce((a, x) => a.plus(money(x.amount)), new Decimal(0));
+  const want = tillRows(p.rows);
+  if (!sum(kept, 'cash').eq(sum(want, 'cash')) || !sum(kept, 'bank').eq(sum(want, 'bank')))
+    throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${p.docNo} với số tiền / cách trả khác. Tải lại để xem số đã ghi.`, 409);
+}
+
 export async function customerCard(q: Q, branchId: string, id: string) {
   const c = await getCustomer(q, branchId, id);
   return { ...c, debt: (await customerDebt(q, id)).toFixed(0), deposit: (await customerDeposit(q, id)).toFixed(0), freeDeposit: (await freeDeposit(q, id)).toFixed(0) };

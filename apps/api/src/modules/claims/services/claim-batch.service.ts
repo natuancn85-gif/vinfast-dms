@@ -132,6 +132,8 @@ export async function createClaimBatch(db: Db, p: { key: string; branchId: strin
     const [old] = await tx.select().from(claimBatches).where(eq(claimBatches.id, p.key));
     if (old) {
       if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho việc khác', 409);
+      // QA 14/12 vòng 3 (lỗi 10): bấm lại cùng khóa mà đã đổi ngày "tính tới" → báo, không trả đợt cũ như đợt theo ngày mới.
+      if (p.dto.upTo && p.dto.upTo !== old.upTo) throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã mở đợt ${old.batchNo} tính tới ${old.upTo}. Mở đợt đó để xem; cần ngày khác thì hủy đợt đó rồi mở lại.`, 409);
       return { batch: old, duplicate: true };
     }
     const upTo = p.dto.upTo ?? vnDay(p.now);

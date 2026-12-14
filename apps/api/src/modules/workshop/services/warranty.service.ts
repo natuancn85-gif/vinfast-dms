@@ -207,6 +207,9 @@ export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: st
     const [old] = await tx.select().from(wtyDecisions).where(eq(wtyDecisions.id, p.key));
     // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng của lệnh / chi nhánh khác thì không trả quyết định đó ra.
     if (old && (old.branchId !== p.branchId || old.roId !== p.dto.roId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho việc khác', 409);
+    // QA 14/12 vòng 3 (lỗi 4): bấm lại cùng khóa mà đã đổi ai chịu / số tiền / ĐXBH → báo, không trả quyết định cũ như đã ghi theo số mới.
+    if (old && (old.dmsWcNo !== p.dto.dmsWcNo || old.bearer !== p.dto.bearer || !money(old.amount).eq(money(p.dto.amount))))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi: ${old.bearer === 'customer' ? 'khách trả' : 'đại lý chịu'} ${money(old.amount).toFixed(0)}đ. Tải lại để xem quyết định đã ghi.`, 409);
     if (old) return { decision: old, duplicate: true };
     const [ro] = await tx.select().from(repairOrders).where(eq(repairOrders.id, p.dto.roId)).for('update');
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);

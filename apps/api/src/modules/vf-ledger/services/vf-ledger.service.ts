@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
-import { dmsGsmClaims, dmsWarrantyClaims, gsmBookings, payments, repairOrderLines, repairOrders, vfReconLines, vfRecons, wtyBookings, wtyDecisions, type Db, type Tx } from '@vin/db';
+import { dmsGsmClaims, dmsWarrantyClaims, gsmBookings, moneyLedger, payments, repairOrderLines, repairOrders, vfReconLines, vfRecons, wtyBookings, wtyDecisions, type Db, type Tx } from '@vin/db';
 import { Decimal, formatDate, MONEY_ACCOUNTS, money, vnDay, vnToUtc, VF_AR_ACCOUNTS } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -271,6 +271,21 @@ export async function recordVfPayment(
     if (old) {
       // Kiểm tra 13/12 (vòng 7, lỗi 9): thêm kiểm chi nhánh.
       if (old.docType !== 'TV' || old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      // QA 14/12 vòng 3 (lỗi 3): bấm lại sau rớt mạng mà đã sửa khoản / số tiền / cách trả → báo, không hiện "đã ghi" cho số mới.
+      const got = await tx.select({ account: moneyLedger.account, amount: moneyLedger.amount, dmsRef: moneyLedger.dmsRef }).from(moneyLedger).where(eq(moneyLedger.docId, old.id));
+      const sig = (xs: { account: string; ref: string | null; amount: Decimal }[]) => {
+        const m = new Map<string, Decimal>();
+        for (const x of xs) m.set(`${x.account}|${x.ref ?? ''}`, (m.get(`${x.account}|${x.ref ?? ''}`) ?? new Decimal(0)).plus(x.amount));
+        return [...m].filter(([, a]) => !a.isZero()).map(([k, a]) => `${k}:${a.toFixed(0)}`).sort().join(';');
+      };
+      const kind = p.dto.kind;
+      const want: { account: string; ref: string | null; amount: Decimal }[] = p.dto.lines.map((l) => ({ account: l.account as string, ref: l.ref, amount: l.account === 'ap_vf' ? money(l.amount) : money(l.amount).neg() }));
+      const ap = want.filter((l) => l.account === 'ap_vf').reduce((a, l) => a.plus(l.amount), new Decimal(0));
+      const ar = want.filter((l) => l.account !== 'ap_vf').reduce((a, l) => a.minus(l.amount), new Decimal(0));
+      if (kind === 'in') want.push({ account: p.dto.method, ref: null, amount: ar });
+      if (kind === 'out') want.push({ account: p.dto.method, ref: null, amount: ap.neg() });
+      if (sig(got.map((g) => ({ account: g.account, ref: g.dmsRef, amount: new Decimal(g.amount) }))) !== sig(want))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${old.docNo} với khoản / số tiền / cách trả khác. Tải lại để xem phiếu đã ghi.`, 409);
       return { docNo: old.docNo, duplicate: true };
     }
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'vf-pay:' + p.branchId}))`);
