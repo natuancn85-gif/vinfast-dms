@@ -57,7 +57,6 @@ const FC = `Tài chính Giả ${tail}`;
       await p.getByRole('button', { name: '+ Thêm khách mới' }).click();
       await p.getByLabel(/Tên khách hàng/).fill(`Khách Giả Góp ${tail}-${i}`);
       await p.getByLabel(/^Điện thoại/).fill(`090${i}${tail}`);
-      await p.getByLabel(/^Số CCCD/).fill(`00109${i}${tail}`);
       await p.getByRole('button', { name: 'Xong' }).click();
       // W46 (PR 53): ô Số khung là ô gõ có danh sách gợi ý (datalist #so-khung), không còn là ô chọn.
       const vinOpt = p.locator('#so-khung option').nth(i);

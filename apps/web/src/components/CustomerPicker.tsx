@@ -58,7 +58,7 @@ const SOURCES = ['Khách đi ngang', 'Người quen giới thiệu', 'Facebook',
  */
 export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setForm: (f: Form) => void; requirePhone?: boolean; openExtra?: boolean }) {
   const set = (k: FormKey) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
-  // W49 (anh dặn): bỏ SĐT phụ / Zalo, Facebook, Cá nhân / Tổ chức (dữ liệu cũ vẫn giữ, chỉ không nhập nữa).
+  // W49 (anh dặn): bỏ SĐT phụ / Zalo, Facebook, Cá nhân / Tổ chức, ô Số CCCD (CCCD vào bằng quét / tải ảnh căn cước) (dữ liệu cũ vẫn giữ, chỉ không nhập nữa).
   return (
     <div className="kv-grid">
       <div className="kv-col">
@@ -83,10 +83,7 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
             ))}
           </span>
         </KvRow>
-        <KvRow half label="Số CCCD" hint="12 số, cần khi khai DMS">
-          <Input aria-label="Số CCCD" inputMode="numeric" value={form.idNo} onChange={set('idNo')} maxLength={12} />
-        </KvRow>
-        <KvRow label="Email">
+        <KvRow half label="Email">
           <Input aria-label="Email" type="email" value={form.email} onChange={set('email')} maxLength={120} />
         </KvRow>
       </div>
