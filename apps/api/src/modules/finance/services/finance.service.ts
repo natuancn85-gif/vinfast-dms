@@ -187,6 +187,9 @@ export async function recordFinanceReceipt(db: Db, engine: PostingEngine, p: { k
       // không trả "đã ghi" (phiếu đã ghi theo cách chia cũ: xe trên màn và xe trên sổ khác nhau).
       const had = await tx.select({ id: financeReceiptLines.vehicleSaleId, amount: financeReceiptLines.amount }).from(financeReceiptLines).where(eq(financeReceiptLines.receiptId, old.id));
       const sig = (xs: { id: string; amount: string }[]) => xs.map((x) => `${x.id}:${new Decimal(x.amount).toFixed(0)}`).sort().join('|');
+      // QA 14/12 vòng 6 (lỗi 2): cả tài khoản nhận và ngày tiền về (đổi tài khoản → tiền nằm sai tài khoản, sao kê không khớp).
+      if ((old.bankAccountId ?? null) !== (p.dto.bankAccountId ?? null) || old.receivedOn !== p.dto.receivedOn)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu này vào tài khoản / ngày tiền về khác. Tải lại trang, xem phiếu vừa ghi: sai thì hủy phiếu rồi ghi lại.', 409);
       if (old.bankRef !== p.dto.bankRef.trim() || sig(had) !== sig(p.dto.lines.map((l) => ({ id: l.vehicleSaleId, amount: l.amount }))))
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu này với mã giao dịch / cách chia vào xe khác. Tải lại trang, xem phiếu vừa ghi: sai thì hủy phiếu rồi ghi lại.', 409);
       const [d] = (await tx.execute<{ doc_no: string }>(sql`select doc_no from documents where id = ${old.docId}`)).rows;

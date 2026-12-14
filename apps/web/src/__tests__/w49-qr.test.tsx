@@ -29,4 +29,8 @@ describe('W49: VietQR', () => {
     expect(p.slice(-4)).toBe(crc16(p.slice(0, -4)));
     expect(transferNote('Mua hàng Đặng Thị Giả rất dài quá 25 ký tự')).toHaveLength(25);
   });
+
+  it('QA 14/12 vòng 6 (lỗi 1): số tài khoản có dấu chấm, gạch vẫn ra mã đúng (chỉ còn số)', () => {
+    expect(vietQrPayload({ bin: '970436', accountNo: '0123-456.789', amount: '1000' })).toContain('01100123456789');
+  });
 });

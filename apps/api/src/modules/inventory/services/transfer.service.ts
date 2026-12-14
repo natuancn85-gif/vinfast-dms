@@ -208,6 +208,10 @@ export async function createTransfer(
       const saved = (old.status === 'draft' ? old.draftLines : old.lines) as { serial?: string | null; productCode?: string; qty?: string }[];
       if (old.fromWarehouseId !== p.dto.fromWarehouseId || transferSig(saved ?? []) !== transferSig(p.dto.lines))
         throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu chuyển ${old.code} với nội dung khác. Mở phiếu đó để kiểm tra.`, 409);
+      // QA 14/12 vòng 6 (lỗi 9): cùng hàng nhưng đã đổi kho / chi nhánh NHẬN → báo (trước trả "đã chuyển": hàng đang đi về chi nhánh cũ,
+      // chi nhánh mới chờ mãi không thấy phiếu).
+      if ((p.dto.toWarehouseId && old.toWarehouseId !== p.dto.toWarehouseId) || (p.dto.toBranchId && old.toBranchId !== p.dto.toBranchId))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu chuyển ${old.code} tới kho / chi nhánh khác. Mở phiếu đó để kiểm tra; sai thì hủy phiếu rồi lập lại.`, 409);
       return { transfer: old, duplicate: true };
     }
     if (p.dto.draft) {
@@ -244,6 +248,9 @@ export async function completeDraft(db: Db, engine: PostingEngine, p: { id: stri
     if (t.status !== 'draft') {
       if (t.shipDocId === p.key) {
         // QA 14/12 vòng 4 (lỗi 6): bấm Hoàn thành lại cùng khóa mà đã sửa dòng trên màn → báo, không trả "đã chuyển" theo dòng cũ.
+        // QA 14/12 vòng 6 (lỗi 9): cả kho xuất / kho, chi nhánh nhận.
+        if (t.fromWarehouseId !== p.dto.fromWarehouseId || (p.dto.toWarehouseId && t.toWarehouseId !== p.dto.toWarehouseId) || (p.dto.toBranchId && t.toBranchId !== p.dto.toBranchId))
+          throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã chuyển phiếu ${t.code} từ / tới kho khác. Tải lại phiếu để xem.`, 409);
         if (transferSig(t.lines as TransferLineSaved[]) !== transferSig(p.dto.lines)) throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã chuyển phiếu ${t.code} với dòng khác. Tải lại phiếu để xem.`, 409);
         return { transfer: t, duplicate: true, docNo: null };
       }

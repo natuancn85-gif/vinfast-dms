@@ -391,6 +391,9 @@ export async function receiveManual(
         warehouseId: p.warehouseId,
         sig: (ls) => qtySig(ls.map((l) => ({ code: l.productCode, qty: l.qtyReceived, cost: l.unitCost }))) === qtySig(p.lines.map((l) => ({ code: l.productCode, qty: l.qty, cost: l.unitCost }))),
       });
+      // QA 14/12 vòng 6 (lỗi 8): cùng hàng nhưng đã đổi nhà cung cấp → báo (trước trả "đã nhập": công nợ ghi cho NCC cũ, NCC mới không có nợ).
+      if (p.supplierId ? old.supplierId !== p.supplierId : (old.supplier ?? '').trim().toLowerCase() !== p.supplier.trim().toLowerCase())
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu nhập này cho nhà cung cấp ${old.supplier ?? 'khác'}. Mở phiếu vừa ghi để kiểm tra; sai thì hủy phiếu đó rồi nhập lại.`, 409);
       return { receipt: old, duplicate: true };
     }
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);

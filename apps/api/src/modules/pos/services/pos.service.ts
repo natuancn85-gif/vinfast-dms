@@ -7,7 +7,7 @@ import { and, asc, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { alerts, customers, documents, items, moneyLedger, payments, retailSaleLines, retailSales, stockLedger, type Db } from '@vin/db';
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
+import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, sameBankRefs, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, splitValue, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -45,11 +45,14 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       // Kiểm tra 14/12 (QA lỗi 3): cùng giỏ nhưng đã sửa giảm giá hoặc cách trả (tiền mặt ↔ chuyển khoản) sau khi rớt mạng → cũng báo,
       // không trả "đã bán" như thể cách trả mới đã được ghi (két / tài khoản sẽ lệch).
       const want = (m: string) => p.dto.payments.filter((x) => x.method === m).reduce((a, x) => a.plus(money(x.amount)), new Decimal(0));
-      const gotPays = old.docId ? await tx.select({ method: payments.method, amount: payments.amount }).from(payments).where(and(eq(payments.docId, old.docId), eq(payments.direction, 'in'))) : [];
+      const gotPays = old.docId ? await tx.select({ method: payments.method, amount: payments.amount, bankRef: payments.bankRef, source: payments.source }).from(payments).where(and(eq(payments.docId, old.docId), eq(payments.direction, 'in'))) : [];
       const got = (m: string) => gotPays.filter((x) => x.method === m).reduce((a, x) => a.plus(x.amount), new Decimal(0));
       const wantDiscount = p.dto.lines.reduce((a, l) => a.plus(money(l.discount ?? '0')), new Decimal(0));
       if (!wantDiscount.eq(old.discount) || !want('cash').eq(got('cash')) || !want('bank').eq(got('bank')) || !want('cash').plus(want('bank')).plus(want('deposit')).eq(old.paid))
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với giảm giá / cách trả khác. Tải lại trang, xem đơn vừa ghi trong Hóa đơn: cần đổi thì hủy đơn hoặc sửa hình thức thu.', 409);
+      // QA 14/12 vòng 6 (lỗi 4): cùng số tiền nhưng đã sửa mã giao dịch chuyển khoản → báo.
+      if (!sameBankRefs(gotPays.filter((x) => x.source !== 'method_fix' && x.source !== 'cancel'), p.dto.payments))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với mã giao dịch chuyển khoản khác. Tải lại trang, xem đơn vừa ghi trong Hóa đơn.', 409);
       return { sale: old, duplicate: true };
     }
     const wh = await warehouseOf(tx, p.dto.warehouseId);

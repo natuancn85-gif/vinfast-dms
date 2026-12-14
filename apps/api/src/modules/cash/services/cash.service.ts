@@ -209,13 +209,27 @@ export const tillRows = <T extends { method: string }>(rows: readonly T[]) => ro
  * QA 14/12 vòng 3: bấm lại cùng khóa (sau rớt mạng) mà số tiền / cách trả khác lần đã ghi → báo 409, không coi như đã thu theo số mới.
  * So tổng tiền mặt và tổng chuyển khoản thu vào của chứng từ cũ với các dòng gửi lần này.
  */
-export async function assertSamePaySums(q: Q, p: { docId: string; docNo: string; rows: readonly { method: string; amount: string | Decimal }[]; direction?: 'in' | 'out' }) {
-  const got = await q.select({ method: payments.method, amount: payments.amount, source: payments.source }).from(payments).where(and(eq(payments.docId, p.docId), eq(payments.direction, p.direction ?? 'in')));
+export async function assertSamePaySums(q: Q, p: { docId: string; docNo: string; rows: readonly { method: string; amount: string | Decimal; ref?: string | null }[]; direction?: 'in' | 'out' }) {
+  const got = await q.select({ method: payments.method, amount: payments.amount, source: payments.source, bankRef: payments.bankRef }).from(payments).where(and(eq(payments.docId, p.docId), eq(payments.direction, p.direction ?? 'in')));
   const kept = got.filter((x) => x.source !== 'cancel' && x.source !== 'method_fix');
   const sum = (xs: readonly { method: string; amount: string | Decimal }[], m: string) => xs.filter((x) => x.method === m).reduce((a, x) => a.plus(money(x.amount)), new Decimal(0));
   const want = tillRows(p.rows);
   if (!sum(kept, 'cash').eq(sum(want, 'cash')) || !sum(kept, 'bank').eq(sum(want, 'bank')))
     throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${p.docNo} với số tiền / cách trả khác. Tải lại để xem số đã ghi.`, 409);
+  if (!sameBankRefs(kept, p.rows))
+    throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${p.docNo} với mã giao dịch chuyển khoản khác. Tải lại để xem mã đã ghi: sai thì sửa hình thức thu hoặc hủy phiếu.`, 409);
+}
+
+/**
+ * QA 14/12 vòng 6 (lỗi 4): bấm lại cùng khóa mà đã sửa MÃ GIAO DỊCH chuyển khoản (gõ nhầm, sửa rồi gửi lại) → các nơi chỉ so tổng tiền
+ * trả "đã ghi" trong khi sổ giữ mã sai: đối chiếu sao kê không khớp, mã đúng lại bị coi là chưa dùng (dùng lại được cho phiếu khác).
+ * So bộ mã (không phân biệt hoa thường, dấu cách) của dòng chuyển khoản đã ghi với lần gửi này; lần gửi không ghi mã thì bỏ qua.
+ */
+export function sameBankRefs(got: readonly { method: string; bankRef: string | null }[], want: readonly { method: string; ref?: string | null }[]) {
+  const w = want.filter((x) => x.method === 'bank');
+  if (!w.length || w.some((x) => !x.ref?.trim())) return true;
+  const sig = (xs: (string | null | undefined)[]) => xs.map((x) => refKey(x ?? '')).sort().join('|');
+  return sig(got.filter((x) => x.method === 'bank').map((x) => x.bankRef)) === sig(w.map((x) => x.ref));
 }
 
 export async function customerCard(q: Q, branchId: string, id: string) {
@@ -812,13 +826,23 @@ export async function postVoucher(
     if (old) {
       // QA 14/12 vòng 2 (lỗi 5): rớt mạng sau khi máy chủ đã ghi, người lập sửa số tiền / hình thức / khách rồi bấm lại cùng khóa:
       // trước trả "Đã ghi phiếu" như thể ghi theo nội dung mới (két, nợ khách lệch với điều người lập thấy). Khác nội dung → báo.
-      const rows = await tx.select({ method: payments.method, amount: payments.amount, customerId: payments.customerId }).from(payments).where(and(eq(payments.docId, old.id), sql`${payments.source} <> 'cancel'`));
+      const rows = await tx.select({ method: payments.method, amount: payments.amount, customerId: payments.customerId, bankRef: payments.bankRef, bankAccountId: payments.bankAccountId }).from(payments).where(and(eq(payments.docId, old.id), sql`${payments.source} <> 'cancel'`));
       const total = rows.reduce((a, r) => a.plus(r.amount), new Decimal(0));
       const oldKind = (old.payload as { kind?: string } | null)?.kind;
       const wantMethod = p.kind === 'deposit_bank' ? 'cash' : p.method;
       const sameCustomer = p.kind === 'deposit_bank' || p.kind === 'supplier_pay' || rows.every((r) => (r.customerId ?? null) === (p.customerId ?? null));
       if ((oldKind && oldKind !== p.kind) || (rows.length > 0 && (!total.eq(money(p.amount)) || rows.some((r) => r.method !== wantMethod) || !sameCustomer)))
         throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${old.docNo} với số tiền / hình thức / khách khác. Tải lại trang, xem phiếu ${old.docNo} ở Sổ quỹ: sai thì hủy phiếu rồi lập lại.`, 409);
+      // QA 14/12 vòng 6 (lỗi 7): chi trả NCC đổi nhà cung cấp, hay đổi loại thu / chi → báo (trước trả "đã ghi": công nợ trừ nhầm NCC,
+      // khoản chi nằm sai loại trên báo cáo lãi lỗ).
+      const op = (old.payload ?? {}) as { supplierId?: string | null; categoryId?: string | null };
+      if ((p.kind === 'supplier_pay' && (op.supplierId ?? null) !== (p.supplierId ?? null)) || (p.categoryId && op.categoryId && op.categoryId !== p.categoryId))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${old.docNo} cho nhà cung cấp / loại thu chi khác. Tải lại trang, xem phiếu ${old.docNo} ở Sổ quỹ: sai thì hủy phiếu rồi lập lại.`, 409);
+      // QA 14/12 vòng 6 (lỗi 3): phiếu chuyển khoản mà đã sửa mã giao dịch / tài khoản nhận → báo (trước trả "đã ghi": sổ giữ mã, tài khoản cũ,
+      // đối chiếu sao kê không khớp, mã đúng lại bị coi là "chưa dùng").
+      const ref = p.bankRef?.trim() || null;
+      if (rows.some((r) => (r.bankRef && ref && refKey(r.bankRef) !== refKey(ref)) || (r.bankAccountId && p.bankAccountId && r.bankAccountId !== p.bankAccountId)))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${old.docNo} với mã giao dịch / tài khoản ngân hàng khác. Tải lại trang, xem phiếu ${old.docNo} ở Sổ quỹ: sai thì hủy phiếu rồi lập lại.`, 409);
       return { docNo: old.docNo, duplicate: true };
     }
     const now = p.now ?? new Date();
@@ -1111,6 +1135,15 @@ export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: 
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.key) });
     // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu sửa hình thức của chi nhánh này.
     if (old && (old.branchId !== p.branchId || old.docType !== 'SK')) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+    // QA 14/12 vòng 6 (lỗi 6): phiếu sửa hình thức của DÒNG KHÁC (khóa dùng lại) không phải "đã sửa dòng này"; cùng dòng mà đổi hướng
+    // sửa (về tiền mặt ↔ về chuyển khoản) cũng báo.
+    const sameFix = async (docId: string) => {
+      const [orig] = await tx.select({ direction: payments.direction }).from(payments).where(eq(payments.id, p.paymentId));
+      const hit = orig ? await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.docId, docId), eq(payments.source, 'method_fix'), eq(payments.direction, orig.direction), eq(payments.method, p.method))) : [];
+      return hit.length > 0;
+    };
+    if (old && ((old.payload as { paymentId?: string } | null)?.paymentId !== p.paymentId || !(await sameFix(old.id))))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu ${old.docNo} cho dòng thu / chi khác hoặc hình thức khác. Tải lại Sổ quỹ để xem.`, 409);
     if (old) return { docNo: old.docNo, duplicate: true };
     const [pay] = await tx.select().from(payments).where(eq(payments.id, p.paymentId)).for('update');
     if (!pay || pay.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy dòng thu/chi.', 404);

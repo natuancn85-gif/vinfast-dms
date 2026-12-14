@@ -9,7 +9,7 @@ import { financeCompanies, moneyLedger, warehouses, branches, claimBatches, clai
 import { Decimal, dmsLabel, money, type InstallmentIn, needsOwner, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { companyOfBranch, customerCard, depositLines, recordPayments, tillRows, type PaymentIn } from '../../cash/index.js';
+import { companyOfBranch, customerCard, depositLines, recordPayments, sameBankRefs, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -190,6 +190,17 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
       const payNow = p.dto.payments.reduce((a, x) => a.plus(money(x.amount)), new Decimal(0));
       if (old.status !== 'cancelled' && (!money(p.dto.discount ?? '0').eq(old.discount) || !payNow.eq(old.paid)))
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với ưu đãi / số tiền thu khác. Tải lại trang, mở đơn vừa ghi để thu thêm hoặc sửa.', 409);
+      // QA 14/12 vòng 6 (lỗi 10): cùng khách, cùng xe nhưng đã đổi trả thẳng ↔ trả góp (đơn vị, số tiền trả góp) hay hàng bán kèm / quà → báo.
+      // Trước trả "đã ghi": đơn trên sổ vẫn trả thẳng (khách nợ toàn bộ), hay thiếu phụ kiện đã hứa với khách.
+      const inst = p.dto.installment;
+      const sameInst = inst ? old.paymentMode === 'installment' && old.financeCompanyId === inst.financeCompanyId && money(inst.amount).eq(old.financeAmount) : old.paymentMode !== 'installment';
+      const exSig = (xs: readonly { kind: string; productCode: string; qty: string | number }[] = []) => {
+        const m = new Map<string, Decimal>();
+        for (const x of xs) m.set(`${x.kind}:${x.productCode.toUpperCase()}`, (m.get(`${x.kind}:${x.productCode.toUpperCase()}`) ?? new Decimal(0)).plus(x.qty));
+        return [...m].map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
+      };
+      if (old.status !== 'cancelled' && (!sameInst || exSig(((old.extras ?? []) as SaleExtra[]).map((x) => ({ kind: x.kind, productCode: x.productCode, qty: x.qty }))) !== exSig(p.dto.extras)))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với cách trả (trả góp) / hàng bán kèm khác. Tải lại trang, mở đơn vừa ghi để sửa.', 409);
       return { sale: old, duplicate: true };
     }
     const companyId = await companyOfBranch(tx, p.branchId);
@@ -339,11 +350,14 @@ export async function payVehicleSale(db: Db, engine: PostingEngine, p: { key: st
     if (old) {
       if ((old.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
       // QA 14/12 vòng 2 (lỗi 2): bấm lại sau rớt mạng mà đã sửa số tiền / cách trả → báo, không coi là đã thu theo số mới.
-      const got = await tx.select({ method: payments.method, amount: payments.amount }).from(payments).where(and(eq(payments.docId, old.id), eq(payments.direction, 'in')));
+      const got = await tx.select({ method: payments.method, amount: payments.amount, bankRef: payments.bankRef, source: payments.source }).from(payments).where(and(eq(payments.docId, old.id), eq(payments.direction, 'in')));
       const sumBy = (xs: { method: string; amount: string | Decimal }[], m: string) => xs.filter((x) => x.method === m).reduce((a, x) => a.plus(x.amount), new Decimal(0));
       const want = tillRows(p.rows).map((r) => ({ method: r.method, amount: money(r.amount) }));
       if (!sumBy(got, 'cash').eq(sumBy(want, 'cash')) || !sumBy(got, 'bank').eq(sumBy(want, 'bank')))
         throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã thu phiếu ${old.docNo} với số tiền / cách trả khác. Tải lại đơn để xem số đã thu.`, 409);
+      // QA 14/12 vòng 6 (lỗi 4): cùng số tiền nhưng đã sửa mã giao dịch chuyển khoản → báo.
+      if (!sameBankRefs(got.filter((x) => x.source !== 'method_fix' && x.source !== 'cancel'), p.rows))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã thu phiếu ${old.docNo} với mã giao dịch chuyển khoản khác. Tải lại đơn để xem mã đã ghi.`, 409);
       return { sale: s, docNo: old.docNo, duplicate: true };
     }
     if (s.status === 'cancelled' || s.status === 'delivered') throw new DomainError('VEHICLE_SALE_CLOSED', 'Đơn đã giao hoặc đã hủy: không thu thêm trên đơn này.');

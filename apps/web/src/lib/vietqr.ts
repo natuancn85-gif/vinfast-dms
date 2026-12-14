@@ -73,7 +73,9 @@ export const transferNote = (s: string) => fold(s).toUpperCase().slice(0, 25).tr
 
 /** Chuỗi VietQR (chuyển nhanh 24/7 tới tài khoản), có số tiền (đồng, chuỗi số nguyên) và nội dung. */
 export function vietQrPayload(o: { bin: string; accountNo: string; amount: string; note?: string }): string {
-  const acc = o.accountNo.replace(/\s+/g, '');
+  // QA 14/12 vòng 6 (lỗi 1): số tài khoản lưu được cả dấu chấm, gạch ("0071-000-123456"): bỏ đi, không thì app ngân hàng báo
+  // "tài khoản không tồn tại" (khách tưởng mã sai, chuyển tay → dễ nhầm số).
+  const acc = o.accountNo.replace(/[\s.\-]+/g, '');
   const merchant = tlv('00', 'A000000727') + tlv('01', tlv('00', o.bin) + tlv('01', acc)) + tlv('02', 'QRIBFTTA');
   const amount = o.amount.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
   const note = o.note ? transferNote(o.note) : '';
