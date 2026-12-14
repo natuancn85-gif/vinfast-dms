@@ -13,6 +13,7 @@ import { PhotoInput, uploadPhoto } from '../components/Photos';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
+import { CarColor, colorOf } from '../components/CarColor';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty, maskPhone } from '../lib/format';
@@ -738,7 +739,7 @@ export function NewVehicleSale() {
                 <Select aria-label="Màu xe" value={color} onChange={(e) => pickColor(e.target.value)}>
                   <option value="">{colors.length ? 'Tất cả màu' : 'Chưa có màu'}</option>
                   {colors.map((c) => (
-                    <option key={c} value={c}>
+                    <option key={c} value={c} style={{ color: colorOf(c)?.text }}>
                       {c} · {colorStock(c) ? `còn ${colorStock(c)} xe` : 'hết xe'}
                     </option>
                   ))}
@@ -759,7 +760,7 @@ export function NewVehicleSale() {
               <div className="vin-hit" role="status" aria-label="Xe theo số khung">
                 <span className="small muted">Số khung {vin}</span>
                 <strong>
-                  {vinItem ? modelOf(vinItem) : stockCar.productCode} · {stockCar.color || (vinItem && carInfo(vinItem).color) || 'chưa rõ màu'}
+                  {vinItem ? modelOf(vinItem) : stockCar.productCode} · <CarColor name={stockCar.color || (vinItem && carInfo(vinItem).color) || 'chưa rõ màu'} />
                 </strong>
               </div>
             )}

@@ -132,6 +132,20 @@ export async function sellableVehicles(q: Q, branchId: string, productCode?: str
   return rows.rows.map((r) => ({ vin: r.serial, productCode: r.product_code, engineNo: r.engine_no, color: r.color, batterySerial: r.battery?.[0] ?? null, warehouse: r.warehouse }));
 }
 
+/**
+ * W46 (anh dặn): màn Tìm xe xem xe ở chi nhánh khác cùng công ty (từng chi nhánh hoặc tất cả).
+ * Chỉ thông tin xe (số khung, mã, màu, số máy, kho), không giá. Bán thì vẫn phải có quyền ở chi nhánh giữ xe.
+ */
+export async function sellableVehiclesAcross(q: Q, branchId: string, which: string) {
+  const companyId = await companyOfBranch(q, branchId);
+  const list = await q.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId)).orderBy(branches.name);
+  const pick = which === 'all' ? list : list.filter((b) => b.id === which);
+  if (!pick.length) throw new DomainError('BRANCH_NOT_FOUND', 'Không có chi nhánh này trong cửa hàng.', 404);
+  const out = [];
+  for (const b of pick) for (const v of await sellableVehicles(q, b.id)) out.push({ ...v, branchId: b.id, branchName: b.name });
+  return out;
+}
+
 const endOfVnDay = (d: string) => {
   const [y, m, day] = d.split('-').map(Number);
   return vnToUtc(y!, m!, day!, 23, 59, 59);

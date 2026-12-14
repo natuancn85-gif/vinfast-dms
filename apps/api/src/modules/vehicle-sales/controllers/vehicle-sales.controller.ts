@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { assertSaleFields, AuthService, type CurrentUser } from '../../platform/index.js';
-import { attachToSale, sellableVehicles, vfProgramsFor, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
+import { attachToSale, sellableVehicles, sellableVehiclesAcross, vfProgramsFor, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
@@ -55,6 +55,15 @@ export class VehicleSalesController {
   @Can('vehicle_sale.view')
   stock(@Req() req: Req, @Query('productCode') productCode?: string) {
     return sellableVehicles(this.db, req.branchId, productCode?.trim() || undefined);
+  }
+
+  /** GET /api/v1/vehicle-sales/stock-branches?branch=all|<id chi nhánh> — W46: màn Tìm xe xem xe ở các chi nhánh cùng cửa hàng. */
+  @Get('stock-branches')
+  @Can('vehicle_sale.view')
+  stockBranches(@Req() req: Req, @Query('branch') branch = 'all') {
+    const which = branch === 'all' ? 'all' : z.string().uuid().safeParse(branch).success ? branch : null;
+    if (!which) throw new DomainError('BAD_BRANCH', 'Chi nhánh không hợp lệ.');
+    return sellableVehiclesAcross(this.db, req.branchId, which);
   }
 
   /** GET /api/v1/vehicle-sales/vf-programs?productCode=&date= — W25: chương trình giảm giá VinFast áp được cho mã xe vào ngày lấy giá. */
