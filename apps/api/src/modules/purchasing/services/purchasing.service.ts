@@ -4,7 +4,7 @@
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
-import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrderLines, purchaseOrders, receiptLines, repairOrderLines, repairOrders, stockLedger, type Db, type Tx } from '@vin/db';
+import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrderLines, purchaseOrders, receiptLines, repairOrderLines, repairOrders, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, vnToUtc, type CreatePurchase } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -244,17 +244,21 @@ export async function vehicleSuggestions(q: Db, branchId: string, now: Date) {
   const sold = await q
     .select({
       code: stockLedger.productCode,
-      s8: sql<string>`-sum(${stockLedger.qty})`,
-      s4: sql<string>`-coalesce(sum(${stockLedger.qty}) filter (where ${stockLedger.txnTime} > ${w4}), 0)`,
+      // Kiểm tra 14/12 (vòng 22, lỗi 2): chỉ tính chứng từ giao xe (BX) và trừ lại dòng đảo khi nhận lại xe. Trước: cộng mọi dòng xuất
+      // (kể cả dòng đảo của phiếu NHẬP đã hủy) và không trừ xe đã nhận lại → "đã bán" cao hơn thật, gợi ý đặt xe dư.
+      s8: sql<string>`greatest(0, -sum(${stockLedger.qty}))`,
+      s4: sql<string>`greatest(0, -coalesce(sum(${stockLedger.qty}) filter (where ${stockLedger.txnTime} > ${w4}), 0))`,
     })
     .from(stockLedger)
     .innerJoin(documents, eq(documents.id, stockLedger.docId))
-    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${stockLedger.qty} < 0`, gte(stockLedger.txnTime, w8), sql`${documents.docType} not in ('TRF', 'ADJ', 'GRV', 'XN', 'XH')`))
+    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), gte(stockLedger.txnTime, w8), sql`${documents.docType} = 'BX'`))
     .groupBy(stockLedger.productCode);
   const stock = await q
     .select({ code: stockLedger.productCode, qty: sql<string>`sum(${stockLedger.qty})` })
     .from(stockLedger)
-    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle')))
+    .innerJoin(warehouses, eq(warehouses.id, stockLedger.warehouseId))
+    // Kiểm tra 14/12 (vòng 24, lỗi 1): "tồn" chỉ tính xe bán được, như Tổng quan và Tìm xe (trước: cộng cả xe ở kho Đang chuyển và Kho xác → gợi ý đặt thiếu).
+    .where(and(eq(warehouses.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${warehouses.kind} not in ('in_transit', 'scrap')`))
     .groupBy(stockLedger.productCode);
   const incoming = await q
     .select({ code: dmsDeliveryOrderLines.productCode, qty: sql<string>`count(*)` })

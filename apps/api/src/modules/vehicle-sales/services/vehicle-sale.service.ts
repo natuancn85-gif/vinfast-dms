@@ -85,8 +85,11 @@ async function priceExtras(tx: Tx, companyId: string, branchId: string, at: Date
       let unit = normal.get(it.id);
       if (!unit || unit.lte(0)) {
         const c = await tx.execute<{ u: string }>(sql`
-          select (sl.value / sl.qty)::text u from stock_ledger sl join branches b on b.id = sl.branch_id
-          where b.company_id = ${companyId} and sl.product_code = ${it.productCode} and sl.qty > 0 and sl.value > 0 order by sl.txn_time desc limit 1`);
+          select (sl.value / sl.qty)::text u from stock_ledger sl join branches b on b.id = sl.branch_id join documents d on d.id = sl.doc_id
+          where b.company_id = ${companyId} and sl.product_code = ${it.productCode} and sl.qty > 0 and sl.value > 0
+            -- Kiểm tra 14/12 (vòng 22, lỗi 1): không lấy giá từ phiếu nhập đã hủy / chứng từ đảo (nhập quà giá 1đ rồi hủy phiếu → quà tính 1đ, né ngưỡng ưu đãi).
+            and d.status <> 'cancelled' and d.reverses_id is null
+          order by sl.txn_time desc limit 1`);
         unit = c.rows[0] ? new Decimal(c.rows[0].u) : undefined;
       }
       if (!unit || unit.lte(0)) throw new DomainError('GIFT_NO_VALUE', `Quà ${l.productCode} chưa có giá bán lẻ và chưa từng nhập kho có giá vốn: đặt giá ở Danh mục để tính giá trị ưu đãi.`);

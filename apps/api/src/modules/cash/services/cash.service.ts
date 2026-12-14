@@ -1332,6 +1332,9 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
       (select count(*) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')::text vehicles,
       ((select coalesce(sum(total), 0) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')
         + (select coalesce(sum(total), 0) from retail_sales r where r.customer_id = c.id and r.status = 'posted')
+        -- Kiểm tra 14/12 (vòng 23, lỗi 1): trừ hàng khách đã trả lại (chứng từ TH), như màn Hóa đơn. Trước: trả hàng rồi "tổng mua" vẫn nguyên.
+        - (select coalesce(sum(ml.amount), 0) from retail_sales r join documents d on d.doc_type = 'TH' and d.status <> 'cancelled' and d.payload->>'saleId' = r.id::text
+            join money_ledger ml on ml.doc_id = d.id and ml.account in ('revenue_retail', 'vat_output') where r.customer_id = c.id and r.status = 'posted')
         + (select coalesce(sum(customer_total), 0) from repair_orders o where o.customer_id = c.id and o.closed_at is not null))::text spent,
       (select coalesce(sum(amount), 0) from money_ledger m where m.account = 'ar_customer' and m.partner = c.id::text)::text debt
     from customers c left join users u on u.id = c.created_by left join users ow on ow.id = c.owner_user_id
