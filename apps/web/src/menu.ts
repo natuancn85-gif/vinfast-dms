@@ -79,9 +79,10 @@ export const MENU: MenuGroup[] = [
     label: 'Mua hàng',
     icon: ShoppingCart,
     items: [
-      { path: '/suppliers', label: 'Nhà cung cấp', perm: 'supplier.view', ready: true },
-      { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase_order.view', ready: true },
+      // W48: anh dặn bấm Mua hàng mở thẳng Nhập hàng; thứ tự Nhập hàng, Đặt hàng, Nhà cung cấp.
       { path: '/receiving', label: 'Nhập hàng', perm: 'receipt.view', mobile: true, ready: true },
+      { path: '/purchasing', label: 'Đặt phụ tùng', perm: 'purchase_order.view', ready: true },
+      { path: '/suppliers', label: 'Nhà cung cấp', perm: 'supplier.view', ready: true },
     ],
   },
   {
