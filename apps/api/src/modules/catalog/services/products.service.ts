@@ -74,11 +74,12 @@ export async function listProducts(db: Db, p: ProductQuery) {
         where ${scope} and z.product_code = i.product_code group by w.name) t) s on true
     left join lateral (
       select coalesce(i.supplier, (select r.supplier from receipt_lines l join receipts r on r.id = l.receipt_id
-        where l.product_code = i.product_code and r.supplier is not null order by r.created_at desc limit 1),
+        where l.product_code = i.product_code and r.supplier is not null and not l.voided order by r.created_at desc limit 1),
         case when i.source = 'dms' then 'VinFast' end) as supplier) x on true
     left join lateral (
       select l.unit_cost as last_cost from receipt_lines l join receipts r on r.id = l.receipt_id
-      where l.product_code = i.product_code and r.branch_id = ${p.branchId} and l.unit_cost > 0 order by r.created_at desc limit 1) lc on true
+      -- Kiểm tra 14/12 (vòng 21, lỗi 2): bỏ dòng của phiếu nhập đã hủy (trước: nhập nhầm giá rồi hủy, "giá nhập gần nhất" vẫn hiện giá nhầm).
+      where l.product_code = i.product_code and r.branch_id = ${p.branchId} and l.unit_cost > 0 and not l.voided order by r.created_at desc limit 1) lc on true
     where ${sql.join(conds, sql` and `)}`;
   const limit = Math.min(Math.max(p.limit ?? 50, 1), 500);
   const [rows, total] = await Promise.all([

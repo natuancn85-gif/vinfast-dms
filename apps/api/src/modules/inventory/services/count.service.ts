@@ -180,10 +180,12 @@ export async function submitCount(db: Db, p: { id: string; branchId: string; now
 /** Giá vốn một đơn vị ở lần nhập gần nhất của mã (trong chi nhánh, không có thì chi nhánh khác cùng công ty); chưa từng nhập thì 0. */
 async function lastUnitCost(q: Db | Tx, branchId: string, productCode: string): Promise<Decimal> {
   const r = await q.execute<{ u: string }>(sql`
-    select (value / qty)::text u from stock_ledger
-    where product_code = ${productCode} and qty > 0 and value > 0
-      and branch_id in (select b.id from branches b where b.company_id = (select company_id from branches where id = ${branchId}))
-    order by (branch_id = ${branchId}) desc, txn_time desc limit 1`);
+    select (sl.value / sl.qty)::text u from stock_ledger sl join documents d on d.id = sl.doc_id
+    where sl.product_code = ${productCode} and sl.qty > 0 and sl.value > 0
+      -- Kiểm tra 14/12 (vòng 21, lỗi 1): không lấy giá từ phiếu đã hủy hay từ chứng từ đảo (trước: phiếu nhập gõ nhầm giá đã hủy vẫn làm giá cho hàng kiểm thừa).
+      and d.status <> 'cancelled' and d.reverses_id is null
+      and sl.branch_id in (select b.id from branches b where b.company_id = (select company_id from branches where id = ${branchId}))
+    order by (sl.branch_id = ${branchId}) desc, sl.txn_time desc limit 1`);
   return new Decimal(r.rows[0]?.u ?? '0');
 }
 

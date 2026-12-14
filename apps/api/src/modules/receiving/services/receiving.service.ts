@@ -8,7 +8,7 @@ import { isCancelledDo } from '@vin/dms';
 import { branches, dmsDeliveryOrderLines, documents, receiptLines, receipts, serialUnits, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, money, moneyFromDb, type ItemKind, type StockItemKind } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { ensureSupplierByName, getSupplier, supplierPartner } from '../../purchasing/index.js';
+import { ensureSupplierByName, getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { assertApproveLevel } from '../../approvals/index.js';
 import { companyOf, itemInfoOf, itemKindsOf, kindFromDms } from '../../catalog/index.js';
@@ -433,6 +433,18 @@ export async function cancelReceipt(db: Db, engine: PostingEngine, p: { key: str
     }
     const value = lines.reduce((s, l) => s.plus(l.value), new Decimal(0));
     await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'stock_issue', amount: value });
+    // Kiểm tra 14/12 (vòng 20, lỗi 2): phiếu nhập hàng ngoài đã trả tiền NCC mà hủy thì nợ NCC thành ÂM (NCC nợ ngược đại lý) và app không có
+    // phiếu nào để thu lại khoản đó: tiền đã chi nằm ngoài sổ. Chặn; người dùng hủy phiếu chi trả NCC trước (cùng khóa với phiếu chi trả NCC).
+    if (r.kind === 'manual' && r.supplierId && value.gt(0)) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'supplier:' + r.supplierId}))`);
+      const owe = await supplierDebt(tx, r.supplierId);
+      if (owe.lt(value))
+        throw new DomainError(
+          'RECEIPT_SUPPLIER_PAID',
+          `Đã trả tiền nhà cung cấp cho phiếu nhập này (đại lý chỉ còn nợ NCC ${owe.toFixed(0)}đ, phiếu nhập ${value.toFixed(0)}đ). Hủy phiếu chi trả NCC ở Sổ quỹ trước, rồi hủy phiếu nhập.`,
+          409,
+        );
+    }
     // Xe nhận tạm đã bổ sung giá vốn (chứng từ GRV): đảo chứng từ bổ sung trước, rồi đảo phiếu nhập.
     for (const l of lines) if (l.stubDocId) await engine.cancel({ id: randomUUID(), docId: l.stubDocId, reason: p.reason, by: p.userId }, tx);
     let docNo: string | null = null;

@@ -103,8 +103,10 @@ export async function supplierDebt(q: Q, id: string) {
 export async function listSuppliers(db: Db, branchId: string) {
   const companyId = await companyOf(db, branchId);
   const r = await db.execute<Record<string, unknown>>(sql`
+    -- Kiểm tra 14/12 (vòng 20, lỗi 1): Tổng mua tính cả dòng đảo của phiếu nhập đã hủy (chứng từ đảo cùng loại GRN, số dương);
+    -- trước chỉ cộng dòng âm nên phiếu nhập đã hủy vẫn nằm trong Tổng mua.
     with m as (
-      select partner, -sum(amount) debt, -sum(amount) filter (where amount < 0 and d.doc_type = 'GRN') bought, max(m.txn_time) last_at
+      select partner, -sum(amount) debt, -sum(amount) filter (where d.doc_type = 'GRN') bought, max(m.txn_time) last_at
       from money_ledger m join documents d on d.id = m.doc_id
       where m.account = 'ap_supplier' and m.partner like 'supplier:%' group by partner)
     select s.*, b.name branch_name, coalesce(u.full_name, u.username) created_by_name,
