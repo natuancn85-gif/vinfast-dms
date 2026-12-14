@@ -98,6 +98,9 @@ export async function recordWtyPart(
     const [ro] = await tx.select().from(repairOrders).where(eq(repairOrders.id, p.roId)).for('update');
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
     const [dup] = await tx.select().from(wtyParts).where(eq(wtyParts.scrapDocId, p.key));
+    // QA 14/12 vòng 4 (lỗi 5): khóa trùng của lệnh khác, hoặc bấm lại mà đã đổi dòng / serial cũ → báo, không trả phụ tùng đã quét trước như serial mới.
+    if (dup && (dup.roId !== ro.id || dup.roLineId !== p.dto.lineId || dup.oldSerial !== p.dto.oldSerial.trim().toUpperCase()))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã quét một phụ tùng cũ khác. Tải lại lệnh để xem phụ tùng đã quét.', 409);
     if (dup) return { part: dup, duplicate: true };
     if (ro.status !== 'in_progress' && ro.status !== 'done') throw new DomainError('RO_BAD_STATUS', 'Chỉ quét phụ tùng cũ khi lệnh đang làm.');
     const [line] = await tx.select().from(repairOrderLines).where(eq(repairOrderLines.id, p.dto.lineId));

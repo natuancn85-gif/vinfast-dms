@@ -625,7 +625,12 @@ export async function reopenRo(db: Db, engine: PostingEngine, p: { key: string; 
     const [again] = await tx.select({ id: documents.id, branchId: documents.branchId, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
     // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng chỉ coi là "đã mở lại" khi đúng là chứng từ đảo của chi nhánh này.
     if (again && (again.branchId !== p.branchId || !again.reversesId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
-    if (again) return { ro, duplicate: true, keptAsDeposit: '0' };
+    if (again) {
+      // QA 14/12 vòng 4 (lỗi 10): chứng từ đảo của lệnh KHÁC (khóa dùng lại) không được coi là "đã mở lại lệnh này".
+      const [orig] = await tx.select({ payload: documents.payload }).from(documents).where(eq(documents.id, again.reversesId!));
+      if ((orig?.payload as { roId?: string } | null)?.roId !== ro.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      return { ro, duplicate: true, keptAsDeposit: '0' };
+    }
     if (ro.status !== 'closed' || !ro.closeDocId) throw new DomainError('RO_NOT_CLOSED', 'Chỉ mở lại lệnh đã đóng.');
     // Kiểm tra 13/12 (vòng 8, lỗi 2): mở lại lệnh xóa khoản nợ ghi lúc đóng. Đóng lệnh cho nợ quá ngưỡng phải chủ đại lý duyệt,
     // nên xóa khoản nợ đó cũng xét cùng ngưỡng (như nhận lại xe đã giao, vòng 7).

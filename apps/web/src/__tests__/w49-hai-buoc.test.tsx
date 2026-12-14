@@ -22,6 +22,12 @@ describe('W49: Lưu tạm đơn', () => {
     removeDraft(d.id, 'u1');
     expect(listDrafts('cn1', 'u1')).toHaveLength(0);
   });
+  it('QA 14/12 vòng 4 (lỗi 7): người lưu nhiều đơn không đẩy mất đơn lưu tạm của người khác trên cùng máy', () => {
+    saveDraft({ branchId: 'cn1', userId: 'u2', title: 'Đơn của B', total: '1', count: 1, data: {} });
+    for (let i = 0; i < 25; i++) saveDraft({ branchId: 'cn1', userId: 'u1', title: `A${i}`, total: '1', count: 1, data: {} });
+    expect(listDrafts('cn1', 'u2').map((x) => x.title)).toEqual(['Đơn của B']);
+    expect(listDrafts('cn1', 'u1')).toHaveLength(20);
+  });
   it('bỏ đơn quá 3 ngày', () => {
     localStorage.setItem('vin.sale.drafts', JSON.stringify([{ id: 'a', at: '2020-01-01T00:00:00Z', branchId: 'cn1', userId: 'u1', title: 'cũ', total: '0', count: 0, data: {} }]));
     expect(listDrafts('cn1', 'u1')).toHaveLength(0);

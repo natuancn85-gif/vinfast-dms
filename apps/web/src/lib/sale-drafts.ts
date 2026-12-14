@@ -1,6 +1,6 @@
 /**
  * W49 (anh dặn, như KiotViet): "Lưu tạm" đơn bán xe / phụ tùng đang làm dở để mở lại sau.
- * Lưu trên máy đang dùng (localStorage), theo chi nhánh; giữ 3 ngày, tối đa 20 đơn. Chưa ghi chứng từ, chưa trừ kho.
+ * Lưu trên máy đang dùng (localStorage), theo chi nhánh; giữ 3 ngày, tối đa 20 đơn mỗi người. Chưa ghi chứng từ, chưa trừ kho.
  * Kiểm tra 14/12 (QA lỗi 5): đơn lưu tạm gắn người lưu, chỉ người đó thấy (máy dùng chung: người khác không mở được đơn có SĐT, CCCD
  * khách mà vai trò của họ không được xem). Đơn cũ không ghi người lưu: không hiện cho ai, tự hết hạn sau 3 ngày.
  */
@@ -32,8 +32,16 @@ function readAll(): SaleDraft[] {
 }
 
 function writeAll(list: SaleDraft[]) {
+  // QA 14/12 vòng 4 (lỗi 7): tối đa 20 đơn MỖI NGƯỜI (máy dùng chung). Trước: cắt chung 20 đơn mới nhất của cả máy → người lưu nhiều
+  // làm mất đơn lưu tạm của người khác mà không báo.
+  const per = new Map<string, number>();
+  const kept = list.filter((d) => {
+    const n = (per.get(d.userId ?? '') ?? 0) + 1;
+    per.set(d.userId ?? '', n);
+    return n <= MAX;
+  });
   try {
-    localStorage.setItem(KEY, JSON.stringify(list.slice(0, MAX)));
+    localStorage.setItem(KEY, JSON.stringify(kept.slice(0, MAX * 10)));
   } catch {
     /* hết chỗ / chế độ riêng tư: bỏ qua */
   }

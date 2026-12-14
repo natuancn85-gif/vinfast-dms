@@ -5,7 +5,7 @@
  *   Xe/pin sang Mã đại lý khác: phải làm Điều chuyển trên DMS; điểm nhận chỉ bán khi DMS đã duyệt (T08 kiểm khi bán).
  */
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { documents, transfers, vehicleSales, type Db, type Tx } from '@vin/db';
+import { documents, stockLedger, transfers, vehicleSales, type Db, type Tx } from '@vin/db';
 import { Decimal, type CreateTransfer } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -184,6 +184,16 @@ async function draftValues(tx: Tx, p: { branchId: string; dto: CreateTransfer })
   };
 }
 
+/** QA 14/12 vòng 3–4: chữ ký nội dung phiếu chuyển (số khung / mã + số lượng) để so lần bấm lại cùng khóa. */
+function transferSig(xs: readonly ({ serial?: string | null; productCode?: string; qty?: string })[]) {
+  const m = new Map<string, Decimal>();
+  for (const x of xs) {
+    const k = x.serial ? `S:${x.serial.trim().toUpperCase()}` : `P:${x.productCode}`;
+    m.set(k, (m.get(k) ?? new Decimal(0)).plus(x.serial ? 1 : (x.qty ?? '0')));
+  }
+  return [...m].map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
+}
+
 export async function createTransfer(
   db: Db,
   engine: PostingEngine,
@@ -195,16 +205,8 @@ export async function createTransfer(
     if (old && old.fromBranchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) {
       // QA 14/12 vòng 3 (lỗi 8): bấm lại cùng khóa mà đã sửa kho / hàng / số lượng → báo, không trả phiếu cũ như đã chuyển theo số mới.
-      const sig = (xs: { serial?: string | null; productCode?: string; qty?: string }[]) => {
-        const m = new Map<string, Decimal>();
-        for (const x of xs) {
-          const k = x.serial ? `S:${x.serial.trim().toUpperCase()}` : `P:${x.productCode}`;
-          m.set(k, (m.get(k) ?? new Decimal(0)).plus(x.serial ? 1 : (x.qty ?? '0')));
-        }
-        return [...m].map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
-      };
       const saved = (old.status === 'draft' ? old.draftLines : old.lines) as { serial?: string | null; productCode?: string; qty?: string }[];
-      if (old.fromWarehouseId !== p.dto.fromWarehouseId || sig(saved ?? []) !== sig(p.dto.lines as { serial?: string; productCode?: string; qty?: string }[]))
+      if (old.fromWarehouseId !== p.dto.fromWarehouseId || transferSig(saved ?? []) !== transferSig(p.dto.lines))
         throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu chuyển ${old.code} với nội dung khác. Mở phiếu đó để kiểm tra.`, 409);
       return { transfer: old, duplicate: true };
     }
@@ -240,7 +242,11 @@ export async function completeDraft(db: Db, engine: PostingEngine, p: { id: stri
   return db.transaction(async (tx) => {
     const t = await lockDraft(tx, p.id, p.branchId);
     if (t.status !== 'draft') {
-      if (t.shipDocId === p.key) return { transfer: t, duplicate: true, docNo: null };
+      if (t.shipDocId === p.key) {
+        // QA 14/12 vòng 4 (lỗi 6): bấm Hoàn thành lại cùng khóa mà đã sửa dòng trên màn → báo, không trả "đã chuyển" theo dòng cũ.
+        if (transferSig(t.lines as TransferLineSaved[]) !== transferSig(p.dto.lines)) throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã chuyển phiếu ${t.code} với dòng khác. Tải lại phiếu để xem.`, 409);
+        return { transfer: t, duplicate: true, docNo: null };
+      }
       throw new DomainError('TRANSFER_NOT_DRAFT', 'Phiếu đã chuyển rồi.', 409);
     }
     return ship(tx, engine, { ...p, docKey: p.key, existing: t });
@@ -272,12 +278,28 @@ export async function receiveTransfer(
     const [t] = await tx.select().from(transfers).where(eq(transfers.id, p.transferId)).for('update');
     if (!t) throw new DomainError('TRANSFER_NOT_FOUND', 'Không tìm thấy phiếu chuyển.', 404);
     if (t.toBranchId !== p.branchId) throw new DomainError('TRANSFER_WRONG_BRANCH', 'Phiếu này chuyển cho chi nhánh khác.', 403);
+    // QA 14/12 vòng 4 (lỗi 4): lần nhận gửi lại cùng khóa (hàng đợi khi mất mạng thay nội dung mới cùng khóa) mà đã quét thêm / sửa số nhận
+    // → báo, không trả "đã nhận" cho phần quét sau (trước: phần quét sau không được ghi, màn vẫn báo xong).
+    const sameReceive = async () => {
+      const got = await tx.select({ serial: stockLedger.serial, code: stockLedger.productCode, qty: stockLedger.qty }).from(stockLedger).where(and(eq(stockLedger.docId, p.key), eq(stockLedger.warehouseId, t.toWarehouseId), sql`${stockLedger.qty} > 0`));
+      const had = new Set(got.filter((g) => g.serial).map((g) => g.serial!));
+      const want = new Set(p.scanned.map((x) => x.trim().toUpperCase()));
+      const partsOk = !p.parts || Object.entries(p.parts).every(([c, q]) => got.filter((g) => !g.serial && g.code === c).reduce((a, g) => a.plus(g.qty), new Decimal(0)).eq(q));
+      if (had.size !== want.size || [...want].some((x) => !had.has(x)) || !partsOk)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã nhận phiếu này với danh sách khác (trước khi quét thêm / sửa số). Tải lại phiếu để xem phần đã nhận, phần còn lại nhận tiếp.', 409);
+    };
     if (t.status === 'received') {
-      if (t.receiveKey === p.key) return { transfer: t, duplicate: true };
+      if (t.receiveKey === p.key) {
+        await sameReceive();
+        return { transfer: t, duplicate: true };
+      }
       throw new DomainError('TRANSFER_ALREADY_RECEIVED', 'Phiếu đã nhận rồi.', 409);
     }
     const [again] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
-    if (again) return { transfer: t, duplicate: true };
+    if (again) {
+      await sameReceive();
+      return { transfer: t, duplicate: true };
+    }
     if (t.status !== 'in_transit') throw new DomainError('TRANSFER_NOT_IN_TRANSIT', 'Phiếu không ở trạng thái đang chuyển.');
     // Kiểm tra 13/12 (vòng 2, lỗi 10): phiếu ghi người nhận thì đúng người đó nhận; người khác phải là quản lý (nhận thay, có ghi lịch sử).
     if (t.receiverId && t.receiverId !== p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.manager')))
@@ -350,7 +372,10 @@ export async function returnTransferRemainder(db: Db, engine: PostingEngine, p: 
     const [t] = await tx.select().from(transfers).where(eq(transfers.id, p.transferId)).for('update');
     if (!t) throw new DomainError('TRANSFER_NOT_FOUND', 'Không tìm thấy phiếu chuyển.', 404);
     if (t.fromBranchId !== p.branchId) throw new DomainError('TRANSFER_WRONG_BRANCH', 'Chỉ chi nhánh gửi mới nhận lại hàng chưa tới.', 403);
-    const [again] = await tx.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
+    const [again] = await tx.select({ id: documents.id, docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+    // QA 14/12 vòng 4 (lỗi 9): khóa đã dùng cho chứng từ khác (không phải "nhận lại hàng" của phiếu này) → báo, không trả như đã nhận lại.
+    if (again && ((again.payload as { transferId?: string; step?: string } | null)?.transferId !== t.id || (again.payload as { step?: string } | null)?.step !== 'return'))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
     if (again) return { transfer: t, duplicate: true, docNo: again.docNo };
     if (t.status !== 'in_transit' || !t.transitWarehouseId) throw new DomainError('TRANSFER_NOT_IN_TRANSIT', 'Phiếu không ở trạng thái đang chuyển.');
     if (p.reason.trim().length < 5) throw new DomainError('VALIDATION_FAILED', 'Ghi lý do nhận lại hàng (ít nhất 5 ký tự).');
