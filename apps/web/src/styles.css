@@ -208,7 +208,7 @@ textarea { font-family: inherit; }
   .topbar { gap: var(--s-1); padding-left: var(--s-2); padding-right: var(--s-2); }
   .page-actions, .page-actions > .row, .seg { width: 100%; }
   .seg { display: flex; }
-  .seg__btn { flex: 1 1 0; min-width: 0; padding: 0 var(--s-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seg__btn { flex: 1 1 auto; min-width: 0; padding: 0 var(--s-2); font-size: var(--fs-caption); white-space: nowrap; }
   .page-actions .input { width: 100% !important; }
   .branch-select { max-width: 52vw; }
 }
