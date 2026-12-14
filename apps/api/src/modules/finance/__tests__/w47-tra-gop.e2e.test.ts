@@ -37,6 +37,7 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     for (const [user, role] of [
       ['tvbhgia', 'sales'],
       ['quanlygia', 'manager'],
+      ['quanly2gia', 'manager'],
     ]) {
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
       await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, env.hb.branchId, role]);
@@ -61,7 +62,7 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     app.setGlobalPrefix('api/v1');
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
-    for (const n of ['tvbhgia', 'quanlygia']) {
+    for (const n of ['tvbhgia', 'quanlygia', 'quanly2gia']) {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
@@ -101,6 +102,7 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     customerId = (await call('tvbhgia', 'POST', '/customers', { name: 'Khách Giả Trả Góp', phone: '0900000123' })).body.id;
     expect((await call('tvbhgia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
     expect((await call('quanlygia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
+    expect((await call('quanly2gia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
     const over = await call('tvbhgia', 'POST', '/vehicle-sales', order({ vin: VIN1, installment: { financeCompanyId: fcA, amount: '31000000' }, payments: [{ method: 'cash', amount: '20000000' }] }), randomUUID());
     expect(over.body.code).toBe('FINANCE_OVER_TOTAL');
     sale1 = randomUUID();
@@ -131,8 +133,13 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/installment`, { installment: { financeCompanyId: fcA, amount: '41000000' } })).body.code).toBe('FINANCE_OVER_TOTAL');
     const ch = await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/installment`, { installment: { financeCompanyId: fcA, amount: '40000000' } });
     expect(ch.body.financeAmount).toBe('40000000');
+    // QA 14/12 lỗi 1: trả góp chưa có số hợp đồng → giao xe như cho nợ (cần duyệt); ghi số hợp đồng rồi giao không cần duyệt.
+    const noContract = await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/deliver`, HO, randomUUID());
+    expect([noContract.status, noContract.body.code]).toEqual([403, 'VEHICLE_SALE_NOT_PAID']);
+    expect(noContract.body.approval.amount).toBe('40000000');
+    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/installment`, { installment: { financeCompanyId: fcA, amount: '40000000', contractNo: 'HD-GIA-002' } })).status).toBe(201);
     const log = await pool.query(`select before->>'financeAmount' b, after->>'financeAmount' a from audit_log where action = 'set_installment' and entity_id = $1`, [sale2]);
-    expect(log.rows).toEqual([{ b: '25000000', a: '40000000' }]);
+    expect(log.rows.slice(0, 1)).toEqual([{ b: '25000000', a: '40000000' }]);
     const early = await call('quanlygia', 'POST', '/finance/receipts', { financeCompanyId: fcA, amount: '40000000', bankRef: 'FT26348GIA001', receivedOn: today(), lines: [{ vehicleSaleId: sale2, amount: '40000000' }] }, randomUUID());
     expect(early.body.code).toBe('FINANCE_SALE_NOT_DELIVERED');
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/deliver`, HO, randomUUID())).status).toBe(201);
@@ -178,10 +185,12 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
   it('tiền đã về thì không nhận lại xe; hủy phiếu ghi nhầm (quản lý) → nợ trả góp hiện lại, mã giao dịch dùng lại được', async () => {
     expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale1}/return-delivery`, { reason: 'khách trả xe thử' }, randomUUID())).body.code).toBe('VEHICLE_SALE_FINANCE_PAID');
     expect((await call('tvbhgia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm' }, randomUUID())).status).toBe(403);
+    // QA 14/12 lỗi 6: người ghi phiếu không tự hủy; quản lý khác hủy được.
+    expect((await call('quanlygia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm' }, randomUUID())).body.code).toBe('FINANCE_CANCEL_SELF');
     const key = randomUUID();
-    const c = await call('quanlygia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key);
+    const c = await call('quanly2gia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key);
     expect(c.status).toBe(201);
-    expect((await call('quanlygia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key)).body.duplicate).toBe(true);
+    expect((await call('quanly2gia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key)).body.duplicate).toBe(true);
     expect(await acct('ar_finance', fcA)).toBe('70000000');
     expect(await acct('bank')).toBe('0');
     expect((await call('quanlygia', 'GET', `/finance/receipts`)).body[0].cancelled).toBe(true);

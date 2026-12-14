@@ -552,13 +552,13 @@ export function NewVehicleSale() {
   const w = useWarehouses();
   // W49 (anh dặn, như KiotViet): điện thoại bán 2 bước: chọn hàng → Thanh toán (màn riêng); Lưu tạm đơn để mở lại.
   const [step, setStep] = useCheckoutStep();
-  const [drafts, setDrafts] = useState<SaleDraft<SaleSnap>[]>(() => listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]);
+  const [drafts, setDrafts] = useState<SaleDraft<SaleSnap>[]>(() => listDrafts(branch?.branchId, user?.id) as SaleDraft<SaleSnap>[]);
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
   // W49: điện thoại: mục Khách, Xe gập thành một dòng (như KiotViet), bấm mới mở.
   const [openCust, setOpenCust] = useState(false);
   const [openCar, setOpenCar] = useState(false);
-  useEffect(() => setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]), [branch?.branchId]);
+  useEffect(() => setDrafts(listDrafts(branch?.branchId, user?.id) as SaleDraft<SaleSnap>[]), [branch?.branchId, user?.id]);
   // W34: người bán (nhân viên chốt khách). Trống = người đang đăng nhập (người tạo cũng là người bán).
   const sellers = useApi<{ id: string; name: string }[]>('/staff/sellers');
   const [seller, setSeller] = useState('');
@@ -586,17 +586,19 @@ export function NewVehicleSale() {
   // W30: bảng giá áp cho hàng bán (giá chung khi để trống).
   const books = useApi<{ id: string; name: string; usable: boolean }[]>('/catalog/price-books');
   const [bookId, setBookId] = useState('');
+  /** Giá hiện hành của các dòng đã chọn (theo bảng giá `id`, trống = giá chung). */
+  const freshRows = (rows: ExtraRow[], id: string) =>
+    Promise.all(
+      rows.map(async (r) => {
+        const found = await api<CatalogItem[]>('/catalog/items', { query: { q: r.item.productCode, limit: '5', onHand: 'sale', ...(id ? { priceBookId: id } : {}) } }).catch(() => []);
+        const it = found.find((x) => x.id === r.item.id);
+        return it ? { ...r, item: { ...r.item, retailPrice: it.retailPrice, onHand: it.onHand, inStock: it.inStock } } : r;
+      }),
+    );
   const pickBook = async (id: string) => {
     setBookId(id);
     // Đổi bảng giá: lấy lại giá cho các dòng đã chọn.
-    const fresh = await Promise.all(
-      extras.map(async (r) => {
-        const found = await api<CatalogItem[]>('/catalog/items', { query: { q: r.item.productCode, limit: '5', onHand: 'sale', ...(id ? { priceBookId: id } : {}) } }).catch(() => []);
-        const it = found.find((x) => x.id === r.item.id);
-        return it ? { ...r, item: { ...r.item, retailPrice: it.retailPrice } } : r;
-      }),
-    );
-    setExtras(fresh);
+    setExtras(await freshRows(extras, id));
   };
   const [giftRows, setGiftRows] = useState<ExtraRow[]>([]);
   const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
@@ -729,9 +731,9 @@ export function NewVehicleSale() {
   const saveTemp = () => {
     const name = cust?.name ?? (adding ? draft.name : '') ?? '';
     const what = car ? `${modelOf(car)} ${carInfo(car).color}`.trim() : extras.map((r) => r.item.name).slice(0, 2).join(', ');
-    saveDraft<SaleSnap>({ ...(draftId ? { id: draftId } : {}), branchId: branch?.branchId ?? '', title: what ? `${name || 'Khách lẻ'}: ${what}` : name || 'Khách lẻ', total: total.toString(), count: itemCount, data: snap() });
+    saveDraft<SaleSnap>({ ...(draftId ? { id: draftId } : {}), branchId: branch?.branchId ?? '', userId: user?.id, title: what ? `${name || 'Khách lẻ'}: ${what}` : name || 'Khách lẻ', total: total.toString(), count: itemCount, data: snap() });
     reset();
-    setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]);
+    setDrafts(listDrafts(branch?.branchId, user?.id) as SaleDraft<SaleSnap>[]);
     setDone('Đã lưu tạm đơn. Mở lại ở nút "Đơn lưu tạm".');
   };
   const openDraft = (d: SaleDraft<SaleSnap>) => {
@@ -742,8 +744,14 @@ export function NewVehicleSale() {
     setDraftId(d.id);
     setDraftsOpen(false);
     setDone(null);
+    // Kiểm tra 14/12 (QA lỗi 7): đơn lưu tạm giữ giá lúc lưu (đến 3 ngày trước): mở lại thì lấy giá, tồn, công nợ khách hiện hành,
+    // để tổng trên màn và số tiền điền sẵn / mã QR khớp số máy chủ tính.
+    void freshRows(x.extras, x.bookId).then(setExtras);
+    void freshRows(x.giftRows, '').then(setGiftRows);
+    if (x.battery) void freshRows([{ item: x.battery, qty: '1', discount: '' }], '').then(([b]) => b && setBattery(b.item));
+    if (x.cust) void api<Customer>(`/customers/${encodeURIComponent(x.cust.id)}`).then(setCust, () => undefined);
   };
-  const dropDraft = (id: string) => (removeDraft(id), setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]));
+  const dropDraft = (id: string) => (removeDraft(id, user?.id), setDrafts(listDrafts(branch?.branchId, user?.id) as SaleDraft<SaleSnap>[]));
   // W49: bấm X (điện thoại) khi đơn dở thì hỏi Lưu tạm, như KiotViet.
   const guardRef = useRef({ hasCart, saveTemp });
   guardRef.current = { hasCart, saveTemp };
@@ -761,7 +769,16 @@ export function NewVehicleSale() {
     try {
       let c = cust;
       if (!c && adding && draftOk) {
-        c = await api<Customer>('/customers', { body: customerBody(draft) });
+        try {
+          c = await api<Customer>('/customers', { body: customerBody(draft) });
+        } catch (e) {
+          // Kiểm tra 14/12 (QA lỗi 10): rớt mạng sau khi máy chủ đã tạo khách → bấm lại báo "SĐT đã có khách" và kẹt đơn.
+          // Khách vừa tạo (cùng SĐT, cùng tên) thì dùng luôn khách đó.
+          if (!(e instanceof ApiError && e.code === 'CUSTOMER_PHONE_TAKEN')) throw e;
+          const same = (await api<Customer[]>('/customers', { query: { q: draft.phone.trim() } }).catch(() => [])).filter((x) => x.name.trim().toLowerCase() === draft.name.trim().toLowerCase());
+          if (same.length !== 1) throw e;
+          c = same[0]!;
+        }
         setCust(c);
         setAdding(false);
       }

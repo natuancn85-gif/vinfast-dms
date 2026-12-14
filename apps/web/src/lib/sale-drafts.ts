@@ -1,11 +1,15 @@
 /**
  * W49 (anh dặn, như KiotViet): "Lưu tạm" đơn bán xe / phụ tùng đang làm dở để mở lại sau.
  * Lưu trên máy đang dùng (localStorage), theo chi nhánh; giữ 3 ngày, tối đa 20 đơn. Chưa ghi chứng từ, chưa trừ kho.
+ * Kiểm tra 14/12 (QA lỗi 5): đơn lưu tạm gắn người lưu, chỉ người đó thấy (máy dùng chung: người khác không mở được đơn có SĐT, CCCD
+ * khách mà vai trò của họ không được xem). Đơn cũ không ghi người lưu: không hiện cho ai, tự hết hạn sau 3 ngày.
  */
 export interface SaleDraft<T = unknown> {
   id: string;
   at: string;
   branchId: string;
+  /** Người lưu (mã người dùng). */
+  userId?: string;
   title: string;
   total: string;
   count: number;
@@ -35,16 +39,18 @@ function writeAll(list: SaleDraft[]) {
   }
 }
 
-export function listDrafts(branchId: string | null | undefined): SaleDraft[] {
-  return readAll().filter((d) => d.branchId === (branchId ?? ''));
+export function listDrafts(branchId: string | null | undefined, userId: string | null | undefined): SaleDraft[] {
+  if (!userId) return [];
+  return readAll().filter((d) => d.branchId === (branchId ?? '') && d.userId === userId);
 }
 
 export function saveDraft<T>(d: Omit<SaleDraft<T>, 'id' | 'at'> & { id?: string }): SaleDraft<T> {
   const full: SaleDraft<T> = { ...d, id: d.id ?? crypto.randomUUID(), at: new Date().toISOString() };
-  writeAll([full, ...readAll().filter((x) => x.id !== full.id)]);
+  // Đơn của người khác cùng mã (không thể xảy ra ngoài cố ý) không bị đè.
+  writeAll([full, ...readAll().filter((x) => x.id !== full.id || x.userId !== full.userId)]);
   return full;
 }
 
-export function removeDraft(id: string) {
-  writeAll(readAll().filter((x) => x.id !== id));
+export function removeDraft(id: string, userId?: string | null) {
+  writeAll(readAll().filter((x) => x.id !== id || (userId !== undefined && x.userId !== userId)));
 }

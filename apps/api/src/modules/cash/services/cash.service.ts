@@ -46,25 +46,35 @@ function phoneOf(v: string | undefined, label = 'Số điện thoại') {
   }
 }
 
-async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null; idNo?: string | null; selfId?: string }) {
+/** Ai đang tạo / sửa: không được xem khách của nhân viên khác (`mineOnly`) hoặc không được xem SĐT (`phoneOk` = false). */
+export interface CustomerViewer {
+  mineOnly?: string | undefined;
+  phoneOk?: boolean;
+}
+
+async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null; idNo?: string | null; selfId?: string; viewer?: CustomerViewer }) {
+  // Kiểm tra 14/12 (QA lỗi 9): câu báo trùng chỉ nêu tên khách khi người gõ được xem khách đó (trước: gõ một số bất kỳ là biết tên
+  // khách của nhân viên khác / chủ số máy, dù vai trò không được xem SĐT hay khách người khác).
+  const who = (d: { name: string; owner: string | null }) =>
+    p.viewer?.phoneOk === false || (p.viewer?.mineOnly && d.owner && d.owner !== p.viewer.mineOnly) ? 'khác (do nhân viên khác phụ trách hoặc bạn không được xem)' : d.name;
   if (p.phone) {
-    const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, p.phone)));
-    if (dup && dup.id !== p.selfId) throw new DomainError('CUSTOMER_PHONE_TAKEN', `SĐT đã có khách ${dup.name}.`, 409);
+    const [dup] = await tx.select({ id: customers.id, name: customers.name, owner: customers.ownerUserId }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, p.phone)));
+    if (dup && dup.id !== p.selfId) throw new DomainError('CUSTOMER_PHONE_TAKEN', `SĐT đã có khách ${who(dup)}.`, 409);
   }
   if (p.idNo) {
-    const [dup] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.idNo, p.idNo)));
-    if (dup && dup.id !== p.selfId) throw new DomainError('CUSTOMER_ID_TAKEN', `Số CCCD đã có khách ${dup.name}.`, 409);
+    const [dup] = await tx.select({ id: customers.id, name: customers.name, owner: customers.ownerUserId }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.idNo, p.idNo)));
+    if (dup && dup.id !== p.selfId) throw new DomainError('CUSTOMER_ID_TAKEN', `Số CCCD đã có khách ${who(dup)}.`, 409);
   }
 }
 
 /** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
-export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null) {
+export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null, viewer?: CustomerViewer) {
   const companyId = await companyOfBranch(db, branchId);
   const phone = phoneOf(dto.phone) ?? null;
   const subPhone = phoneOf(dto.subPhone, 'SĐT phụ') ?? null;
   const opt = Object.fromEntries(OPTIONAL_FIELDS.map((k) => [k, blank(dto[k]) ?? null]));
   return db.transaction(async (tx) => {
-    await assertUnique(tx, companyId, { phone, idNo: opt.idNo });
+    await assertUnique(tx, companyId, { phone, idNo: opt.idNo, ...(viewer ? { viewer } : {}) });
     // W29: mã khách KH… tự tăng; bỏ qua mã đã có (khách chuyển từ KiotViet giữ mã cũ).
     let code = '';
     for (let i = 0; i < 50; i++) {
@@ -81,7 +91,7 @@ export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, 
 }
 
 /** W25: bổ sung / sửa thông tin khách sau. Chỉ đổi ô được gửi; chuỗi rỗng = xóa ô (trừ tên). */
-export async function updateCustomer(db: Db, branchId: string, id: string, dto: Partial<CustomerIn>, actor: string) {
+export async function updateCustomer(db: Db, branchId: string, id: string, dto: Partial<CustomerIn>, actor: string, viewer?: CustomerViewer) {
   return db.transaction(async (tx) => {
     const old = await getCustomer(tx, branchId, id);
     const set: Record<string, string | null> = {};
@@ -94,7 +104,7 @@ export async function updateCustomer(db: Db, branchId: string, id: string, dto: 
       const v = blank(dto[k]);
       if (v !== undefined) set[k] = v;
     }
-    await assertUnique(tx, old.companyId, { phone: set.phone, idNo: set.idNo, selfId: id });
+    await assertUnique(tx, old.companyId, { phone: set.phone, idNo: set.idNo, selfId: id, ...(viewer ? { viewer } : {}) });
     if (!Object.keys(set).length) return old;
     const [c] = await tx.update(customers).set(set).where(eq(customers.id, id)).returning();
     await audit(tx, { actor, action: 'update', entity: 'customers', entityId: id, before: Object.fromEntries(Object.keys(set).map((k) => [k, (old as Record<string, unknown>)[k]])), after: set });

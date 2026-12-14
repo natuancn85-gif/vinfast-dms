@@ -513,6 +513,8 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
     const debt = total.minus(paid);
     // W40 (Gemini vòng 3): nợ phải gắn khách, không thì khoản nợ không hiện ở công nợ khách và không thu lại được (như bán quầy).
     if (debt.gt(0) && !ro.customerId) throw new DomainError('DEBT_NEEDS_CUSTOMER', 'Khách nợ thì lệnh phải có khách hàng. Gắn khách vào lệnh rồi đóng lại.');
+    // Kiểm tra 14/12 (QA lỗi 4): khóa nợ của khách trước khi đọc nợ cũ (hai lệnh / đơn nợ cùng khách cùng lúc không né ngưỡng chủ đại lý).
+    if (debt.gt(0)) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + ro.customerId}))`);
     if (debt.gt(0))
       await requireApproval(tx, {
         branchId: p.branchId,
@@ -535,10 +537,14 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
     if (debt.gt(0)) m.push({ account: 'ar_customer', partner: ro.customerId ?? undefined, amount: debt, memo: `Lệnh ${ro.roNo} khách nợ` });
     let net = new Decimal(0);
     let vat = new Decimal(0);
-    for (const l of lines.filter((x) => x.payType === 'customer')) {
-      const n = D(l.amount).mul(100).div(100 + l.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    // Kiểm tra 14/12 (QA lỗi 8): thuế tính trên TỔNG từng thuế suất (như bán quầy W14 và hóa đơn điện tử), không làm tròn từng dòng
+    // (lệnh nhiều dòng nhỏ lệch hóa đơn vài đồng).
+    const byRate = new Map<number, Decimal>();
+    for (const l of lines.filter((x) => x.payType === 'customer')) byRate.set(l.vatRate, (byRate.get(l.vatRate) ?? new Decimal(0)).plus(D(l.amount)));
+    for (const [rate, amt] of byRate) {
+      const n = amt.mul(100).div(100 + rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       net = net.plus(n);
-      vat = vat.plus(D(l.amount).minus(n));
+      vat = vat.plus(amt.minus(n));
     }
     if (net.gt(0)) m.push({ account: 'revenue_service', amount: net.neg(), memo: `Lệnh ${ro.roNo}` });
     if (vat.gt(0)) m.push({ account: 'vat_output', amount: vat.neg(), memo: `Lệnh ${ro.roNo}` });

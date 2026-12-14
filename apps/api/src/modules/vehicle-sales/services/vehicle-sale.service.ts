@@ -186,6 +186,10 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
       // Kiểm tra 13/12 (vòng 3, lỗi 7): cùng khóa gửi mà khác khách / khác xe → báo rõ, không trả đơn cũ như thể đã ghi đơn mới.
       if (old.branchId !== p.branchId || old.customerId !== p.dto.customerId || old.productCode !== p.dto.productCode)
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi một đơn khác với khóa này. Tải lại trang, xem đơn vừa ghi rồi mới lập đơn mới.', 409);
+      // Kiểm tra 14/12 (QA lỗi 3): cùng khách, cùng xe nhưng đã sửa ưu đãi / tiền thu sau khi rớt mạng → báo, không coi như đã ghi theo nội dung mới.
+      const payNow = p.dto.payments.reduce((a, x) => a.plus(money(x.amount)), new Decimal(0));
+      if (old.status !== 'cancelled' && (!money(p.dto.discount ?? '0').eq(old.discount) || !payNow.eq(old.paid)))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với ưu đãi / số tiền thu khác. Tải lại trang, mở đơn vừa ghi để thu thêm hoặc sửa.', 409);
       return { sale: old, duplicate: true };
     }
     const companyId = await companyOfBranch(tx, p.branchId);
@@ -458,17 +462,26 @@ export async function deliverVehicleSale(
     const due = total.minus(paid).minus(financed);
     // Kiểm tra 14/12 (vòng 18, lỗi 1) rồi anh dặn lại (14/12 15:55): đơn có đơn vị trả góp thì KHÔNG cần duyệt khi giao xe;
     // phần trả góp là nợ của đơn vị trả góp, anh đòi sau. Chỉ phần KHÁCH còn nợ mới cần duyệt.
-    if (due.gt(0))
+    // Kiểm tra 14/12 (QA lỗi 1): số tiền trả góp là ô người bán tự gõ (cả lúc chốt và "Đổi trả góp"). Chưa có số hợp đồng trả góp
+    // (ngân hàng / công ty tài chính chưa duyệt vay) mà không duyệt thì gõ trả góp = cả đơn là giao xe không thu đồng nào, không ai duyệt.
+    // Có số hợp đồng: giữ như anh dặn (không duyệt). Chưa có: phần trả góp tính như khách nợ, cùng ngưỡng duyệt giao xe cho nợ.
+    const finUnsigned = financed.gt(0) && !s.financeContractNo?.trim();
+    const needOk = finUnsigned ? due.plus(financed) : due;
+    if (needOk.gt(0))
       await requireApproval(tx, {
         branchId: p.branchId,
         userId: p.userId,
         canApprove: p.canApprove,
         approvalId: p.approvalId,
         kind: 'vehicle_debt',
-        amount: due,
-        summary: `Giao xe ${s.vin} khi khách còn nợ ${due.toFixed(0)}đ`,
+        amount: needOk,
+        summary: finUnsigned
+          ? `Giao xe ${s.vin}: trả góp ${financed.toFixed(0)}đ chưa có số hợp đồng${due.gt(0) ? `, khách còn nợ ${due.toFixed(0)}đ` : ''}`
+          : `Giao xe ${s.vin} khi khách còn nợ ${due.toFixed(0)}đ`,
         code: 'VEHICLE_SALE_NOT_PAID',
-        message: `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`,
+        message: finUnsigned
+          ? `Trả góp ${financed.toFixed(0)}đ chưa có số hợp đồng: ghi số hợp đồng trả góp (Đổi trả góp) hoặc quản lý duyệt giao xe.`
+          : `Khách còn ${due.toFixed(0)}đ: thu đủ hoặc quản lý cho nợ.`,
         now: p.now,
       });
     const at = await whereIsSerial(tx, s.vin);
@@ -489,6 +502,7 @@ export async function deliverVehicleSale(
       await lockStocks(tx, giftWh, [...new Set(extras.map((e) => e.productCode))].sort());
       // W43 (Gemini G1): 2 dòng cùng mã (quà + bán kèm): dòng sau phải trừ phần dòng trước đã lấy (chưa ghi sổ) khi chọn kho.
       const taken = new Map<string, Decimal>();
+      const accByRate = new Map<number, Decimal>();
       const left = async (wh: string, code: string) => (await qtyIn(tx, wh, code)).minus(taken.get(`${wh}|${code}`) ?? 0);
       for (const e of extras) {
         // W27: quà ưu tiên Kho quà tặng; hàng bán kèm ưu tiên Kho phụ tùng, không đủ mà Kho quà tặng đủ thì lấy Kho quà tặng.
@@ -503,11 +517,13 @@ export async function deliverVehicleSale(
         extraStock.push(...r.lines);
         const memo = e.kind === 'gift' ? `Quà tặng kèm xe: ${e.productCode}` : `Bán kèm xe: ${e.productCode}`;
         if (r.value.gt(0)) extraMoney.push({ account: e.kind === 'gift' ? 'dealer_expense' : 'cogs', amount: r.value, memo }, { account: 'inventory', amount: r.value.neg(), memo });
-        if (e.kind === 'accessory' && new Decimal(e.amount).gt(0)) {
-          const n = new Decimal(e.amount).mul(100).div(100 + e.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
-          extraMoney.push({ account: 'revenue_retail', amount: n.neg(), memo });
-          if (new Decimal(e.amount).minus(n).gt(0)) extraMoney.push({ account: 'vat_output', amount: new Decimal(e.amount).minus(n).neg(), memo });
-        }
+        if (e.kind === 'accessory' && new Decimal(e.amount).gt(0)) accByRate.set(e.vatRate, (accByRate.get(e.vatRate) ?? new Decimal(0)).plus(e.amount));
+      }
+      // Kiểm tra 14/12 (QA lỗi 8): thuế hàng bán kèm tính trên tổng từng thuế suất (như bán quầy, hóa đơn điện tử), không làm tròn từng dòng.
+      for (const [rate, amt] of accByRate) {
+        const n = amt.mul(100).div(100 + rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        extraMoney.push({ account: 'revenue_retail', amount: n.neg(), memo: `Bán kèm xe (thuế ${rate}%)` });
+        if (amt.minus(n).gt(0)) extraMoney.push({ account: 'vat_output', amount: amt.minus(n).neg(), memo: `Bán kèm xe (thuế ${rate}%)` });
       }
     }
     // W40 (Gemini vòng 4): đơn mua đứt pin → xuất luôn pin gắn với số khung này (nếu pin có trong kho chi nhánh), ghi giá vốn pin.
@@ -603,7 +619,7 @@ export async function cancelVehicleSale(
     let refunded = new Decimal(0);
     if (p.refund && paid.gt(0)) {
       const rows = await tx
-        .select({ method: payments.method, s: sql<string>`sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end)` })
+        .select({ method: payments.method, account: payments.bankAccountId, s: sql<string>`sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end)` })
         .from(payments)
         // W22: tính cả dòng sửa hình thức (tiền mặt ↔ chuyển khoản) của các khoản thu đơn này: hoàn đúng hình thức thật.
         .where(
@@ -612,8 +628,9 @@ export async function cancelVehicleSale(
             and(eq(payments.source, 'method_fix'), sql`${payments.refId} in (select p2.id from payments p2 where p2.ref_id = ${s.id} and p2.source = 'vehicle_sale')`),
           ),
         )
-        .groupBy(payments.method);
-      const back = rows.map((r) => ({ method: r.method, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
+        // Kiểm tra 14/12 (QA lỗi 2): tách theo tài khoản ngân hàng đã nhận: hoàn đúng tài khoản đó (trước: về tài khoản mặc định → số dư từng tài khoản lệch).
+        .groupBy(payments.method, payments.bankAccountId);
+      const back = rows.map((r) => ({ method: r.method, account: r.method === 'bank' ? r.account : null, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
       // Hoàn theo hình thức đã thu vào két; phần khách trả bằng tiền cọc cũ (W10) vẫn nằm ở Tiền cọc của khách.
       const backSum = back.reduce((a, b) => a.plus(b.amount), new Decimal(0));
       // W22: hoàn qua ngân hàng là một lần chuyển khoản mới: ghi mã giao dịch chuyển trả để đối chiếu sao kê.
@@ -626,7 +643,7 @@ export async function cancelVehicleSale(
       if (backSum.gt(0)) {
         const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: backSum, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
         const doc = await engine.post({ id: p.key, docType: 'HX', branchId: s.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: s.id, reason: p.reason } }, tx);
-        const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: b.method === 'bank' ? p.refundBankRef!.trim() : undefined }));
+        const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: b.method === 'bank' ? p.refundBankRef!.trim() : undefined, bankAccountId: b.account ?? undefined }));
         await recordPayments(tx, { branchId: s.branchId, userId: p.userId, docId: doc.doc.id, rows: out });
         docNo = doc.doc.docNo;
       }

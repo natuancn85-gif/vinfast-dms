@@ -286,6 +286,8 @@ export const saleReturnDto = z.object({
   /** `deposit` = giữ làm tiền cọc của khách (W10b). */
   method: z.enum(['cash', 'bank', 'deposit']).default('cash'),
   bankRef: bankRef.optional(),
+  /** QA 14/12: tài khoản chuyển trả; trống = tài khoản đã nhận tiền của đơn. */
+  bankAccountId: z.string().uuid().optional(),
   reason: z.string().trim().min(3).max(300),
   approvalId,
 });

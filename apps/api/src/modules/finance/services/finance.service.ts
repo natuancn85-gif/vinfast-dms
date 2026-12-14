@@ -12,6 +12,7 @@ import { Decimal, money, vnDay, type FinanceReceiptIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { assertNotMethodFixed, companyOfBranch, recordPayments } from '../../cash/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
+import { hasBranchPermission } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 
 type Q = Db | Tx;
@@ -255,6 +256,10 @@ export async function cancelFinanceReceipt(db: Db, engine: PostingEngine, p: { k
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bank-reconcile:' + p.branchId}))`);
     const [r] = await tx.select().from(financeReceipts).where(eq(financeReceipts.id, p.id));
     if (!r || r.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu tiền trả góp.', 404);
+    // Kiểm tra 14/12 (QA lỗi 6): hủy phiếu tiền về làm xe "còn nợ" lại và tiền ngân hàng trên sổ giảm (như phiếu thu bị hủy, V7.1):
+    // người ghi phiếu không tự hủy (trừ chủ đại lý).
+    if (r.createdBy === p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
+      throw new DomainError('FINANCE_CANCEL_SELF', 'Không tự hủy phiếu tiền trả góp mình ghi. Nhờ quản lý khác hoặc chủ đại lý hủy.', 403);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'finance:' + p.branchId + ':' + r.financeCompanyId}))`);
     const rev = await engine.cancel({ id: p.key, docId: r.docId, reason: p.reason, by: p.userId }, tx);
     if (rev.duplicate) return { docNo: rev.doc.docNo, duplicate: true };

@@ -13,18 +13,27 @@ afterEach(cleanup);
 describe('W49: Lưu tạm đơn', () => {
   beforeEach(() => localStorage.clear());
   it('lưu, liệt kê theo chi nhánh, xóa', () => {
-    const d = saveDraft({ branchId: 'cn1', title: 'Khách lẻ · Phụ tùng giả', total: '850000', count: 1, data: { x: 1 } });
-    saveDraft({ branchId: 'cn2', title: 'Khác', total: '1', count: 1, data: {} });
-    expect(listDrafts('cn1').map((x) => x.title)).toEqual(['Khách lẻ · Phụ tùng giả']);
-    saveDraft({ id: d.id, branchId: 'cn1', title: 'Sửa lại', total: '900000', count: 2, data: {} });
-    expect(listDrafts('cn1')).toHaveLength(1);
-    expect(listDrafts('cn1')[0]!.title).toBe('Sửa lại');
-    removeDraft(d.id);
-    expect(listDrafts('cn1')).toHaveLength(0);
+    const d = saveDraft({ branchId: 'cn1', userId: 'u1', title: 'Khách lẻ · Phụ tùng giả', total: '850000', count: 1, data: { x: 1 } });
+    saveDraft({ branchId: 'cn2', userId: 'u1', title: 'Khác', total: '1', count: 1, data: {} });
+    expect(listDrafts('cn1', 'u1').map((x) => x.title)).toEqual(['Khách lẻ · Phụ tùng giả']);
+    saveDraft({ id: d.id, branchId: 'cn1', userId: 'u1', title: 'Sửa lại', total: '900000', count: 2, data: {} });
+    expect(listDrafts('cn1', 'u1')).toHaveLength(1);
+    expect(listDrafts('cn1', 'u1')[0]!.title).toBe('Sửa lại');
+    removeDraft(d.id, 'u1');
+    expect(listDrafts('cn1', 'u1')).toHaveLength(0);
   });
   it('bỏ đơn quá 3 ngày', () => {
-    localStorage.setItem('vin.sale.drafts', JSON.stringify([{ id: 'a', at: '2020-01-01T00:00:00Z', branchId: 'cn1', title: 'cũ', total: '0', count: 0, data: {} }]));
-    expect(listDrafts('cn1')).toHaveLength(0);
+    localStorage.setItem('vin.sale.drafts', JSON.stringify([{ id: 'a', at: '2020-01-01T00:00:00Z', branchId: 'cn1', userId: 'u1', title: 'cũ', total: '0', count: 0, data: {} }]));
+    expect(listDrafts('cn1', 'u1')).toHaveLength(0);
+  });
+  // QA 14/12 lỗi 5: máy dùng chung: đơn lưu tạm (có SĐT, CCCD khách) chỉ người lưu thấy; người khác không xóa được.
+  it('đơn lưu tạm của người khác không hiện, không xóa được; đơn cũ không ghi người lưu không hiện', () => {
+    const a = saveDraft({ branchId: 'cn1', userId: 'u1', title: 'Đơn của A', total: '1', count: 1, data: { cust: { phone: '0900000001' } } });
+    localStorage.setItem('vin.sale.drafts', JSON.stringify([...JSON.parse(localStorage.getItem('vin.sale.drafts')!), { id: 'cu', at: new Date().toISOString(), branchId: 'cn1', title: 'cũ', total: '0', count: 0, data: {} }]));
+    expect(listDrafts('cn1', 'u2')).toHaveLength(0);
+    expect(listDrafts('cn1', null)).toHaveLength(0);
+    removeDraft(a.id, 'u2');
+    expect(listDrafts('cn1', 'u1').map((x) => x.title)).toEqual(['Đơn của A']);
   });
 });
 

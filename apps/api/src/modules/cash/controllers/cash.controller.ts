@@ -57,7 +57,7 @@ export class CashController {
     const dto = parseBody(createCustomerDto, body);
     if (dto.ownerUserId && dto.ownerUserId !== req.user.id && !(await this.auth.can(req.user.id, req.branchId, 'customer.owner')))
       throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được giao khách cho người phụ trách khác.', 403);
-    return createCustomer(this.db, req.branchId, dto, req.user.username, req.user.id);
+    return createCustomer(this.db, req.branchId, dto, req.user.username, req.user.id, { mineOnly: await this.mineOnly(req), phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone') });
   }
 
   /** GET /api/v1/customers/list?q=&group= — W26: màn Khách hàng (kèm số xe, tổng mua, nợ). */
@@ -123,7 +123,7 @@ export class CashController {
       if ((dto.ownerUserId || '') !== cur) throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được đổi người phụ trách khách.', 403);
       delete dto.ownerUserId;
     }
-    return updateCustomer(this.db, req.branchId, id, dto, req.user.username);
+    return updateCustomer(this.db, req.branchId, id, dto, req.user.username, { mineOnly: await this.mineOnly(req), phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone') });
   }
 
   /** GET /api/v1/customers/:id — thông tin + khách còn nợ, tiền cọc đang gửi. */
