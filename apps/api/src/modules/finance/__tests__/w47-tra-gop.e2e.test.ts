@@ -83,15 +83,6 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     (await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = $1 and ($2::text is null or partner = $2)`, [a, partner ?? null])).rows[0].s;
   const order = (extra: object = {}) => ({ customerId, productCode: 'EVO_TG_GIA', model: 'EVO', batteryService: 'Thuê pin', ...extra });
 
-  /** Người bán xin duyệt đúng việc máy chủ nêu, quản lý duyệt, rồi giao xe bằng phiếu duyệt đó. */
-  async function deliverApproved(saleId: string) {
-    const no = await call('tvbhgia', 'POST', `/vehicle-sales/${saleId}/deliver`, HO, randomUUID());
-    const ask = await call('tvbhgia', 'POST', '/approvals/requests', no.body.approval, randomUUID());
-    expect(ask.status).toBe(201);
-    expect((await call('quanlygia', 'POST', `/approvals/requests/${ask.body.id}/decision`, { approve: true })).status).toBe(201);
-    return call('tvbhgia', 'POST', `/vehicle-sales/${saleId}/deliver`, { ...HO, approvalId: ask.body.id }, randomUUID());
-  }
-
   it('đơn vị trả góp: quản lý thêm; tư vấn bán hàng chỉ xem để chọn, không thêm được; trùng tên bị chặn', async () => {
     const a = await call('quanlygia', 'POST', '/finance/companies', { name: 'Tài chính Giả A', phone: '0900000099' });
     expect(a.status).toBe(201);
@@ -126,13 +117,9 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/payments`, { payments: [{ method: 'cash', amount: '1000' }] }, randomUUID())).body.code).toBe('PAID_TOO_MUCH');
   });
 
-  // Kiểm tra 14/12 (vòng 18, lỗi 1): đơn trả góp phải quản lý xác nhận trước khi giao (trước: người bán tự khai trả góp rồi giao, không ai duyệt).
-  it('giao xe trả góp: người bán phải xin quản lý duyệt (mức quản lý, không cần chủ đại lý); 30tr vào công nợ đơn vị trả góp, khách không nợ', async () => {
-    const no = await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, HO, randomUUID());
-    expect([no.status, no.body.code, no.body.approval?.level, no.body.approval?.amount]).toEqual([403, 'VEHICLE_SALE_FINANCE_CONFIRM', 'manager', '0']);
-    expect(no.body.approval.summary).toContain('Tài chính Giả A trả góp 30000000đ (HĐ vay HD-GIA-001)');
-    expect(await acct('ar_finance', fcA)).toBe('0');
-    const r = await deliverApproved(sale1);
+  // Anh dặn 14/12: đơn có đơn vị trả góp thì giao xe không cần duyệt, phần trả góp là nợ của đơn vị trả góp.
+  it('giao xe: 30tr vào công nợ đơn vị trả góp, khách không nợ; không cần duyệt cho nợ', async () => {
+    const r = await call('tvbhgia', 'POST', `/vehicle-sales/${sale1}/deliver`, HO, randomUUID());
     expect(r.status).toBe(201);
     expect(await acct('ar_finance', fcA)).toBe('30000000');
     expect(await acct('ar_customer')).toBe('0');
@@ -148,8 +135,7 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     expect(log.rows).toEqual([{ b: '25000000', a: '40000000' }]);
     const early = await call('quanlygia', 'POST', '/finance/receipts', { financeCompanyId: fcA, amount: '40000000', bankRef: 'FT26348GIA001', receivedOn: today(), lines: [{ vehicleSaleId: sale2, amount: '40000000' }] }, randomUUID());
     expect(early.body.code).toBe('FINANCE_SALE_NOT_DELIVERED');
-    // Quản lý tự giao: tự duyệt được (phần khách nợ 0đ, trong ngưỡng quản lý).
-    expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale2}/deliver`, HO, randomUUID())).status).toBe(201);
+    expect((await call('tvbhgia', 'POST', `/vehicle-sales/${sale2}/deliver`, HO, randomUUID())).status).toBe(201);
     expect(await acct('ar_finance', fcA)).toBe('70000000');
     const sum = await call('quanlygia', 'GET', '/finance/summary');
     const a = sum.body.find((x: any) => x.id === fcA);
