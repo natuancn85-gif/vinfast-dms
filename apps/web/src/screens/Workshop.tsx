@@ -175,10 +175,10 @@ export function Workshop() {
             <Link to="/workshop/new/sua-chua" className="btn btn-primary">
               + Sửa chữa
             </Link>
-            <Link to="/workshop/new/bao-hanh" className="btn btn-primary">
+            <Link to="/workshop/new/bao-hanh" className="btn btn-secondary">
               + Bảo hành
             </Link>
-            <Link to="/warranty" className="btn btn-secondary">
+            <Link to="/warranty" className="btn btn-ghost">
               Tra hạn bảo hành, hồ sơ ĐXBH
             </Link>
           </>
