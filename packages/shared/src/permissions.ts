@@ -70,6 +70,10 @@ export const PERMISSIONS = {
   'vehicle_sale.deliver': 'Bán xe: giao xe (hoàn thành đơn)',
   'vehicle_sale.collect': 'Bán xe: thu cọc, thu tiền xe',
   'vehicle_sale.cancel': 'Bán xe: hủy đơn, nhận lại xe đã giao',
+  'finance.view': 'Trả góp: xem công nợ đơn vị trả góp, phiếu tiền về (W47)',
+  'finance.collect': 'Trả góp: ghi tiền đơn vị trả góp chuyển về, chia vào từng xe (W47)',
+  'finance.cancel': 'Trả góp: hủy phiếu tiền về ghi nhầm (W47)',
+  'finance.manage': 'Trả góp: thêm, sửa đơn vị trả góp (W47)',
   // ---- Khách hàng
   'customer.view': 'Khách hàng: xem',
   'customer.create': 'Khách hàng: tạo mới, đọc CCCD',
@@ -279,6 +283,18 @@ export const PERMISSION_TREE: PermGroup[] = [
           remove: [i('vehicle_sale.cancel', 'Đơn xe, nhận lại xe')],
         },
       },
+      {
+        code: 'Installment',
+        title: 'Trả góp (công nợ đơn vị trả góp)',
+        removeKind: 'cancel',
+        cols: {
+          view: [i('finance.view', 'Công nợ, phiếu tiền về')],
+          create: [i('finance.collect', 'Ghi tiền về')],
+          update: [i('finance.manage', 'Đơn vị trả góp')],
+          remove: [i('finance.cancel', 'Phiếu tiền về')],
+        },
+        note: 'Chọn trả góp trên đơn xe chỉ cần quyền tạo / sửa đơn xe.',
+      },
     ],
   },
   {
@@ -421,7 +437,7 @@ export const LEGACY_PERMISSIONS: Record<string, Permission[]> = {
   'alerts.resolve': ['alert.resolve'],
   'dms.import': ['dms.view', 'dms.import'],
   'docs.view': ['ro.view', 'book_lock.view'],
-  'docs.cancel': ['cashbook.cancel', 'cashbook.update', 'invoice.cancel', 'vehicle_sale.cancel', 'ro.reopen'],
+  'docs.cancel': ['cashbook.cancel', 'cashbook.update', 'invoice.cancel', 'vehicle_sale.cancel', 'ro.reopen', 'finance.cancel'],
   'stock.view': ['stock.view', 'product.view', 'transfer.view', 'issue.view', 'receipt.view', 'purchase_order.view', 'pos.view_stock', 'supplier.view'],
   'cost.view': ['product.cost', 'product.purchase_price'],
   'money.view': [
@@ -440,6 +456,7 @@ export const LEGACY_PERMISSIONS: Record<string, Permission[]> = {
     'vf_ledger.view',
     'vf_ledger.export',
     'commission.view',
+    'finance.view',
   ],
   'workshop.ro.manage': ['ro.view', 'ro.create', 'ro.update', 'ro.cancel'],
   'workshop.parts.issue': ['ro.view', 'ro.parts'],
@@ -474,7 +491,7 @@ export const LEGACY_PERMISSIONS: Record<string, Permission[]> = {
   'purchase.manage': ['purchase_order.view', 'purchase_order.create', 'purchase_order.update', 'purchase_order.cancel', 'purchase_order.export', 'supplier.view', 'supplier.create', 'supplier.update', 'supplier.phone'],
   'claims.manage': ['claim.view', 'claim.create', 'claim.send', 'claim.cancel', 'claim.policy'],
   'agent.use': ['agent.use'],
-  'vf.ledger.manage': ['vf_ledger.view', 'vf_ledger.update', 'vf_ledger.export'],
+  'vf.ledger.manage': ['vf_ledger.view', 'vf_ledger.update', 'vf_ledger.export', 'finance.view', 'finance.collect', 'finance.manage'],
 };
 
 export const isPermission = (p: string): p is Permission => Object.hasOwn(PERMISSIONS, p);
@@ -538,6 +555,7 @@ const EXTRA_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'cashbook.cancel': ['approve.manager'],
   'invoice.cancel': ['approve.manager'],
   'vehicle_sale.cancel': ['approve.manager'],
+  'finance.cancel': ['approve.manager'],
   'ro.reopen': ['approve.manager'],
   'approve.owner': ['approve.manager'],
   'user.create': ['user.view', 'audit.view'],

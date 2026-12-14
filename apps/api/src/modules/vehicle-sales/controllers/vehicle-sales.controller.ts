@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { Db } from '@vin/db';
-import { createVehicleSaleDto, handoverDto, hasPermission, money, vehicleAttachmentDto, vehiclePayDto, vnDay } from '@vin/shared';
+import { createVehicleSaleDto, handoverDto, setInstallmentDto, hasPermission, money, vehicleAttachmentDto, vehiclePayDto, vnDay } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
@@ -9,7 +9,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { assertSaleFields, AuthService, type CurrentUser } from '../../platform/index.js';
-import { attachToSale, sellableVehicles, vfProgramsFor, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery } from '../services/vehicle-sale.service.js';
+import { attachToSale, sellableVehicles, vfProgramsFor, vinCandidates, approveVehicleSale, cancelVehicleSale, createVehicleSale, deliverVehicleSale, dmsCopy, getVehicleSale, listVehicleSales, matchVin, payVehicleSale, returnDelivery, setInstallment } from '../services/vehicle-sale.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const payDto = z.object({ payments: z.array(vehiclePayDto).min(1).max(5) });
@@ -109,6 +109,13 @@ export class VehicleSalesController {
   @Can('vehicle_sale.update')
   vin(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return matchVin(this.db, { saleId: id, branchId: req.branchId, vin: parseBody(vinDto, body).vin, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/vehicle-sales/:id/installment {installment: {...} | null} — W47: đổi trả thẳng / trả góp trên đơn chưa giao. */
+  @Post(':id/installment')
+  @Can('vehicle_sale.update')
+  installment(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return setInstallment(this.db, { saleId: id, branchId: req.branchId, actor: req.user.username, installment: parseBody(setInstallmentDto, body).installment, now: new Date() });
   }
 
   /** POST /api/v1/vehicle-sales/:id/approve — quản lý duyệt ưu đãi vượt ngưỡng (trên điện thoại). */

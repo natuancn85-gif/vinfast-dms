@@ -6,6 +6,8 @@ export const MONEY_ACCOUNTS = {
   cash: 'Tiền mặt',
   bank: 'Tiền gửi ngân hàng',
   ar_customer: 'Khách hàng nợ',
+  /** W47: đơn vị trả góp còn nợ phần tiền xe của khách vay (đối tác = id đơn vị trả góp). */
+  ar_finance: 'Đơn vị trả góp nợ',
   customer_deposit: 'Tiền cọc của khách',
   ap_vf: 'Phải trả VinFast',
   ap_supplier: 'Phải trả nhà cung cấp khác',
@@ -62,6 +64,7 @@ export const DOC_TYPES = {
   GC: 'Giữ tiền khách đã trả thành tiền cọc (mở lại lệnh xưởng đã đóng)',
   XN: 'Xuất dùng nội bộ',
   XH: 'Xuất hủy',
+  TG: 'Tiền đơn vị trả góp chuyển về',
 } as const;
 export type DocType = keyof typeof DOC_TYPES | (string & {});
 export const REVERSAL_SUFFIX = '-HUY';

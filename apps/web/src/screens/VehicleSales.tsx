@@ -3,7 +3,7 @@
  * bảng chép sang DMS, thu thêm, ghép số khung, duyệt ưu đãi, giao xe (checklist + chữ ký), hủy.
  */
 import { parseVersionName, type DmsFieldKey } from '@vin/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
 import { DocInput, DocLinks, uploadDoc } from '../components/Docs';
 import { CustomerForm, customerBody, emptyForm, type CccdScan, type Customer, type CustomerDraft } from '../components/CustomerPicker';
@@ -54,6 +54,85 @@ export interface VehicleSale {
   extras?: { kind: 'accessory' | 'gift'; productCode: string; name: string; qty: string; unitPrice: string; discount: string; amount: string }[];
   extrasTotal?: string;
   attachments?: { ref: string; name: string }[];
+  /** W47: trả góp. */
+  paymentMode?: 'full' | 'installment';
+  financeCompanyId?: string | null;
+  financeCompanyName?: string | null;
+  financeAmount?: string;
+  financeContractNo?: string | null;
+  financeCollected?: string;
+}
+
+/** W47: trả góp trên đơn xe (đơn vị trả góp + số tiền đơn vị đó trả cho cửa hàng). */
+export interface InstallmentDraft {
+  on: boolean;
+  financeCompanyId: string;
+  amount: string;
+  contractNo: string;
+}
+export const noInstallment = (): InstallmentDraft => ({ on: false, financeCompanyId: '', amount: '', contractNo: '' });
+export const installmentBody = (d: InstallmentDraft) => (d.on ? { financeCompanyId: d.financeCompanyId, amount: d.amount, contractNo: d.contractNo.trim() || undefined } : undefined);
+
+/**
+ * W47 (anh dặn 14/12): tick Trả thẳng / Trả góp. Trả góp thì chọn đơn vị trả góp, gõ số tiền đơn vị đó trả: phần này khi giao xe
+ * ghi vào công nợ của đơn vị trả góp (không phải khách nợ). `rest` = số còn lại sau tiền khách đưa (gợi ý số tiền trả góp).
+ */
+export function InstallmentBox({ value, onChange, rest, disabled }: { value: InstallmentDraft; onChange: (d: InstallmentDraft) => void; rest: bigint; disabled?: boolean }) {
+  const { can } = useSession();
+  const list = useApi<{ id: string; name: string }[]>('/finance/companies', { active: '1' });
+  const radio = useId();
+  const set = (patch: Partial<InstallmentDraft>) => onChange({ ...value, ...patch });
+  const toggle = (on: boolean) => {
+    if (!on) return onChange({ ...value, on: false });
+    const only = (list.data ?? []).length === 1 ? list.data![0]!.id : value.financeCompanyId;
+    onChange({ ...value, on: true, financeCompanyId: only, amount: value.amount || (rest > 0n ? rest.toString() : '') });
+  };
+  return (
+    <div className="stack installment-box">
+      <span className="field-label">Cách trả</span>
+      <div className="row" role="radiogroup" aria-label="Cách trả">
+        <label>
+          <input type="radio" name={radio} checked={!value.on} disabled={disabled} onChange={() => toggle(false)} /> Trả thẳng
+        </label>
+        <label>
+          <input type="radio" name={radio} checked={value.on} disabled={disabled} onChange={() => toggle(true)} /> Trả góp
+        </label>
+      </div>
+      {value.on && (
+        <>
+          {list.data && list.data.length === 0 && (
+            <Notice tone="warn">
+              Chưa có đơn vị trả góp.{' '}
+              {can('finance.manage') ? <Link to="/installments">Thêm ở Kế toán → Công nợ trả góp</Link> : 'Nhờ quản lý thêm ở Kế toán → Công nợ trả góp.'}
+            </Notice>
+          )}
+          <Field label="Đơn vị trả góp">
+            <Select aria-label="Đơn vị trả góp" value={value.financeCompanyId} disabled={disabled} onChange={(e) => set({ financeCompanyId: e.target.value })}>
+              <option value="">— Chọn đơn vị —</option>
+              {(list.data ?? []).map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Đơn vị trả góp trả cho cửa hàng">
+            <div className="row">
+              <MoneyInput label="Số tiền trả góp" value={value.amount} disabled={disabled} onChange={(v) => set({ amount: v })} />
+              {rest > 0n && value.amount !== rest.toString() && (
+                <Button kind="secondary" disabled={disabled} onClick={() => set({ amount: rest.toString() })}>
+                  = phần còn lại {fmtMoney(rest.toString())}
+                </Button>
+              )}
+            </div>
+          </Field>
+          <Field label="Số hợp đồng vay (nếu có)">
+            <Input aria-label="Số hợp đồng vay" value={value.contractNo} maxLength={60} disabled={disabled} onChange={(e) => set({ contractNo: e.target.value })} />
+          </Field>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** W24: chọn xe giao từ danh sách xe đúng mã trong kho (số khung + số máy + màu), hoặc quét. */
@@ -472,6 +551,7 @@ export function NewVehicleSale() {
   const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
   const [dueDate, setDueDate] = useState('');
   const [pays, setPays] = useState<PayRow[]>([]);
+  const [inst, setInst] = useState<InstallmentDraft>(noInstallment);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
@@ -534,7 +614,10 @@ export function NewVehicleSale() {
   const disc = vfDisc + shopDisc;
   const total = gross > disc ? gross - disc : 0n;
   const paidNow = BigInt(sumMoney(pays.map((p) => p.amount)) || '0');
-  const left = total > paidNow ? total - paidNow : 0n;
+  // W47: trả góp: phần đơn vị trả góp trả không phải khách còn thiếu.
+  const financed = car && inst.on ? BigInt(inst.amount || '0') : 0n;
+  const left = total > paidNow + financed ? total - paidNow - financed : 0n;
+  const installmentOk = !inst.on || (!!inst.financeCompanyId && financed > 0n && financed + paidNow <= total);
   const missingPrice = extras.some((r) => !r.item.retailPrice) || (!!car && !car.retailPrice);
   const draftOk = !!draft.name.trim() && (selling === 'goods' || draft.phone.replace(/\D/g, '').length >= 9);
   const hasCustomer = !!cust || (adding && draftOk);
@@ -551,6 +634,7 @@ export function NewVehicleSale() {
     setGiftRows([]);
     setDocs([]);
     setPays([]);
+    setInst(noInstallment());
     setDiscount('');
     setDueDate('');
     setKey(crypto.randomUUID());
@@ -569,6 +653,8 @@ export function NewVehicleSale() {
       }
       if (car) {
         if (!c) throw new Error('Bán xe phải có khách: tìm khách cũ hoặc thêm khách mới.');
+        if (inst.on && !inst.financeCompanyId) throw new Error('Trả góp: chọn đơn vị trả góp.');
+        if (inst.on && financed <= 0n) throw new Error('Trả góp: gõ số tiền đơn vị trả góp trả.');
         const r = await api<{ sale: { id: string } }>('/vehicle-sales', {
           body: {
             customerId: c.id,
@@ -582,6 +668,7 @@ export function NewVehicleSale() {
             discount: discount || undefined,
             dueDate: dueDate || undefined,
             payments: pays,
+            installment: installmentBody(inst),
             extras: [
               ...extras.map((r) => ({ kind: 'accessory', productCode: r.item.productCode, qty: r.qty, discount: r.discount || undefined })),
               ...giftRows.map((r) => ({ kind: 'gift', productCode: r.item.productCode, qty: r.qty })),
@@ -912,9 +999,10 @@ export function NewVehicleSale() {
               </tr>
             </tbody>
           </table>
+          {car && <InstallmentBox value={inst} onChange={setInst} rest={total > paidNow ? total - paidNow : 0n} />}
           <div className="stack">
-            <span className="field-label">Phương thức thanh toán</span>
-            <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={total.toString()} />
+            <span className="field-label">{inst.on && car ? 'Khách trả trước' : 'Phương thức thanh toán'}</span>
+            <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={(total > financed ? total - financed : 0n).toString()} />
           </div>
           <table className="pay-table">
             <tbody>
@@ -922,9 +1010,15 @@ export function NewVehicleSale() {
                 <td>Khách đưa</td>
                 <td className="num">{fmtMoney(paidNow.toString())}</td>
               </tr>
+              {financed > 0n && (
+                <tr>
+                  <td>Đơn vị trả góp trả (ghi vào công nợ đơn vị trả góp khi giao xe)</td>
+                  <td className="num">{fmtMoney(financed.toString())}</td>
+                </tr>
+              )}
               <tr className="pay-strong">
-                <td>{paidNow > total ? 'Thừa (trả lại khách)' : car ? 'Còn lại (thu khi giao xe)' : 'Còn nợ'}</td>
-                <td className="num">{fmtMoney((paidNow > total ? paidNow - total : left).toString())}</td>
+                <td>{paidNow + financed > total ? (financed > 0n ? 'Vượt thành tiền: giảm số tiền trả góp' : 'Thừa (trả lại khách)') : car ? 'Khách còn phải trả (thu khi giao xe)' : 'Còn nợ'}</td>
+                <td className="num">{fmtMoney((paidNow + financed > total ? paidNow + financed - total : left).toString())}</td>
               </tr>
             </tbody>
           </table>
@@ -966,10 +1060,10 @@ export function NewVehicleSale() {
           {missingPrice && <Notice tone="warn">Có mã chưa có giá bán: báo quản lý đặt giá trong Hàng hóa.</Notice>}
           {car ? (
             <div className="pay-actions">
-              <Button kind="secondary" busy={busy} disabled={!vehicleOk || paidNow >= total} onClick={() => submit()}>
+              <Button kind="secondary" busy={busy} disabled={!vehicleOk || !installmentOk || paidNow + financed >= total} onClick={() => submit()}>
                 Lưu đơn cọc
               </Button>
-              <Button busy={busy} disabled={!vehicleOk || paidNow < total} onClick={() => submit()}>
+              <Button busy={busy} disabled={!vehicleOk || !installmentOk || paidNow + financed !== total} onClick={() => submit()}>
                 Thanh toán
               </Button>
             </div>
@@ -983,7 +1077,7 @@ export function NewVehicleSale() {
               </Button>
             </div>
           )}
-          <p className="small muted">{car ? 'Khách trả đủ thì bấm Thanh toán; trả một phần là tiền cọc, bấm Lưu đơn cọc.' : 'Hóa đơn bán đồ ghi vào mục Hóa đơn, hàng xuất từ Kho phụ tùng (hết thì Kho quà tặng).'}</p>
+          <p className="small muted">{car ? (inst.on ? 'Trả góp: khách trả đủ phần trả trước thì bấm Thanh toán; phần đơn vị trả góp trả theo dõi ở Kế toán → Công nợ trả góp.' : 'Khách trả đủ thì bấm Thanh toán; trả một phần là tiền cọc, bấm Lưu đơn cọc.') : 'Hóa đơn bán đồ ghi vào mục Hóa đơn, hàng xuất từ Kho phụ tùng (hết thì Kho quà tặng).'}</p>
         </aside>
       </div>
     </Page>
@@ -1094,6 +1188,43 @@ function Deliver({ sale, onDone }: { sale: VehicleSale; onDone: () => void }) {
   );
 }
 
+/** W47: đổi trả thẳng ↔ trả góp, đơn vị, số tiền trên đơn chưa giao (VD ngân hàng duyệt vay khác dự kiến). */
+function ChangeInstallment({ sale, busy, run }: { sale: VehicleSale; busy: boolean; run: (label: string, f: () => Promise<unknown>) => Promise<boolean> }) {
+  const init = (): InstallmentDraft => ({ on: sale.paymentMode === 'installment', financeCompanyId: sale.financeCompanyId ?? '', amount: sale.paymentMode === 'installment' ? (sale.financeAmount ?? '') : '', contractNo: sale.financeContractNo ?? '' });
+  const [d, setD] = useState<InstallmentDraft>(init);
+  const [editing, setEditing] = useState(false);
+  const rest = BigInt(sale.total) - BigInt(sale.paid);
+  if (!editing)
+    return (
+      <div className="card row">
+        <span>{sale.paymentMode === 'installment' ? `Đơn trả góp qua ${sale.financeCompanyName ?? ''}.` : 'Đơn trả thẳng.'}</span>
+        <Button kind="secondary" onClick={() => (setD(init()), setEditing(true))}>
+          Đổi cách trả
+        </Button>
+      </div>
+    );
+  return (
+    <div className="card stack">
+      <h2>Đổi cách trả</h2>
+      <InstallmentBox value={d} onChange={setD} rest={rest > 0n ? rest : 0n} />
+      <div className="row">
+        <Button kind="secondary" onClick={() => setEditing(false)}>
+          Bỏ qua
+        </Button>
+        <Button
+          busy={busy}
+          disabled={d.on && (!d.financeCompanyId || !d.amount || BigInt(d.amount) <= 0n)}
+          onClick={async () => {
+            if (await run('Đã đổi cách trả.', () => api(`/vehicle-sales/${sale.id}/installment`, { body: { installment: installmentBody(d) ?? null } }))) setEditing(false);
+          }}
+        >
+          Lưu
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function VehicleSaleDetail({ id }: { id: string }) {
   const { can } = useSession();
   const r = useApi<VehicleSale>(`/vehicle-sales/${id}`);
@@ -1170,7 +1301,17 @@ export function VehicleSaleDetail({ id }: { id: string }) {
           <strong>{fmtMoney(s.total)}</strong>
           <span>Đã thu</span>
           <span>{fmtMoney(s.paid)}</span>
-          <span>Còn thu</span>
+          {s.paymentMode === 'installment' && (
+            <>
+              <span>Trả góp</span>
+              <span>
+                {s.financeCompanyName} trả <strong>{fmtMoney(s.financeAmount ?? '0')}</strong>
+                {s.financeContractNo ? ` · HĐ ${s.financeContractNo}` : ''}
+                {s.status === 'delivered' ? ` · đã về ${fmtMoney(s.financeCollected ?? '0')}` : ' · ghi công nợ khi giao xe'}
+              </span>
+            </>
+          )}
+          <span>{s.paymentMode === 'installment' ? 'Khách còn phải trả' : 'Còn thu'}</span>
           <strong>{fmtMoney(s.due)}</strong>
           {s.dueDate && (
             <>
@@ -1261,6 +1402,8 @@ export function VehicleSaleDetail({ id }: { id: string }) {
           </Button>
         </div>
       )}
+
+      {open && can('vehicle_sale.update') && <ChangeInstallment sale={s} busy={busy} run={run} />}
 
       {s.status === 'ordered' && can('vehicle_sale.update') && (
         <div className="card stack">

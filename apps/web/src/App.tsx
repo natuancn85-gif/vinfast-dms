@@ -30,6 +30,7 @@ import { ClaimBatch, Claims } from './screens/Claims';
 import { DailyReport, Money, MoneyVoucher } from './screens/Money';
 import { Suppliers } from './screens/Suppliers';
 import { VfLedger } from './screens/VfLedger';
+import { Installments } from './screens/Installments';
 import { Purchasing, PurchasingNew, Stock } from './screens/Stock';
 import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
@@ -177,6 +178,7 @@ export const ROUTES: {
     render: (p) => <ClaimBatch id={p.id!} />,
   },
   { pattern: '/vf-ledger', perm: 'vf_ledger.view', render: () => <VfLedger /> },
+  { pattern: '/installments', perm: 'finance.view', render: () => <Installments /> },
   { pattern: '/money', perm: 'cashbook.view', render: () => <Money /> },
   { pattern: '/money/thu', perm: 'cashbook.create', render: () => <MoneyVoucher dir="thu" /> },
   { pattern: '/money/chi', perm: 'cashbook.create', render: () => <MoneyVoucher dir="chi" /> },

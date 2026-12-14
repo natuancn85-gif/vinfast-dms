@@ -87,6 +87,7 @@ export const MENU: MenuGroup[] = [
       { path: '/money', label: 'Sổ quỹ, công nợ khách', perm: 'cashbook.view', ready: true },
       { path: '/bank-accounts', label: 'Tài khoản ngân hàng', perm: ['report.bank', 'bank_account.update'], ready: true },
       { path: '/vf-ledger', label: 'Công nợ VinFast', perm: 'vf_ledger.view', ready: true },
+      { path: '/installments', label: 'Công nợ trả góp', perm: 'finance.view', ready: true },
       { path: '/reports/daily', label: 'Báo cáo cuối ngày', perm: 'report.daily', ready: true },
       { path: '/morning', label: 'Báo sáng', perm: 'report.morning', ready: true },
     ],

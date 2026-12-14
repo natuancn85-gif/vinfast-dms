@@ -99,6 +99,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | | Sổ quỹ `/money`, phiếu thu/chi `/money/thu`, `/money/chi`, Báo cáo cuối ngày `/reports/daily` | Money.tsx (`Money`, `MoneyVoucher`, `DailyReport`) | `/cash/book`, `/cash/customer-debts`, `/reports/daily` |
 | | Tài khoản ngân hàng `/bank-accounts` | BankAccounts.tsx | `/bank-accounts` (cash) |
 | | Công nợ VinFast `/vf-ledger` | VfLedger.tsx | `/vf-ledger`, `/vf-payments`, `/vf-recons` (vf-ledger) |
+| | Công nợ trả góp `/installments` (W47: đơn vị trả góp, tiền về chia từng xe) | Installments.tsx | `/finance/*` (finance) |
 | | Báo sáng `/morning` | Morning.tsx | `/reports/morning` |
 | Sửa chữa, bảo hành (W43: menu thứ 3, bấm là lập phiếu) | Danh sách `/workshop`, lệnh `/workshop/:id`, thợ `/workshop/tech`, xuất PT `/workshop/parts` | Workshop.tsx | `/workshop/repair-orders` (workshop) |
 | | Lập lệnh `/workshop/new/sua-chua`, `/workshop/new/bao-hanh` | WorkshopDesk.tsx | `/workshop/reception`, `/workshop/quick` |
@@ -128,6 +129,7 @@ Khung dùng `Modal` + `KvGrid`/`KvCol`/`KvRow`/`KvSection` trong `components/Mod
 | Thêm bảng hoa hồng | Commissions.tsx |
 | Tài khoản ngân hàng | BankAccounts.tsx `Editor` |
 | Ghi tiền với VinFast | VfLedger.tsx `PaymentForm` |
+| Đơn vị trả góp; ghi tiền trả góp về (W47) | Installments.tsx `CompanyForm`, `ReceiptForm`; ô trả góp trên đơn xe VehicleSales.tsx `InstallmentBox` |
 | Mở đợt claim DC | Claims.tsx |
 | Đăng xe lên web | ShopListings.tsx `Editor` |
 
@@ -153,6 +155,7 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 | cash.ts | customers, cash_shifts, bank_accounts, payments, retail_sales(+lines), approval_requests |
 | vehicle-sales.ts | vehicle_sales |
 | workshop.ts, dms.ts | repair_orders (ở dms.ts) + repair_order_lines, ro_part_moves, ro_tech_logs, bảo hành; dms_* là bản sao file DMS |
+| finance.ts (W47) | finance_companies, finance_receipts(+lines) |
 | claims.ts, vf-ledger.ts | claim_policies, claim_batches, gsm_bookings; wty_bookings, vf_recons |
 | staff.ts | staff_profiles, commission_tables, commission_rules, staff_commission |
 | shop.ts, photos.ts, agent.ts, opening.ts | shop_listings, online_leads; photos; agent_commands; opening_imports |
