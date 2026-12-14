@@ -7,6 +7,7 @@
  * người bán), ô tìm chung + tìm nâng cao (mã hóa đơn, khách, hàng, số khung / biển số, mã giao dịch), dòng tổng, bảng hóa đơn.
  */
 import { useEffect, useState } from 'react';
+import { FilterPane } from '../components/ListKit';
 import { hasPermission } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Page, Select } from '../components/ui';
 import { useSession } from '../lib/session';
@@ -278,7 +279,7 @@ export function Invoices() {
   return (
     <Page title="Hóa đơn">
       <div className="inv-layout">
-        <aside className="card inv-filter">
+        <FilterPane>
           {myBranches.length > 1 && (
             <div>
               <h3>Chi nhánh</h3>
@@ -388,7 +389,7 @@ export function Invoices() {
           <Button kind="ghost" onClick={clear}>
             Bỏ hết lọc
           </Button>
-        </aside>
+        </FilterPane>
 
         <div>
           <div className="row" style={{ position: 'relative' }}>

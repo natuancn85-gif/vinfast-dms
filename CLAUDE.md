@@ -111,6 +111,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | Quản lý | Trợ lý `/agent` | Agent.tsx | `/agent` (agent) |
 | | Chuyển từ KiotViet `/opening` | Opening.tsx | `/opening` (opening) |
 | Khác | Trang đầu `/`, Đăng nhập, Đổi mật khẩu, Chọn chi nhánh, Hàng đợi `/queue` | Home, Login, ChangePassword, BranchPicker, Queue | `/auth` (platform) |
+| (W45 điện thoại) | Thanh dưới 5 nút + bảng "Thêm" (≤760px); bảng tự nhãn cột; bộ lọc gập `FilterPane` | components/MobileNav.tsx, lib/table-labels.ts, ListKit.tsx | — |
 | (W44 PWA) | Khung mời cài lên điện thoại (đăng nhập + đầu mọi màn) | components/InstallApp.tsx; public/manifest.webmanifest, sw.js, icons/, apple-touch-icon.png | — |
 
 ### 3.3 Phiếu / form mở khung riêng (kiểu KiotViet, W38)

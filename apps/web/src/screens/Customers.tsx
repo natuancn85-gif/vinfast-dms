@@ -8,7 +8,7 @@ import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } fro
 import { api } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { Link } from '../lib/router';
-import { SearchBar, usePager } from '../components/ListKit';
+import { SearchBar, usePager, FilterPane } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 import { Modal } from '../components/Modal';
 
@@ -225,7 +225,7 @@ export function Customers({ openId }: { openId?: string } = {}) {
       {adding && <NewCustomer onClose={() => setAdding(false)} onDone={(id) => (setAdding(false), setOpen(id), list.reload(), groups.reload())} />}
       {open && <Detail id={open} onSaved={() => (list.reload(), groups.reload())} onClose={() => setOpen(null)} />}
       <div className="inv-layout">
-        <aside className="card inv-filter">
+        <FilterPane>
           <div>
             <h3>Nhóm khách</h3>
             <Select aria-label="Nhóm khách" value={group} onChange={(e) => setGroup(e.target.value)}>
@@ -263,7 +263,7 @@ export function Customers({ openId }: { openId?: string } = {}) {
           <Button kind="ghost" onClick={() => (setQ(''), setGroup(''), setOwner(''), setGender(''), setArea(''), setFrom(''), setTo(''))}>
             Bỏ hết lọc
           </Button>
-        </aside>
+        </FilterPane>
         <div>
           <SearchBar label="Tìm khách" placeholder="Tìm theo mã KH, tên, SĐT, CCCD, email, công ty, khu vực, nhóm, nguồn, ghi chú, người tạo, số khung xe đã mua…" value={q} onChange={setQ} />
           <ErrorBox error={list.error} onRetry={list.reload} />

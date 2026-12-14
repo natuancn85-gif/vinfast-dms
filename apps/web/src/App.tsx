@@ -39,6 +39,8 @@ import { Invoices } from './screens/Invoices';
 import { BankAccounts } from './screens/BankAccounts';
 import { Login } from './screens/Login';
 import { InstallApp } from './components/InstallApp';
+import { MobileNav } from './components/MobileNav';
+import { startTableLabels } from './lib/table-labels';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
 import { Opening } from './screens/Opening';
 import { Products } from './screens/Products';
@@ -326,6 +328,7 @@ export function App() {
   const online = useOnline();
   const queue = useQueue();
   const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => startTableLabels(), []);
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;
@@ -354,10 +357,10 @@ export function App() {
           ) : (
             <span className="branch-name">{s.branch.name}</span>
           )}
-          <Link to="/password" className="small">
+          <Link to="/password" className="small topbar-user">
             {s.user.username}
           </Link>
-          <button type="button" className="btn btn-ghost" onClick={() => s.logout()}>
+          <button type="button" className="btn btn-ghost topbar-out" onClick={() => s.logout()}>
             {vi.auth.logout}
           </button>
         </header>
@@ -371,13 +374,15 @@ export function App() {
             {queue.some((c) => c.error) ? ' (có lệnh bị từ chối, bấm để xem)' : ''}
           </Link>
         )}
-        <InstallApp />
+        {/* W45: khung mời cài chỉ ở trang đầu, không chiếm chỗ mọi màn. */}
+        {(path === '/' || path === '/dashboard') && <InstallApp />}
         <main>
           <ErrorBoundary resetKey={path}>
             <Screen path={path} />
           </ErrorBoundary>
         </main>
       </div>
+      <MobileNav path={path} active={activeItem(path)} />
     </div>
   );
 }
