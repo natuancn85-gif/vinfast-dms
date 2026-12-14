@@ -38,6 +38,12 @@ export const MENU: MenuGroup[] = [
     ],
   },
   {
+    // W46 (anh dặn): menu riêng Tìm xe: chọn loại xe, màu ra số xe đang có; lọc theo nhóm.
+    label: 'Tìm xe',
+    icon: '🔍',
+    items: [{ path: '/find-car', label: 'Tìm xe trong kho', perm: 'vehicle_sale.view', mobile: true, ready: true }],
+  },
+  {
     label: 'Sửa chữa, bảo hành',
     icon: '🔧',
     items: [

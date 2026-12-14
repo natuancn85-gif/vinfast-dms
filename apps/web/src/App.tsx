@@ -23,6 +23,7 @@ import { Cash } from './screens/Cash';
 import { OnlineLeads } from './screens/OnlineLeads';
 import { Pos } from './screens/Pos';
 import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
+import { FindCar } from './screens/FindCar';
 import { RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
 import { WorkshopDesk } from './screens/WorkshopDesk';
 import { Warranty, WarrantyClaim } from './screens/Warranty';
@@ -116,6 +117,8 @@ export const ROUTES: {
     perm: 'vehicle_sale.view',
     render: (p) => <VehicleSaleDetail id={p.id!} />,
   },
+  // W46 (anh dặn): menu riêng Tìm xe.
+  { pattern: '/find-car', perm: 'vehicle_sale.view', render: () => <FindCar /> },
   { pattern: '/pos', perm: 'invoice.create', render: () => <Pos /> },
   { pattern: '/cash', perm: 'shift.open', render: () => <Cash /> },
   {
@@ -286,32 +289,37 @@ function TopNav({ path, open, onPick }: { path: string; open: boolean; onPick: (
               <span aria-hidden>{g.icon}</span>
               {g.label}
             </button>
-            <button
-              type="button"
-              className={`w-menu__caret${here ? ' active' : ''}`}
-              aria-label={`Mở danh sách ${g.label}`}
-              aria-expanded={drop === g.label}
-              aria-haspopup="true"
-              onClick={() => setDrop((d) => (d === g.label ? null : g.label))}
-            >
-              ▾
-            </button>
-            <div className="w-menu__drop" role="menu">
-              {items.map((i) => (
-                <Link
-                  key={i.path}
-                  to={i.path}
-                  role="menuitem"
-                  onClick={() => {
-                    setDrop(null);
-                    onPick();
-                  }}
-                  className={`w-menu__item${active?.path === i.path ? ' active' : ''}`}
-                >
-                  {i.label}
-                </Link>
-              ))}
-            </div>
+            {/* W46: nhóm chỉ một mục (Tìm xe) thì không có nút ▾, không xổ. */}
+            {items.length > 1 && (
+              <button
+                type="button"
+                className={`w-menu__caret${here ? ' active' : ''}`}
+                aria-label={`Mở danh sách ${g.label}`}
+                aria-expanded={drop === g.label}
+                aria-haspopup="true"
+                onClick={() => setDrop((d) => (d === g.label ? null : g.label))}
+              >
+                ▾
+              </button>
+            )}
+            {items.length > 1 && (
+              <div className="w-menu__drop" role="menu">
+                {items.map((i) => (
+                  <Link
+                    key={i.path}
+                    to={i.path}
+                    role="menuitem"
+                    onClick={() => {
+                      setDrop(null);
+                      onPick();
+                    }}
+                    className={`w-menu__item${active?.path === i.path ? ' active' : ''}`}
+                  >
+                    {i.label}
+                  </Link>
+                ))}
+              </div>
+            )}
           </div>
         );
       })}

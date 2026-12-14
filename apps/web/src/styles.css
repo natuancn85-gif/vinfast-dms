@@ -557,3 +557,17 @@ body.modal-open { overflow: hidden; }
 .hist-diff th { background: var(--c-bg, #f5f7fb); }
 .hist-diff td.hist-old { color: #b3261e; text-decoration: line-through; text-decoration-color: rgba(179, 38, 30, 0.4); }
 .hist-diff td.hist-new { color: #146c2e; font-weight: 600; }
+
+/* W46: số khung vừa gõ → loại xe + màu, chữ to dễ nhìn. */
+.vin-hit { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--c-info-bg); }
+.vin-hit strong { font-size: 1.15rem; }
+
+/* W46: màn Tìm xe. */
+.find-car .input[aria-label="Tìm xe"] { font-size: 1.05rem; min-height: 48px; }
+.find-row { display: flex; gap: 10px; align-items: flex-start; }
+.find-label { min-width: 64px; padding-top: 18px; font-weight: 600; color: var(--c-muted, #666); }
+.find-row .chips { flex: 1; }
+.chip.chip-empty { opacity: 0.55; }
+.find-total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 16px; margin: 12px 0; border-radius: 12px; background: var(--c-info-bg); }
+.find-total strong { font-size: 1.5rem; white-space: nowrap; }
+@media (max-width: 640px) { .find-row { flex-direction: column; gap: 0; } .find-label { padding-top: 4px; } }

@@ -181,6 +181,10 @@ export interface StockCar {
   batterySerial: string | null;
   warehouse: string;
 }
+/** W46: thẻ xe theo số khung (GET /inventory/serials/:vin), chỉ lấy phần cần để báo loại xe + màu. */
+interface SerialCardLite {
+  card: { productCode: string; model: string | null; color: string | null } | null;
+}
 interface VfProgram {
   code: string;
   name: string;
@@ -448,6 +452,7 @@ export function NewVehicleSale() {
   const [color, setColor] = useState('');
   const [carId, setCarId] = useState('');
   const [vin, setVin] = useState('');
+  const [vinQ, setVinQ] = useState('');
   const [vfCode, setVfCode] = useState('');
   const [battery, setBattery] = useState<CatalogItem | null>(null);
   const [service, setService] = useState(BATTERY_SERVICES[0]!);
@@ -491,6 +496,7 @@ export function NewVehicleSale() {
   const car = all.find((x) => x.id === carId) ?? (model && color && candidates.length === 1 ? candidates[0]! : null);
   const vinList = (model || color ? candidates : all).flatMap((x) => stockOf(x.productCode)).filter((x) => !car || x.productCode === car.productCode);
   const stockCar = vin ? (stock.data ?? []).find((x) => x.vin === vin) : undefined;
+  const vinItem = stockCar && all.find((x) => x.productCode === stockCar.productCode);
   const programs = useApi<VfProgram[]>(car ? '/vehicle-sales/vf-programs' : null, car ? { productCode: car.productCode } : undefined);
   const selling = car ? 'vehicle' : 'goods';
 
@@ -503,14 +509,26 @@ export function NewVehicleSale() {
     if (it) (setModel(modelOf(it)), setModelQ(modelOf(it)), setColor(carInfo(it).color), setCarId(it.id));
   }, [q, cars.data]);
 
+  // W46: từ màn Tìm xe bấm "Bán xe này" (?vin=): chọn sẵn số khung, hiện loại xe + màu.
+  const presetVin = useRef(false);
+  useEffect(() => {
+    const v = q.get('vin');
+    if (presetVin.current || !v || !cars.data || !stock.data) return;
+    presetVin.current = true;
+    if (stock.data.some((x) => x.vin === v)) pickVin(v);
+    else setVinQ(v);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, cars.data, stock.data]);
+
   const pickModel = (text: string) => {
     setModelQ(text);
     const m = models.find((x) => x.toLowerCase() === text.trim().toLowerCase()) ?? '';
-    if (m !== model) (setModel(m), setCarId(''), setVin(''), setVfCode(''));
+    if (m !== model) (setModel(m), setCarId(''), setVin(''), setVinQ(''), setVfCode(''));
   };
-  const pickColor = (c: string) => (setColor(c), setCarId(''), setVin(''), setVfCode(''));
+  const pickColor = (c: string) => (setColor(c), setCarId(''), setVin(''), setVinQ(''), setVfCode(''));
   const pickVin = (v: string) => {
     setVin(v);
+    setVinQ(v);
     const s = (stock.data ?? []).find((x) => x.vin === v);
     const it = s && all.find((x) => x.productCode === s.productCode);
     if (it) {
@@ -520,7 +538,21 @@ export function NewVehicleSale() {
       if (it.id !== car?.id) (setCarId(it.id), setVfCode(''));
     }
   };
-  const clearCar = () => (setModel(''), setModelQ(''), setColor(''), setCarId(''), setVin(''), setVfCode(''));
+  /** W46: gõ đủ số khung (hoặc 5 số cuối trở lên mà chỉ khớp một xe) là chọn xe đó, hiện loại xe + màu. */
+  const typeVin = (text: string) => {
+    setVinQ(text);
+    const t = text.trim().toUpperCase();
+    const list = stock.data ?? [];
+    const tail = t.length >= 5 ? list.filter((x) => x.vin.toUpperCase().endsWith(t)) : [];
+    const hit = list.find((x) => x.vin.toUpperCase() === t) ?? (tail.length === 1 ? tail[0] : undefined);
+    if (hit) pickVin(hit.vin);
+    else if (vin) setVin('');
+  };
+  // W46: số khung gõ vào không có trong kho chi nhánh: tra thẻ xe để vẫn báo loại xe + màu.
+  const vinTyped = vinQ.trim().toUpperCase();
+  const lookVin = !vin && vinTyped.length === 17 ? vinTyped : '';
+  const vinCard = useApi<SerialCardLite>(lookVin ? `/inventory/serials/${encodeURIComponent(lookVin)}` : null);
+  const clearCar = () => (setModel(''), setModelQ(''), setColor(''), setCarId(''), setVin(''), setVinQ(''), setVfCode(''));
 
   const vfProgram = car ? ((programs.data ?? []).find((x) => x.code === vfCode) ?? null) : null;
   const vfDisc = vfProgram ? BigInt(vfProgram.amount) : 0n;
@@ -713,22 +745,38 @@ export function NewVehicleSale() {
                 </Select>
               </Field>
               <Field label={`Số khung (Kho xe · ${vinList.length} xe)`}>
-                <Select aria-label="Số khung" value={vin} onChange={(e) => pickVin(e.target.value)}>
-                  <option value="">{vinList.length ? 'Chọn số khung' : car ? 'Hết xe: đặt trước, ghép khi xe về' : 'Không có xe hợp'}</option>
+                {/* W46 (anh dặn): gõ / quét số khung là hiện luôn loại xe và màu xe; danh sách gợi ý theo loại, màu đã chọn. */}
+                <Input aria-label="Số khung" list="so-khung" className="input mono" placeholder={vinList.length ? 'Gõ hoặc chọn số khung' : car ? 'Hết xe: đặt trước, ghép khi xe về' : 'Gõ số khung'} value={vinQ} onChange={(e) => typeVin(e.target.value)} />
+                <datalist id="so-khung">
                   {vinList.map((x) => {
                     const it = all.find((y) => y.productCode === x.productCode);
-                    return (
-                      <option key={x.vin} value={x.vin}>
-                        {x.vin} · {it ? `${modelOf(it)} ${carInfo(it).color}` : x.productCode}
-                      </option>
-                    );
+                    return <option key={x.vin} value={x.vin} label={it ? `${modelOf(it)} · ${x.color || carInfo(it).color}` : x.productCode} />;
                   })}
-                </Select>
+                </datalist>
               </Field>
             </div>
+            {vin && stockCar && (
+              <div className="vin-hit" role="status" aria-label="Xe theo số khung">
+                <span className="small muted">Số khung {vin}</span>
+                <strong>
+                  {vinItem ? modelOf(vinItem) : stockCar.productCode} · {stockCar.color || (vinItem && carInfo(vinItem).color) || 'chưa rõ màu'}
+                </strong>
+              </div>
+            )}
+            {!vin && vinTyped && (
+              <p className="small muted" role="status">
+                {vinCard.data?.card
+                  ? `Số khung ${vinTyped}: ${vinCard.data.card.model || vinCard.data.card.productCode} · ${vinCard.data.card.color || 'chưa rõ màu'}. Xe này không còn trong kho chi nhánh để bán (đã bán, đã ghép đơn hoặc đang ở chi nhánh khác).`
+                  : lookVin && vinCard.loading
+                    ? 'Đang tìm số khung…'
+                    : lookVin
+                      ? `Không tìm thấy số khung ${vinTyped}.`
+                      : 'Gõ đủ 17 ký tự số khung, hoặc 5 số cuối trở lên.'}
+              </p>
+            )}
             {model && color && candidates.length > 1 && (
               <Field label="Phiên bản">
-                <Select aria-label="Phiên bản" value={car?.id ?? ''} onChange={(e) => (setCarId(e.target.value), setVin(''), setVfCode(''))}>
+                <Select aria-label="Phiên bản" value={car?.id ?? ''} onChange={(e) => (setCarId(e.target.value), setVin(''), setVinQ(''), setVfCode(''))}>
                   <option value="">Chọn phiên bản</option>
                   {candidates.map((x) => (
                     <option key={x.id} value={x.id}>

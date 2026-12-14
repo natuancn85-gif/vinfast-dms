@@ -81,6 +81,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | Bán xe (W43 đổi tên) | Bán hàng xe + đồ `/sales/vehicles/new` | VehicleSales.tsx (`NewVehicleSale`) | `/vehicle-sales`, `/pos/sales`, `/customers` (vehicle-sales, pos, cash) |
 | | Chi tiết đơn xe `/sales/vehicles/:id` | VehicleSales.tsx (`VehicleSaleDetail`) | `/vehicle-sales/:id/...` |
 | | Bán quầy cũ `/pos` | Pos.tsx | `/pos/sales` (pos) |
+| Tìm xe (W46) | Tìm xe trong kho `/find-car`: chọn nhóm / loại xe / màu ra số xe, gõ số khung, số máy | FindCar.tsx | `/catalog/items`, `/vehicle-sales/stock` |
 | | Hóa đơn `/invoices` | Invoices.tsx | `/reports/invoices` (reports) |
 | | Xe đăng web `/shop-listings` | ShopListings.tsx | `/shop/listings` (shop) |
 | Kho | Hàng hóa `/catalog` | **Products.tsx** (bấm dòng → ItemDetail.tsx: Thông tin, Thẻ kho, Tồn kho chi nhánh) | `/catalog/products`, `/inventory/item-card`, `/inventory/item-stock` |

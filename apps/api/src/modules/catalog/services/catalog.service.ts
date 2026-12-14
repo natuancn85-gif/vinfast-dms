@@ -62,6 +62,8 @@ export async function usableBook(q: Q, bookId: string, branchId: string | null, 
 
 export interface ItemView {
   id: string;
+  /** W46: nhóm hàng (màn Tìm xe lọc theo nhóm). */
+  groupName: string | null;
   kind: ItemKind;
   productCode: string;
   name: string;
@@ -84,6 +86,7 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
   const prices = await pricesAt(q, rows.map((r) => r.id), { branchId, at: now, bookId });
   return rows.map((r) => ({
     id: r.id,
+    groupName: r.groupName,
     kind: r.kind,
     productCode: r.productCode,
     name: r.name,
