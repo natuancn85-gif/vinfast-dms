@@ -78,7 +78,7 @@ export const installmentBody = (d: InstallmentDraft) => (d.on ? { financeCompany
  * W47 (anh dặn 14/12): tick Trả thẳng / Trả góp. Trả góp thì chọn đơn vị trả góp, gõ số tiền đơn vị đó trả: phần này khi giao xe
  * ghi vào công nợ của đơn vị trả góp (không phải khách nợ). `rest` = số còn lại sau tiền khách đưa (gợi ý số tiền trả góp).
  */
-export function InstallmentBox({ value, onChange, rest, disabled }: { value: InstallmentDraft; onChange: (d: InstallmentDraft) => void; rest: bigint; disabled?: boolean }) {
+export function InstallmentBox({ value, onChange, rest, disabled, hint }: { value: InstallmentDraft; onChange: (d: InstallmentDraft) => void; rest: bigint; disabled?: boolean; hint?: string }) {
   const { can } = useSession();
   const list = useApi<{ id: string; name: string }[]>('/finance/companies', { active: '1' });
   const radio = useId();
@@ -99,6 +99,7 @@ export function InstallmentBox({ value, onChange, rest, disabled }: { value: Ins
           <input type="radio" name={radio} checked={value.on} disabled={disabled} onChange={() => toggle(true)} /> Trả góp
         </label>
       </div>
+      {hint && <span className="field-hint">{hint}</span>}
       {value.on && (
         <>
           {list.data && list.data.length === 0 && (
@@ -1048,7 +1049,8 @@ export function NewVehicleSale() {
               </tr>
             </tbody>
           </table>
-          {car && <InstallmentBox value={inst} onChange={setInst} rest={total > paidNow ? total - paidNow : 0n} />}
+          {/* W48 (anh hỏi "sao không có trả góp"): ô Cách trả luôn hiện; chưa chọn xe thì mờ, kèm câu nhắc chọn xe trước. */}
+          <InstallmentBox value={car ? inst : { ...inst, on: false }} onChange={setInst} rest={total > paidNow ? total - paidNow : 0n} disabled={!car} hint={car ? undefined : 'Trả góp: chọn xe ở ô Xe trước, rồi tick Trả góp ở đây.'} />
           <div className="stack">
             <span className="field-label">{inst.on && car ? 'Khách trả trước' : 'Phương thức thanh toán'}</span>
             <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={(total > financed ? total - financed : 0n).toString()} />
