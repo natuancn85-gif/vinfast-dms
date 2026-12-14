@@ -455,7 +455,6 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
               </ul>
             )}
           </div>
-          <Button kind="secondary" onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>+ Thêm khách mới</Button>
         </div>
       )}
       {info && <Notice tone="ok">{info}</Notice>}
@@ -493,9 +492,15 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
           {warn && <Notice tone="warn">{warn}</Notice>}
         </Modal>
       )}
+      {/* W49 (anh dặn): "+ Thêm khách mới" và "Tải ảnh căn cước" cùng một hàng. */}
       <div className="row cccd-row">
+        {!adding && (
+          <Button kind="secondary" onClick={() => (setAdding(true), setDraft({ ...draft, ...(/^\d{9,}$/.test(q.replace(/\s/g, '')) ? { phone: q.replace(/\s/g, '') } : q.trim() ? { name: q.trim() } : {}) }))}>
+            + Thêm khách mới
+          </Button>
+        )}
         <Button kind="secondary" onClick={() => pick.current?.click()}>
-          Tải ảnh căn cước (tự điền)
+          Tải ảnh căn cước
         </Button>
         <details style={{ flex: 1 }}>
           <summary>Quét mã QR căn cước bằng máy</summary>
@@ -846,7 +851,7 @@ export function NewVehicleSale() {
             </div>
             <div className="car-grid">
               <Field label="Loại xe">
-                <Input aria-label="Loại xe" list="dong-xe" placeholder="Gõ Evo, Feliz, Vero…" value={modelQ} onChange={(e) => pickModel(e.target.value)} />
+                <Input aria-label="Loại xe" list="dong-xe" placeholder="VD: Evo" value={modelQ} onChange={(e) => pickModel(e.target.value)} />
                 <datalist id="dong-xe">
                   {models.map((m) => (
                     <option key={m} value={m} />
@@ -957,7 +962,7 @@ export function NewVehicleSale() {
                 </select>
               </label>
             )}
-            <StockSearch label="Tìm hàng bán" placeholder="Tìm trong Kho phụ tùng và Kho quà tặng: phụ tùng, phụ kiện, mũ, áo mưa…" kinds="part,accessory,external" onHand="sale" bookId={bookId || undefined} onPick={addTo(setExtras)} />
+            <StockSearch label="Tìm hàng bán" placeholder="Tìm phụ tùng, phụ kiện, mũ, áo mưa…" kinds="part,accessory,external" onHand="sale" bookId={bookId || undefined} onPick={addTo(setExtras)} />
             {rowsEditor(extras, setExtras, false)}
           </section>
 

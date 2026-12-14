@@ -788,15 +788,24 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .car-grid > :nth-child(3) { grid-column: 1 / -1; }
   /* Quà tặng chưa chọn xe thì ẩn hẳn (máy tính vẫn hiện mờ). */
   .sale-gifts.is-off { display: none; }
-  .sale-sticky { display: flex; align-items: center; gap: var(--s-2); position: sticky; bottom: calc(var(--m-tabs-h) + var(--s-2) + env(safe-area-inset-bottom)); z-index: 30; margin-top: var(--s-2); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-radius: var(--r-pill); background: var(--elevated); box-shadow: var(--shadow-float), 0 0 0 1px var(--separator); }
+  /* Thanh tổng tiền: dải phẳng liền trên thanh dưới (không nổi đè lên ô nhập); trang chừa chỗ để cuộn qua. */
+  .sale-grid { padding-bottom: 64px; }
+  .sale-sticky { display: flex; align-items: center; gap: var(--s-2); position: fixed; left: 0; right: 0; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 60; height: 56px; padding: 0 var(--s-3) 0 var(--s-4); background: var(--elevated); border-top: 1px solid var(--separator); }
   .sale-sticky strong { color: var(--accent); font-size: var(--fs-title); }
-  .sale-sticky .btn { min-height: 44px; }
+  .sale-sticky .btn { min-height: 40px; }
   .sale-sticky.hide { display: none; }
+  /* Khách hàng: hai nút một hàng chia đôi, quét QR căn cước dòng dưới; câu nhắc nhỏ. */
+  .cccd-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2); }
+  .cccd-row > .btn { width: 100%; min-height: 44px; padding: 0 var(--s-2); white-space: nowrap; }
+  .cccd-row > .btn:only-of-type { grid-column: 1 / -1; }
+  .cccd-row > details { grid-column: 1 / -1; }
+  /* Loại xe, Màu xe: hai ô cao bằng nhau. */
+  .car-grid .input, .car-grid select { min-height: 44px; height: 44px; }
+  .car-grid select { padding-right: var(--s-6); text-overflow: ellipsis; }
+  .find-total { gap: var(--s-2); }
 }
 @media (max-width: 760px) {
   /* Ô quét QR căn cước xuống dòng riêng, không chen cạnh nút. */
-  .cccd-row { flex-wrap: wrap; }
-  .cccd-row > details { flex: 1 1 100% !important; }
   /* Giỏ hàng: mỗi món một khối — tên cả hàng, dưới là SL, đơn giá, giảm, thành tiền (nhãn bên trái). */
   .cart thead { display: none; }
   .cart, .cart tbody { display: block; }
@@ -809,4 +818,16 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .cart td:last-child { position: absolute; top: var(--s-2); right: 0; padding: 0; }
   .cart td[style] { width: auto !important; }
   .cart td .input { max-width: 140px; }
+}
+
+/* W49 Tìm xe / Tìm phụ tùng trên điện thoại: mỗi nhóm lọc một hàng ngang, vuốt ngang để xem thêm (không chiếm nhiều dòng). */
+@media (max-width: 760px) {
+  .find-row { flex-direction: row; align-items: center; gap: var(--s-2); }
+  .find-label { min-width: 56px; padding-top: 0; font-size: var(--fs-caption); }
+  .find-row .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .find-row .chips::-webkit-scrollbar { display: none; }
+  .find-row .chip { flex: none; white-space: nowrap; min-height: 36px; }
+  .find-car.card { gap: var(--s-2); }
+  .find-total { padding: var(--s-3) var(--s-4); }
+  .find-total strong { font-size: 26px; }
 }
