@@ -45,13 +45,21 @@ export function PickBar({ step, count, total, label = 'Tổng tiền hàng', onS
 }
 
 /** Đầu màn bước 2 (chỉ hiện trên điện thoại): quay lại chọn hàng, xem hàng trong đơn. */
-export function PayHead({ onBack, count, children }: { onBack: () => void; count: number; children?: ReactNode }) {
+export function PayHead({ onBack, count, due, dueLabel = 'Khách cần trả', children }: { onBack: () => void; count: number; /** Cẩm nang: con số chính của màn thanh toán, to nhất, trên cùng. */ due?: bigint; dueLabel?: string; children?: ReactNode }) {
   return (
     <div className="pay-head">
       <button type="button" className="pay-head__back" onClick={onBack}>
         <ChevronLeft size={22} aria-hidden /> Chọn hàng
       </button>
-      <h2>Thanh toán</h2>
+      {due !== undefined && (
+        <div className="hero pay-hero">
+          <span className="hero-label">{dueLabel}</span>
+          <span className="hero-num">
+            {fmtMoney(due.toString()).replace(/\s*₫$/, '')}
+            <span className="hero-unit">₫</span>
+          </span>
+        </div>
+      )}
       {children && (
         <details className="pay-head__items">
           <summary>Xem hàng trong đơn ({count})</summary>

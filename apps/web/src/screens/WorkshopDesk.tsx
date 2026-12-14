@@ -359,7 +359,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
         </div>
 
         <aside className="sale-pay card">
-          <PayHead onBack={() => setStep('pick')} count={lines.length}>
+          <PayHead onBack={() => setStep('pick')} count={lines.length} due={total}>
             {lines.map((l) => (
               <PayItem key={l.item.id} name={`${l.item.name}${l.payType === 'warranty' ? ' (bảo hành)' : ''}`} qty={l.qty} amount={l.payType === 'customer' ? amountOf(l) : 0n} />
             ))}

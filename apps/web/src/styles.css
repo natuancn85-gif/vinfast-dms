@@ -929,3 +929,17 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .m-hide, .modal .kv-row:has(input:disabled[placeholder^='Mã tự']) { display: none !important; }
   input[type='date'].input, .input[type='date'] { display: block; width: 100%; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; }
 }
+
+/* ===== W49 rà theo cẩm nang giao diện (docs/cam-nang-giao-dien.md) — điện thoại =====
+   Tầng bằng màu nền, không bóng; không thẻ lồng thẻ; một con số chính; không nhãn nhỏ thừa. */
+.pick-bar__count { border: 0; background: var(--accent-soft); }
+.fold-icon { background: var(--accent-soft); }
+@media (max-width: 760px) {
+  .pick-bar, .m-actbar, .sale-pay .pay-actions.m-actbar, .m-tabs { box-shadow: none; }
+  .fold-label { display: none; }
+  .pay-hero { padding: var(--s-2) 0 var(--s-1); }
+  .sale-pay .pay-total, .sale-pay > .pay-cust, .sale-pay > .row.small.muted { display: none; }
+  .pay-head__items { padding: var(--s-3) 0; border-radius: 0; background: none; border-bottom: 1px solid var(--separator); }
+  .sale-pay .bank-row { padding: 0; border-radius: 0; background: none; }
+  .sale-pay .vietqr { padding: 0; background: none; }
+}

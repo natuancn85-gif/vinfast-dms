@@ -729,7 +729,7 @@ export function NewVehicleSale() {
   const saveTemp = () => {
     const name = cust?.name ?? (adding ? draft.name : '') ?? '';
     const what = car ? `${modelOf(car)} ${carInfo(car).color}`.trim() : extras.map((r) => r.item.name).slice(0, 2).join(', ');
-    saveDraft<SaleSnap>({ ...(draftId ? { id: draftId } : {}), branchId: branch?.branchId ?? '', title: [name || 'Khách lẻ', what].filter(Boolean).join(' · '), total: total.toString(), count: itemCount, data: snap() });
+    saveDraft<SaleSnap>({ ...(draftId ? { id: draftId } : {}), branchId: branch?.branchId ?? '', title: what ? `${name || 'Khách lẻ'}: ${what}` : name || 'Khách lẻ', total: total.toString(), count: itemCount, data: snap() });
     reset();
     setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]);
     setDone('Đã lưu tạm đơn. Mở lại ở nút "Đơn lưu tạm".');
@@ -909,9 +909,10 @@ export function NewVehicleSale() {
                 <div className="glist-main">
                   <strong>{d.title}</strong>
                   <span className="glist-sub">
-                    {fmtDateTime(d.at)} · {d.count} món · {fmtMoney(d.total)}
+                    {d.count} món, lưu {fmtDateTime(d.at)}
                   </span>
                 </div>
+                <span className="glist-value">{fmtMoney(d.total)}</span>
                 <Button kind="danger" onClick={() => dropDraft(d.id)}>
                   Xóa
                 </Button>
@@ -932,7 +933,7 @@ export function NewVehicleSale() {
           </Fold>
 
           {!partsOnly && (
-          <Fold title="Xe" icon={<Bike size={20} aria-hidden />} summary={car ? `${modelOf(car)} · ${carInfo(car).color || color || 'chưa rõ màu'}${vin ? ` · …${vin.slice(-6)}` : ''}` : 'Chọn loại xe, màu, số khung'} open={openCar} onToggle={() => setOpenCar((o) => !o)}>
+          <Fold title="Xe" icon={<Bike size={20} aria-hidden />} summary={car ? `${modelOf(car)} màu ${carInfo(car).color || color || 'chưa rõ'}${vin ? `, khung …${vin.slice(-6)}` : ''}` : 'Chọn loại xe, màu, số khung'} open={openCar} onToggle={() => setOpenCar((o) => !o)}>
             <div className="row fold-title">
               <h2 style={{ flex: 1 }}>Xe</h2>
               {(model || color || vin) && (
@@ -1104,8 +1105,8 @@ export function NewVehicleSale() {
         </div>
 
         <aside className="sale-pay card">
-          <PayHead onBack={() => setStep('pick')} count={itemCount + giftRows.length}>
-            {car && <PayItem name={`${modelOf(car)} · ${carInfo(car).color || 'chưa rõ màu'}${vin ? ` · ${vin}` : ''}`} amount={carPrice} />}
+          <PayHead onBack={() => setStep('pick')} count={itemCount + giftRows.length} due={total} dueLabel={car ? 'Thành tiền' : 'Khách cần trả'}>
+            {car && <PayItem name={`${modelOf(car)} màu ${carInfo(car).color || 'chưa rõ'}${vin ? `, khung ${vin}` : ''}`} amount={carPrice} />}
             {buy && battery && <PayItem name={battery.name} amount={batPrice} />}
             {extras.map((r) => (
               <PayItem key={r.item.id} name={r.item.name} qty={r.qty} amount={lineAmount(r)} />
@@ -1150,13 +1151,16 @@ export function NewVehicleSale() {
                   <td className="num">{fmtMoney(batPrice.toString())}</td>
                 </tr>
               )}
-              <tr>
-                <td>
-                  {car ? 'Hàng bán kèm' : 'Tiền hàng'}
-                  {extras.length ? ` (${extras.length})` : ''}
-                </td>
-                <td className="num">{fmtMoney(extrasGross.toString())}</td>
-              </tr>
+              {/* Cẩm nang: bán đồ thì "Tiền hàng" trùng "Tổng tiền hàng", bỏ. */}
+              {car && (
+                <tr>
+                  <td>
+                    Hàng bán kèm
+                    {extras.length ? ` (${extras.length})` : ''}
+                  </td>
+                  <td className="num">{fmtMoney(extrasGross.toString())}</td>
+                </tr>
+              )}
               {giftRows.length > 0 && (
                 <tr>
                   <td>Quà tặng ({giftRows.reduce((a, r) => a + (Number(r.qty) || 0), 0)} món)</td>
