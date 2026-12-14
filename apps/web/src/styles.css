@@ -892,3 +892,18 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .w-body:has(.m-actbar) { padding-bottom: calc(var(--m-tabs-h) + 88px + env(safe-area-inset-bottom)); }
   .w-body:has(.pick-bar) { padding-bottom: calc(var(--m-tabs-h) + 128px + env(safe-area-inset-bottom)); }
 }
+
+/* ===== W49 màn làm việc toàn màn hình + bỏ chú thích trên điện thoại (anh dặn, như KiotViet) ===== */
+.page-close { display: none; }
+@media (max-width: 760px) {
+  /* Màn làm việc (bán hàng, lập phiếu…): ẩn thanh trên + thanh 5 nút, nút X góc trên về màn chính. */
+  .w-app--task { --m-tabs-h: 0px; }
+  .w-app--task .w-head, .w-app--task .m-tabs, .w-app--task .m-sheet { display: none; }
+  .w-app--task .w-body .page-head { padding-top: calc(var(--s-3) + env(safe-area-inset-top)); }
+  .w-app--task .page-close { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; margin-left: calc(-1 * var(--s-2)); border: 0; border-radius: var(--r-pill); background: none; color: var(--text); cursor: pointer; }
+  .w-app--task .page-head h1 { font-size: 20px; }
+  .w-app--task .m-dup { display: none; }
+  .w-app--task .page:has(.sale-grid.step-pay) .page-close { display: none; }
+  /* Bỏ chú thích, câu hướng dẫn: giao diện gọn (vẫn giữ cảnh báo, lỗi, kết quả). */
+  .w-body p.small.muted:not([role]), .w-body p.muted.small:not([role]), .w-body .field-hint { display: none; }
+}

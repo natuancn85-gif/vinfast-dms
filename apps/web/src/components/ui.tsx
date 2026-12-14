@@ -2,11 +2,13 @@
 import { vi } from '@vin/shared';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import type { ApiError } from '../lib/api';
+import { TaskClose } from './TaskClose';
 
 export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return (
     <section className="page">
       <header className="page-head">
+        <TaskClose />
         <h1>{title}</h1>
         {actions && <div className="page-actions">{actions}</div>}
       </header>

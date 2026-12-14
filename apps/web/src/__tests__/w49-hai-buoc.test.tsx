@@ -62,3 +62,11 @@ describe('W49: thẻ cách trả', () => {
     expect(screen.getByTestId('v').textContent).toBe('[{"method":"cash","amount":"850000"}]');
   });
 });
+
+describe('W49: màn làm việc toàn màn hình (ẩn thanh dưới, có nút X)', () => {
+  it('nhận đúng màn làm việc', async () => {
+    const { isTaskPath } = await import('../lib/task-mode');
+    for (const p of ['/sales/vehicles/new', '/sales/vehicles/new?vin=X', '/workshop/new/bao-hanh', '/receiving/new', '/transfers/new', '/stock-out/internal/new', '/purchasing/new', '/pos', '/money/thu', '/counts/abc']) expect(isTaskPath(p)).toBe(true);
+    for (const p of ['/', '/dashboard', '/find-car', '/customers', '/receiving', '/counts', '/money', '/sales/vehicles/abc']) expect(isTaskPath(p)).toBe(false);
+  });
+});

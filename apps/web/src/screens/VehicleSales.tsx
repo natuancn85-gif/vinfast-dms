@@ -25,6 +25,7 @@ import { Modal } from '../components/Modal';
 import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
 import { Bike, UserRound } from 'lucide-react';
 import { listDrafts, removeDraft, saveDraft, type SaleDraft } from '../lib/sale-drafts';
+import { setLeaveGuard } from '../lib/task-mode';
 import type { CatalogItem } from './Pos';
 
 export interface VehicleSale {
@@ -743,6 +744,10 @@ export function NewVehicleSale() {
     setDone(null);
   };
   const dropDraft = (id: string) => (removeDraft(id), setDrafts(listDrafts(branch?.branchId) as SaleDraft<SaleSnap>[]));
+  // W49: bấm X (điện thoại) khi đơn dở thì hỏi Lưu tạm, như KiotViet.
+  const guardRef = useRef({ hasCart, saveTemp });
+  guardRef.current = { hasCart, saveTemp };
+  useEffect(() => setLeaveGuard({ dirty: () => guardRef.current.hasCart, save: () => guardRef.current.saveTemp() }), []);
   const goPay = () => {
     // Bán đồ: vào màn thanh toán điền sẵn khách trả đủ tiền mặt (như KiotViet), sửa lại được.
     if (!car && pays.length === 0 && total > 0n) setPays([{ method: 'cash', amount: total.toString() }]);

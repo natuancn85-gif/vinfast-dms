@@ -86,10 +86,11 @@ function Head({ tab, setTab, children }: { tab: Tab; setTab: (t: Tab) => void; c
   return (
     <>
       <div className="row">
-        <Link to="/receiving" aria-label="Quay lại danh sách">
+        {/* W49: điện thoại đã có nút X + tiêu đề ở trên: ẩn bản trùng (m-dup). */}
+        <Link to="/receiving" aria-label="Quay lại danh sách" className="m-dup">
           ←
         </Link>
-        <strong>Nhập hàng</strong>
+        <strong className="m-dup">Nhập hàng</strong>
         <div className="chips" style={{ margin: 0 }}>
           {TABS.map(([k, l]) => (
             <button key={k} type="button" className={`chip${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>

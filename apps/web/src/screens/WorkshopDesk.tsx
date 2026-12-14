@@ -9,6 +9,7 @@ import { AskApproval } from '../components/AskApproval';
 import { customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { MoneyInput, missingRef, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
+import { setLeaveGuard } from '../lib/task-mode';
 import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
 import { UserRound } from 'lucide-react';
 import { Button, DataTable, ErrorBox, Field, Input, Notice, Page, Select, Textarea } from '../components/ui';
@@ -158,6 +159,9 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
     setKey(crypto.randomUUID());
     setStep('pick');
   };
+  const dirtyRef = useRef(false);
+  dirtyRef.current = !!rec || lines.length > 0;
+  useEffect(() => setLeaveGuard({ dirty: () => dirtyRef.current }), []);
   const goPay = () => {
     if (pays.length === 0 && total > 0n) setPays([{ method: 'cash', amount: total.toString() }]);
     setStep('pay');
@@ -224,7 +228,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
       }
     >
       <div className="row">
-        <Link to="/workshop">← Danh sách sửa chữa, bảo hành</Link>
+        <Link to="/workshop" className="m-dup">← Danh sách sửa chữa, bảo hành</Link>
       </div>
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}

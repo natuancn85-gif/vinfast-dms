@@ -1,4 +1,5 @@
 import { scrollToTop } from './lib/scroll';
+import { isTaskPath, setHomePath } from './lib/task-mode';
 import { Staff, StaffRoles } from './screens/Staff';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BookLock, History } from './screens/Settings';
@@ -358,12 +359,15 @@ export function App() {
   useEffect(() => startTableLabels(), []);
   // W49: khung app cố định trên điện thoại: sang màn khác thì phần giữa về đầu.
   useEffect(() => scrollToTop(), [path]);
+  useEffect(() => {
+    if (!isTaskPath(path)) setHomePath(path);
+  }, [path]);
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;
   if (!s.branch) return <BranchPicker />;
   return (
-    <div className="shell w-app w-app--top">
+    <div className={`shell w-app w-app--top${isTaskPath(path) ? ' w-app--task' : ''}`}>
       <div className="w-head">
         <header className="topbar">
           <button type="button" className="icon-btn nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>

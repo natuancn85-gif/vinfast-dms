@@ -92,7 +92,7 @@ export function Counts({ mode }: { mode?: 'new' } = {}) {
     return (
       <Page title="Kiểm kho">
         <div className="row">
-          <Link to="/counts">← Danh sách phiếu kiểm kho</Link>
+          <Link to="/counts" className="m-dup">← Danh sách phiếu kiểm kho</Link>
         </div>
       <div className="card stack">
         <h2>Tạo phiếu kiểm kho</h2>
