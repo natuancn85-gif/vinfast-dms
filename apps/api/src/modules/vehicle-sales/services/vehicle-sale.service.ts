@@ -462,8 +462,10 @@ export async function deliverVehicleSale(
           .from(warehouses)
           .where(eq(warehouses.branchId, s.branchId));
         const order = whs.filter((w) => w.kind !== 'in_transit' && w.kind !== 'scrap').sort((a, b) => Number(b.id === at.warehouseId) - Number(a.id === at.warehouseId) || Number(b.kind === 'main') - Number(a.kind === 'main') || a.id.localeCompare(b.id));
+        // Kiểm tra 14/12 (vòng 17, lỗi 1): khóa tồn pin ở mọi kho theo MỘT thứ tự cố định (id kho) trước khi chọn kho, để hai đơn giao
+        // cùng lúc (xe ở hai kho khác nhau) không khóa chéo nhau rồi bị CSDL hủy một lệnh.
+        for (const w of [...order].sort((a, b) => a.id.localeCompare(b.id))) await lockStocks(tx, w.id, [s.batteryProductCode]);
         for (const w of order) {
-          await lockStocks(tx, w.id, [s.batteryProductCode]);
           const taken = extraStock.filter((l) => !l.serial && l.warehouseId === w.id && l.productCode === s.batteryProductCode).reduce((a, l) => a.plus(l.qty), new Decimal(0));
           if ((await qtyIn(tx, w.id, s.batteryProductCode)).plus(taken).lt(1)) continue;
           const r = await issueLines(tx, w.id, s.batteryProductCode, new Decimal(1));
