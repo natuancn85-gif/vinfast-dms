@@ -18,6 +18,14 @@ export function cleanScan(raw: string, mode: ScanMode): { value: string; error?:
 
 type Stopper = () => void;
 
+/** Lý do không mở được camera, nói rõ để nhân viên tự xử lý (W44: chạy cả khi cài PWA trên iPhone/Android). */
+export function cameraError(e: unknown, secure: boolean = window.isSecureContext): string {
+  if (!secure || !navigator.mediaDevices?.getUserMedia) return vi.scan.cameraNeedsHttps;
+  const name = (e as { name?: string } | null)?.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') return vi.scan.cameraDenied;
+  return vi.scan.noCamera;
+}
+
 async function startCamera(video: HTMLVideoElement, onText: (t: string) => void): Promise<Stopper> {
   const BD = (window as unknown as { BarcodeDetector?: new (o?: unknown) => { detect: (v: HTMLVideoElement) => Promise<{ rawValue: string }[]> } }).BarcodeDetector;
   if (BD) {
@@ -95,8 +103,8 @@ export function ScanInput({
         if (cancelled) stop();
         else stopRef.current = stop;
       })
-      .catch(() => {
-        setErr(vi.scan.noCamera);
+      .catch((e: unknown) => {
+        setErr(cameraError(e));
         setCam(false);
       });
     return () => {

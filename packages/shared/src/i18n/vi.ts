@@ -50,7 +50,17 @@ export const vi = {
     stop: 'Tắt camera',
     manual: 'Gõ hoặc dán mã rồi bấm Enter',
     noCamera: 'Không mở được camera. Gõ mã bằng tay ở ô bên dưới.',
+    cameraNeedsHttps: 'Camera chỉ chạy khi mở phần mềm bằng địa chỉ https://. Gõ mã bằng tay ở ô bên dưới.',
+    cameraDenied:
+      'Chưa cho phép dùng camera. Android: bấm biểu tượng ổ khóa/cài đặt trang → Camera → Cho phép. iPhone: Cài đặt → Safari → Camera → Cho phép, rồi mở lại.',
     vinInvalid: 'Số khung phải đủ 17 ký tự (chữ và số, không có I, O, Q).',
+  },
+  install: {
+    title: 'Cài phần mềm lên điện thoại',
+    android: 'Bấm "Cài đặt" để có biểu tượng trên màn hình chính, mở như ứng dụng.',
+    androidBtn: 'Cài đặt',
+    ios: 'Trên iPhone: bấm nút Chia sẻ (ô vuông có mũi tên lên) ở Safari → "Thêm vào MH chính" → "Thêm".',
+    later: 'Để sau',
   },
   paste: {
     hint: 'Trên DMS: bôi đen cả bảng (kể cả dòng tiêu đề), bấm Ctrl+C, rồi dán vào đây.',

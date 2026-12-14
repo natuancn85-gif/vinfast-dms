@@ -38,6 +38,7 @@ import { Customers } from './screens/Customers';
 import { Invoices } from './screens/Invoices';
 import { BankAccounts } from './screens/BankAccounts';
 import { Login } from './screens/Login';
+import { InstallApp } from './components/InstallApp';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
 import { Opening } from './screens/Opening';
 import { Products } from './screens/Products';
@@ -370,6 +371,7 @@ export function App() {
             {queue.some((c) => c.error) ? ' (có lệnh bị từ chối, bấm để xem)' : ''}
           </Link>
         )}
+        <InstallApp />
         <main>
           <ErrorBoundary resetKey={path}>
             <Screen path={path} />

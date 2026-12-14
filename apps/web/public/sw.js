@@ -1,8 +1,10 @@
-// Service worker tối giản: giữ khung ứng dụng để mở được khi mạng chập chờn.
+// Service worker tối giản (W44 PWA): giữ khung ứng dụng để cài lên điện thoại và mở được khi mạng chập chờn.
 // KHÔNG lưu đệm /api (dữ liệu luôn lấy mới; lệnh ghi chờ mạng nằm ở hàng đợi trong ứng dụng).
-const CACHE = 'vin-web-v2';
+// Đổi CACHE khi đổi danh sách tệp lưu sẵn bên dưới.
+const CACHE = 'vin-web-v3';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/apple-touch-icon.png'];
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/index.html', '/manifest.webmanifest', '/icon.svg'])));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
@@ -16,7 +18,18 @@ self.addEventListener('fetch', (e) => {
   if (e.request.mode === 'navigate') {
     // Trang bán hàng cho khách (/shop) không dùng khung nội bộ khi mất mạng.
     if (url.pathname.startsWith('/shop')) return;
-    e.respondWith(fetch(e.request).catch(() => caches.match('/index.html')));
+    e.respondWith(
+      fetch(e.request)
+        .then((res) => {
+          // Lưu bản index.html mới nhất (trỏ tới đúng tệp /assets/ của bản dựng hiện tại) để lần mất mạng sau mở được.
+          if (res.ok && (url.pathname === '/' || url.pathname === '/index.html')) {
+            const copy = res.clone();
+            void caches.open(CACHE).then((c) => c.put('/index.html', copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match('/index.html')),
+    );
     return;
   }
   e.respondWith(
@@ -26,7 +39,7 @@ self.addEventListener('fetch', (e) => {
         fetch(e.request).then((res) => {
           if (res.ok && url.pathname.startsWith('/assets/')) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(e.request, copy));
+            void caches.open(CACHE).then((c) => c.put(e.request, copy));
           }
           return res;
         }),

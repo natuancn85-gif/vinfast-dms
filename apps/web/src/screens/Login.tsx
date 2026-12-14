@@ -1,5 +1,6 @@
 import { vi } from '@vin/shared';
 import { useState } from 'react';
+import { InstallApp } from '../components/InstallApp';
 import { Button, ErrorBox, Field, Input } from '../components/ui';
 import { useSession } from '../lib/session';
 
@@ -36,6 +37,7 @@ export function Login() {
       <Button type="submit" busy={busy}>
         {vi.auth.submit}
       </Button>
+      <InstallApp />
     </form>
   );
 }
