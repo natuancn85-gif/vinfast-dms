@@ -42,7 +42,7 @@ const CODE = `HN-E2E-${String(Date.now()).slice(-6)}`;
     // 2. Tìm, bấm dòng → Chỉnh sửa → giá mới 160.000.
     await p.getByLabel('Tìm hàng hóa').fill(CODE);
     await p.locator('tr', { hasText: CODE }).first().click();
-    await p.getByRole('button', { name: '✎ Chỉnh sửa' }).click();
+    await p.getByRole('button', { name: 'Chỉnh sửa' }).click();
     const ed = p.getByTestId('catalog-edit');
     await ed.getByText(/150\.000/).first().waitFor();
     await ed.getByLabel('Giá mới (đ)').fill('160000');

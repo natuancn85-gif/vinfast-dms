@@ -10,6 +10,7 @@ Bộ kế hoạch nằm ở thư mục dự án `/mnt/project-files/vin-dms/ke-h
 Khi mâu thuẫn: lời anh mới nhất > 06 > 00 + thẻ Quy chuẩn > tài liệu khung cũ.
 **Việc vượt ngưỡng** (W9, W10): dùng `requireApproval` (modules/approvals), không tự viết `canApprove` mới; nút duyệt mới gọi `assertApproveLevel` (vượt `APPROVAL_LEVELS` thì chủ đại lý); chuyển khoản luôn có `bankRef`; thu tiền nhận cả `deposit` (trừ tiền cọc) qua `depositLines` / `tillRows`.
 **Xong mỗi phần**: chạy `scripts/doc-cho-ai.sh /mnt/project-files/vin-dms/doc-cho-ai /mnt/project-files/vin-dms/KIEM-TRA.md` và gửi anh `tat-ca.txt` + các `phan-NN.txt` (≤120KB mỗi phần, gửi AI lần lượt) + `muc-luc.txt` (anh dặn).
+**Giao diện (W48, anh dặn)**: mọi màn hình làm theo `docs/cam-nang-giao-dien.md` (đọc trước khi viết giao diện) và bảng token `docs/giao-dien/bang-token.md`; màu, cỡ chữ, khoảng cách chỉ dùng biến ở đầu `apps/web/src/styles.css`, icon chỉ dùng `lucide-react`.
 Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `docs/khac-file-06.md` (DMS thật khác 06).
 
 ## 2. Luật cứng (00 mục 5, tóm tắt)
@@ -140,6 +141,7 @@ Phiếu kho nhiều dòng mở **trang riêng** (chưa phải khung nổi): `Rec
 ### 3.4 Mảnh dùng chung (đừng viết lại)
 
 - `components/ListKit.tsx` (W31, khuôn mọi danh sách): `ListLayout` (lọc trái, tìm + nút trên), `SearchBar`, `FilterGroup`, `CheckList`, `ChipPick`, `TimeFilter` + `inTime`, `usePager` (chia trang), `matchText` / `fold` (tìm không dấu).
+- W48 lớp CSS mới: `hero` / `hero-num` / `hero-unit` / `hero-ctx` (con số chính), `glist` / `glist-row` / `glist-icon` / `glist-main` / `glist-sub` / `glist-value` (danh sách nhóm), `seg` / `seg__btn` (chọn đoạn); `moneyParts()` trong `lib/format.ts` (359,9 triệu ₫). Mỗi màn đúng một `Button` mặc định (đặc), còn lại `kind="secondary"` / `"ghost"`; xóa, hủy dùng `kind="danger"` (chữ đỏ).
 - `components/ui.tsx`: `Page`, `Button`, `Field`, `Input`, `Select`, `Textarea`, `ErrorBox`, `Notice`, `Loading`, `Empty`, `DataTable`.
 - `components/`: `Payments` (tiền mặt + nhiều tài khoản CK), `CustomerPicker`, `ItemSearch`, `ScanInput` (quét mã/số khung), `Photos`, `Docs`, `CopySheet`, `PasteTable`, `AskApproval`/`ApprovalCard` (xin duyệt khi API trả 403 kèm `approval`), `CancelDoc` (W45: ô lý do + nút hủy phiếu nhập / phiếu xuất trong dòng chi tiết).
 - `lib/`: `useApi(path, query)` đọc, tự tải lại khi đổi chi nhánh; `useCommand(path, {idempotent:true})` ghi chứng từ; `api()` tự gắn token, `X-Branch-Id`, `Idempotency-Key`; `fmtMoney`, `fmtDate`; `useWarehouses`, `whLabel`; `useSession().can('quyền')`.

@@ -2,6 +2,7 @@
  * Chụp / chọn ảnh, thu nhỏ trên máy (cạnh dài 1600px, JPEG) rồi tải lên `POST /photos` → chuỗi `photo:<id>`.
  * Xem lại ảnh: tải kèm token (thẻ <img> không gửi được token) rồi hiện bằng URL tạm.
  */
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { ErrorBox } from './ui';
@@ -75,7 +76,7 @@ export function PhotoInput({ value, onChange, max = 10, label = 'Chụp ảnh' }
           <span key={p} className="thumb-wrap">
             <PhotoThumb photo={p} />
             <button type="button" className="thumb-x" aria-label="Bỏ ảnh" onClick={() => onChange(value.filter((x) => x !== p))}>
-              ✕
+              <X size={18} strokeWidth={2} aria-hidden />
             </button>
           </span>
         ))}

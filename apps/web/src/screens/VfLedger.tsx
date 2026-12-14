@@ -2,6 +2,7 @@
  * Công nợ VinFast (T12A, T13): bảng tiền VinFast còn nợ, khoản còn mở, chờ ghi sổ (bảo hành, GSM đã duyệt),
  * ghi tiền VinFast trả / trả VinFast / bù trừ, sổ theo kỳ (tải Excel), dán bảng đối soát công nợ từ DMS.
  */
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { copyText } from '../components/CopySheet';
 import { MoneyInput } from '../components/Payments';
@@ -218,7 +219,7 @@ function PaymentForm({ preset, onDone, onClose }: { preset: OpenItem[]; onDone: 
                     </td>
                     <td>
                       <Button kind="ghost" aria-label="Bỏ dòng" onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-                        ✕
+                        <X size={18} strokeWidth={2} aria-hidden />
                       </Button>
                     </td>
                   </tr>

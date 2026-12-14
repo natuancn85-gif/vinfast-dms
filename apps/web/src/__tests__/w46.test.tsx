@@ -54,7 +54,9 @@ describe('W46 lần 2: chi nhánh, quyền bán, màu chữ', () => {
     expect(sellCheck({ branchId: 'C', branchName: 'C' }, 'A', mine).ok).toBe(false);
   });
   it('tên màu tô đúng màu', () => {
-    expect(colorOf('Đen nhám (Black Matt)')?.text).toBe('#111111');
+    // W48: chữ màu đen dùng màu chữ chính (đen ở giao diện sáng, trắng ở giao diện tối), chấm màu vẫn đen.
+    expect(colorOf('Đen nhám (Black Matt)')?.text).toBeUndefined();
+    expect(colorOf('Đen nhám (Black Matt)')?.dot).toBe('#111111');
     expect(colorOf('Đỏ (Red Candytone)')?.text).toBe('#c62828');
     expect(colorOf('Xanh lá (Marble Green)')?.text).toBe('#2e7d32');
     expect(colorOf('Xanh dương')?.text).toBe('#1565c0');

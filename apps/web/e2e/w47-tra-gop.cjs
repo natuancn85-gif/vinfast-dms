@@ -59,11 +59,12 @@ const FC = `Tài chính Giả ${tail}`;
       await p.getByLabel(/^Điện thoại/).fill(`090${i}${tail}`);
       await p.getByLabel(/^Số CCCD/).fill(`00109${i}${tail}`);
       await p.getByRole('button', { name: 'Xong' }).click();
-      const vinBox = p.getByLabel(/^Số khung/);
-      await vinBox.locator('option').nth(1).waitFor({ state: 'attached' });
-      const vin = await vinBox.locator('option').nth(1).getAttribute('value');
+      // W46 (PR 53): ô Số khung là ô gõ có danh sách gợi ý (datalist #so-khung), không còn là ô chọn.
+      const vinOpt = p.locator('#so-khung option').nth(i);
+      await vinOpt.waitFor({ state: 'attached' });
+      const vin = await vinOpt.getAttribute('value');
       vins.push(vin);
-      await vinBox.selectOption(vin);
+      await p.getByLabel('Số khung', { exact: true }).fill(vin);
       const sum = p.getByText('Thành tiền', { exact: true }).locator('..');
       await sum.waitFor();
       const total = Number((await sum.innerText()).replace(/\D/g, ''));

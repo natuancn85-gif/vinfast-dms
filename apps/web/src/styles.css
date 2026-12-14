@@ -115,6 +115,7 @@ a:hover { text-decoration: underline; }
 ::placeholder { color: var(--text-3); opacity: 1; }
 hr { border: 0; border-top: 1px solid var(--separator); margin: var(--s-4) 0; }
 details > summary { cursor: pointer; color: var(--accent); min-height: 32px; }
+details > summary.danger { color: var(--negative); }
 pre, code { font-family: var(--font); }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -539,7 +540,7 @@ a.kpi:hover { text-decoration: none; }
 .car-color__dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3); flex: none; }
 .chip.on .car-color { color: inherit !important; }
 .chip.on .car-color__dot { box-shadow: 0 0 0 1.5px #fff; }
-@media (prefers-color-scheme: dark) { .car-color { filter: brightness(1.6) saturate(0.85); } .car-color__dot { filter: none; } }
+@media (prefers-color-scheme: dark) { .car-color { filter: brightness(1.5); } }
 
 /* Tìm xe (W46). */
 .find-car .input[aria-label='Tìm xe'] { min-height: 48px; }

@@ -4,7 +4,8 @@
  */
 const RULES: [RegExp, string, boolean?][] = [
   [/trắng|white|pearl/i, '#ffffff', true],
-  [/đen|black|matt?e? black/i, '#111111'],
+  // W48: đen dùng màu chữ chính (đen ở giao diện sáng, trắng ở giao diện tối) để không mất chữ trên nền tối.
+  [/đen|black|matt?e? black/i, '#111111', true],
   [/đỏ|red|candy/i, '#c62828'],
   [/xanh dương|xanh da trời|xanh lam|blue|navy|cyan/i, '#1565c0'],
   [/xanh|green|olive|mint/i, '#2e7d32'],

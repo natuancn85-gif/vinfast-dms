@@ -6,6 +6,7 @@
  * Bố cục theo màn Hóa đơn KiotViet / kiot-dvnn: cột lọc bên trái (thời gian, loại, trạng thái, hình thức trả, tài khoản nhận,
  * người bán), ô tìm chung + tìm nâng cao (mã hóa đơn, khách, hàng, số khung / biển số, mã giao dịch), dòng tổng, bảng hóa đơn.
  */
+import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { hasPermission } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Page, Select } from '../components/ui';
@@ -393,7 +394,7 @@ export function Invoices() {
         <div>
           <div className="row" style={{ position: 'relative' }}>
             <div className="inv-search">
-              <span aria-hidden>⌕</span>
+              <Search size={18} strokeWidth={1.75} aria-hidden />
               <input
                 aria-label="Tìm hóa đơn"
                 placeholder="Theo mã hóa đơn, mã KH, tên / SĐT / CCCD khách, hàng, số khung, biển số, mã giao dịch, số tiền…"
@@ -402,7 +403,7 @@ export function Invoices() {
                 onKeyDown={enter}
               />
               <button type="button" aria-label="Tìm theo điều kiện" title="Tìm theo điều kiện" className={adv ? 'on' : ''} onClick={() => setAdv((a) => !a)}>
-                ⚙
+                <SlidersHorizontal size={18} strokeWidth={1.75} aria-hidden />
               </button>
             </div>
             <Link to="/sales/vehicles/new" className="btn btn-primary">

@@ -466,7 +466,7 @@ export function ClaimBatch({ id }: { id: string }) {
 
       {b.status !== 'cancelled' && b.status !== 'approved' && (
         <details className="card">
-          <summary>{b.status === 'sent' || b.status === 'rejected' ? 'Mở lại đợt (VF trả về) / hủy đợt' : 'Hủy đợt'}</summary>
+          <summary className="danger">{b.status === 'sent' || b.status === 'rejected' ? 'Mở lại đợt (VF trả về) / hủy đợt' : 'Hủy đợt'}</summary>
           <div className="stack">
             <Textarea placeholder="Lý do (ít nhất 3 chữ)" value={reason} onChange={(e) => setReason(e.target.value)} />
             <div className="row">

@@ -6,6 +6,7 @@
  * chung mọi kho; phiếu chỉ trừ số ở chi nhánh chuyển, cộng ở chi nhánh nhận. Lưu tạm (chưa trừ kho) / Hoàn thành (xuất kho).
  * W28: người giao, người nhận, chứng từ kèm; bên nhận quét nhận (W18/W23: nhận thiếu, nhận tiếp).
  */
+import { Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DocInput, DocLinks } from '../components/Docs';
 import { Queued } from '../components/QueueResult';
@@ -342,10 +343,10 @@ export function Transfers() {
         <div>
           <div className="row">
             <div className="inv-search">
-              <span aria-hidden>⌕</span>
+              <Search size={18} strokeWidth={1.75} aria-hidden />
               <input aria-label="Tìm phiếu chuyển" placeholder="Theo mã phiếu chuyển, mã / tên hàng, số khung, chi nhánh, người giao, ghi chú…" value={text} onChange={(e) => setText(e.target.value)} />
               <button type="button" aria-label="Tìm theo điều kiện" title="Tìm theo điều kiện" className={adv ? 'on' : ''} onClick={() => setAdv((a) => !a)}>
-                ⚙
+                <SlidersHorizontal size={18} strokeWidth={1.75} aria-hidden />
               </button>
             </div>
             {can('transfer.create') && (

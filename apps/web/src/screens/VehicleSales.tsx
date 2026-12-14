@@ -1466,7 +1466,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
 
       {open && can('vehicle_sale.cancel') && (
         <details className="card">
-          <summary>Hủy đơn</summary>
+          <summary className="danger">Hủy đơn</summary>
           <div className="stack">
             <Textarea placeholder="Lý do hủy" value={reason} onChange={(e) => setReason(e.target.value)} />
             <label className="row">
