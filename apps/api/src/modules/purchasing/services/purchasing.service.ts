@@ -109,7 +109,9 @@ export async function createOrder(db: Db, p: { id: string; branchId: string; dto
 }
 
 async function getOrder(q: Q, id: string, branchId: string) {
-  const [o] = await q.select().from(purchaseOrders).where(eq(purchaseOrders.id, id));
+  // Kiểm tra 14/12 (vòng 25, lỗi 1): khóa dòng phiếu đặt: "Tải file đặt" và "Hủy phiếu" bấm cùng lúc thì làm lần lượt
+  // (trước: phiếu vừa hủy bị lần tải file ghi đè lại thành "chờ ghép PO").
+  const [o] = await q.select().from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
   if (!o || o.branchId !== branchId) throw new DomainError('PURCHASE_NOT_FOUND', 'Không tìm thấy phiếu đặt.', 404);
   return o;
 }

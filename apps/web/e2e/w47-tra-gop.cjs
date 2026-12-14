@@ -69,7 +69,8 @@ const FC = `Tài chính Giả ${tail}`;
       const total = Number((await sum.innerText()).replace(/\D/g, ''));
       const down = Math.floor((total * 0.4) / 1000) * 1000;
       await p.getByLabel('Tiền mặt').fill(String(down));
-      await p.getByLabel('Trả góp').check();
+      // W48: ô tròn ẩn dưới nút bầu, người dùng bấm vào chữ.
+      await p.locator('.installment-box label', { hasText: 'Trả góp' }).click();
       await p.getByLabel('Đơn vị trả góp').selectOption({ label: FC });
       await p.getByLabel('Số tiền trả góp').fill(String(total - down));
       await p.getByLabel('Số hợp đồng vay').fill(`HD-GIA-${tail}-${i}`);
