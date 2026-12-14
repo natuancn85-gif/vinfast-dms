@@ -62,3 +62,13 @@ describe('W46 lần 2: chi nhánh, quyền bán, màu chữ', () => {
     expect(colorOf('Chưa rõ màu')).toBeNull();
   });
 });
+
+describe('W46: Tìm phụ tùng', async () => {
+  const { qtyIn } = await import('../screens/FindPart');
+  const p = { productCode: 'GIA-PT-1', name: 'Má phanh giả', kind: 'part', groupName: null, brand: null, location: null, stock: { A: '3', B: '2.5' } };
+  it('tồn theo chi nhánh đang xem, hoặc cộng tất cả', () => {
+    expect(qtyIn(p, 'A').toString()).toBe('3');
+    expect(qtyIn(p, 'C').toString()).toBe('0');
+    expect(qtyIn(p, '').toString()).toBe('5.5');
+  });
+});

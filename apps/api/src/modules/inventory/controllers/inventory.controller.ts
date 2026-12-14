@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Db } from '@vin/db';
+import { branches, type Db } from '@vin/db';
 import { BRANCH_MEMBER, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { DomainError } from '../../../common/domain-error.js';
@@ -12,7 +12,7 @@ import { companyOf } from '../../catalog/index.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { audit, AuthService, type CurrentUser } from '../../platform/index.js';
 import { countDetail, countsDue, decideCount, listCounts, openCount, recordCount, submitCount } from '../services/count.service.js';
-import { companyWarehouses, createWarehouseAll, itemCard, itemStockAll, warehouseTypes, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
+import { companyWarehouses, createWarehouseAll, itemCard, itemStockAll, partsStockAll, warehouseTypes, serialCard, stockCard, warehouseOf, warehouseStock } from '../services/stock.service.js';
 import { branchStock, branchUsers, cancelDraft, completeDraft, createTransfer, listTransfers, receiveTransfer, searchTransfers, tidyWarehouses, transferDetail, updateDraft } from '../services/transfer.service.js';
 import { createStockIssue, listStockIssues } from '../services/stock-issue.service.js';
 
@@ -105,6 +105,15 @@ export class InventoryController {
     const code = String(productCode ?? '').trim();
     if (!code) throw new DomainError('VALIDATION_FAILED', 'Thiếu mã hàng.');
     return itemStockAll(this.db, await companyOf(this.db, req.branchId), code);
+  }
+
+  /** GET /api/v1/inventory/parts-stock — W46: màn Tìm phụ tùng: mọi mã phụ tùng / phụ kiện / hàng ngoài, tồn ở từng chi nhánh, chi nhánh cùng cửa hàng. */
+  @Get('parts-stock')
+  @Can('product.view', 'stock.view')
+  async partsStock(@Req() req: Req) {
+    const companyId = await companyOf(this.db, req.branchId);
+    const list = await this.db.select({ branchId: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId)).orderBy(branches.name);
+    return { branches: list, items: await partsStockAll(this.db, companyId) };
   }
 
   /** GET /api/v1/inventory/serials/:serial — thẻ xe/pin: thông tin DMS, đang ở kho nào, lịch sử. */

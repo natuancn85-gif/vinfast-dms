@@ -60,7 +60,7 @@ export function carRows(items: CarItem[], stock: BranchCar[]): CarRow[] {
 }
 
 /** Đếm theo một khóa, giữ cả giá trị trong danh mục mà đang hết xe (đếm 0); còn xe xếp trước, rồi theo vần. */
-export function countBy(rows: CarRow[], key: (r: CarRow) => string, all: string[] = []): [string, number][] {
+export function countBy<T>(rows: T[], key: (r: T) => string, all: string[] = []): [string, number][] {
   const m = new Map<string, number>(all.map((k) => [k, 0]));
   for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + 1);
   return [...m.entries()].sort((a, b) => Number(b[1] > 0) - Number(a[1] > 0) || a[0].localeCompare(b[0], 'vi'));
@@ -81,7 +81,7 @@ export function sellCheck(
   return car.branchId === current ? { ok: true } : { ok: true, switchTo: car.branchId };
 }
 
-function Chips({ label, all, options, value, onChange, show = (k) => k }: { label: string; all: string; options: [string, number][]; value: string; onChange: (v: string) => void; show?: (k: string) => ReactNode }) {
+export function Chips({ label, all, options, value, onChange, show = (k) => k }: { label: string; all: string; options: [string, number][]; value: string; onChange: (v: string) => void; show?: (k: string) => ReactNode }) {
   const total = options.reduce((s, [, n]) => s + n, 0);
   return (
     <div className="find-row">

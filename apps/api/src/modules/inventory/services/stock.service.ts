@@ -306,3 +306,24 @@ export async function itemStockAll(q: Q, companyId: string, productCode: string)
   }
   return [...out.values()];
 }
+
+/**
+ * W46 (anh dặn): màn Tìm phụ tùng, giống Tìm xe. Mỗi mã phụ tùng / phụ kiện / hàng ngoài đang bán của công ty,
+ * kèm tồn ở từng chi nhánh (mọi kho trừ Đang chuyển và Kho hủy). Không giá vốn, không giá trị.
+ */
+export async function partsStockAll(q: Q, companyId: string) {
+  const r = await q.execute<{ code: string; name: string; kind: string; grp: string | null; brand: string | null; location: string | null; stock: Record<string, string> | null }>(sql`
+    with s as (
+      select w.branch_id, sl.product_code, sum(sl.qty) qty
+      from stock_ledger sl join warehouses w on w.id = sl.warehouse_id join branches b on b.id = w.branch_id
+      where b.company_id = ${companyId} and w.kind not in ('in_transit', 'scrap') and sl.item_kind in ('part', 'accessory', 'external')
+      group by w.branch_id, sl.product_code
+      having sum(sl.qty) <> 0
+    )
+    select i.product_code code, i.name, i.kind, i.group_name grp, i.brand, i.location,
+      (select jsonb_object_agg(s.branch_id, s.qty::text) from s where s.product_code = i.product_code) stock
+    from items i
+    where i.company_id = ${companyId} and i.active and i.kind in ('part', 'accessory', 'external')
+    order by i.product_code`);
+  return r.rows.map((x) => ({ productCode: x.code, name: x.name, kind: x.kind, groupName: x.grp, brand: x.brand, location: x.location, stock: Object.fromEntries(Object.entries(x.stock ?? {}).map(([k, v]) => [k, new Decimal(v).toString()])) }));
+}

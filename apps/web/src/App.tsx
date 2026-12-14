@@ -24,6 +24,7 @@ import { OnlineLeads } from './screens/OnlineLeads';
 import { Pos } from './screens/Pos';
 import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
 import { FindCar } from './screens/FindCar';
+import { FindPart } from './screens/FindPart';
 import { RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
 import { WorkshopDesk } from './screens/WorkshopDesk';
 import { Warranty, WarrantyClaim } from './screens/Warranty';
@@ -119,6 +120,7 @@ export const ROUTES: {
   },
   // W46 (anh dặn): menu riêng Tìm xe.
   { pattern: '/find-car', perm: 'vehicle_sale.view', render: () => <FindCar /> },
+  { pattern: '/find-part', perm: ['product.view', 'stock.view'], render: () => <FindPart /> },
   { pattern: '/pos', perm: 'invoice.create', render: () => <Pos /> },
   { pattern: '/cash', perm: 'shift.open', render: () => <Cash /> },
   {
