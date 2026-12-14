@@ -34,6 +34,8 @@ interface Daily {
   bankIn: string;
   bankOut: string;
   newCustomerDebt: string;
+  /** W47: đơn vị trả góp nợ thêm (giao xe trả góp) trừ tiền đã về trong ngày. */
+  newFinanceDebt?: string;
   partsStockValueEndOfDay: string;
 }
 
@@ -140,7 +142,7 @@ function CashBook() {
               Tổng thu <b className="ok">{fmtMoney(sumIn.toString())}</b>
             </span>
             <span>
-              Tổng chi <b className="error">-{fmtMoney(sumOut.toString())}</b>
+              Tổng chi <b className="error">{sumOut > 0n ? '-' : ''}{fmtMoney(sumOut.toString())}</b>
             </span>
             <span>
               Tồn quỹ <b>{fmtMoney(r.data.closing)}</b>
@@ -312,6 +314,7 @@ export function DailyReport() {
             {row('Ngân hàng thu', d.bankIn)}
             {row('Ngân hàng chi', d.bankOut)}
             {row('Khách nợ thêm', d.newCustomerDebt)}
+            {d.newFinanceDebt && d.newFinanceDebt !== '0' && row('Đơn vị trả góp nợ thêm', d.newFinanceDebt)}
             {row('Giá trị tồn phụ tùng cuối ngày', d.partsStockValueEndOfDay)}
           </div>
           <DataTable

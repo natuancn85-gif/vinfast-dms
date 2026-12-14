@@ -206,6 +206,9 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     const row = all.body.rows.find((x: any) => x.id === sale1);
     expect([row.total, row.paid, row.financed]).toEqual(['50000000', '20000000', '30000000']);
     expect(all.body.summary.due).toBe('0');
+    // Vòng 26: báo cáo cuối ngày có dòng đơn vị trả góp nợ thêm (70tr giao xe − 30tr đã về trong ngày).
+    const daily = await call('quanlygia', 'GET', `/reports/daily?day=${today()}`);
+    expect([daily.status, daily.body.newFinanceDebt, daily.body.newCustomerDebt]).toEqual([200, '40000000', '0']);
     const debt = await call('quanlygia', 'GET', '/reports/invoices?methods=debt');
     expect(debt.body.rows.map((x: any) => x.id)).not.toContain(sale1);
     expect(debt.body.rows.map((x: any) => x.id)).not.toContain(sale2);
