@@ -33,8 +33,12 @@ for c in psql pg_dump pg_restore node pnpm caddy openssl git curl; do command -v
 # Người chạy lệnh là quản trị PostgreSQL của Homebrew (vào bằng socket, không mật khẩu).
 sql() { psql -X -v ON_ERROR_STOP=1 -d postgres -tAc "$1"; }
 sql 'select 1' >/dev/null 2>&1 || { echo "Chưa vào được PostgreSQL bằng tài khoản $ME. Bật: sudo brew services start --sudo-service-user=$ME $PG_FORMULA (chờ 10 giây, chạy lại). Lệnh này phải chạy bằng tài khoản đã cài Homebrew."; exit 1; }
-pg_daemon="/Library/LaunchDaemons/homebrew.mxcl.$PG_FORMULA.plist"
-if [ "$(uname)" = "Darwin" ] && [ ! -f "$pg_daemon" ]; then
+# Nhãn launchd của PostgreSQL: Homebrew mới đặt sh.brew.<formula>, bản cũ homebrew.mxcl.<formula>. Dò cả hai.
+pg_label=""
+for l in "sh.brew.$PG_FORMULA" "homebrew.mxcl.$PG_FORMULA"; do
+  [ -f "/Library/LaunchDaemons/$l.plist" ] && { pg_label="$l"; break; }
+done
+if [ "$(uname)" = "Darwin" ] && [ -z "$pg_label" ]; then
   echo "CHÚ Ý: PostgreSQL đang chạy theo kiểu 'chỉ khi $ME đăng nhập' (brew services không sudo). Máy khởi động lại mà chưa ai đăng nhập thì phần mềm không có CSDL."
   echo "       Sửa (một lần):  brew services stop $PG_FORMULA && sudo brew services start --sudo-service-user=$ME $PG_FORMULA"
 fi
@@ -150,7 +154,9 @@ else
     sql "alter system set archive_command = '$want'" >/dev/null
     echo "   Khởi động lại PostgreSQL (khoảng 5 giây; app khác dùng chung PostgreSQL cũng ngắt 5 giây) ..."
     if [ -n "${PG_RESTART_CMD:-}" ]; then eval "$PG_RESTART_CMD"
-    elif [ -f "$pg_daemon" ]; then sudo launchctl kickstart -k "system/homebrew.mxcl.$PG_FORMULA"
+    elif [ -n "$pg_label" ]; then
+      # Chạy ở cấp hệ thống: khởi động lại đúng dịch vụ đó bằng sudo (brew services restart không sudo sẽ sinh thêm dịch vụ thứ hai ở cấp người dùng).
+      sudo launchctl kickstart -k "system/$pg_label"
     else brew services restart "$PG_FORMULA" >/dev/null; fi
     for _ in $(seq 1 30); do sql 'select 1' >/dev/null 2>&1 && break; sleep 1; done
     [ "$(sql 'show archive_mode')" = "on" ] || { echo "   Chưa bật được archive_mode: xem nhật ký PostgreSQL."; exit 1; }
