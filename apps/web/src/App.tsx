@@ -48,7 +48,6 @@ import { StockIssueNew, StockIssues } from './screens/StockIssues';
  * W51 vòng 4 (tiêu chí 5.9): màn ít dùng (cài đặt, nhân viên, claim, công nợ VinFast, in, trợ lý…) tải riêng khi mở,
  * để lần đầu mở app trên điện thoại nhẹ hơn. Màn bán hàng, kho, thu ngân vẫn nằm trong gói chính (mở ngay, chạy được khi mạng chập chờn).
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function lazyScreen<M extends Record<string, any>, K extends keyof M & string>(load: () => Promise<M>, name: K): M[K] {
   return lazy(() => load().then((m) => ({ default: m[name] as ComponentType<unknown> }))) as unknown as M[K];
 }
