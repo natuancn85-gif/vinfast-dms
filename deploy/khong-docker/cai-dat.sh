@@ -3,13 +3,14 @@
 # Khuôn: mỗi app một thư mục tự đủ, vd. ~/apps/vin-dms/ gồm  ma/ (mã, git clone)  logs/  sao-luu/ ; cấu hình ở ma/deploy/.env (chỉ chủ đọc được).
 # App nên có người dùng macOS riêng (chủ thư mục mã). CSDL: người dùng `vin` chỉ vào được CSDL `vin_dms`, app khác không vào được.
 #
-# Cần cài trước (một lần, bằng tài khoản quản trị máy):  brew install postgresql@16 node@22 pnpm caddy  và  brew services start postgresql@16
+# Cần cài trước (một lần, bằng tài khoản quản trị máy):  brew install postgresql@16 node@22 pnpm caddy
+#   và bật PostgreSQL chạy từ lúc máy khởi động (không chờ ai đăng nhập):  sudo brew services start --sudo-service-user="$(whoami)" postgresql@16
 # Chạy bằng tài khoản quản trị máy (người cài Homebrew):  ~/apps/vin-dms/ma/deploy/khong-docker/cai-dat.sh
 #   (chạy lại được; không ghi đè deploy/.env đã có; hỏi mật khẩu sudo khi app có người dùng riêng)
 # Làm gì: 1) tạo deploy/.env với mật khẩu, khóa ngẫu nhiên  2) tạo người dùng CSDL + CSDL  3) (tùy chọn BAT_PITR=1) chép WAL
 #         4) cài thư viện, dựng mã  5) nạp 2 dịch vụ launchd (API, web)  6) chờ /health.
 # Biến: APP_USER (mặc định: chủ thư mục mã), WEB_PORT (8080), API_PORT (3100), BAT_PITR=1.
-# Biến thử nghiệm: PG_BIN, PG_FORMULA, PG_RESTART_CMD, BO_QUA_LAUNCHD=1, BO_QUA_DUNG=1.
+# Biến thử nghiệm: PG_BIN, PG_FORMULA, PG_RESTART_CMD, BO_QUA_LAUNCHD=1, BO_QUA_DUNG=1, GIU_PG_HBA=1 (không siết pg_hba.conf).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(cd "$here/.." && pwd)"
@@ -31,15 +32,18 @@ for c in psql pg_dump pg_restore node pnpm caddy openssl git curl; do command -v
 [ "$(node -p 'Number(process.versions.node.split(".")[0]) >= 22')" = "true" ] || { echo "Cần Node 22 trở lên (đang có $(node -v)). Cài: brew install node@22"; exit 1; }
 # Người chạy lệnh là quản trị PostgreSQL của Homebrew (vào bằng socket, không mật khẩu).
 sql() { psql -X -v ON_ERROR_STOP=1 -d postgres -tAc "$1"; }
-sql 'select 1' >/dev/null 2>&1 || { echo "Chưa vào được PostgreSQL bằng tài khoản $ME. Bật: brew services start $PG_FORMULA (chờ 10 giây, chạy lại). Lệnh này phải chạy bằng tài khoản đã cài Homebrew."; exit 1; }
+sql 'select 1' >/dev/null 2>&1 || { echo "Chưa vào được PostgreSQL bằng tài khoản $ME. Bật: sudo brew services start --sudo-service-user=$ME $PG_FORMULA (chờ 10 giây, chạy lại). Lệnh này phải chạy bằng tài khoản đã cài Homebrew."; exit 1; }
+pg_daemon="/Library/LaunchDaemons/homebrew.mxcl.$PG_FORMULA.plist"
+if [ "$(uname)" = "Darwin" ] && [ ! -f "$pg_daemon" ]; then
+  echo "CHÚ Ý: PostgreSQL đang chạy theo kiểu 'chỉ khi $ME đăng nhập' (brew services không sudo). Máy khởi động lại mà chưa ai đăng nhập thì phần mềm không có CSDL."
+  echo "       Sửa (một lần):  brew services stop $PG_FORMULA && sudo brew services start --sudo-service-user=$ME $PG_FORMULA"
+fi
 [ "$(sql 'select rolsuper from pg_roles where rolname = current_user')" = "t" ] || { echo "Tài khoản $ME không phải quản trị PostgreSQL. Chạy bằng tài khoản đã cài Homebrew."; exit 1; }
 echo "App chạy dưới người dùng macOS: $APP_USER$([ "$APP_USER" = "$ME" ] || echo " (khác người đang chạy lệnh: sẽ hỏi mật khẩu sudo)")"
 [ "$APP_USER" = "$ME" ] || sudo -v
 
 echo "1/6 Cấu hình deploy/.env ..."
-moi=0
 if ! as_app test -f "$env_file"; then
-  moi=1
   pw="$(openssl rand -hex 24)"
   port="$(sql 'show port')"
   as_app sh -c "umask 077; cat > '$env_file'" <<ENV
@@ -87,11 +91,41 @@ as_app chmod 700 "$BACKUP_DIR"
 echo "2/6 Người dùng và CSDL (chỉ người dùng vin vào được CSDL vin_dms) ..."
 # CREATEDB: để tạo CSDL tạm khi thử phục hồi bản sao lưu; không cho quyền gì trên CSDL của app khác.
 [ "$(sql "select count(*) from pg_roles where rolname = 'vin'")" = "1" ] || sql "create role vin login createdb" >/dev/null
-# Chỉ đặt lại mật khẩu khi vừa tạo .env (mật khẩu chỉ gồm 0-9a-f nên ghép thẳng vào câu lệnh được).
-[ "$moi" = "0" ] || sql "alter role vin login createdb password '$POSTGRES_PASSWORD'" >/dev/null
+# Luôn đặt mật khẩu theo .env (lần chạy trước dừng giữa chừng thì lần này vẫn khớp). Mật khẩu chỉ gồm 0-9a-f nên ghép thẳng được;
+# .env sửa tay có ký tự khác thì không đụng.
+case "$POSTGRES_PASSWORD" in *[!0-9a-f]*|"") echo "   POSTGRES_PASSWORD trong .env không phải dạng 0-9a-f: giữ mật khẩu CSDL đang có.";;
+  *) sql "alter role vin login createdb password '$POSTGRES_PASSWORD'" >/dev/null;; esac
 [ "$(sql "select count(*) from pg_database where datname = 'vin_dms'")" = "1" ] || sql "create database vin_dms owner vin" >/dev/null
 sql "revoke connect on database vin_dms from public" >/dev/null
 psql -X "$DATABASE_URL" -tAc 'select 1' >/dev/null || { echo "Người dùng vin không đăng nhập được bằng mật khẩu trong .env. Sửa: psql -d postgres -c \"alter role vin password '<POSTGRES_PASSWORD trong .env>'\""; exit 1; }
+
+# Homebrew tạo PostgreSQL với kiểu đăng nhập "trust": MỌI người dùng macOS trên máy vào được MỌI CSDL, không cần mật khẩu
+# (kể cả người dùng của app khác). Siết lại: qua socket chỉ vào đúng tên mình (peer, tài khoản quản trị vẫn vào như cũ),
+# qua 127.0.0.1 phải có mật khẩu (scram). Giữ bản cũ cạnh file; vào lại không được thì tự trả bản cũ.
+hba="$(sql 'show hba_file')"; pgdata="$(sql 'show data_directory')"
+if [ -z "${GIU_PG_HBA:-}" ] && grep -Eq '^[[:space:]]*(local|host)[^#]*[[:space:]]trust([[:space:]]|$)' "$hba"; then
+  echo "   Siết đăng nhập PostgreSQL (bỏ 'trust', app khác hết vào được CSDL vin_dms) ..."
+  cu="$hba.truoc-vin-dms-$(date +%Y%m%d%H%M%S)"; cp -p "$hba" "$cu"
+  cat > "$hba" <<'HBA'
+# Siết bởi vin-dms deploy/khong-docker/cai-dat.sh (bản cũ: pg_hba.conf.truoc-vin-dms-*).
+# Qua socket: người dùng macOS chỉ vào bằng đúng tên mình (tài khoản quản trị = siêu người dùng của Homebrew).
+# Qua 127.0.0.1 / ::1: bắt buộc mật khẩu. Không nghe từ máy khác (listen_addresses mặc định localhost).
+# TYPE  DATABASE     USER  ADDRESS         METHOD
+local   all          all                   peer
+host    all          all   127.0.0.1/32    scram-sha-256
+host    all          all   ::1/128         scram-sha-256
+local   replication  all                   peer
+host    replication  all   127.0.0.1/32    scram-sha-256
+host    replication  all   ::1/128         scram-sha-256
+HBA
+  "$PG_BIN/pg_ctl" -D "$pgdata" reload >/dev/null
+  sleep 1
+  if ! sql 'select 1' >/dev/null 2>&1 || ! psql -X "$DATABASE_URL" -tAc 'select 1' >/dev/null 2>&1; then
+    cp -p "$cu" "$hba"; "$PG_BIN/pg_ctl" -D "$pgdata" reload >/dev/null
+    echo "   Siết xong thì không vào lại được: đã trả bản cũ. Báo người kỹ thuật (bản thử: $cu)."; exit 1
+  fi
+  echo "   Đã siết. Bản cũ: $cu"
+fi
 
 echo "3/6 Chép WAL liên tục (phục hồi tới từng phút) ..."
 if [ -z "${BAT_PITR:-}" ]; then
@@ -115,7 +149,9 @@ else
     sql "alter system set archive_timeout = '300'" >/dev/null
     sql "alter system set archive_command = '$want'" >/dev/null
     echo "   Khởi động lại PostgreSQL (khoảng 5 giây; app khác dùng chung PostgreSQL cũng ngắt 5 giây) ..."
-    if [ -n "${PG_RESTART_CMD:-}" ]; then eval "$PG_RESTART_CMD"; else brew services restart "$PG_FORMULA" >/dev/null; fi
+    if [ -n "${PG_RESTART_CMD:-}" ]; then eval "$PG_RESTART_CMD"
+    elif [ -f "$pg_daemon" ]; then sudo launchctl kickstart -k "system/homebrew.mxcl.$PG_FORMULA"
+    else brew services restart "$PG_FORMULA" >/dev/null; fi
     for _ in $(seq 1 30); do sql 'select 1' >/dev/null 2>&1 && break; sleep 1; done
     [ "$(sql 'show archive_mode')" = "on" ] || { echo "   Chưa bật được archive_mode: xem nhật ký PostgreSQL."; exit 1; }
     grep -q '^PITR=1' "$env_file" || echo "PITR=1" >> "$env_file"

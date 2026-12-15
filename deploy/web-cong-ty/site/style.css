@@ -1,0 +1,16 @@
+:root { --nen: #f4f5f7; --the: #ffffff; --chu: #14161a; --phu: #5c6370; --nhan: #1464f4; --bo: 20px; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--nen); color: var(--chu); font: 400 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; padding: 24px; }
+.khung { width: 100%; max-width: 560px; background: var(--the); border-radius: var(--bo); padding: 40px 32px; }
+.nhan { margin: 0 0 8px; color: var(--nhan); font-weight: 600; font-size: 14px; letter-spacing: .02em; }
+h1 { margin: 0 0 16px; font-size: 28px; line-height: 1.25; font-weight: 600; }
+.loi { margin: 0 0 24px; color: var(--phu); }
+.viec { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.viec li { display: flex; align-items: center; gap: 12px; }
+.cham { width: 8px; height: 8px; border-radius: 50%; background: var(--nhan); flex: none; }
+.lien-he { margin: 16px 0 0; }
+.lien-he a { color: var(--nhan); text-decoration: none; font-weight: 600; }
+.chan { margin-top: 24px; color: var(--phu); font-size: 13px; }
+@media (max-width: 480px) { .khung { padding: 32px 20px; } h1 { font-size: 24px; } }

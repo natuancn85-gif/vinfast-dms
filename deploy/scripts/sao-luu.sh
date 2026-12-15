@@ -9,6 +9,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # Chạy không Docker (Homebrew): launchd / cron không có sẵn đường dẫn lệnh của Homebrew.
 PATH="${PG_BIN:+$PG_BIN:}/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/vin-dms}"
+# launchd chạy dưới người dùng của app có thể không đặt HOME: rclone cần HOME để tìm ~/.config/rclone/rclone.conf.
+[ -n "${HOME:-}" ] || { HOME="$(cd ~ && pwd)"; export HOME; }
 mkdir -p "$BACKUP_DIR/ngay"
 stamp="$(date +%Y-%m-%d_%H%M)"
 file="$BACKUP_DIR/ngay/vin_dms_$stamp.dump"

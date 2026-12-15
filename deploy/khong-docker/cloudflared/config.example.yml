@@ -1,0 +1,38 @@
+# Mẫu cấu hình Cloudflare Tunnel cho Mac mini (nhiều tên miền con trên một tunnel) — W51, anh dặn 15/12/2026.
+#
+# CÁCH NÊN DÙNG (dễ nhất): tạo tunnel trên trang Cloudflare (Networking → Tunnels → Create Tunnel), cài bằng
+#   sudo cloudflared service install <TOKEN>
+# rồi thêm từng dòng trong bảng dưới ở Routes → Add route → Published application. Khi đó KHÔNG cần file này.
+#
+#   Tên miền (hostname)              Trỏ vào (service)        Chạy gì
+#   vinfastminhnguyen.com            http://127.0.0.1:8090    web công ty (deploy/web-cong-ty)
+#   www.vinfastminhnguyen.com        http://127.0.0.1:8090    web công ty
+#   dms.vinfastminhnguyen.com        http://127.0.0.1:8080    vin-dms (Caddy của deploy/khong-docker)
+#   <ten-app-2>.vinfastminhnguyen.com http://127.0.0.1:8081   app bán hàng thứ hai (khi có)
+#
+# CÁCH DỰ PHÒNG (tunnel quản lý bằng file, khi muốn giữ cấu hình trong máy):
+#   cloudflared tunnel login                        # mở trình duyệt, anh đăng nhập Cloudflare, chọn vinfastminhnguyen.com
+#   cloudflared tunnel create mac-mini-nha          # ra <TUNNEL_ID> và file ~/.cloudflared/<TUNNEL_ID>.json
+#   cloudflared tunnel route dns mac-mini-nha vinfastminhnguyen.com
+#   cloudflared tunnel route dns mac-mini-nha www.vinfastminhnguyen.com
+#   cloudflared tunnel route dns mac-mini-nha dms.vinfastminhnguyen.com
+#   chép file này thành ~/.cloudflared/config.yml, điền <TUNNEL_ID> và <NGUOI_DUNG>, rồi:
+#   sudo cloudflared service install                # chép cấu hình sang /etc/cloudflared, chạy từ lúc máy khởi động
+#
+# Mọi app chỉ nghe ở 127.0.0.1, không mở cổng modem; HTTPS do Cloudflare lo.
+# Dòng cuối (http_status:404) bắt buộc: tên miền con lạ không vào được app nào.
+
+tunnel: <TUNNEL_ID>
+credentials-file: /Users/<NGUOI_DUNG>/.cloudflared/<TUNNEL_ID>.json
+
+ingress:
+  - hostname: vinfastminhnguyen.com
+    service: http://127.0.0.1:8090
+  - hostname: www.vinfastminhnguyen.com
+    service: http://127.0.0.1:8090
+  - hostname: dms.vinfastminhnguyen.com
+    service: http://127.0.0.1:8080
+  # App bán hàng thứ hai: bỏ dấu # và đổi tên khi có.
+  # - hostname: <ten-app-2>.vinfastminhnguyen.com
+  #   service: http://127.0.0.1:8081
+  - service: http_status:404

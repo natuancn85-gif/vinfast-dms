@@ -18,7 +18,7 @@ DISK_MIN_GB="${DISK_MIN_GB:-10}"
 STATE="${STATE_DIR:-/tmp}/vin-dms-theo-doi.state"
 problems=()
 
-body="$(curl -fsS -m 10 "$HEALTH_URL" 2>/dev/null)" || problems+=("Phần mềm không trả lời ($HEALTH_URL). Xem: $([ -n "${KHONG_DOCKER:-}" ] && echo "tail -50 ~/vin-dms-log/vin-dms-api.log" || echo "docker compose -f docker-compose.prod.yml ps")")
+body="$(curl -fsS -m 10 "$HEALTH_URL" 2>/dev/null)" || problems+=("Phần mềm không trả lời ($HEALTH_URL). Xem: $([ -n "${KHONG_DOCKER:-}" ] && echo "tail -50 ${LOG_DIR:-$HOME/vin-dms-log}/vin-dms-api.log" || echo "docker compose -f docker-compose.prod.yml ps")")
 if [ -n "${body:-}" ] && ! grep -q '"ok":true' <<<"$body"; then problems+=("Phần mềm trả lời lạ: $body"); fi
 
 # /health/stats chỉ trả lời yêu cầu từ chính máy chứa api: hỏi từ trong máy chứa (hoặc STATS_URL khi chạy ngoài Docker).

@@ -1,0 +1,22 @@
+# Web công ty (trang tĩnh) cho vinfastminhnguyen.com — W51, 15/12/2026.
+# Chỉ nghe trong máy (127.0.0.1:8090, http thường); HTTPS do Cloudflare Tunnel lo.
+# cai-dat.sh đặt WEB_CTY_ROOT (thư mục site) và WEB_CTY_PORT.
+{
+	admin off
+	auto_https off
+	default_bind 127.0.0.1
+}
+http://:{$WEB_CTY_PORT:8090} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
+		Strict-Transport-Security "max-age=15552000"
+		-Server
+	}
+	root * {$WEB_CTY_ROOT}
+	try_files {path} {path}/ /index.html
+	file_server
+}
