@@ -14,10 +14,12 @@ import { maskPhone } from './field-perms.js';
 const PHONE_KEYS = new Set(['phone', 'subPhone', 'customerPhone', 'customerSubPhone', 'driverPhone']);
 /** Dòng chép DMS { key, label, value }: che `value` khi key là SĐT. */
 const DMS_PHONE_ROWS = new Set(['customerPhone', 'driverPhone']);
-const COST_KEYS = new Set(['cost', 'cogs', 'costValue', 'avgCost', 'grossProfit', 'profit', 'margin', 'totalValue', 'stockValue']);
+const COST_KEYS = new Set(['cost', 'cogs', 'costValue', 'avgCost', 'grossProfit', 'profit', 'margin', 'totalValue', 'stockValue', 'partsStockValueEndOfDay']);
 const PURCHASE_KEYS = new Set(['unitCost', 'lastCost', 'wholesalePrice']);
 /** Đường dẫn có trường `value` là giá trị tồn (giá vốn). */
-const VALUE_IS_COST = /\/api\/v1\/(inventory\/(transfers|issues)|workshop\/repair-orders\/[^/]+$|workshop\/repair-orders\/[^/]+\/(issue|return))/;
+// Kiểm tra 13/12 (vòng 4, lỗi 5): mọi lệnh trả về lệnh sửa chữa (sửa dòng, báo giá, cho làm, xong, đóng, mở lại, hủy, lập nhanh) đều che;
+// riêng bảng chép DMS (`dms-copy`, dòng { key, label, value }) không phải giá vốn.
+const VALUE_IS_COST = /\/api\/v1\/(inventory\/(transfers|issues)|workshop\/quick$|workshop\/repair-orders$|workshop\/repair-orders\/[^/]+$|workshop\/repair-orders\/[^/]+\/(issue|return|lines|quote|release|tech|done|close|reopen|cancel)$)/;
 const VALUE_IS_PURCHASE = /\/api\/v1\/receiving\//;
 const SKIP_PHONE = /\/api\/v1\/(suppliers|staff|auth|settings)(\/|\?|$)/;
 const SKIP_COST = /\/api\/v1\/(vf-ledger|vf-payments|vf-recons|vf-receivables|claim-batches|claim-policies|gsm-claims|workshop\/warranty|workshop\/repair-orders\/[^/]+\/warranty-claim|commissions|auth|staff)(\/|\?|$)/;

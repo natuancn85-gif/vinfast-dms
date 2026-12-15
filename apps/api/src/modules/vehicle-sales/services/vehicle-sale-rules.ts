@@ -132,6 +132,8 @@ export interface SaleForAlert extends SaleCompare {
   status: string;
   createdAt: Date;
   paid: Decimal;
+    /** W47: phần đơn vị trả góp trả (không phải khách còn nợ). */
+    financed?: Decimal;
   dueDate: string | null;
   vinMatchedAt: Date | null;
   batteryPrice: Decimal;
@@ -162,7 +164,7 @@ export function vehicleSaleAlerts(p: { sales: readonly SaleForAlert[]; dmsOrders
     if (s.status === 'delivered') continue;
     if (s.batteryPrice.gt(0) && s.vinMatchedAt && !s.dmsInvoicedAt && p.now.getTime() - s.vinMatchedAt.getTime() > t.maxAdjDays * DAY)
       out.push({ code: 'MAX_ADJ_NOT_APPROVED', refId: s.id, dmsRef: s.dmsSoCode ?? undefined, message: `Xe ${s.vin} bán kèm pin: ghép xe quá ${t.maxAdjDays} ngày mà DMS chưa xuất hóa đơn (Điều chỉnh hóa đơn chưa được VinFast duyệt?).` });
-    const due = s.total.minus(s.paid);
+    const due = s.total.minus(s.paid).minus(s.financed ?? 0);
     if (due.gt(0) && s.dueDate && s.dueDate < today) out.push({ code: 'DEPOSIT_DUE', refId: s.id, message: `Đơn xe quá hẹn ${s.dueDate}: khách còn ${due.toFixed(0)}đ.` });
     if (due.lte(0) && s.vinMatchedAt && p.now.getTime() - s.vinMatchedAt.getTime() > t.paidNotDeliveredDays * DAY)
       out.push({ code: 'PAID_NOT_DELIVERED', refId: s.id, message: `Xe ${s.vin}: khách đã trả đủ, ghép xe quá ${t.paidNotDeliveredDays} ngày chưa giao.` });

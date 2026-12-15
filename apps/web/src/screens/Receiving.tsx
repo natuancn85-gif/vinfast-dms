@@ -3,6 +3,7 @@
  * Mất mạng: lệnh nằm ở hàng đợi, tự gửi lại (cùng Idempotency-Key, không ra hai phiếu).
  */
 import { useEffect, useRef, useState } from 'react';
+import { CancelDoc } from '../components/CancelDoc';
 import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
 import { Button, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
@@ -41,11 +42,14 @@ interface DoLineView {
   spec?: string;
   location?: string | null;
   qty: number;
+  /** W45: đã nhận ở các phiếu trước (DO nhận thiếu, nhận tiếp). */
+  qtyReceived?: string;
 }
 interface PendingDo {
   dmsDoNo: string;
   pgiAt: string | null;
   received: boolean;
+  remaining?: boolean;
   dmsConfirmed: boolean;
   lines: DoLineView[];
 }
@@ -352,7 +356,13 @@ function Parts({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const { branch } = useSession();
   const [wh, setWh] = useState('');
   const dos = useApi<PendingDo[]>('/receiving/dos');
-  const todo = (dos.data ?? []).filter((d) => !d.received);
+  // W45 (kiểm tra vòng 2, lỗi 6): DO đã nhận thiếu vẫn hiện (xếp sau) để nhận tiếp phần về sau; chỉ hiện dòng còn thiếu, số = phần còn lại.
+  const todo = (dos.data ?? [])
+    .filter((d) => !d.received || d.remaining)
+    // Vòng 15, lỗi 1: DO chưa nhận xong mà có dòng đã nhận (file DO về thêm dòng sau) cũng chỉ hiện phần còn lại, khớp với máy chủ.
+    .map((d) => ({ ...d, lines: d.lines.map((l) => ({ ...l, qty: l.qty - Number(l.qtyReceived ?? 0) })).filter((l) => l.qty > 0) }))
+    .filter((d) => d.lines.length > 0)
+    .sort((a, b) => Number(a.received) - Number(b.received));
   const [pick, setPick] = useState('');
   const d = todo.find((x) => x.dmsDoNo === pick) ?? todo[0];
   const [qty, setQty] = useState<Record<string, string>>({});
@@ -397,7 +407,7 @@ function Parts({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
               {todo.map((x) => (
                 <option key={x.dmsDoNo} value={x.dmsDoNo}>
                   DO {x.dmsDoNo}
-                  {x.pgiAt ? ` · xuất ${fmtDate(x.pgiAt)}` : ''} · {x.lines.length} mã
+                  {x.pgiAt ? ` · xuất ${fmtDate(x.pgiAt)}` : ''} · {x.lines.length} mã{x.received ? ' · nhận thiếu, nhận tiếp' : ''}
                 </option>
               ))}
             </Select>
@@ -418,7 +428,7 @@ function Parts({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
                   <th>ĐVT</th>
                   <th>Thông số</th>
                   <th>Vị trí</th>
-                  <th className="num">SL trên DO</th>
+                  <th className="num">{d.received ? 'SL còn thiếu' : 'SL trên DO'}</th>
                   <th style={{ width: 100 }}>SL nhận</th>
                 </tr>
               </thead>
@@ -662,6 +672,8 @@ interface ReceiptRow {
   dos: string | null;
   qty: string;
   value: string;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   lines: { productCode: string; name: string | null; uom?: string | null; spec?: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
 }
 const RKIND = [
@@ -693,8 +705,8 @@ export function Receiving() {
       inTime(x.createdAt, time) &&
       matchText(text, [x.docNo, x.supplier, x.note, x.dos, x.warehouse, x.createdByName, ...x.lines.flatMap((l) => [l.productCode, l.name, l.serial])]),
   );
-  const total = rows.reduce((a, x) => a + BigInt(x.value || '0'), 0n);
-  const qty = rows.reduce((a, x) => a + Number(x.qty || 0), 0);
+  const total = rows.filter((x) => !x.cancelledAt).reduce((a, x) => a + BigInt(x.value || '0'), 0n);
+  const qty = rows.filter((x) => !x.cancelledAt).reduce((a, x) => a + Number(x.qty || 0), 0);
   const { view, pager } = usePager(rows, 'phiếu', JSON.stringify([text, kinds, whs, sups, people, time]));
   return (
     <Page title="Nhập hàng">
@@ -767,6 +779,7 @@ export function Receiving() {
                   <tr key={x.id} className="clickable" onClick={() => setOpen(open === x.id ? null : x.id)}>
                     <td className="mono">
                       <strong>{x.docNo ?? ''}</strong>
+                      {x.cancelledAt ? <span className="tag tag-warn"> Đã hủy</span> : null}
                     </td>
                     <td>{fmtDateTime(x.createdAt)}</td>
                     <td>{RKIND_LABEL[x.kind]}</td>
@@ -814,6 +827,13 @@ export function Receiving() {
                           </tbody>
                         </table>
                         {x.note && <p className="small">Ghi chú: {x.note}</p>}
+                        {x.cancelledAt ? (
+                          <p className="small">
+                            Đã hủy lúc {fmtDateTime(x.cancelledAt)}. Lý do: {x.cancelReason ?? ''}
+                          </p>
+                        ) : (
+                          can('receipt.cancel') && <CancelDoc path={`/receiving/receipts/${x.id}/cancel`} label="Hủy phiếu nhập" onDone={r.reload} />
+                        )}
                       </td>
                     </tr>
                   ),

@@ -475,7 +475,7 @@ function PriceBooks() {
       </div>
       {toast && (
         <div className="toast" role="status">
-          ✓ {toast}
+          {toast}
         </div>
       )}
     </>

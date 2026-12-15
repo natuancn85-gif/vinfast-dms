@@ -48,6 +48,14 @@ export const vehicleSales = pgTable(
     /** Đã thu (cọc + tiền xe), trừ phần hoàn. */
     paid: money('paid').notNull().default('0'),
     dueDate: date('due_date', { mode: 'string' }),
+    /** W47: 'full' trả thẳng · 'installment' trả góp (phần `finance_amount` do đơn vị trả góp trả, không phải khách nợ). */
+    paymentMode: text('payment_mode').notNull().default('full'),
+    /** W47: đơn vị trả góp (bảng finance_companies; khai khóa ngoại ở migration, tránh vòng import). */
+    financeCompanyId: uuid('finance_company_id'),
+    /** W47: số tiền đơn vị trả góp sẽ chuyển cho đại lý (khi giao xe ghi vào công nợ đơn vị trả góp). */
+    financeAmount: money('finance_amount').notNull().default('0'),
+    /** W47: số hợp đồng vay (để so tin nhắn ngân hàng). */
+    financeContractNo: text('finance_contract_no'),
     /** Ưu đãi vượt ngưỡng: chờ quản lý duyệt (không giao xe khi chưa duyệt). */
     needsApproval: boolean('needs_approval').notNull().default(false),
     approvedBy: uuid('approved_by').references(() => users.id),

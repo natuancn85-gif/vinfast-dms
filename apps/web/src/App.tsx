@@ -4,6 +4,7 @@ import { BookLock, History } from './screens/Settings';
 import { CommissionReport, Commissions } from './screens/Commissions';
 import { vi } from '@vin/shared';
 import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronDown, CircleUser, LogOut, Menu as MenuIcon, X } from 'lucide-react';
 import { ALL_ITEMS, MENU } from './menu';
 import { Link, match, navigate, usePath } from './lib/router';
 import { useSession } from './lib/session';
@@ -23,6 +24,8 @@ import { Cash } from './screens/Cash';
 import { OnlineLeads } from './screens/OnlineLeads';
 import { Pos } from './screens/Pos';
 import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
+import { FindCar } from './screens/FindCar';
+import { FindPart } from './screens/FindPart';
 import { RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
 import { WorkshopDesk } from './screens/WorkshopDesk';
 import { Warranty, WarrantyClaim } from './screens/Warranty';
@@ -30,6 +33,7 @@ import { ClaimBatch, Claims } from './screens/Claims';
 import { DailyReport, Money, MoneyVoucher } from './screens/Money';
 import { Suppliers } from './screens/Suppliers';
 import { VfLedger } from './screens/VfLedger';
+import { Installments } from './screens/Installments';
 import { Purchasing, PurchasingNew, Stock } from './screens/Stock';
 import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
@@ -116,6 +120,9 @@ export const ROUTES: {
     perm: 'vehicle_sale.view',
     render: (p) => <VehicleSaleDetail id={p.id!} />,
   },
+  // W46 (anh dặn): menu riêng Tìm xe.
+  { pattern: '/find-car', perm: 'vehicle_sale.view', render: () => <FindCar /> },
+  { pattern: '/find-part', perm: ['product.view', 'stock.view'], render: () => <FindPart /> },
   { pattern: '/pos', perm: 'invoice.create', render: () => <Pos /> },
   { pattern: '/cash', perm: 'shift.open', render: () => <Cash /> },
   {
@@ -177,6 +184,7 @@ export const ROUTES: {
     render: (p) => <ClaimBatch id={p.id!} />,
   },
   { pattern: '/vf-ledger', perm: 'vf_ledger.view', render: () => <VfLedger /> },
+  { pattern: '/installments', perm: 'finance.view', render: () => <Installments /> },
   { pattern: '/money', perm: 'cashbook.view', render: () => <Money /> },
   { pattern: '/money/thu', perm: 'cashbook.create', render: () => <MoneyVoucher dir="thu" /> },
   { pattern: '/money/chi', perm: 'cashbook.create', render: () => <MoneyVoucher dir="chi" /> },
@@ -240,78 +248,96 @@ function activeItem(path: string) {
   return best;
 }
 
-function pageTitle(path: string) {
-  if (path === '/') return 'Trang đầu';
-  return activeItem(path)?.label ?? '';
-}
 
 /**
- * W34 (anh dặn): menu ngang trên cùng kiểu KiotViet. Thanh xanh có các nhóm; rê chuột hoặc bấm vào nhóm thì xổ ra mục con.
- * Màn nhỏ (điện thoại): nút ☰ mở danh sách nhóm xếp dọc.
+ * W34 (anh dặn): menu ngang trên cùng kiểu KiotViet. Rê chuột hoặc bấm ▾ thì xổ ra mục con; bấm tên nhóm vào mục đầu (W43).
+ * Màn nhỏ (điện thoại): nút menu mở danh sách nhóm xếp dọc.
+ * W48 (cẩm nang): thanh trắng, icon nét đều, nhóm đang mở chữ xanh trên nền xanh nhạt — một màu nhấn, không dải màu.
+ * Ô xổ đặt `position: fixed` theo vị trí nút (thanh menu cuộn ngang được nên không cắt ô xổ).
  */
 function TopNav({ path, open, onPick }: { path: string; open: boolean; onPick: () => void }) {
   const { can } = useSession();
   const active = activeItem(path);
-  const [drop, setDrop] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ label: string; left: number; top: number } | null>(null);
   useEffect(() => setDrop(null), [path]);
   useEffect(() => {
     if (!drop) return;
     const close = (e: MouseEvent) => !(e.target as HTMLElement).closest('.w-menu__group') && setDrop(null);
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setDrop(null);
+    const off = () => setDrop(null);
     document.addEventListener('click', close);
     document.addEventListener('keydown', esc);
+    window.addEventListener('resize', off);
     return () => {
       document.removeEventListener('click', close);
       document.removeEventListener('keydown', esc);
+      window.removeEventListener('resize', off);
     };
   }, [drop]);
+  const wide = () => window.matchMedia('(min-width: 901px)').matches;
+  const show = (label: string, el: HTMLElement) => {
+    const r = el.closest('.w-menu__group')!.getBoundingClientRect();
+    setDrop({ label, left: Math.min(r.left, window.innerWidth - 276), top: r.bottom + 4 });
+  };
   return (
     <nav className={`w-menu${open ? ' open' : ''}`} aria-label="Menu">
       {MENU.map((g) => {
         const items = g.items.filter((i) => can(i.perm));
         if (!items.length) return null;
         const here = items.some((i) => i.path === active?.path);
+        const isOpen = drop?.label === g.label;
+        const Icon = g.icon;
         return (
-          <div key={g.label} className={`w-menu__group${drop === g.label ? ' show' : ''}`} onMouseLeave={() => drop === g.label && setDrop(null)}>
-            {/* W43 (anh dặn): bấm tên nhóm là vào luôn mục đầu tiên; nút ▾ để xổ các mục khác. */}
+          <div
+            key={g.label}
+            className={`w-menu__group${isOpen ? ' show' : ''}`}
+            onMouseEnter={(e) => items.length > 1 && wide() && show(g.label, e.currentTarget)}
+            onMouseLeave={() => isOpen && wide() && setDrop(null)}
+          >
             <button
               type="button"
               className={`w-menu__head${here ? ' active' : ''}`}
+              aria-current={here ? 'page' : undefined}
               onClick={() => {
                 setDrop(null);
                 onPick();
                 navigate(items[0]!.path);
               }}
             >
-              <span aria-hidden>{g.icon}</span>
+              <Icon size={18} strokeWidth={1.75} aria-hidden />
               {g.label}
             </button>
-            <button
-              type="button"
-              className={`w-menu__caret${here ? ' active' : ''}`}
-              aria-label={`Mở danh sách ${g.label}`}
-              aria-expanded={drop === g.label}
-              aria-haspopup="true"
-              onClick={() => setDrop((d) => (d === g.label ? null : g.label))}
-            >
-              ▾
-            </button>
-            <div className="w-menu__drop" role="menu">
-              {items.map((i) => (
-                <Link
-                  key={i.path}
-                  to={i.path}
-                  role="menuitem"
-                  onClick={() => {
-                    setDrop(null);
-                    onPick();
-                  }}
-                  className={`w-menu__item${active?.path === i.path ? ' active' : ''}`}
-                >
-                  {i.label}
-                </Link>
-              ))}
-            </div>
+            {/* W46: nhóm chỉ một mục (Claim VinFast) thì không có nút ▾, không xổ. */}
+            {items.length > 1 && (
+              <button
+                type="button"
+                className={`w-menu__caret${here ? ' active' : ''}`}
+                aria-label={`Mở danh sách ${g.label}`}
+                aria-expanded={isOpen}
+                aria-haspopup="true"
+                onClick={(e) => (isOpen ? setDrop(null) : show(g.label, e.currentTarget))}
+              >
+                <ChevronDown size={16} strokeWidth={2} aria-hidden />
+              </button>
+            )}
+            {items.length > 1 && (
+              <div className="w-menu__drop" role="menu" style={isOpen && wide() ? { left: drop.left, top: drop.top } : undefined}>
+                {items.map((i) => (
+                  <Link
+                    key={i.path}
+                    to={i.path}
+                    role="menuitem"
+                    onClick={() => {
+                      setDrop(null);
+                      onPick();
+                    }}
+                    className={`w-menu__item${active?.path === i.path ? ' active' : ''}`}
+                  >
+                    {i.label}
+                  </Link>
+                ))}
+              </div>
+            )}
           </div>
         );
       })}
@@ -333,14 +359,15 @@ export function App() {
     <div className="shell w-app w-app--top">
       <div className="w-head">
         <header className="topbar">
-          <button type="button" className="btn btn-ghost nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>
-            ☰
+          <button type="button" className="icon-btn nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>
+            {navOpen ? <X size={22} strokeWidth={1.75} aria-hidden /> : <MenuIcon size={22} strokeWidth={1.75} aria-hidden />}
           </button>
           <Link to="/" className="w-brand" onClick={() => setNavOpen(false)}>
-            <span className="w-logo-mark">V</span>
+            <span className="w-logo-mark" aria-hidden>
+              V
+            </span>
             <span>{vi.common.appName}</span>
           </Link>
-          <span className="topbar-title">{pageTitle(path)}</span>
           <span className="spacer" />
           {s.branches.length > 1 ? (
             <select className="input branch-select" aria-label={vi.branch.current} value={s.branch.branchId} onChange={(e) => s.selectBranch(e.target.value)}>
@@ -353,11 +380,13 @@ export function App() {
           ) : (
             <span className="branch-name">{s.branch.name}</span>
           )}
-          <Link to="/password" className="small">
-            {s.user.username}
+          <Link to="/password" className="topbar-user" title="Đổi mật khẩu">
+            <CircleUser size={20} strokeWidth={1.75} aria-hidden />
+            <span>{s.user.username}</span>
           </Link>
-          <button type="button" className="btn btn-ghost" onClick={() => s.logout()}>
-            {vi.auth.logout}
+          <button type="button" className="btn btn-ghost topbar-logout" aria-label={vi.auth.logout} onClick={() => s.logout()}>
+            <LogOut size={20} strokeWidth={1.75} aria-hidden />
+            <span>{vi.auth.logout}</span>
           </button>
         </header>
         <TopNav path={path} open={navOpen} onPick={() => setNavOpen(false)} />

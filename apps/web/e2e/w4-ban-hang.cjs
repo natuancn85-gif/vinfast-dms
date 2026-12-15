@@ -62,8 +62,10 @@ const tail = String(Date.now()).slice(-6);
     await p.getByLabel(/^Số CCCD/).fill(`001099${tail}`);
     await p.getByRole('button', { name: 'Xong' }).click();
     const vinBox = p.getByLabel(/^Số khung/);
-    await vinBox.locator('option', { hasText: E2E_VIN }).waitFor({ state: 'attached' });
-    await vinBox.selectOption({ label: (await vinBox.locator('option', { hasText: E2E_VIN }).textContent()).trim() });
+    // W46: ô Số khung gõ được; gõ đủ số khung là hiện loại xe + màu.
+    await p.locator('#so-khung option', { hasText: E2E_VIN }).or(p.locator(`#so-khung option[value="${E2E_VIN}"]`)).first().waitFor({ state: 'attached' });
+    await vinBox.fill(E2E_VIN);
+    await p.getByRole('status', { name: 'Xe theo số khung' }).waitFor();
     const sum = p.getByText('Thành tiền', { exact: true }).locator('..');
     await sum.waitFor();
     const carTotal = Number((await sum.innerText()).replace(/\D/g, ''));

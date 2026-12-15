@@ -3,6 +3,7 @@ import type { Db } from '@vin/db';
 import { leadUpdateDto, SHOP_CONSENT_TEXT, shopLeadDto, shopListingDto } from '@vin/shared';
 import { Can, Public } from '../../../common/can.decorator.js';
 import { parseBody } from '../../../common/parse-body.js';
+import { clientIp } from '../../../common/request-context.js';
 import { DB } from '../../../db.provider.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { claimLead, convertLead, listLeads, listListings, publicBranches, publicVehicles, setListing, submitLead, syncLeadAlerts, updateLead } from '../services/shop.service.js';
@@ -42,14 +43,10 @@ export class ShopController {
   @Public()
   @Post('shop/leads')
   @HttpCode(201)
-  lead(@Req() req: { ip?: string; headers: Record<string, string | string[] | undefined> }, @Body() body: unknown) {
-    // W40 (Gemini vòng 9): sau Cloudflare Tunnel / máy chủ web, req.ip là địa chỉ máy trung gian (mọi khách chung một địa chỉ →
-    // khách thứ 11 trong giờ bị chặn nhầm). Lấy địa chỉ thật như màn đăng nhập (W34).
-    const h = (k: string) => {
-      const v = req.headers[k];
-      return (Array.isArray(v) ? v[0] : v)?.split(',')[0]?.trim() || undefined;
-    };
-    return submitLead(this.db, { dto: parseBody(shopLeadDto, body), source: h('cf-connecting-ip') ?? h('x-forwarded-for') ?? req.ip ?? 'unknown', now: new Date() });
+  lead(@Req() req: { ip?: string; socket?: { remoteAddress?: string }; headers: Record<string, string | string[] | undefined> }, @Body() body: unknown) {
+    // W40 (Gemini vòng 9): sau máy trung gian, req.ip là địa chỉ máy trung gian. Kiểm tra 13/12 (vòng 1, lỗi 1): lấy địa chỉ
+    // bằng clientIp (chỉ tin header do máy trung gian của mình ghi), không đọc thẳng header người gọi tự gửi.
+    return submitLead(this.db, { dto: parseBody(shopLeadDto, body), source: clientIp(req), now: new Date() });
   }
 
   // ---- nội bộ
@@ -81,8 +78,9 @@ export class ShopController {
 
   @Post('online-leads/:id/status')
   @Can('lead.update')
-  status(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return updateLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, dto: parseBody(leadUpdateDto, body), now: new Date() });
+  async status(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const manager = await this.auth.can(req.user.id, req.branchId, 'approve.manager');
+    return updateLead(this.db, { branchId: req.branchId, id, userId: req.user.id, actor: req.user.username, manager, dto: parseBody(leadUpdateDto, body), now: new Date() });
   }
 
   @Post('online-leads/:id/convert')

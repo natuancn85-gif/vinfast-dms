@@ -126,6 +126,10 @@ export const APPROVAL_LEVELS: Record<string, { managerUpTo: string | null }> = {
   pos_sale: { managerUpTo: '2000000' },
   /** Khách trả lại hàng bán quầy (số tiền trả lại). */
   pos_return: { managerUpTo: '2000000' },
+  /** Kiểm tra 13/12: xuất hủy / xuất dùng nội bộ (giá vốn, cộng dồn trong ngày của chi nhánh). */
+  stock_issue: { managerUpTo: '5000000' },
+  /** Kiểm tra 13/12: trả tiền VinFast (số tiền phiếu). */
+  vf_pay: { managerUpTo: '20000000' },
   /** W40: phiếu chi trả nợ nhà cung cấp (số tiền phiếu). */
   supplier_pay: { managerUpTo: '20000000' },
   /** Lệnh xưởng: giảm giá, giá gõ tay, dòng nội bộ (phần chênh so với giá niêm yết). */

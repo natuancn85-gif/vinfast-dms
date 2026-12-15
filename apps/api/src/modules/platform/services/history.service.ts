@@ -71,7 +71,15 @@ async function scopeOf(db: Db, auth: AuthService, user: CurrentUser) {
   const mine = (await auth.branchesOf(user.id)).filter((b) => hasPermission(b.permissions, 'audit.view'));
   const owner = mine.some((b) => b.permissions.includes(ALL));
   if (!mine.length) throw new DomainError('FORBIDDEN', 'Bạn không có quyền xem lịch sử thao tác.', 403);
-  const all = owner ? (await db.execute<{ id: string; name: string }>(sql`select id, name from branches order by name`)).rows : mine.map((b) => ({ id: b.branchId, name: b.name }));
+  // Kiểm tra 13/12 (vòng 3, lỗi 10): chủ đại lý xem mọi chi nhánh của CÔNG TY mình, không phải mọi công ty trên máy chủ.
+  const ownerAt = mine.filter((b) => b.permissions.includes(ALL)).map((b) => b.branchId);
+  const all = owner
+    ? (
+        await db.execute<{ id: string; name: string }>(
+          sql`select id, name from branches where company_id in (select company_id from branches where id in (${sql.join(ownerAt.map((i) => sql`${i}::uuid`), sql`, `)})) order by name`,
+        )
+      ).rows
+    : mine.map((b) => ({ id: b.branchId, name: b.name }));
   // W43 (Gemini G5): SĐT khách trong nội dung thay đổi: chỉ hiện khi có quyền xem SĐT ở mọi chi nhánh xem được lịch sử.
   const phoneOk = owner || mine.every((b) => hasPermission(b.permissions, 'customer.phone'));
   return { owner, branches: all, phoneOk };
@@ -82,7 +90,10 @@ export async function historyMeta(db: Db, auth: AuthService, user: CurrentUser) 
   const ids = s.branches.map((b) => b.id);
   const users = await db.execute<{ id: string; username: string; full_name: string; active: boolean }>(
     s.owner
-      ? sql`select id, username, full_name, active from users order by active desc, full_name`
+      ? sql`select u.id, u.username, u.full_name, u.active from users u
+            where u.id in (select user_id from user_branch_roles where branch_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}))
+               or not exists (select 1 from user_branch_roles r where r.user_id = u.id)
+            order by u.active desc, u.full_name`
       : sql`select distinct u.id, u.username, u.full_name, u.active from users u join user_branch_roles r on r.user_id = u.id
             where r.branch_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) order by u.active desc, u.full_name`,
   );
@@ -128,7 +139,11 @@ export async function listHistory(db: Db, auth: AuthService, user: CurrentUser, 
   ];
   // Chi nhánh của dòng: chi nhánh đang làm việc lúc thao tác, không có thì chi nhánh của chứng từ.
   if (pick) conds.push(sql`coalesce(l.branch_id, d.branch_id) in (${inList(pick)})`);
-  else if (!s.owner)
+  else if (s.owner)
+    conds.push(sql`(coalesce(l.branch_id, d.branch_id) in (${inList(allowed)})
+      or (coalesce(l.branch_id, d.branch_id) is null and (u.id is null or u.id in (select user_id from user_branch_roles where branch_id in (${inList(allowed)}))
+        or not exists (select 1 from user_branch_roles r where r.user_id = u.id))))`);
+  else
     conds.push(sql`(coalesce(l.branch_id, d.branch_id) in (${inList(allowed)})
       or (coalesce(l.branch_id, d.branch_id) is null and u.id in (select user_id from user_branch_roles where branch_id in (${inList(allowed)}))))`);
   if (q.userIds?.length) conds.push(sql`u.id in (${inList(q.userIds)})`);

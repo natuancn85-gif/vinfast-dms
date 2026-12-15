@@ -4,7 +4,7 @@
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
-import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrderLines, purchaseOrders, receiptLines, repairOrderLines, repairOrders, stockLedger, type Db, type Tx } from '@vin/db';
+import { dmsDeliveryOrderLines, dmsMinmax, dmsPosoLines, documents, purchaseOrderLines, purchaseOrders, receiptLines, repairOrderLines, repairOrders, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, dmsLabel, vnToUtc, type CreatePurchase } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
@@ -77,6 +77,8 @@ export async function linkOrder(db: Db, p: { id: string; branchId: string; dmsPo
 export async function createOrder(db: Db, p: { id: string; branchId: string; dto: CreatePurchase; userId: string; actor: string }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.purchaseOrders.findFirst({ where: eq(purchaseOrders.id, p.id) });
+    // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
     if (old) return { order: old, duplicate: true };
     const codes = [...new Set(p.dto.lines.map((l) => l.productCode))];
     if (codes.length !== p.dto.lines.length) throw new DomainError('PURCHASE_DUP_CODE', 'Một mã chỉ ghi một dòng trên phiếu đặt.');
@@ -107,7 +109,9 @@ export async function createOrder(db: Db, p: { id: string; branchId: string; dto
 }
 
 async function getOrder(q: Q, id: string, branchId: string) {
-  const [o] = await q.select().from(purchaseOrders).where(eq(purchaseOrders.id, id));
+  // Kiểm tra 14/12 (vòng 25, lỗi 1): khóa dòng phiếu đặt: "Tải file đặt" và "Hủy phiếu" bấm cùng lúc thì làm lần lượt
+  // (trước: phiếu vừa hủy bị lần tải file ghi đè lại thành "chờ ghép PO").
+  const [o] = await q.select().from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
   if (!o || o.branchId !== branchId) throw new DomainError('PURCHASE_NOT_FOUND', 'Không tìm thấy phiếu đặt.', 404);
   return o;
 }
@@ -158,7 +162,7 @@ async function poTracks(q: Q, branchId: string, since: Date): Promise<PoTrack[]>
     .select({ po: dmsDeliveryOrderLines.dmsPoNo, code: dmsDeliveryOrderLines.productCode, qty: sql<string>`sum(${receiptLines.qtyReceived})` })
     .from(receiptLines)
     .innerJoin(dmsDeliveryOrderLines, and(eq(dmsDeliveryOrderLines.dmsDoNo, receiptLines.dmsDoNo), eq(dmsDeliveryOrderLines.lineKey, receiptLines.doLineKey)))
-    .where(inArray(dmsDeliveryOrderLines.dmsPoNo, poNos))
+    .where(and(inArray(dmsDeliveryOrderLines.dmsPoNo, poNos), eq(receiptLines.voided, false)))
     .groupBy(dmsDeliveryOrderLines.dmsPoNo, dmsDeliveryOrderLines.productCode);
   const key = (po: string | null, c: string) => `${po}|${c}`;
   const dMap = new Map(delivered.map((d) => [key(d.po, d.code), Number(d.qty)]));
@@ -242,22 +246,26 @@ export async function vehicleSuggestions(q: Db, branchId: string, now: Date) {
   const sold = await q
     .select({
       code: stockLedger.productCode,
-      s8: sql<string>`-sum(${stockLedger.qty})`,
-      s4: sql<string>`-coalesce(sum(${stockLedger.qty}) filter (where ${stockLedger.txnTime} > ${w4}), 0)`,
+      // Kiểm tra 14/12 (vòng 22, lỗi 2): chỉ tính chứng từ giao xe (BX) và trừ lại dòng đảo khi nhận lại xe. Trước: cộng mọi dòng xuất
+      // (kể cả dòng đảo của phiếu NHẬP đã hủy) và không trừ xe đã nhận lại → "đã bán" cao hơn thật, gợi ý đặt xe dư.
+      s8: sql<string>`greatest(0, -sum(${stockLedger.qty}))`,
+      s4: sql<string>`greatest(0, -coalesce(sum(${stockLedger.qty}) filter (where ${stockLedger.txnTime} > ${w4}), 0))`,
     })
     .from(stockLedger)
     .innerJoin(documents, eq(documents.id, stockLedger.docId))
-    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${stockLedger.qty} < 0`, gte(stockLedger.txnTime, w8), sql`${documents.docType} not in ('TRF', 'ADJ', 'GRV', 'XN', 'XH')`))
+    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), gte(stockLedger.txnTime, w8), sql`${documents.docType} = 'BX'`))
     .groupBy(stockLedger.productCode);
   const stock = await q
     .select({ code: stockLedger.productCode, qty: sql<string>`sum(${stockLedger.qty})` })
     .from(stockLedger)
-    .where(and(eq(stockLedger.branchId, branchId), eq(stockLedger.itemKind, 'vehicle')))
+    .innerJoin(warehouses, eq(warehouses.id, stockLedger.warehouseId))
+    // Kiểm tra 14/12 (vòng 24, lỗi 1): "tồn" chỉ tính xe bán được, như Tổng quan và Tìm xe (trước: cộng cả xe ở kho Đang chuyển và Kho xác → gợi ý đặt thiếu).
+    .where(and(eq(warehouses.branchId, branchId), eq(stockLedger.itemKind, 'vehicle'), sql`${warehouses.kind} not in ('in_transit', 'scrap')`))
     .groupBy(stockLedger.productCode);
   const incoming = await q
     .select({ code: dmsDeliveryOrderLines.productCode, qty: sql<string>`count(*)` })
     .from(dmsDeliveryOrderLines)
-    .leftJoin(receiptLines, eq(receiptLines.serial, dmsDeliveryOrderLines.vin))
+    .leftJoin(receiptLines, and(eq(receiptLines.serial, dmsDeliveryOrderLines.vin), eq(receiptLines.voided, false)))
     .where(and(eq(dmsDeliveryOrderLines.branchId, branchId), isNotNull(dmsDeliveryOrderLines.vin), sql`${receiptLines.id} is null`))
     .groupBy(dmsDeliveryOrderLines.productCode);
   const codes = new Set([...sold, ...stock, ...incoming].map((r) => r.code));

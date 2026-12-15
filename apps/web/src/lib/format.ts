@@ -38,3 +38,20 @@ export const isVin = (s: string) => VIN_RE.test(normalizeCode(s));
 
 /** Che số điện thoại khi hiện ở danh sách chung: 0912***678. */
 export const maskPhone = (p: string | null | undefined) => (p && p.length >= 7 ? `${p.slice(0, 4)}***${p.slice(-3)}` : (p ?? ''));
+
+/**
+ * W48 (cẩm nang mục 9): số tiền làm tròn để đọc nhanh, tách đơn vị để hiện nhỏ hơn số.
+ * "359860000" → { num: "359,9", unit: "triệu ₫" }; dưới 1 triệu giữ đủ số: { num: "850.000", unit: "₫" }.
+ */
+export function moneyParts(v: string | null | undefined): { num: string; unit: string } {
+  const x = Number(v ?? 0) || 0;
+  const a = Math.abs(x);
+  const sign = x < 0 ? '−' : '';
+  const one = (y: number) => {
+    const r = Math.round(y * 10) / 10;
+    return (Number.isInteger(r) ? String(r) : r.toFixed(1)).replace('.', ',');
+  };
+  if (a >= 1e9) return { num: sign + one(a / 1e9), unit: 'tỷ ₫' };
+  if (a >= 1e6) return { num: sign + one(a / 1e6), unit: 'triệu ₫' };
+  return { num: sign + fmtMoney(String(Math.round(a))).replace(/\s*₫$/, ''), unit: '₫' };
+}

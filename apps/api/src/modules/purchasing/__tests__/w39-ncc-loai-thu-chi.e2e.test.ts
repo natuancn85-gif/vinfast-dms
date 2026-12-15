@@ -84,6 +84,26 @@ describe.skipIf(!TEST_DB_URL)('W39: nhà cung cấp, loại thu chi', () => {
     ]);
   });
 
+  // Kiểm tra 14/12 (vòng 20): hủy phiếu nhập đã trả tiền NCC bị chặn (trước: nợ NCC thành âm, không có cách thu lại); Tổng mua không tính phiếu đã hủy.
+  it('hủy phiếu nhập: đã trả tiền NCC thì chặn; phiếu chưa trả hủy được và Tổng mua giảm theo', async () => {
+    const first = (await call('GET', '/receiving/receipts')).body[0].id;
+    const m2 = await call('POST', '/receiving/manual', { warehouseId: wh, supplier: 'bất kỳ', supplierId: supId, lines: [{ productCode: 'NG-W39-A', qty: '2', unitCost: '90000' }] }, randomUUID());
+    expect(m2.status).toBe(201);
+    let s = (await call('GET', '/suppliers')).body.find((x: any) => x.id === supId);
+    expect([s.debt, s.totalBought]).toEqual(['480000', '680000']);
+    const last = async () => (await call('GET', '/catalog/products?q=NG-W39-A')).body.rows.find((x: any) => x.productCode === 'NG-W39-A').lastCost;
+    expect(await last()).toBe('90000');
+    // Nợ còn 480.000, phiếu đầu 500.000: hủy thì NCC nợ ngược 100.000 → chặn.
+    const no = await call('POST', `/receiving/receipts/${first}/cancel`, { reason: 'thử hủy phiếu đã trả tiền' }, randomUUID());
+    expect([no.status, no.body.code]).toEqual([409, 'RECEIPT_SUPPLIER_PAID']);
+    const ok = await call('POST', `/receiving/receipts/${m2.body.receipt.id}/cancel`, { reason: 'nhập nhầm' }, randomUUID());
+    expect(ok.status).toBe(201);
+    s = (await call('GET', '/suppliers')).body.find((x: any) => x.id === supId);
+    expect([s.debt, s.totalBought]).toEqual(['300000', '500000']);
+    // Vòng 21: giá nhập gần nhất không lấy từ phiếu đã hủy.
+    expect(await last()).toBe('50000');
+  });
+
   it('loại thu chi: mặc định có sẵn, tạo nhanh, đúng chiều, sổ quỹ hiện loại và cờ hạch toán', async () => {
     const cats = (await call('GET', '/cash/categories')).body;
     expect(cats.find((c: any) => c.defaultFor === 'supplier_pay')).toMatchObject({ direction: 'out', affectPnl: false });

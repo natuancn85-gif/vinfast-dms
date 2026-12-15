@@ -139,7 +139,8 @@ describe.skipIf(!TEST_DB_URL)('W28: kho theo KiotViet', () => {
   it('chuyển chi nhánh: chọn người nhận ở chi nhánh nhận, chứng từ kèm; bên nhận thấy người giao, chứng từ', async () => {
     const kbMain = env.kb.mainWarehouseId;
     const users = (await call('thukho', 'GET', `/inventory/branch-users?branchId=${env.kb.branchId}`)).body;
-    expect(users.map((u: any) => u.username)).toEqual(['quanly']);
+    // Kiểm tra 13/12 (vòng 6, lỗi 9): chỉ trả tên, không trả tên đăng nhập.
+    expect(users.map((u: any) => [u.name, u.username])).toEqual([['quanly', undefined]]);
     const bad = await call('thukho', 'POST', '/inventory/transfers', { fromWarehouseId: wh, toWarehouseId: kbMain, lines: [{ productCode: 'PT-W28', qty: '2' }], receiverId: (await pool.query(`select id from users where username = 'banhang'`)).rows[0].id }, randomUUID());
     expect(bad.body.code).toBe('TRANSFER_RECEIVER_INVALID');
     const ok = await call('thukho', 'POST', '/inventory/transfers', { fromWarehouseId: wh, toWarehouseId: kbMain, lines: [{ productCode: 'PT-W28', qty: '2' }], receiverId: users[0].id, docs: [{ ref: 'photo:00000000-0000-0000-0000-000000000001', name: 'bien-ban.pdf' }], note: 'giao bằng xe tải' }, randomUUID());
@@ -155,7 +156,9 @@ describe.skipIf(!TEST_DB_URL)('W28: kho theo KiotViet', () => {
     expect([a.status, a.body.value, a.body.docNo.startsWith('XN-')]).toEqual([201, null, true]);
     expect((await call('thukho', 'POST', '/inventory/issues', { warehouseId: wh, kind: 'scrap', reason: 'vỡ gương', lines: [{ productCode: 'PT-W28', qty: '1' }] }, randomUUID())).status).toBe(403);
     const showroom2 = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'showroom'`, [env.hb.branchId])).rows[0].id;
-    const s = await call('quanly', 'POST', '/inventory/issues', { warehouseId: showroom2, kind: 'scrap', reason: 'xe cháy giả', lines: [{ serial: VIN2 }] }, randomUUID());
+    // Kiểm tra 13/12: xuất hủy quá ngưỡng quản lý (cả một chiếc xe) → quản lý bị chặn, chủ đại lý làm.
+    expect((await call('quanly', 'POST', '/inventory/issues', { warehouseId: showroom2, kind: 'scrap', reason: 'xe cháy giả', lines: [{ serial: VIN2 }] }, randomUUID())).body.code).toBe('NEEDS_OWNER_APPROVAL');
+    const s = await call('chu', 'POST', '/inventory/issues', { warehouseId: showroom2, kind: 'scrap', reason: 'xe cháy giả', lines: [{ serial: VIN2 }] }, randomUUID());
     expect([s.status, s.body.docNo.startsWith('XH-')]).toEqual([201, true]);
     expect((await call('thukho', 'POST', '/inventory/issues', { warehouseId: wh, kind: 'internal', reason: 'quá tồn', lines: [{ productCode: 'PT-W28', qty: '99' }] }, randomUUID())).body.code).toBe('STOCK_NOT_ENOUGH');
     const left = (await pool.query(`select sum(qty)::int q from stock_ledger where warehouse_id = $1 and product_code = 'PT-W28'`, [wh])).rows[0].q;

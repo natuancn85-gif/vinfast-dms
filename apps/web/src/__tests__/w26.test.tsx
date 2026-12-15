@@ -34,7 +34,9 @@ describe('W26', () => {
       stockByModel: [{ model: 'Evo Grand', count: 7 }],
     };
     render(<DashboardBody d={d} />);
-    expect(screen.getByText('Xe bán (chốt đơn)')).toBeTruthy();
+    // W48: con số hero = doanh thu kỳ (xe 90tr + đồ 1,5tr + sửa 0,3tr = 91,8 triệu), xe bán thành một dòng trong danh sách.
+    expect(screen.getByText('91,8')).toBeTruthy();
+    expect(screen.getByText('Xe bán (chốt đơn): 3 xe')).toBeTruthy();
     expect(screen.getByText('Đã giao 2 xe')).toBeTruthy();
     expect(screen.getByText('Nhân viên A')).toBeTruthy();
     expect(screen.getAllByText('Hòa Bình').length).toBe(1);

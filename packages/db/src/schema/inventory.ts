@@ -179,6 +179,10 @@ export const stockIssues = pgTable(
     docId: uuid('doc_id').references(() => documents.id),
     createdBy: uuid('created_by').references(() => users.id),
     createdAt: created(),
+    /** W45: hủy phiếu xuất = đảo chứng từ. */
+    cancelledAt: ts('cancelled_at'),
+    cancelledBy: uuid('cancelled_by').references(() => users.id),
+    cancelReason: text('cancel_reason'),
   },
   (t) => [index('stock_issues_branch_idx').on(t.branchId, t.kind, t.createdAt)],
 );

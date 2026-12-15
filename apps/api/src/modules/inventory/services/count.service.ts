@@ -3,12 +3,12 @@
  * Lệch → `COUNT_DIFF_PENDING` chờ quản lý duyệt → chứng từ Điều chỉnh kho (ADJ) qua bộ ghi sổ. Không duyệt → đóng, không ghi sổ.
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { branches, dmsDeliveryOrderLines, items, locations, serialUnits, stockCountLines, stockCounts, stockLedger, warehouses, type Db, type Tx } from '@vin/db';
+import { branches, dmsDeliveryOrderLines, items, locations, serialUnits, stockCountLines, stockCounts, stockLedger, vehicleSales, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type CountEntry, type CreateCount } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
-import { assertApproveLevel, hasBranchPermission } from '../../approvals/index.js';
+import { assertApproveDomain, assertApproveLevel, hasBranchPermission } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 import { costOf, countDiffs, fastMoversDue, shelvesDue, type CountLine } from './inventory-rules.js';
 import { outflow4w, stockByLocation, warehouseOf, whereIsSerial } from './stock.service.js';
@@ -42,6 +42,8 @@ async function syncCountAlerts(tx: Tx, branchId: string, now: Date) {
 export async function openCount(db: Db, p: { id: string; branchId: string; dto: CreateCount; userId: string; now: Date }) {
   return db.transaction(async (tx) => {
     const old = await tx.query.stockCounts.findFirst({ where: eq(stockCounts.id, p.id) });
+    // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng phiên của chi nhánh khác thì không trả phiên đó ra.
+    if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiên khác', 409);
     if (old) return old;
     const wh = await warehouseOf(tx, p.dto.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('COUNT_WRONG_BRANCH', 'Chỉ kiểm kho của chi nhánh đang chọn.', 403);
@@ -52,6 +54,12 @@ export async function openCount(db: Db, p: { id: string; branchId: string; dto: 
       if (ok.length !== new Set(locIds).size) throw new DomainError('LOCATION_UNKNOWN', 'Có kệ không thuộc kho này.');
     }
     const serialMode = p.dto.kind === 'vehicle_scan';
+    // Kiểm tra 13/12 (vòng 8, lỗi 6): một kho (hoặc một kệ) chỉ có một phiên đang đếm / chờ duyệt cùng loại. Hai phiên chồng nhau
+    // cùng ghi thiếu một món thì duyệt cả hai sẽ trừ kho hai lần.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'count-open:' + wh.id}))`);
+    const active = await tx.select({ id: stockCounts.id, kind: stockCounts.kind, locationIds: stockCounts.locationIds, status: stockCounts.status }).from(stockCounts).where(and(eq(stockCounts.warehouseId, wh.id), inArray(stockCounts.status, ['open', 'submitted'])));
+    const clash = active.find((a) => (a.kind === 'vehicle_scan') === serialMode && (!a.locationIds.length || !locIds.length || a.locationIds.some((l) => locIds.includes(l))));
+    if (clash) throw new DomainError('COUNT_ALREADY_OPEN', `${wh.name} đang có một phiên kiểm kê ${clash.status === 'open' ? 'đang đếm' : 'chờ duyệt'} trùng phạm vi: làm xong (gửi, duyệt hoặc không duyệt) phiên đó rồi mở phiên mới.`, 409);
     const rows = await tx
       .select({ itemKind: stockLedger.itemKind, productCode: stockLedger.productCode, locationId: stockLedger.locationId, serial: stockLedger.serial, qty: sql<string>`sum(${stockLedger.qty})` })
       .from(stockLedger)
@@ -149,7 +157,9 @@ export async function submitCount(db: Db, p: { id: string; branchId: string; now
         throw new DomainError('COUNT_BLANK_LINES', `Còn ${codes.length} mã sổ có hàng mà chưa nhập số đếm (${codes.slice(0, 5).join(', ')}${codes.length > 5 ? '…' : ''}). Chọn: không thấy thì tính 0, hoặc bỏ qua các mã này.`, 409, { codes });
       }
       if (blanks.length && p.blank === 'zero') {
-        await tx.update(stockCountLines).set({ countedQty: '0' }).where(inArray(stockCountLines.id, blanks.map((l) => l.id)));
+        // Kiểm tra 13/12 (vòng 7, lỗi 7): "không thấy = 0" lấy lại số sổ LÚC NÀY như khi nhập số đếm tay (trước: giữ số sổ lúc mở phiên
+        // → hàng đã bán sau lúc mở phiên bị trừ lần nữa, duyệt báo âm kho và cả phiên kẹt).
+        for (const l of blanks) await tx.update(stockCountLines).set({ countedQty: '0', expectedQty: (await bookQty(tx, c.warehouseId, l.productCode, l.locationId)).toString() }).where(eq(stockCountLines.id, l.id));
         lines = await linesOf(tx, c.id);
       }
     }
@@ -167,6 +177,18 @@ export async function submitCount(db: Db, p: { id: string; branchId: string; now
  * Quản lý duyệt: ghi chứng từ ADJ. Thiếu → xuất theo giá vốn bình quân; thừa → nhập theo giá vốn bình quân của mã ở kho (chưa có → 0, kế toán xem).
  * Xe thấy thêm mà sổ ghi ở kho khác: không tự chỉnh (làm phiếu chuyển), báo lại.
  */
+/** Giá vốn một đơn vị ở lần nhập gần nhất của mã (trong chi nhánh, không có thì chi nhánh khác cùng công ty); chưa từng nhập thì 0. */
+async function lastUnitCost(q: Db | Tx, branchId: string, productCode: string): Promise<Decimal> {
+  const r = await q.execute<{ u: string }>(sql`
+    select (sl.value / sl.qty)::text u from stock_ledger sl join documents d on d.id = sl.doc_id
+    where sl.product_code = ${productCode} and sl.qty > 0 and sl.value > 0
+      -- Kiểm tra 14/12 (vòng 21, lỗi 1): không lấy giá từ phiếu đã hủy hay từ chứng từ đảo (trước: phiếu nhập gõ nhầm giá đã hủy vẫn làm giá cho hàng kiểm thừa).
+      and d.status <> 'cancelled' and d.reverses_id is null
+      and sl.branch_id in (select b.id from branches b where b.company_id = (select company_id from branches where id = ${branchId}))
+    order by (sl.branch_id = ${branchId}) desc, sl.txn_time desc limit 1`);
+  return new Decimal(r.rows[0]?.u ?? '0');
+}
+
 /** Dòng Điều chỉnh kho từ chỗ lệch (giá vốn bình quân hiện tại) và các xe bỏ qua kèm lý do. */
 async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
   const diffs = countDiffs(await linesOf(q, c.id), c.kind === 'vehicle_scan');
@@ -179,6 +201,12 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
       const at = await whereIsSerial(q, d.serial);
       if (d.diff.isNeg()) {
         if (!at || at.warehouseId !== c.warehouseId) continue; // đã rời kho sau lúc mở phiên
+        // Kiểm tra 13/12 (vòng 2, lỗi 1): xe "thiếu" đang ghép cho đơn khách thì không tự trừ kho: tìm xe / bỏ ghép ở đơn trước.
+        const [held] = await q.select({ id: vehicleSales.id }).from(vehicleSales).where(and(eq(vehicleSales.vin, d.serial), eq(vehicleSales.status, 'vin_matched')));
+        if (held) {
+          skipped.push(`${d.serial} (đang ghép cho đơn bán xe của khách: bỏ ghép số khung ở đơn trước khi ghi thiếu)`);
+          continue;
+        }
         stock.push({ warehouseId: c.warehouseId, itemKind: at.itemKind, productCode: at.productCode, serial: d.serial, qty: new Decimal(-1), value: at.value.neg() });
       } else {
         if (at) {
@@ -198,7 +226,13 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
       const s = await stockByLocation(q, c.warehouseId, d.productCode);
       const kind = (s.itemKind ?? d.itemKind) as StockLine['itemKind'];
       const rem = left.get(d.productCode) ?? { qty: s.qty, value: s.value };
-      const unit = rem.qty.gt(0) ? costOf(d.diff.abs(), rem.qty, rem.value) : new Decimal(0);
+      // Kiểm tra 13/12 (vòng 2, lỗi 2): hàng THỪA tính theo giá vốn bình quân × số thừa (sổ đang 0 thì theo giá nhập gần nhất).
+      // Trước: dùng công thức giá XUẤT (thừa nhiều hơn tồn sổ chỉ ghi bằng giá trị tồn sổ; sổ 0 thì ghi 0đ) → giá vốn tụt.
+      const unit = d.diff.isNeg()
+        ? rem.qty.gt(0)
+          ? costOf(d.diff.abs(), rem.qty, rem.value)
+          : new Decimal(0)
+        : (rem.qty.gt(0) && rem.value.gt(0) ? rem.value.div(rem.qty) : await lastUnitCost(q, c.branchId, d.productCode)).mul(d.diff).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       if (d.diff.isNeg()) left.set(d.productCode, { qty: rem.qty.minus(d.diff.abs()), value: rem.value.minus(unit) });
       stock.push({ warehouseId: c.warehouseId, locationId: d.locationId, itemKind: kind, productCode: d.productCode, qty: d.diff, value: d.diff.isNeg() ? unit.neg() : unit });
     }
@@ -220,6 +254,11 @@ export async function decideCount(db: Db, engine: PostingEngine, p: { id: string
     // W40 (Gemini vòng 3): người mở phiên không tự duyệt chênh lệch của mình (như ca, ưu đãi xe); chủ đại lý là cấp cuối nên được.
     if (p.approve && c.createdBy === p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
       throw new DomainError('COUNT_SELF_APPROVE', 'Không tự duyệt phiên kiểm kê mình mở. Nhờ quản lý khác hoặc chủ đại lý duyệt.', 403);
+    // Kiểm tra 13/12 (vòng 7, lỗi 10): người GỬI phiên (chốt số đếm) cũng không tự duyệt, dù phiên do người khác mở.
+    if (p.approve && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner'))) {
+      const sent = await tx.execute(sql`select 1 from audit_log where entity = 'stock_counts' and entity_id = ${c.id} and action = 'submit' and actor = ${p.actor} limit 1`);
+      if (sent.rows.length) throw new DomainError('COUNT_SELF_APPROVE', 'Không tự duyệt phiên kiểm kê mình gửi. Nhờ quản lý khác hoặc chủ đại lý duyệt.', 403);
+    }
     let adjDocId: string | null = null;
     let docNo: string | null = null;
     let skipped: string[] = [];
@@ -228,6 +267,8 @@ export async function decideCount(db: Db, engine: PostingEngine, p: { id: string
       const plan = await adjPlan(tx, c);
       skipped = plan.skipped;
       value = plan.value;
+      // Kiểm tra 13/12 (vòng 2, lỗi 9): người duyệt phải có quyền chuyên môn kho, như các nút duyệt khác.
+      await assertApproveDomain(tx, { userId: p.userId, branchId: p.branchId, kind: 'count_diff' });
       await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'count_diff', amount: plan.value });
       const stock = plan.stock;
       if (stock.length) {

@@ -9,9 +9,16 @@
 		X-Frame-Options DENY
 		Referrer-Policy same-origin
 		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+		# Kiểm tra 13/12 (vòng 1, lỗi 10): chỉ chạy mã của chính trang này (đoạn mã lạ chèn vào không đọc được phiên đăng nhập);
+		# trình duyệt đã vào bằng HTTPS thì lần sau luôn dùng HTTPS (mạng trong cửa hàng chạy http thì dòng này không có tác dụng).
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		Strict-Transport-Security "max-age=15552000"
 		-Server
 	}
 	handle /api/* {
+		# Kiểm tra 13/12 (vòng 1, lỗi 1): máy chủ không sau Cloudflare thì bỏ header người gọi tự gửi; sau Cloudflare Tunnel thì
+		# đặt TRUST_CF_CONNECTING_IP=1 cho api và xóa dòng dưới.
+		request_header -CF-Connecting-IP
 		reverse_proxy api:3100
 	}
 	handle {

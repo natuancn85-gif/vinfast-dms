@@ -2,6 +2,7 @@
  * Xưởng (T10 / QT-06): tiếp nhận xe (quét số khung / biển số), lập lệnh, sửa dòng, báo giá, khách đồng ý,
  * thủ kho xuất / nhận trả phụ tùng theo lệnh, KTV bắt đầu / xong việc (ảnh), đóng lệnh thu tiền, bảng chép DMS 2 lần ngồi.
  */
+import { X } from 'lucide-react';
 import { PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { useMemo, useState } from 'react';
 import { CopySheet } from '../components/CopySheet';
@@ -175,10 +176,10 @@ export function Workshop() {
             <Link to="/workshop/new/sua-chua" className="btn btn-primary">
               + Sửa chữa
             </Link>
-            <Link to="/workshop/new/bao-hanh" className="btn btn-primary">
+            <Link to="/workshop/new/bao-hanh" className="btn btn-secondary">
               + Bảo hành
             </Link>
-            <Link to="/warranty" className="btn btn-secondary">
+            <Link to="/warranty" className="btn btn-ghost">
               Tra hạn bảo hành, hồ sơ ĐXBH
             </Link>
           </>
@@ -519,7 +520,7 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
           {r.lineType === 'labor' && !r.price ? <MoneyInput label={`Đơn giá ${r.productCode}`} value={r.unitPrice} onChange={(v) => patch(i, { unitPrice: v })} /> : <span className="num">{fmtMoney(r.price)}</span>}
           <MoneyInput label={`Giảm ${r.productCode}`} value={r.discount} onChange={(v) => patch(i, { discount: v })} />
           <Button kind="ghost" aria-label={`Bỏ ${r.productCode}`} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
-            ✕
+            <X size={18} strokeWidth={2} aria-hidden />
           </Button>
         </div>
       ))}
@@ -530,7 +531,7 @@ function LinesEditor({ ro, onSaved }: { ro: RoView; onSaved: () => void }) {
       />
       <ErrorBox error={err} />
       <AskApproval error={err} onApproved={(id) => void save(id)} />
-      <Button busy={busy} onClick={() => save()}>
+      <Button kind="secondary" busy={busy} onClick={() => save()}>
         Lưu dòng lệnh
       </Button>
     </div>
@@ -776,7 +777,7 @@ export function RepairOrder({ id }: { id: string }) {
 
       {can('ro.cancel') && ro.status !== 'closed' && ro.status !== 'cancelled' && (
         <details className="card">
-          <summary>Hủy lệnh</summary>
+          <summary className="danger">Hủy lệnh</summary>
           <div className="stack">
             <Textarea placeholder="Lý do hủy" value={reason} onChange={(e) => setReason(e.target.value)} />
             <Button kind="danger" busy={busy} disabled={!reason.trim()} onClick={() => run('Đã hủy lệnh.', () => post('/cancel', { reason }))}>

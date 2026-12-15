@@ -120,14 +120,16 @@ describe.skipIf(!TEST_DB_URL)('T16: web bán hàng (bản đầu)', () => {
     // W23: quản lý nhận lại được khách người khác đang giữ; nhân viên thì không giành được.
     expect((await call('quanlygia', 'POST', `/online-leads/${id}/claim`)).status).toBe(201);
     expect((await call('tvbhgia', 'POST', `/online-leads/${id}/claim`)).body.code).toBe('LEAD_TAKEN');
-    expect((await call('tvbhgia', 'POST', `/online-leads/${id}/status`, { status: 'appointment' })).body.code).toBe('LEAD_APPOINTMENT_TIME');
-    const ap = await call('tvbhgia', 'POST', `/online-leads/${id}/status`, { status: 'appointment', appointmentAt: new Date(Date.now() + 86_400_000).toISOString() });
+    // Kiểm tra 13/12 (vòng 13, lỗi 1): khách quản lý đang giữ thì nhân viên khác không đổi trạng thái được.
+    expect((await call('tvbhgia', 'POST', `/online-leads/${id}/status`, { status: 'lost', reason: 'thử đóng khách người khác' })).body.code).toBe('LEAD_TAKEN');
+    expect((await call('quanlygia', 'POST', `/online-leads/${id}/status`, { status: 'appointment' })).body.code).toBe('LEAD_APPOINTMENT_TIME');
+    const ap = await call('quanlygia', 'POST', `/online-leads/${id}/status`, { status: 'appointment', appointmentAt: new Date(Date.now() + 86_400_000).toISOString() });
     expect([ap.body.status, !!ap.body.contactedAt]).toEqual(['appointment', true]);
     expect((await pool.query(`select count(*)::int n from alerts where code = 'LEAD_NOT_CONTACTED' and resolved_at is null`)).rows[0].n).toBe(3);
     const c1 = await call('tvbhgia', 'POST', `/online-leads/${id}/convert`);
     expect(c1.body.created).toBe(true);
     expect((await call('tvbhgia', 'POST', `/online-leads/${id}/convert`)).body).toEqual({ customerId: c1.body.customerId, created: false });
-    expect((await call('tvbhgia', 'POST', `/online-leads/${id}/status`, { status: 'won' })).body.code).toBe('LEAD_SALE_REQUIRED');
+    expect((await call('quanlygia', 'POST', `/online-leads/${id}/status`, { status: 'won' })).body.code).toBe('LEAD_SALE_REQUIRED');
     const other = list.body[1].id;
     expect((await call('tvbhgia', 'POST', `/online-leads/${other}/status`, { status: 'lost' })).body.code).toBe('LEAD_LOST_REASON');
     expect((await call('tvbhgia', 'POST', `/online-leads/${other}/status`, { status: 'lost', reason: 'khách mua chỗ khác' })).body.status).toBe('lost');

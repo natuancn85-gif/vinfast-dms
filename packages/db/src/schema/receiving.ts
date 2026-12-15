@@ -28,6 +28,10 @@ export const receipts = pgTable(
     note: text('note'),
     createdBy: uuid('created_by').references(() => users.id),
     createdAt: created(),
+    /** W45: hủy phiếu nhập = đảo chứng từ GRN; phiếu vẫn giữ, chỉ đánh dấu. */
+    cancelledAt: ts('cancelled_at'),
+    cancelledBy: uuid('cancelled_by').references(() => users.id),
+    cancelReason: text('cancel_reason'),
   },
   (t) => [index('receipts_branch_idx').on(t.branchId, t.createdAt)],
 );
@@ -58,10 +62,14 @@ export const receiptLines = pgTable(
     stubDocId: uuid('stub_doc_id').references(() => documents.id),
     engineNoScanned: text('engine_no_scanned'),
     batteryScanned: text('battery_scanned'),
+    /** W45: dòng của phiếu đã hủy (không còn tính là đã nhận). */
+    voided: boolean('voided').notNull().default(false),
   },
   (t) => [
     index('receipt_lines_receipt_idx').on(t.receiptId),
-    uniqueIndex('receipt_lines_do_line_uq').on(t.dmsDoNo, t.doLineKey).where(sql`${t.doLineKey} is not null`),
+    // W45: xe (có số khung) mỗi dòng DO chỉ nhận một lần; phụ tùng nhận thiếu được nhận tiếp ở phiếu khác (mỗi phiếu một dòng cho một dòng DO).
+    uniqueIndex('receipt_lines_do_serial_uq').on(t.dmsDoNo, t.doLineKey).where(sql`${t.doLineKey} is not null and ${t.serial} is not null and ${t.voided} = false`),
+    uniqueIndex('receipt_lines_do_receipt_uq').on(t.receiptId, t.dmsDoNo, t.doLineKey).where(sql`${t.doLineKey} is not null and ${t.serial} is null`),
     index('receipt_lines_serial_idx').on(t.serial),
   ],
 );

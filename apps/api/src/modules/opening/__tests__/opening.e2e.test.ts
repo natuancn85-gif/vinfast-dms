@@ -160,4 +160,20 @@ describe.skipIf(!TEST_DB_URL)('T07: dữ liệu đầu kỳ', () => {
     expect((await call('POST', `/opening/${b.body.id}/post`, undefined, randomUUID())).status).toBe(201);
     expect(await priceOf()).toBe('95000');
   });
+
+  it('kiểm tra 13/12 (vòng 5, lỗi 1): hủy đầu kỳ khách rồi nhập lại → nợ được ghi lại, không bị bỏ qua', async () => {
+    const before = [await acct('ar_customer'), await acct('customer_deposit')];
+    const posted = (await call('GET', '/opening')).body.imports.find((i: { kind: string; cancelled: boolean; docId?: string; posted?: boolean }) => i.kind === 'customers' && !i.cancelled && (i.docId || i.posted));
+    expect((await call('POST', `/opening/${posted.id}/cancel`, { reason: 'file khách sai' }, randomUUID())).status).toBe(201);
+    expect([await acct('ar_customer'), await acct('customer_deposit')]).toEqual(['0', '0']);
+    const f = await xlsx([
+      ['Mã khách hàng', 'Tên khách hàng', 'Điện thoại', 'Địa chỉ', 'Nợ cần thu hiện tại'],
+      ['KH01', 'Khách Giả Một', '0900000011', 'Thôn Giả', 250000],
+      ['KH02', 'Khách Giả Hai', '0900000012', '', -50000],
+    ]);
+    const p = await upload('/opening/customers', f, 'KhachHang_gia_lai.xlsx');
+    const r = await call('POST', `/opening/${p.body.id}/post`, undefined, randomUUID());
+    expect(r.status).toBe(201);
+    expect([await acct('ar_customer'), await acct('customer_deposit')]).toEqual(before);
+  });
 });

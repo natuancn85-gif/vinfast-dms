@@ -3,6 +3,7 @@
  * tiêu đề, dòng ghi chú, các ô nhãn bên trái / ô nhập bên phải chia hai cột, nút Bỏ qua / Lưu ở dưới.
  * Bấm ra ngoài hoặc Esc để đóng.
  */
+import { X } from 'lucide-react';
 import { useEffect, type ReactNode } from 'react';
 
 export function Modal({ title, note, onClose, footer, children, size = 'md' }: { title: string; note?: ReactNode; onClose: () => void; footer?: ReactNode; children: ReactNode; size?: 'sm' | 'md' | 'lg' }) {
@@ -21,7 +22,7 @@ export function Modal({ title, note, onClose, footer, children, size = 'md' }: {
         <div className="modal-head">
           <h2>{title}</h2>
           <button type="button" className="link-btn modal-x" aria-label="Đóng" onClick={onClose}>
-            ✕
+            <X size={18} strokeWidth={2} aria-hidden />
           </button>
         </div>
         {note && <div className="small muted modal-note">{note}</div>}

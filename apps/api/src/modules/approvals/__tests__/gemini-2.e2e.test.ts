@@ -168,8 +168,8 @@ describe.skipIf(!TEST_DB_URL)('W10: sửa theo kiểm toán Gemini lần 2', () 
     expect(s.status).toBe(201);
     const ho = { checklist: ['Giấy tờ xe'], photos: ['anh-gia.jpg'], signature: 'chu-ky-gia.png' };
     expect((await call('thungan', 'POST', `/vehicle-sales/${s.body.sale.id}/deliver`, ho, randomUUID())).body.code).toBe('VIN_STUB_PENDING');
-    // W22: hoàn chuyển khoản ghi mã giao dịch chuyển trả.
-    expect((await call('quanly', 'POST', `/vehicle-sales/${s.body.sale.id}/cancel`, { reason: 'thử xong', refund: true, refundBankRef: 'FT26W10HOAN01' }, randomUUID())).status).toBe(201);
+    // W22: hoàn chuyển khoản ghi mã giao dịch chuyển trả. Kiểm tra 13/12: hoàn quá ngưỡng quản lý → chủ đại lý hủy.
+    expect((await call('chu', 'POST', `/vehicle-sales/${s.body.sale.id}/cancel`, { reason: 'thử xong', refund: true, refundBankRef: 'FT26W10HOAN01' }, randomUUID())).status).toBe(201);
   });
 
   it('11. Trừ tiền cọc còn lại vào đơn mới: không qua két, không dùng quá phần còn lại', async () => {
@@ -226,8 +226,8 @@ describe.skipIf(!TEST_DB_URL)('W10: sửa theo kiểm toán Gemini lần 2', () 
     expect(await inStock()).toBe(0);
     // W43 (Gemini G3): nhận lại lần nữa rồi hủy đơn có hoàn: trả về số đã hoàn và số còn giữ ở tiền cọc (để màn hình báo đúng).
     expect((await call('quanly', 'POST', `/vehicle-sales/${id}/return-delivery`, { reason: 'khách đổi ý' }, randomUUID())).status).toBe(201);
-    expect((await call('quanly', 'POST', '/cash/vouchers', { kind: 'other_in', amount: '30000000', method: 'cash', note: 'tiền két giả' }, randomUUID())).status).toBe(201);
-    const c = await call('quanly', 'POST', `/vehicle-sales/${id}/cancel`, { reason: 'khách không lấy xe', refund: true }, randomUUID());
+    expect((await call('chu', 'POST', '/cash/vouchers', { kind: 'other_in', amount: '30000000', method: 'cash', note: 'tiền két giả' }, randomUUID())).status).toBe(201);
+    const c = await call('chu', 'POST', `/vehicle-sales/${id}/cancel`, { reason: 'khách không lấy xe', refund: true }, randomUUID());
     expect([c.status, c.body.refunded, c.body.keptAsDeposit]).toEqual([201, '30000000', '0']);
   });
 

@@ -2,9 +2,11 @@
  * Công nợ VinFast (T12A, T13): bảng tiền VinFast còn nợ, khoản còn mở, chờ ghi sổ (bảo hành, GSM đã duyệt),
  * ghi tiền VinFast trả / trả VinFast / bù trừ, sổ theo kỳ (tải Excel), dán bảng đối soát công nợ từ DMS.
  */
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { copyText } from '../components/CopySheet';
 import { MoneyInput } from '../components/Payments';
+import { AskApproval } from '../components/AskApproval';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, download } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
@@ -44,7 +46,7 @@ interface Pending {
 interface Ledger {
   period: string;
   accounts: { account: Account; name: string; opening: string; debit: string; credit: string; closing: string }[];
-  lines: { txnTime: string; docNo: string; docType: string; account: Account; ref: string; memo: string | null; amount: string }[];
+  lines: { txnTime: string; docId?: string; docNo: string; docType: string; account: Account; ref: string; memo: string | null; amount: string }[];
 }
 interface Recon {
   id: string;
@@ -114,11 +116,11 @@ function PaymentForm({ preset, onDone, onClose }: { preset: OpenItem[]; onDone: 
   const [ok, setOk] = useState<string | null>(null);
   const total = lines.reduce((s, l) => s + BigInt(l.amount || '0'), 0n);
   const needRef = kind !== 'offset' && method === 'bank';
-  const go = async () => {
+  const go = async (approvalId?: string) => {
     setBusy(true);
     setErr(null);
     try {
-      const r = await api<{ docNo?: string; doc?: { docNo: string } }>('/vf-payments', { body: { kind, method, txnDate: txnDate || undefined, bankRef: bankRef || undefined, lines }, idempotencyKey: key });
+      const r = await api<{ docNo?: string; doc?: { docNo: string } }>('/vf-payments', { body: { kind, method, txnDate: txnDate || undefined, bankRef: bankRef || undefined, lines, approvalId }, idempotencyKey: key });
       setOk(`Đã ghi ${r.docNo ?? r.doc?.docNo ?? ''}.`);
       setKey(crypto.randomUUID());
       onDone();
@@ -141,7 +143,7 @@ function PaymentForm({ preset, onDone, onClose }: { preset: OpenItem[]; onDone: 
             {ok ? 'Đóng' : 'Bỏ qua'}
           </Button>
           {!ok && (
-            <Button busy={busy} disabled={(needRef && bankRef.trim().length < 3) || !lines.length || lines.some((l) => !l.ref.trim() || !l.amount)} onClick={go}>
+            <Button busy={busy} disabled={(needRef && bankRef.trim().length < 3) || !lines.length || lines.some((l) => !l.ref.trim() || !l.amount)} onClick={() => void go()}>
               Ghi sổ
             </Button>
           )}
@@ -217,7 +219,7 @@ function PaymentForm({ preset, onDone, onClose }: { preset: OpenItem[]; onDone: 
                     </td>
                     <td>
                       <Button kind="ghost" aria-label="Bỏ dòng" onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-                        ✕
+                        <X size={18} strokeWidth={2} aria-hidden />
                       </Button>
                     </td>
                   </tr>
@@ -229,6 +231,7 @@ function PaymentForm({ preset, onDone, onClose }: { preset: OpenItem[]; onDone: 
             </Button>
           </KvSection>
           <ErrorBox error={err} />
+          <AskApproval error={err} onApproved={(id) => void go(id)} />
         </>
       )}
     </Modal>
@@ -363,6 +366,23 @@ function PendingBook() {
 function PeriodLedger() {
   const [period, setPeriod] = useState(thisPeriod);
   const r = useApi<Ledger>('/vf-ledger', { period });
+  const { can } = useSession();
+  const [err, setErr] = useState<Error | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  /** Kiểm tra 13/12: hủy phiếu tiền VinFast ghi nhầm (chứng từ đảo, cần quyền duyệt cấp quản lý). */
+  const cancelTv = async (docId: string, docNo: string) => {
+    const reason = window.prompt(`Lý do hủy phiếu ${docNo} (ít nhất 5 ký tự):`);
+    if (!reason || reason.trim().length < 5) return;
+    setErr(null);
+    setOk(null);
+    try {
+      await api(`/vf-payments/${docId}/cancel`, { body: { reason: reason.trim() }, idempotencyKey: crypto.randomUUID() });
+      setOk(`Đã hủy phiếu ${docNo}.`);
+      r.reload();
+    } catch (e) {
+      setErr(e as Error);
+    }
+  };
   return (
     <div className="stack">
       <div className="row">
@@ -372,6 +392,8 @@ function PeriodLedger() {
         </Button>
       </div>
       <ErrorBox error={r.error} />
+      <ErrorBox error={err} />
+      {ok && <Notice>{ok}</Notice>}
       {r.data && (
         <>
           <DataTable
@@ -394,6 +416,16 @@ function PeriodLedger() {
               { key: 'a', label: 'Tài khoản', render: (l) => ACCOUNT_LABEL[l.account] ?? l.account },
               { key: 'r', label: 'Mã khoản', render: (l) => l.ref },
               { key: 'm', label: 'Số tiền', align: 'right', render: (l) => fmtMoney(l.amount) },
+              {
+                key: 'x',
+                label: '',
+                render: (l) =>
+                  l.docType === 'TV' && l.docId && can('vf_ledger.update') ? (
+                    <Button kind="secondary" onClick={() => void cancelTv(l.docId!, l.docNo)}>
+                      Hủy phiếu
+                    </Button>
+                  ) : null,
+              },
             ]}
           />
         </>

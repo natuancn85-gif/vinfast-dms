@@ -3,6 +3,7 @@
  * → để lại thông tin (tư vấn / lái thử / giữ xe) kèm đồng ý cho liên hệ. Chưa nhận tiền online.
  * Không lộ số khung, giá vốn, tồn chính xác (API chỉ trả "còn xe" / "đặt trước").
  */
+import { X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 
 export interface ShopBranch {
@@ -88,7 +89,7 @@ function LeadForm({ branchId, vehicle, consent, onClose }: { branchId: string; v
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <h2 style={{ margin: 0 }}>{vehicle ? vehicle.title : 'Để lại thông tin'}</h2>
         <button type="button" className="btn btn-ghost" onClick={onClose} aria-label="Đóng">
-          ✕
+          <X size={18} strokeWidth={2} aria-hidden />
         </button>
       </div>
       <div className="row" role="radiogroup" aria-label="Anh/chị cần">

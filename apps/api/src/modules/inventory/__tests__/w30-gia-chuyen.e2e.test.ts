@@ -202,7 +202,10 @@ describe.skipIf(!TEST_DB_URL)('W30: bảng giá, chuyển hàng', () => {
     const by = (no: string) => rows.find((r: any) => r.id === no);
     expect(by(s1.body.sale?.id ?? s1.body.id)).toMatchObject({ seller: 'chu', creator: 'chu' });
     expect(by(s2.body.sale?.id ?? s2.body.id)).toMatchObject({ seller: 'banhang', creator: 'chu' });
-    expect((await call('banhang', 'GET', '/staff/sellers')).body.map((x: any) => x.username)).toEqual(expect.arrayContaining(['banhang', 'chu', 'thukho']));
+    // Kiểm tra 13/12 (vòng 4, lỗi 10): danh sách người bán chỉ có tên, không có tên đăng nhập.
+    const sellers = (await call('banhang', 'GET', '/staff/sellers')).body as { id: string; username?: string }[];
+    expect(sellers.map((x) => x.id)).toEqual(expect.arrayContaining([await id('banhang'), await id('chu'), await id('thukho')]));
+    expect(sellers.every((x) => x.username === undefined)).toBe(true);
     // Bảng hoa hồng: mọi hàng 2%, nhóm Gương 10.000đ/cái, mã PT-W30-B 5%.
     const t = await call('chu', 'POST', '/commissions/tables', { name: 'Bán lẻ (giả)' });
     expect(t.status).toBe(201);

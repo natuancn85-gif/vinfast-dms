@@ -27,7 +27,9 @@ export async function dailyReport(db: Db, branchId: string, day: string) {
     .select({ dir: payments.direction, method: payments.method, v: sql<string>`sum(${payments.amount})` })
     .from(payments)
     // W40 (Gemini vòng 4): nộp tiền mặt vào ngân hàng là chuyển nội bộ, không tính là chi tiền mặt / thu chuyển khoản.
-    .where(and(eq(payments.branchId, branchId), gte(payments.createdAt, from), lt(payments.createdAt, to), sql`coalesce(${payments.source}, '') not in ('deposit_bank', 'vf_payment')`))
+    .where(and(eq(payments.branchId, branchId), gte(payments.createdAt, from), lt(payments.createdAt, to), sql`coalesce(${payments.source}, '') not in ('deposit_bank', 'vf_payment')`,
+      // Kiểm tra 13/12: dòng đảo của phiếu tiền VinFast đã hủy cũng lấy từ sổ tiền (bên dưới), không đếm ở đây lần nữa.
+      sql`not exists (select 1 from documents rd join documents ro on ro.id = rd.reverses_id where rd.id = ${payments.docId} and ro.doc_type = 'TV')`))
     .groupBy(payments.direction, payments.method);
   // W40 (Gemini vòng 5): tiền VinFast trả / trả tiền VinFast (chứng từ TV, kể cả bản hủy) không có dòng payments → lấy từ sổ tiền.
   const vf = await db
@@ -58,6 +60,9 @@ export async function dailyReport(db: Db, branchId: string, day: string) {
     bankIn: p('in', 'bank').toFixed(0),
     bankOut: p('out', 'bank').toFixed(0),
     newCustomerDebt: (by.get('ar_customer') ?? new Decimal(0)).toFixed(0),
+    // Kiểm tra 14/12 (vòng 26, lỗi 1): xe trả góp (W47) ghi doanh thu đủ nhưng phần trả góp không phải tiền thu cũng không phải khách nợ:
+    // thiếu dòng này thì ngày có xe trả góp, doanh thu không khớp với tiền thu + khách nợ thêm.
+    newFinanceDebt: (by.get('ar_finance') ?? new Decimal(0)).toFixed(0),
     partsStockValueEndOfDay: s(stock!.v).toFixed(0),
   };
 }

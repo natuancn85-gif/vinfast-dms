@@ -21,6 +21,8 @@ export interface QueuedCommand {
   /** Mã người tạo lệnh. Lệnh cũ (trước W9) không có: gửi theo người đang đăng nhập như trước. */
   owner?: string;
   ownerName?: string;
+  /** Số lần gửi lại gặp lỗi máy chủ (5xx). Quá 3 lần thì vào mục "Lỗi", không chặn các lệnh phía sau. */
+  tries?: number;
 }
 
 let current: { id: string; username: string } | null = null;
@@ -94,7 +96,15 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
         save(load().filter((x) => !(x.key === c.key && x.at === c.at && JSON.stringify(x.body) === JSON.stringify(c.body))));
         sent++;
       } catch (e) {
-        if (e instanceof ApiError && (e.code === 'NETWORK' || e.status >= 500)) break;
+        // Mất mạng thật: dừng, chờ có mạng.
+        if (e instanceof ApiError && e.code === 'NETWORK') break;
+        // Kiểm tra 13/12 (vòng 2, lỗi 7): lỗi máy chủ (5xx) của MỘT lệnh không chặn cả hàng đợi. Thử lại tối đa 3 lần (mỗi lần
+        // gửi hàng đợi một lần), quá thì đưa vào mục "Lỗi" cho người làm xem; các lệnh phía sau vẫn được gửi.
+        if (e instanceof ApiError && e.status >= 500) {
+          const tries = (c.tries ?? 0) + 1;
+          save(load().map((x) => (x.key === c.key ? { ...x, tries, ...(tries >= 3 ? { error: `Máy chủ báo lỗi ${tries} lần liên tiếp: ${e.message}` } : {}) } : x)));
+          continue;
+        }
         // W20: hết phiên đăng nhập / phải đổi mật khẩu: KHÔNG đánh lỗi lệnh — giữ chờ, đăng nhập lại thì gửi tiếp.
         if (e instanceof ApiError && (e.status === 401 || e.code === 'PASSWORD_CHANGE_REQUIRED')) break;
         save(load().map((x) => (x.key === c.key ? { ...x, error: e instanceof Error ? e.message : String(e) } : x)));
@@ -108,7 +118,7 @@ export async function flushQueue(): Promise<{ sent: number; left: number }> {
 
 /** W20: lệnh bị máy chủ từ chối (đã sửa nguyên nhân, vd chọn lại ca) → gửi lại cùng khóa (không ghi hai lần). */
 export async function retryQueued(key: string) {
-  save(load().map((x) => (x.key === key ? { ...x, error: undefined } : x)));
+  save(load().map((x) => (x.key === key ? { ...x, error: undefined, tries: 0 } : x)));
   return flushQueue();
 }
 
