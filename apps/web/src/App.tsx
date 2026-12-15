@@ -395,7 +395,7 @@ export function App() {
           <button type="button" className="icon-btn nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>
             {navOpen ? <X size={22} strokeWidth={1.75} aria-hidden /> : <MenuIcon size={22} strokeWidth={1.75} aria-hidden />}
           </button>
-          <Link to="/" className="w-brand" aria-label={`${vi.common.appName}: trang đầu`} onClick={() => setNavOpen(false)}>
+          <Link to="/" className="w-brand" onClick={() => setNavOpen(false)}>
             <span className="w-logo-mark" aria-hidden>
               V
             </span>

@@ -82,7 +82,7 @@ jobs:
           WEB_URL=http://localhost:4174 PW=/tmp/pw/node_modules/playwright-core PW_CHANNEL=chrome STRICT=1 AXE=1 BAO_CAO=/tmp/w43.txt node apps/web/e2e/w43-bam-het.cjs
           WEB_URL=http://localhost:4174 PW=/tmp/pw/node_modules/playwright-core PW_CHANNEL=chrome STRICT=1 AXE=1 DIEN_THOAI=1 BAO_CAO=/tmp/w43-dt.txt node apps/web/e2e/w43-bam-het.cjs
       - if: failure()
-        run: tail -n 80 /tmp/api.log /tmp/web.log || true
+        run: tail -n 80 /tmp/w43.txt /tmp/w43-dt.txt /tmp/api.log /tmp/web.log || true
   docker:
     runs-on: ubuntu-latest
     env:

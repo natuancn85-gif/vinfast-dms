@@ -11,6 +11,7 @@ RUN pnpm install --frozen-lockfile \
  && pnpm --filter "./packages/**" build \
  && pnpm --filter @vin/api build \
  && rm -rf packages/dms/fixtures \
+ && rm -rf node_modules apps/*/node_modules packages/*/node_modules \
  && CI=true pnpm install --prod --frozen-lockfile --offline
 
 # W51 vòng 7 (1.33): ảnh chạy chỉ có thư viện chạy thật (không TypeScript, esbuild, vite…), gói hệ thống cập nhật bản vá,

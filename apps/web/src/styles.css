@@ -204,7 +204,9 @@ textarea { font-family: inherit; }
   .w-body { padding: var(--s-4) var(--page-x) var(--s-7); }
 }
 @media (max-width: 600px) {
-  .w-brand > span:last-child, .topbar-user span, .topbar-logout span { display: none; }
+  .topbar-user span, .topbar-logout span { display: none; }
+  /* Tên phần mềm ẩn trên điện thoại nhưng máy đọc màn hình vẫn đọc (liên kết về trang đầu phải có tên, W51 vòng 7). */
+  .w-brand > span:last-child { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .topbar-logout svg { display: block; }
   .topbar-logout { width: 44px; padding: 0; }
   .topbar { gap: var(--s-1); padding-left: var(--s-2); padding-right: var(--s-2); }
