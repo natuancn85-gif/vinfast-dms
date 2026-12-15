@@ -1,5 +1,6 @@
 import { vi } from '@vin/shared';
 import { useState } from 'react';
+import { InstallApp } from '../components/InstallApp';
 import { Button, ErrorBox, Field, Input } from '../components/ui';
 import { useSession } from '../lib/session';
 
@@ -42,6 +43,7 @@ export function Login() {
         {vi.auth.submit}
       </Button>
       <p className="small muted">Quên mật khẩu thì nhờ chủ cửa hàng đặt lại, không mất dữ liệu.</p>
+      <InstallApp />
     </form>
   );
 }

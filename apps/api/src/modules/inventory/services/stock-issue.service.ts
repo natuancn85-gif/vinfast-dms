@@ -3,7 +3,7 @@
  * Xuất hủy cần quyền quản lý (hàng mất giá trị). Mỗi phiếu là một chứng từ ghi sổ; Idempotency-Key = id phiếu.
  */
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { stockIssues, vehicleSales, type Db } from '@vin/db';
+import { documents, stockIssues, vehicleSales, type Db } from '@vin/db';
 import { Decimal, type StockIssueIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
@@ -20,7 +20,16 @@ export async function createStockIssue(db: Db, engine: PostingEngine, p: { id: s
     const [old] = await tx.select().from(stockIssues).where(eq(stockIssues.id, p.id));
     // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
     if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
-    if (old) return { issue: old, duplicate: true };
+    if (old) {
+      // QA 14/12 vòng 2 (lỗi 8): bấm lại sau rớt mạng mà đã sửa kho / loại phiếu / dòng hàng → báo, không trả "đã xuất" như thể theo phiếu mới.
+      const sig = (xs: { productCode?: string; serial?: string | null; qty?: string }[]) =>
+        xs.map((x) => (x.serial ? `#${x.serial.toUpperCase()}` : `${x.productCode}:${new Decimal(x.qty ?? '0').toString()}`)).sort().join('|');
+      const was = (old.lines as { productCode: string; serial: string | null; qty: string }[]) ?? [];
+      const want = p.dto.lines.map((l) => ('serial' in l ? { serial: l.serial } : { productCode: l.productCode, qty: l.qty }));
+      if (old.warehouseId !== p.dto.warehouseId || old.kind !== p.dto.kind || sig(was) !== sig(want))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu xuất này với kho / hàng khác. Tải lại danh sách phiếu xuất để xem phiếu đã ghi.', 409);
+      return { issue: old, duplicate: true };
+    }
     const wh = await warehouseOf(tx, p.dto.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Chỉ xuất từ kho của chi nhánh đang chọn.', 403);
     if (wh.kind === 'in_transit') throw new DomainError('VALIDATION_FAILED', 'Không xuất từ kho Đang chuyển.');
@@ -100,7 +109,13 @@ export async function cancelStockIssue(db: Db, engine: PostingEngine, p: { key: 
   return db.transaction(async (tx) => {
     const [i] = await tx.select().from(stockIssues).where(eq(stockIssues.id, p.issueId)).for('update');
     if (!i || i.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu xuất.', 404);
-    if (i.cancelledAt) return { issue: i, duplicate: true };
+    if (i.cancelledAt) {
+      // QA 14/12 vòng 7 (lỗi 7): chỉ trả "đã hủy" cho chính lần bấm đó (cùng khóa = chứng từ đảo). Người khác bấm hủy sau (lý do khác)
+      // trước cũng được báo "đã hủy" như do mình làm: hai người cùng tưởng mình xử lý, lý do thứ hai không được ghi ở đâu.
+      const [rev] = i.docId ? await tx.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(eq(documents.reversesId, i.docId)) : [];
+      if (!rev || rev.id === p.key) return { issue: i, duplicate: true };
+      throw new DomainError('ALREADY_CANCELLED', `Phiếu xuất đã hủy trước đó (chứng từ đảo ${rev.docNo}). Tải lại để xem.`, 409);
+    }
     if (!i.docId) throw new DomainError('VALIDATION_FAILED', 'Phiếu chưa ghi sổ, không có gì để hủy.');
     const value = (i.lines as { value: string }[]).reduce((s, x) => s.plus(x.value), new Decimal(0));
     await assertApproveLevel(tx, { userId: p.userId, branchId: p.branchId, kind: 'stock_issue', amount: value });

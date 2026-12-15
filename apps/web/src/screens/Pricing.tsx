@@ -9,9 +9,9 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { ITEM_KIND_LABEL, vnDay, type ItemKind } from '@vin/shared';
-import { CheckList, FilterGroup, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
+import { CheckList, FilterGroup, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager, FilterPane } from '../components/ListKit';
 import { AskApproval } from '../components/AskApproval';
-import { MoneyInput } from '../components/Payments';
+import { MoneyInput, moneyPaste } from '../components/Payments';
 import { Button, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
@@ -294,6 +294,7 @@ function PriceBooks() {
         value={v ? dots(v) : ''}
         disabled={!can('pricebook.update')}
         onChange={(e) => setEdits((x) => ({ ...x, [k]: e.target.value.replace(/\D/g, '').slice(0, 12) }))}
+        onPaste={moneyPaste((v) => setEdits((x) => ({ ...x, [k]: v.slice(0, 12) })))}
         onBlur={() => void save(col, it)}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       />
@@ -318,7 +319,7 @@ function PriceBooks() {
         )}
       </div>
       <div className="inv-layout">
-        <aside className="card inv-filter">
+        <FilterPane>
           <FilterGroup
             title="Bảng giá"
             link={
@@ -394,7 +395,7 @@ function PriceBooks() {
               {filtering && <span className="small muted">So giá ở "{cols[0]?.name ?? 'Bảng giá chung'}"</span>}
             </div>
           </FilterGroup>
-        </aside>
+        </FilterPane>
         <div className="stack">
           {form && <BookForm book={form === 'new' ? null : form} onCancel={() => setForm(null)} onDone={(m) => (setToast(m), setForm(null), books.reload(), r.reload())} />}
           {bulk && <BulkPrices onCancel={() => setBulk(false)} onSaved={(m) => (setToast(m), setBulk(false), setSaved({}), r.reload())} />}
@@ -561,7 +562,7 @@ function Programs() {
   const modelName = (prefix: string | null) => (prefix ? (models.find((m) => m.prefix === prefix)?.model ?? `Mã xe bắt đầu ${prefix}`) : 'Mọi mẫu xe');
   return (
     <div className="inv-layout">
-      <aside className="card inv-filter">
+      <FilterPane>
         <FilterGroup title="Trạng thái">
           <CheckList options={Object.entries(LABEL) as ['running' | 'soon' | 'ended', string][]} value={sts} onChange={setSts} />
         </FilterGroup>
@@ -574,7 +575,7 @@ function Programs() {
         <Button kind="ghost" onClick={() => (setSts([]), setMdl([]), setText(''), setTime(timeDefault('all')))}>
           Bỏ hết lọc
         </Button>
-      </aside>
+      </FilterPane>
       <div className="stack">
         {msg && <Notice tone="ok">{msg}</Notice>}
         <div className="row list-top">

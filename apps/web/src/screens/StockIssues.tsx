@@ -305,9 +305,11 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
           <Input aria-label="Lý do" placeholder={`Lý do (bắt buộc). ${REASON_HINT[kind]}`} value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
           <DocInput value={docs} onChange={setDocs} hint={kind === 'scrap' ? 'Ảnh hàng hỏng, biên bản hủy (ảnh hoặc PDF, tối đa 10 tệp)' : 'Phiếu đề nghị, ảnh (ảnh hoặc PDF, tối đa 10 tệp)'} />
           <ErrorBox error={err} />
-          <Button busy={busy} disabled={!wh || !lines.length || bad || reason.trim().length < 3} onClick={save}>
-            Hoàn thành
-          </Button>
+          <div className="m-actbar">
+            <Button busy={busy} disabled={!wh || !lines.length || bad || reason.trim().length < 3} onClick={save}>
+              Hoàn thành
+            </Button>
+          </div>
           <p className="small muted">Hoàn thành là trừ kho ngay theo giá vốn.</p>
         </aside>
       </div>

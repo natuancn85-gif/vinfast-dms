@@ -87,6 +87,7 @@ export class ShopController {
   @Can('lead.update')
   async convert(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
     const canCreateCustomer = await this.auth.can(req.user.id, req.branchId, 'customer.create');
-    return convertLead(this.db, { branchId: req.branchId, id, actor: req.user.username, canCreateCustomer });
+    const manager = await this.auth.can(req.user.id, req.branchId, 'approve.manager');
+    return convertLead(this.db, { branchId: req.branchId, id, actor: req.user.username, userId: req.user.id, manager, canCreateCustomer });
   }
 }

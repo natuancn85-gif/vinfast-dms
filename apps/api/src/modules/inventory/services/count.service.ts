@@ -44,6 +44,9 @@ export async function openCount(db: Db, p: { id: string; branchId: string; dto: 
     const old = await tx.query.stockCounts.findFirst({ where: eq(stockCounts.id, p.id) });
     // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng phiên của chi nhánh khác thì không trả phiên đó ra.
     if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiên khác', 409);
+    // QA 14/12 vòng 4 (lỗi 3): bấm lại cùng khóa (màn giữ một khóa) mà đã đổi kho / loại / kệ → báo, không mở phiên kho cũ như phiên mới.
+    if (old && (old.warehouseId !== p.dto.warehouseId || old.kind !== p.dto.kind || [...old.locationIds].sort().join(',') !== [...(p.dto.locationIds ?? [])].sort().join(',')))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã mở một phiên kiểm kê khác (kho / loại / kệ khác). Tải lại trang để xem phiên đó.', 409);
     if (old) return old;
     const wh = await warehouseOf(tx, p.dto.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('COUNT_WRONG_BRANCH', 'Chỉ kiểm kho của chi nhánh đang chọn.', 403);

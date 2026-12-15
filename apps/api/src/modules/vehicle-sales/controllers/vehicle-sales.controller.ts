@@ -88,7 +88,11 @@ export class VehicleSalesController {
   /** GET /api/v1/vehicle-sales/:id/dms-copy — bảng chép sang form Tạo mới Đơn hàng XMĐ & Pin. */
   @Get(':id/dms-copy')
   @Can('vehicle_sale.view')
-  copy(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+  async copy(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+    // QA 14/12 vòng 2 (lỗi 1): bảng chép DMS có SĐT, CCCD, ngày sinh, địa chỉ khách: theo cờ "xem giao dịch người khác" như xem đơn
+    // (như lệnh sửa chữa `assertRoVisible`). Trước: tắt cờ vẫn đọc được khách của mọi đơn nếu biết mã đơn.
+    const mineOnly = await this.mineOnly(req);
+    if (mineOnly) await getVehicleSale(this.db, req.branchId, id, mineOnly);
     return dmsCopy(this.db, req.branchId, id);
   }
 

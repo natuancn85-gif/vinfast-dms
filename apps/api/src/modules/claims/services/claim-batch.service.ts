@@ -15,6 +15,7 @@ import {
   claimPolicies,
   dmsClaimOrders,
   dmsDcClaims,
+  documents,
   dmsGsmClaims,
   gsmBookings,
   vehicleSales,
@@ -132,6 +133,8 @@ export async function createClaimBatch(db: Db, p: { key: string; branchId: strin
     const [old] = await tx.select().from(claimBatches).where(eq(claimBatches.id, p.key));
     if (old) {
       if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho việc khác', 409);
+      // QA 14/12 vòng 3 (lỗi 10): bấm lại cùng khóa mà đã đổi ngày "tính tới" → báo, không trả đợt cũ như đợt theo ngày mới.
+      if (p.dto.upTo && p.dto.upTo !== old.upTo) throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã mở đợt ${old.batchNo} tính tới ${old.upTo}. Mở đợt đó để xem; cần ngày khác thì hủy đợt đó rồi mở lại.`, 409);
       return { batch: old, duplicate: true };
     }
     const upTo = p.dto.upTo ?? vnDay(p.now);
@@ -362,7 +365,11 @@ export async function markBuilt(db: Db, p: { branchId: string; batchId: string; 
 export async function markBatchSent(db: Db, engine: PostingEngine, p: { key: string; branchId: string; batchId: string; userId: string; actor: string; dmsDcNo?: string; now: Date }) {
   return db.transaction(async (tx) => {
     const b = await lockBatch(tx, p.branchId, p.batchId);
-    if (b.sentDocId === p.key) return { batch: b, duplicate: true };
+    if (b.sentDocId === p.key) {
+      // QA 14/12 vòng 5 (lỗi 6): bấm lại mà đã sửa số DC của DMS → báo, không giữ im số cũ (đối chiếu tiền VinFast trả theo số DC).
+      if (p.dmsDcNo && b.dmsDcNo && p.dmsDcNo.trim() !== b.dmsDcNo) throw new DomainError('IDEMPOTENCY_CONFLICT', `Đợt đã ghi "Đã gửi" với số DC ${b.dmsDcNo}.`, 409);
+      return { batch: b, duplicate: true };
+    }
     if (b.status !== 'built') throw new DomainError('CLAIM_BATCH_NOT_BUILT', 'Tạo bộ hồ sơ trước, rồi gửi trên DMS, rồi mới bấm Đã gửi.');
     const total = D(b.total);
     if (total.lte(0)) throw new DomainError('CLAIM_BATCH_EMPTY', 'Đợt không có xe nào được tick.');
@@ -438,7 +445,12 @@ export async function cancelBatch(db: Db, engine: PostingEngine, p: { key: strin
   return db.transaction(async (tx) => {
     const b = await lockBatch(tx, p.branchId, p.batchId);
     if (b.status === 'approved') throw new DomainError('CLAIM_BATCH_STATE', 'Đợt VinFast đã duyệt, không hủy được.');
-    if (b.status === 'cancelled') return { batch: b, duplicate: true };
+    if (b.status === 'cancelled') {
+      // QA 14/12 vòng 7 (lỗi 9): đợt đã ghi "Đã gửi" rồi bị người khác hủy: chỉ trả "đã hủy" cho chính lần bấm đó (cùng khóa).
+      const [rev] = b.sentDocId ? await tx.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(eq(documents.reversesId, b.sentDocId)) : [];
+      if (rev && rev.id !== p.key) throw new DomainError('ALREADY_CANCELLED', `Đợt ${b.batchNo} đã hủy trước đó (chứng từ đảo ${rev.docNo}). Tải lại để xem.`, 409);
+      return { batch: b, duplicate: true };
+    }
     if (b.sentDocId) await assertBatchUnpaid(tx, b);
     if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Hủy đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);
     await tx.update(claimBatches).set({ status: 'cancelled', sentDocId: null, reopenReason: p.reason, updatedAt: p.now }).where(eq(claimBatches.id, b.id));
@@ -537,6 +549,8 @@ export async function bookGsm(db: Db, engine: PostingEngine, p: { key: string; b
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'gsm:' + p.dmsGsmNo}))`);
     const [done] = await tx.select().from(gsmBookings).where(eq(gsmBookings.dmsGsmNo, p.dmsGsmNo));
+    // QA 14/12 vòng 5 (lỗi 10): hồ sơ GSM của chi nhánh khác: không trả số tiền của chi nhánh đó.
+    if (done && done.branchId !== p.branchId) throw new DomainError('GSM_NOT_FOUND', `Không có hồ sơ GSM ${p.dmsGsmNo} trong file DMS của chi nhánh.`, 404);
     if (done) return { booking: done, duplicate: true };
     const [g] = await tx.select().from(dmsGsmClaims).where(eq(dmsGsmClaims.dmsGsmNo, p.dmsGsmNo));
     if (!g || g.branchId !== p.branchId) throw new DomainError('GSM_NOT_FOUND', `Không có hồ sơ GSM ${p.dmsGsmNo} trong file DMS của chi nhánh.`, 404);

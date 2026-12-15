@@ -12,6 +12,7 @@ import { matchText, usePager } from '../components/ListKit';
 import { Button, DataTable, Empty, ErrorBox, Input, Loading, Notice, Page } from '../components/ui';
 import { navigate } from '../lib/router';
 import { useSession } from '../lib/session';
+import { FIND_MODES, ModeSwitch } from '../components/ModeSwitch';
 import { useApi } from '../lib/use-api';
 import type { CatalogItem } from './Pos';
 import { carInfo, type StockCar } from './VehicleSales';
@@ -160,11 +161,15 @@ export function FindCar() {
     <Page
       title="Tìm xe"
       actions={
-        (q || group || line || color) && (
+        <>
+          {/* W49 (anh dặn): một nút ở thanh dưới điện thoại cho cả Tìm xe và Tìm phụ tùng, chuyển ở đây. */}
+          <ModeSwitch label="Tìm gì" modes={FIND_MODES} current="car" />
+          {(q || group || line || color) && (
           <Button kind="ghost" onClick={reset}>
             Xóa lọc
           </Button>
-        )
+          )}
+        </>
       }
     >
       <div className="card stack find-car">

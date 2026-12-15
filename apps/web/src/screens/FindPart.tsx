@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
 import { matchText, usePager } from '../components/ListKit';
 import { Button, DataTable, Empty, ErrorBox, Input, Loading, Page } from '../components/ui';
 import { useSession } from '../lib/session';
+import { FIND_MODES, ModeSwitch } from '../components/ModeSwitch';
 import { useApi } from '../lib/use-api';
 import { Chips, countBy } from './FindCar';
 
@@ -64,11 +65,15 @@ export function FindPart() {
     <Page
       title="Tìm phụ tùng"
       actions={
-        (q || kind || group) && (
+        <>
+          {/* W49 (anh dặn): một nút ở thanh dưới điện thoại cho cả Tìm xe và Tìm phụ tùng, chuyển ở đây. */}
+          <ModeSwitch label="Tìm gì" modes={FIND_MODES} current="part" />
+          {(q || kind || group) && (
           <Button kind="ghost" onClick={reset}>
             Xóa lọc
           </Button>
-        )
+          )}
+        </>
       }
     >
       <div className="card stack find-car">

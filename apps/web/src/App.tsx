@@ -1,3 +1,5 @@
+import { scrollToTop } from './lib/scroll';
+import { isTaskPath, setHomePath } from './lib/task-mode';
 import { Staff, StaffRoles } from './screens/Staff';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BookLock, History } from './screens/Settings';
@@ -42,6 +44,9 @@ import { Customers } from './screens/Customers';
 import { Invoices } from './screens/Invoices';
 import { BankAccounts } from './screens/BankAccounts';
 import { Login } from './screens/Login';
+import { InstallApp } from './components/InstallApp';
+import { MobileNav } from './components/MobileNav';
+import { startTableLabels } from './lib/table-labels';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
 import { Opening } from './screens/Opening';
 import { Products } from './screens/Products';
@@ -351,12 +356,18 @@ export function App() {
   const online = useOnline();
   const queue = useQueue();
   const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => startTableLabels(), []);
+  // W49: khung app cố định trên điện thoại: sang màn khác thì phần giữa về đầu.
+  useEffect(() => scrollToTop(), [path]);
+  useEffect(() => {
+    if (!isTaskPath(path)) setHomePath(path);
+  }, [path]);
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;
   if (!s.branch) return <BranchPicker />;
   return (
-    <div className="shell w-app w-app--top">
+    <div className={`shell w-app w-app--top${isTaskPath(path) ? ' w-app--task' : ''}`}>
       <div className="w-head">
         <header className="topbar">
           <button type="button" className="icon-btn nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>
@@ -399,12 +410,15 @@ export function App() {
             {queue.some((c) => c.error) ? ' (có lệnh bị từ chối, bấm để xem)' : ''}
           </Link>
         )}
+        {/* W45: khung mời cài chỉ ở trang đầu, không chiếm chỗ mọi màn. */}
+        {(path === '/' || path === '/dashboard') && <InstallApp />}
         <main>
           <ErrorBoundary resetKey={path}>
             <Screen path={path} />
           </ErrorBoundary>
         </main>
       </div>
+      <MobileNav path={path} active={activeItem(path)} />
     </div>
   );
 }

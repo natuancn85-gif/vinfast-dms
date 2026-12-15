@@ -9,7 +9,7 @@ import { financeCompanies, moneyLedger, warehouses, branches, claimBatches, clai
 import { Decimal, dmsLabel, money, type InstallmentIn, needsOwner, vnDay, vnToUtc, toTwoLevelAddress, type DmsFieldKey } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { companyOfBranch, customerCard, depositLines, recordPayments, tillRows, type PaymentIn } from '../../cash/index.js';
+import { companyOfBranch, customerCard, depositLines, recordPayments, refKey, sameBankRefs, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -186,6 +186,24 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
       // Kiểm tra 13/12 (vòng 3, lỗi 7): cùng khóa gửi mà khác khách / khác xe → báo rõ, không trả đơn cũ như thể đã ghi đơn mới.
       if (old.branchId !== p.branchId || old.customerId !== p.dto.customerId || old.productCode !== p.dto.productCode)
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi một đơn khác với khóa này. Tải lại trang, xem đơn vừa ghi rồi mới lập đơn mới.', 409);
+      // Kiểm tra 14/12 (QA lỗi 3): cùng khách, cùng xe nhưng đã sửa ưu đãi / tiền thu sau khi rớt mạng → báo, không coi như đã ghi theo nội dung mới.
+      const payNow = p.dto.payments.reduce((a, x) => a.plus(money(x.amount)), new Decimal(0));
+      if (old.status !== 'cancelled' && (!money(p.dto.discount ?? '0').eq(old.discount) || !payNow.eq(old.paid)))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với ưu đãi / số tiền thu khác. Tải lại trang, mở đơn vừa ghi để thu thêm hoặc sửa.', 409);
+      // QA 14/12 vòng 7 (lỗi 6): đã đổi người bán → báo (doanh số, hoa hồng xe tính cho người cũ).
+      if (p.dto.sellerId && old.salespersonId && old.salespersonId !== p.dto.sellerId)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này cho người bán khác. Tải lại trang, mở đơn vừa ghi để sửa.', 409);
+      // QA 14/12 vòng 6 (lỗi 10): cùng khách, cùng xe nhưng đã đổi trả thẳng ↔ trả góp (đơn vị, số tiền trả góp) hay hàng bán kèm / quà → báo.
+      // Trước trả "đã ghi": đơn trên sổ vẫn trả thẳng (khách nợ toàn bộ), hay thiếu phụ kiện đã hứa với khách.
+      const inst = p.dto.installment;
+      const sameInst = inst ? old.paymentMode === 'installment' && old.financeCompanyId === inst.financeCompanyId && money(inst.amount).eq(old.financeAmount) : old.paymentMode !== 'installment';
+      const exSig = (xs: readonly { kind: string; productCode: string; qty: string | number }[] = []) => {
+        const m = new Map<string, Decimal>();
+        for (const x of xs) m.set(`${x.kind}:${x.productCode.toUpperCase()}`, (m.get(`${x.kind}:${x.productCode.toUpperCase()}`) ?? new Decimal(0)).plus(x.qty));
+        return [...m].map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
+      };
+      if (old.status !== 'cancelled' && (!sameInst || exSig(((old.extras ?? []) as SaleExtra[]).map((x) => ({ kind: x.kind, productCode: x.productCode, qty: x.qty }))) !== exSig(p.dto.extras)))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với cách trả (trả góp) / hàng bán kèm khác. Tải lại trang, mở đơn vừa ghi để sửa.', 409);
       return { sale: old, duplicate: true };
     }
     const companyId = await companyOfBranch(tx, p.branchId);
@@ -331,9 +349,18 @@ async function collect(tx: Tx, engine: PostingEngine, p: { docId: string; sale: 
 export async function payVehicleSale(db: Db, engine: PostingEngine, p: { key: string; saleId: string; branchId: string; userId: string; rows: Pay[]; now: Date }) {
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
-    const [old] = await tx.select({ docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+    const [old] = await tx.select({ id: documents.id, docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
     if (old) {
       if ((old.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      // QA 14/12 vòng 2 (lỗi 2): bấm lại sau rớt mạng mà đã sửa số tiền / cách trả → báo, không coi là đã thu theo số mới.
+      const got = await tx.select({ method: payments.method, amount: payments.amount, bankRef: payments.bankRef, source: payments.source }).from(payments).where(and(eq(payments.docId, old.id), eq(payments.direction, 'in')));
+      const sumBy = (xs: { method: string; amount: string | Decimal }[], m: string) => xs.filter((x) => x.method === m).reduce((a, x) => a.plus(x.amount), new Decimal(0));
+      const want = tillRows(p.rows).map((r) => ({ method: r.method, amount: money(r.amount) }));
+      if (!sumBy(got, 'cash').eq(sumBy(want, 'cash')) || !sumBy(got, 'bank').eq(sumBy(want, 'bank')))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã thu phiếu ${old.docNo} với số tiền / cách trả khác. Tải lại đơn để xem số đã thu.`, 409);
+      // QA 14/12 vòng 6 (lỗi 4): cùng số tiền nhưng đã sửa mã giao dịch chuyển khoản → báo.
+      if (!sameBankRefs(got.filter((x) => x.source !== 'method_fix' && x.source !== 'cancel'), p.rows))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã thu phiếu ${old.docNo} với mã giao dịch chuyển khoản khác. Tải lại đơn để xem mã đã ghi.`, 409);
       return { sale: s, docNo: old.docNo, duplicate: true };
     }
     if (s.status === 'cancelled' || s.status === 'delivered') throw new DomainError('VEHICLE_SALE_CLOSED', 'Đơn đã giao hoặc đã hủy: không thu thêm trên đơn này.');
@@ -458,6 +485,9 @@ export async function deliverVehicleSale(
     const due = total.minus(paid).minus(financed);
     // Kiểm tra 14/12 (vòng 18, lỗi 1) rồi anh dặn lại (14/12 15:55): đơn có đơn vị trả góp thì KHÔNG cần duyệt khi giao xe;
     // phần trả góp là nợ của đơn vị trả góp, anh đòi sau. Chỉ phần KHÁCH còn nợ mới cần duyệt.
+    // Kiểm tra 14/12 (vòng 18, lỗi 1) rồi anh dặn lại (14/12 15:55): đơn có đơn vị trả góp thì KHÔNG cần duyệt khi giao xe;
+    // phần trả góp là nợ của đơn vị trả góp, anh đòi sau. Chỉ phần KHÁCH còn nợ mới cần duyệt.
+    // (QA 14/12 lỗi 1 đã thêm duyệt khi chưa có số HĐ vay: gỡ ở vòng QA 2 vì trái lời anh.)
     if (due.gt(0))
       await requireApproval(tx, {
         branchId: p.branchId,
@@ -489,6 +519,7 @@ export async function deliverVehicleSale(
       await lockStocks(tx, giftWh, [...new Set(extras.map((e) => e.productCode))].sort());
       // W43 (Gemini G1): 2 dòng cùng mã (quà + bán kèm): dòng sau phải trừ phần dòng trước đã lấy (chưa ghi sổ) khi chọn kho.
       const taken = new Map<string, Decimal>();
+      const accByRate = new Map<number, Decimal>();
       const left = async (wh: string, code: string) => (await qtyIn(tx, wh, code)).minus(taken.get(`${wh}|${code}`) ?? 0);
       for (const e of extras) {
         // W27: quà ưu tiên Kho quà tặng; hàng bán kèm ưu tiên Kho phụ tùng, không đủ mà Kho quà tặng đủ thì lấy Kho quà tặng.
@@ -503,11 +534,13 @@ export async function deliverVehicleSale(
         extraStock.push(...r.lines);
         const memo = e.kind === 'gift' ? `Quà tặng kèm xe: ${e.productCode}` : `Bán kèm xe: ${e.productCode}`;
         if (r.value.gt(0)) extraMoney.push({ account: e.kind === 'gift' ? 'dealer_expense' : 'cogs', amount: r.value, memo }, { account: 'inventory', amount: r.value.neg(), memo });
-        if (e.kind === 'accessory' && new Decimal(e.amount).gt(0)) {
-          const n = new Decimal(e.amount).mul(100).div(100 + e.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
-          extraMoney.push({ account: 'revenue_retail', amount: n.neg(), memo });
-          if (new Decimal(e.amount).minus(n).gt(0)) extraMoney.push({ account: 'vat_output', amount: new Decimal(e.amount).minus(n).neg(), memo });
-        }
+        if (e.kind === 'accessory' && new Decimal(e.amount).gt(0)) accByRate.set(e.vatRate, (accByRate.get(e.vatRate) ?? new Decimal(0)).plus(e.amount));
+      }
+      // Kiểm tra 14/12 (QA lỗi 8): thuế hàng bán kèm tính trên tổng từng thuế suất (như bán quầy, hóa đơn điện tử), không làm tròn từng dòng.
+      for (const [rate, amt] of accByRate) {
+        const n = amt.mul(100).div(100 + rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        extraMoney.push({ account: 'revenue_retail', amount: n.neg(), memo: `Bán kèm xe (thuế ${rate}%)` });
+        if (amt.minus(n).gt(0)) extraMoney.push({ account: 'vat_output', amount: amt.minus(n).neg(), memo: `Bán kèm xe (thuế ${rate}%)` });
       }
     }
     // W40 (Gemini vòng 4): đơn mua đứt pin → xuất luôn pin gắn với số khung này (nếu pin có trong kho chi nhánh), ghi giá vốn pin.
@@ -593,8 +626,21 @@ export async function cancelVehicleSale(
     const s = await lockSale(tx, p.branchId, p.saleId);
     // W22: bấm lại sau khi mạng rớt (cùng khóa / cùng lý do) → trả kết quả cũ, không báo lỗi.
     if (s.status === 'cancelled') {
-      const [doc] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
-      if (doc || s.cancelReason === p.reason) return { sale: s, refundDocNo: doc?.docNo ?? null, duplicate: true };
+      const [doc] = await tx.select({ docNo: documents.docNo, payload: documents.payload }).from(documents).where(eq(documents.id, p.key));
+      // QA 14/12 vòng 5 (lỗi 1): khóa của chứng từ khác không phải "đã hủy đơn này"; bấm lại mà đổi "hoàn tiền" ↔ "giữ cọc" thì báo,
+      // không trả "đã hủy" như thể đã làm theo lựa chọn mới (thu ngân đưa tiền cho khách mà sổ ghi giữ cọc, hoặc ngược lại).
+      if (doc && (doc.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      if (doc || s.cancelReason === p.reason) {
+        if ((doc && !p.refund) || (!doc && p.refund && new Decimal(s.paid).gt(0)))
+          throw new DomainError('IDEMPOTENCY_CONFLICT', doc ? `Đơn đã hủy và ĐÃ HOÀN tiền (phiếu ${doc.docNo}).` : 'Đơn đã hủy và tiền khách đã trả đang GIỮ Ở TIỀN CỌC (chưa hoàn). Muốn trả lại khách thì lập phiếu trả cọc.', 409);
+        // QA 14/12 vòng 7 (lỗi 3): hoàn chuyển khoản mà đã sửa mã giao dịch hoàn → báo.
+        if (doc && p.refundBankRef?.trim()) {
+          const refs = await tx.select({ bankRef: payments.bankRef }).from(payments).where(and(eq(payments.docId, p.key), eq(payments.method, 'bank')));
+          if (refs.some((x) => x.bankRef && refKey(x.bankRef) !== refKey(p.refundBankRef!)))
+            throw new DomainError('IDEMPOTENCY_CONFLICT', `Đơn đã hủy, tiền hoàn ghi với mã ${refs[0]!.bankRef}. Mã sai thì sửa ở Sổ quỹ.`, 409);
+        }
+        return { sale: s, refundDocNo: doc?.docNo ?? null, duplicate: true };
+      }
       throw new DomainError('VEHICLE_SALE_CANCELLED', 'Đơn đã hủy.');
     }
     if (s.status === 'delivered') throw new DomainError('VEHICLE_SALE_DELIVERED', 'Xe đã giao: làm phiếu trả xe, không hủy đơn.');
@@ -603,7 +649,7 @@ export async function cancelVehicleSale(
     let refunded = new Decimal(0);
     if (p.refund && paid.gt(0)) {
       const rows = await tx
-        .select({ method: payments.method, s: sql<string>`sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end)` })
+        .select({ method: payments.method, account: payments.bankAccountId, s: sql<string>`sum(case when ${payments.direction} = 'in' then ${payments.amount} else -${payments.amount} end)` })
         .from(payments)
         // W22: tính cả dòng sửa hình thức (tiền mặt ↔ chuyển khoản) của các khoản thu đơn này: hoàn đúng hình thức thật.
         .where(
@@ -612,8 +658,9 @@ export async function cancelVehicleSale(
             and(eq(payments.source, 'method_fix'), sql`${payments.refId} in (select p2.id from payments p2 where p2.ref_id = ${s.id} and p2.source = 'vehicle_sale')`),
           ),
         )
-        .groupBy(payments.method);
-      const back = rows.map((r) => ({ method: r.method, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
+        // Kiểm tra 14/12 (QA lỗi 2): tách theo tài khoản ngân hàng đã nhận: hoàn đúng tài khoản đó (trước: về tài khoản mặc định → số dư từng tài khoản lệch).
+        .groupBy(payments.method, payments.bankAccountId);
+      const back = rows.map((r) => ({ method: r.method, account: r.method === 'bank' ? r.account : null, amount: new Decimal(r.s) })).filter((r) => r.amount.gt(0));
       // Hoàn theo hình thức đã thu vào két; phần khách trả bằng tiền cọc cũ (W10) vẫn nằm ở Tiền cọc của khách.
       const backSum = back.reduce((a, b) => a.plus(b.amount), new Decimal(0));
       // W22: hoàn qua ngân hàng là một lần chuyển khoản mới: ghi mã giao dịch chuyển trả để đối chiếu sao kê.
@@ -626,7 +673,7 @@ export async function cancelVehicleSale(
       if (backSum.gt(0)) {
         const lines: MoneyLine[] = [{ account: 'customer_deposit', partner: s.customerId, amount: backSum, memo: 'Hoàn tiền xe' }, ...back.map((b) => ({ account: b.method, amount: b.amount.neg(), memo: 'Hoàn tiền xe' }))];
         const doc = await engine.post({ id: p.key, docType: 'HX', branchId: s.branchId, createdBy: p.userId, stock: [], money: lines, payload: { vehicleSaleId: s.id, reason: p.reason } }, tx);
-        const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: b.method === 'bank' ? p.refundBankRef!.trim() : undefined }));
+        const out: PaymentIn[] = back.map((b) => ({ direction: 'out', method: b.method, amount: b.amount, source: 'vehicle_refund', refId: s.id, customerId: s.customerId, note: p.reason, bankRef: b.method === 'bank' ? p.refundBankRef!.trim() : undefined, bankAccountId: b.account ?? undefined }));
         await recordPayments(tx, { branchId: s.branchId, userId: p.userId, docId: doc.doc.id, rows: out });
         docNo = doc.doc.docNo;
       }
@@ -657,7 +704,12 @@ export async function returnDelivery(db: Db, engine: PostingEngine, p: { key: st
     const [again] = await tx.select({ id: documents.id, branchId: documents.branchId, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
     // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng chỉ coi là "đã nhận lại" khi đúng là chứng từ đảo của chi nhánh này.
     if (again && (again.branchId !== p.branchId || !again.reversesId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
-    if (again) return { sale: s, duplicate: true };
+    if (again) {
+      // QA 14/12 vòng 5 (lỗi 8): chứng từ đảo của đơn KHÁC (khóa dùng lại) không phải "đã nhận lại xe của đơn này".
+      const [orig] = await tx.select({ payload: documents.payload }).from(documents).where(eq(documents.id, again.reversesId!));
+      if ((orig?.payload as { vehicleSaleId?: string } | null)?.vehicleSaleId !== s.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      return { sale: s, duplicate: true };
+    }
     if (s.status !== 'delivered' || !s.deliveryDocId) throw new DomainError('VEHICLE_SALE_NOT_DELIVERED', 'Chỉ nhận lại xe của đơn đã giao.');
     const [inBatch] = await tx
       .select({ no: claimBatches.batchNo })

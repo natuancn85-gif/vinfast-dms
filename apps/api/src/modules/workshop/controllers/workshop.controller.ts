@@ -165,7 +165,8 @@ export class WorkshopController {
       // không trả lỗi (lệnh, xuất phụ tùng đã lưu).
       if (now.lines.some((l) => l.lineType === 'part' && l.payType === 'warranty'))
         return { ...(await roView(this.db, req.branchId, ro.id)), next: `Lệnh ${ro.roNo} đã xong. Quét phụ tùng bảo hành cũ vào kho xác rồi thu tiền đóng lệnh ở màn lệnh.` };
-      if (now.status !== 'closed') await step('chưa thu tiền đóng lệnh được', () => closeRo(this.db, this.engine, { key: sub('close'), roId: ro.id, ...base, canApprove, approvalId: dto.approvalId, payments: dto.payments, now: new Date() }));
+      // QA 14/12 vòng 3 (lỗi 1): lệnh đã đóng bằng chính lần bấm này (bấm lại sau rớt mạng) → vẫn gọi đóng lệnh để so số tiền / cách trả.
+      if (now.status !== 'closed' || now.closeDocId === sub('close')) await step('chưa thu tiền đóng lệnh được', () => closeRo(this.db, this.engine, { key: sub('close'), roId: ro.id, ...base, canApprove, approvalId: dto.approvalId, payments: dto.payments, now: new Date() }));
     }
     return roView(this.db, req.branchId, ro.id);
   }

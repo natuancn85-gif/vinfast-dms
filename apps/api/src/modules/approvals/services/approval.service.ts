@@ -177,6 +177,10 @@ export async function createApprovalRequest(db: Db, p: { id: string; branchId: s
     const [old] = await tx.select().from(approvalRequests).where(eq(approvalRequests.id, p.id));
     // W17: khóa gửi trùng của người / chi nhánh khác → báo trùng khóa, không trả phiếu của người khác.
     if (old && (old.requestedBy !== p.userId || old.branchId !== p.branchId || old.kind !== p.kind)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
+    // QA 14/12 vòng 6 (lỗi 5): bấm lại cùng khóa mà việc đã đổi (sửa số tiền, khách, hàng rồi xin lại) → báo, không trả phiếu cũ:
+    // trước người xin tưởng đã gửi việc mới, quản lý duyệt việc cũ, đến lúc làm thì phiếu "khác việc đã xin" mà không ai hiểu vì sao.
+    if (old && ((old.amount === null ? null : new Decimal(old.amount).toFixed(0)) !== (p.amount === undefined ? null : new Decimal(p.amount).toFixed(0)) || old.summary !== p.summary))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã gửi xin duyệt việc khác (số tiền / nội dung khác). Đóng hộp rồi bấm "Xin duyệt" lại.', 409);
     if (old) return old;
     // W17: chống làm ngập hộp duyệt: mỗi người tối đa 20 phiếu xin duyệt đang chờ ở một chi nhánh.
     const [n] = await tx

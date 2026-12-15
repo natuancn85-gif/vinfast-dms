@@ -118,6 +118,23 @@ export interface VehicleIn {
   productCode?: string;
 }
 
+/**
+ * QA 14/12 vòng 3 (lỗi 5–7): bấm Nhận lại cùng khóa (sau rớt mạng) mà đã sửa hàng, số lượng, giá, xe → báo 409, không trả phiếu cũ
+ * như thể đã nhận theo nội dung mới (giá vốn, nợ nhà cung cấp, số xe trong kho lệch với điều người nhập thấy).
+ */
+async function assertSameReceipt(tx: Tx, old: typeof receipts.$inferSelect, want: { warehouseId: string; sig: (ls: (typeof receiptLines.$inferSelect)[]) => boolean }) {
+  const ls = (await tx.select().from(receiptLines).where(eq(receiptLines.receiptId, old.id))).filter((l) => !!old.cancelledAt || !l.voided);
+  if (old.warehouseId !== want.warehouseId || !want.sig(ls)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu nhập với nội dung khác. Mở phiếu vừa ghi để kiểm tra; sai thì hủy phiếu đó rồi nhập lại.', 409);
+}
+const qtySig = (xs: { code: string; qty: string | Decimal; cost?: string | Decimal }[]) => {
+  const m = new Map<string, Decimal>();
+  for (const x of xs) {
+    const k = x.cost === undefined ? x.code : `${x.code}@${new Decimal(x.cost).toFixed(0)}`;
+    m.set(k, (m.get(k) ?? new Decimal(0)).plus(x.qty));
+  }
+  return [...m].filter(([, q]) => !q.isZero()).map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
+};
+
 /** Nhận nhiều xe một lần (quét liên tục rồi bấm Nhận). Trả các số DO để xác nhận trên app DMS. */
 export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: string; branchId: string; warehouseId: string; vehicles: VehicleIn[]; userId: string; actor: string; now: Date }) {
   return db.transaction(async (tx) => {
@@ -126,7 +143,11 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
     if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
-    if (old) return { receipt: old, duplicate: true, dmsDoNos: [] as string[] };
+    if (old) {
+      const vins = new Set(p.vehicles.map((v) => v.vin.trim().toUpperCase()));
+      await assertSameReceipt(tx, old, { warehouseId: p.warehouseId, sig: (ls) => { const got = new Set(ls.filter((l) => l.itemKind === 'vehicle').map((l) => l.serial ?? '')); return got.size === vins.size && [...vins].every((v) => got.has(v)); } });
+      return { receipt: old, duplicate: true, dmsDoNos: [] as string[] };
+    }
     await ensureWarehouse(tx, p.warehouseId, p.branchId);
     const stock: StockLine[] = [];
     const lines: (typeof receiptLines.$inferInsert)[] = [];
@@ -276,7 +297,13 @@ export async function receiveDo(
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
     if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
-    if (old) return { receipt: old, duplicate: true };
+    if (old) {
+      await assertSameReceipt(tx, old, {
+        warehouseId: p.warehouseId,
+        sig: (ls) => ls.every((l) => l.dmsDoNo === p.dmsDoNo) && p.edits.every((e) => ls.filter((l) => l.productCode === e.productCode).reduce((a, l) => a.plus(l.qtyReceived), new Decimal(0)).eq(e.qty)),
+      });
+      return { receipt: old, duplicate: true };
+    }
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
     // W40 (kiểm toán Gemini vòng 2): hai người cùng bấm Nhận một DO → khóa theo số DO, người sau gặp "đã nhận rồi".
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'do:' + p.dmsDoNo}))`);
@@ -359,7 +386,16 @@ export async function receiveManual(
     const old = await tx.query.receipts.findFirst({ where: eq(receipts.id, p.id) });
     // Kiểm tra 13/12 (vòng 6, lỗi 8): khóa trùng phiếu của chi nhánh khác thì không trả phiếu đó ra.
     if (old && old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409);
-    if (old) return { receipt: old, duplicate: true };
+    if (old) {
+      await assertSameReceipt(tx, old, {
+        warehouseId: p.warehouseId,
+        sig: (ls) => qtySig(ls.map((l) => ({ code: l.productCode, qty: l.qtyReceived, cost: l.unitCost }))) === qtySig(p.lines.map((l) => ({ code: l.productCode, qty: l.qty, cost: l.unitCost }))),
+      });
+      // QA 14/12 vòng 6 (lỗi 8): cùng hàng nhưng đã đổi nhà cung cấp → báo (trước trả "đã nhập": công nợ ghi cho NCC cũ, NCC mới không có nợ).
+      if (p.supplierId ? old.supplierId !== p.supplierId : (old.supplier ?? '').trim().toLowerCase() !== p.supplier.trim().toLowerCase())
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu nhập này cho nhà cung cấp ${old.supplier ?? 'khác'}. Mở phiếu vừa ghi để kiểm tra; sai thì hủy phiếu đó rồi nhập lại.`, 409);
+      return { receipt: old, duplicate: true };
+    }
     const wh = await ensureWarehouse(tx, p.warehouseId, p.branchId);
     // W39: chọn NCC trong danh mục thì tên theo danh mục, công nợ ghi theo NCC (supplier:<id>); không thì như cũ (tên gõ tay).
     // Kiểm tra 13/12 (vòng 2, lỗi 5): không chọn NCC trong danh mục thì tìm / tạo NCC theo tên, công nợ không còn ghi theo tên gõ tay.
@@ -404,7 +440,13 @@ export async function cancelReceipt(db: Db, engine: PostingEngine, p: { key: str
   return db.transaction(async (tx) => {
     const [r] = await tx.select().from(receipts).where(eq(receipts.id, p.receiptId)).for('update');
     if (!r || r.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu nhập.', 404);
-    if (r.cancelledAt) return { receipt: r, duplicate: true };
+    if (r.cancelledAt) {
+      // QA 14/12 vòng 7 (lỗi 7): chỉ trả "đã hủy" cho chính lần bấm đó (cùng khóa = chứng từ đảo). Người khác bấm hủy sau (lý do khác)
+      // trước cũng được báo "đã hủy" như do mình làm: hai người cùng tưởng mình xử lý, lý do thứ hai không được ghi ở đâu.
+      const [rev] = r.docId ? await tx.select({ id: documents.id, docNo: documents.docNo }).from(documents).where(eq(documents.reversesId, r.docId)) : [];
+      if (!rev || rev.id === p.key) return { receipt: r, duplicate: true };
+      throw new DomainError('ALREADY_CANCELLED', `Phiếu nhập đã hủy trước đó (chứng từ đảo ${rev.docNo}). Tải lại để xem.`, 409);
+    }
     const lines = await tx.select().from(receiptLines).where(and(eq(receiptLines.receiptId, r.id), eq(receiptLines.voided, false)));
     for (const l of lines) {
       if (!l.serial) continue;

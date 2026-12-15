@@ -5,6 +5,7 @@ Mỗi trang dưới đây là **một trang giấy** cho một nhóm người, i
 | Ai đọc | Trang |
 |---|---|
 | Mọi người (đăng nhập, menu, mất mạng) | [chung.md](chung.md) |
+| Mọi người: cài lên điện thoại Android, iPhone | [cai-tren-dien-thoai.md](cai-tren-dien-thoai.md) |
 | Thu ngân | [thu-ngan.md](thu-ngan.md) |
 | Tư vấn bán hàng (bán xe, khách web) | [ban-xe.md](ban-xe.md) |
 | Cố vấn dịch vụ, KTV | [xuong.md](xuong.md) |

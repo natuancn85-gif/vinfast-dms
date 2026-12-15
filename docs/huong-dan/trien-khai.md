@@ -16,6 +16,7 @@ Mặc định theo Q6: **Mac mini tại cửa hàng** chạy Docker, sao lưu m�
    nên đặt mật khẩu mạnh, hoặc tách trang khách sang máy chủ riêng (hỏi người kỹ thuật). Đăng xe lên web ở màn "Xe đăng web".
 9. **Camera quét mã cần HTTPS**: với `SITE_ADDRESS=:80` (chỉ mạng cửa hàng, không HTTPS) trình duyệt điện thoại không cho mở camera;
    khi đó dùng máy quét cầm tay hoặc gõ tay. Muốn dùng camera: đặt tên miền vào `SITE_ADDRESS` (Caddy tự lấy chứng chỉ).
+   Cài lên điện thoại (PWA, W44) cũng cần HTTPS: xem [cai-tren-dien-thoai.md](cai-tren-dien-thoai.md).
 10. Chạy thử trên **máy thử có dữ liệu giả** (không phải máy chủ thật): `node apps/web/e2e/chay-het.cjs` (xem đầu file).
 
 ## 2. Sao lưu

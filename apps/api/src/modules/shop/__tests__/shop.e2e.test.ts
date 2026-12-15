@@ -126,9 +126,11 @@ describe.skipIf(!TEST_DB_URL)('T16: web bán hàng (bản đầu)', () => {
     const ap = await call('quanlygia', 'POST', `/online-leads/${id}/status`, { status: 'appointment', appointmentAt: new Date(Date.now() + 86_400_000).toISOString() });
     expect([ap.body.status, !!ap.body.contactedAt]).toEqual(['appointment', true]);
     expect((await pool.query(`select count(*)::int n from alerts where code = 'LEAD_NOT_CONTACTED' and resolved_at is null`)).rows[0].n).toBe(3);
-    const c1 = await call('tvbhgia', 'POST', `/online-leads/${id}/convert`);
+    // QA 14/12 vòng 4 (lỗi 8): khách quản lý đang giữ thì nhân viên khác không đổi thành khách hàng được (như đổi trạng thái).
+    expect((await call('tvbhgia', 'POST', `/online-leads/${id}/convert`)).body.code).toBe('LEAD_TAKEN');
+    const c1 = await call('quanlygia', 'POST', `/online-leads/${id}/convert`);
     expect(c1.body.created).toBe(true);
-    expect((await call('tvbhgia', 'POST', `/online-leads/${id}/convert`)).body).toEqual({ customerId: c1.body.customerId, created: false });
+    expect((await call('quanlygia', 'POST', `/online-leads/${id}/convert`)).body).toEqual({ customerId: c1.body.customerId, created: false });
     expect((await call('quanlygia', 'POST', `/online-leads/${id}/status`, { status: 'won' })).body.code).toBe('LEAD_SALE_REQUIRED');
     const other = list.body[1].id;
     expect((await call('tvbhgia', 'POST', `/online-leads/${other}/status`, { status: 'lost' })).body.code).toBe('LEAD_LOST_REASON');

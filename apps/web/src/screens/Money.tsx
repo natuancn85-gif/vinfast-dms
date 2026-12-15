@@ -225,7 +225,7 @@ export function MoneyVoucher({ dir }: { dir: 'thu' | 'chi' }) {
   return (
     <Page title={dir === 'thu' ? 'Phiếu thu' : 'Phiếu chi'}>
       <div className="row">
-        <Link to="/money">← Sổ quỹ</Link>
+        <Link to="/money" className="m-dup">← Sổ quỹ</Link>
       </div>
       {mine.data === null && (
         <Notice tone="warn">

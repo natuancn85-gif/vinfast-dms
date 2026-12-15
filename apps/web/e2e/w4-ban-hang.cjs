@@ -59,7 +59,6 @@ const tail = String(Date.now()).slice(-6);
     await p.getByRole('button', { name: '+ Thêm khách mới' }).click();
     await p.getByLabel(/Tên khách hàng/).fill(`Khách Giả ${tail}`);
     await p.getByLabel(/^Điện thoại/).fill(`0900${tail}`);
-    await p.getByLabel(/^Số CCCD/).fill(`001099${tail}`);
     await p.getByRole('button', { name: 'Xong' }).click();
     const vinBox = p.getByLabel(/^Số khung/);
     // W46: ô Số khung gõ được; gõ đủ số khung là hiện loại xe + màu.

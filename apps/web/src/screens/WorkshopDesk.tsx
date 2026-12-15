@@ -6,9 +6,12 @@
 import { PAY_TYPE_LABEL, type PayType } from '@vin/shared';
 import { useEffect, useRef, useState } from 'react';
 import { AskApproval } from '../components/AskApproval';
-import { customerBody, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
+import { createCustomerOnce, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { MoneyInput, missingRef, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
+import { setLeaveGuard } from '../lib/task-mode';
+import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
+import { UserRound } from 'lucide-react';
 import { Button, DataTable, ErrorBox, Field, Input, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
@@ -106,6 +109,9 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
   const [err, setErr] = useState<Error | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [st, setSt] = useState('open');
+  // W49 (anh dặn, như KiotViet): điện thoại 2 bước: chọn xe + hàng → Thanh toán (màn riêng). Lưu tạm = lưu lệnh, xe đang sửa.
+  const [step, setStep] = useCheckoutStep();
+  const [openCust, setOpenCust] = useState(false);
   const open = useApi<OpenRo[]>('/workshop/repair-orders', st === 'open' ? {} : { status: st });
 
   const lookup = async (q: string) => {
@@ -151,6 +157,21 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
     setLines([]);
     setPays([]);
     setKey(crypto.randomUUID());
+    setStep('pick');
+  };
+  const dirtyRef = useRef(false);
+  dirtyRef.current = !!rec || lines.length > 0;
+  useEffect(() => setLeaveGuard({ dirty: () => dirtyRef.current }), []);
+  // QA 14/12 vòng 2 (lỗi 9): số tự điền lần trước (khách trả đủ tiền mặt). Quay lại thêm / bớt hàng rồi vào Thanh toán lần nữa thì
+  // điền lại theo tổng mới (trước: giữ số cũ → bấm "Xong, thu tiền" là khách nợ phần thêm mà không ai để ý).
+  const autoPay = useRef<string | null>(null);
+  const goPay = () => {
+    const auto = pays.length === 1 && pays[0]!.method === 'cash' && pays[0]!.amount === autoPay.current;
+    if ((pays.length === 0 || auto) && total > 0n) {
+      setPays([{ method: 'cash', amount: total.toString() }]);
+      autoPay.current = total.toString();
+    }
+    setStep('pay');
   };
 
   const lastFinish = useRef(false);
@@ -163,7 +184,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
     try {
       let c = cust;
       if (!c && adding && draftOk) {
-        c = await api<Customer>('/customers', { body: customerBody(draft) });
+        c = await createCustomerOnce(draft);
         setCust(c);
         setAdding(false);
       }
@@ -214,13 +235,13 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
       }
     >
       <div className="row">
-        <Link to="/workshop">← Danh sách sửa chữa, bảo hành</Link>
+        <Link to="/workshop" className="m-dup">← Danh sách sửa chữa, bảo hành</Link>
       </div>
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
       {/* W43 (Gemini H4): duyệt xong làm lại đúng việc đang bấm (Xong, thu tiền / Lưu), không tự đổi thành Lưu. */}
       <AskApproval error={err} onApproved={(id) => void submit(lastFinish.current, id)} />
-      <div className="sale-grid">
+      <div className={`sale-grid step-${step}`}>
         <div className="sale-main">
           <section className="card stack">
             <h2>Xe</h2>
@@ -273,10 +294,10 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
             {!rec && <p className="small muted">Quét hoặc gõ số khung / biển số rồi Enter: hiện chủ xe, hạn bảo hành, lịch sử sửa.</p>}
           </section>
 
-          <section className="card stack">
-            <h2>Khách hàng</h2>
+          <Fold title="Khách hàng" icon={<UserRound size={20} aria-hidden />} summary={cust?.name || (adding && draft.name) || 'Chưa chọn khách'} open={openCust} onToggle={() => setOpenCust((o) => !o)}>
+            <h2 className="fold-title">Khách hàng</h2>
             <CustomerBox cust={cust} setCust={setCust} draft={draft} setDraft={setDraft} adding={adding} setAdding={setAdding} needCustomer pendingQr={pendingQr} clearQr={() => setPendingQr(null)} />
-          </section>
+          </Fold>
 
           <section className="card stack">
             <h2>Phụ tùng, công việc</h2>
@@ -345,6 +366,11 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
         </div>
 
         <aside className="sale-pay card">
+          <PayHead onBack={() => setStep('pick')} count={lines.length} due={total}>
+            {lines.map((l) => (
+              <PayItem key={l.item.id} name={`${l.item.name}${l.payType === 'warranty' ? ' (bảo hành)' : ''}`} qty={l.qty} amount={l.payType === 'customer' ? amountOf(l) : 0n} />
+            ))}
+          </PayHead>
           <h2>{kind === 'warranty' ? 'Bảo hành' : 'Sửa chữa'}</h2>
           <table className="pay-table">
             <tbody>
@@ -371,7 +397,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
           {total > 0n && (
             <div className="stack">
               <span className="field-label">Phương thức thanh toán</span>
-              <PaymentsInput value={pays} onChange={setPays} customerId={cust?.id} due={total.toString()} />
+              <PaymentsInput tabs value={pays} onChange={setPays} customerId={cust?.id} due={total.toString()} />
             </div>
           )}
           <table className="pay-table">
@@ -388,7 +414,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
           </table>
           {paid > total && <Notice tone="warn">Khách đưa nhiều hơn số cần trả: ghi đúng số tiền.</Notice>}
           {noPrice && <Notice tone="warn">Có dòng khách trả mà chưa có giá: gõ giá công việc, hoặc báo quản lý đặt giá phụ tùng.</Notice>}
-          <div className="pay-actions">
+          <div className="pay-actions m-actbar">
             <Button kind="secondary" busy={busy} disabled={!ok} onClick={() => submit(false)}>
               Lưu lệnh (đang sửa)
             </Button>
@@ -402,6 +428,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
           </Button>
         </aside>
       </div>
+      <PickBar step={step} count={lines.length} total={total} label="Khách cần trả" onSave={() => void submit(false)} saveDisabled={!ok || busy} onPay={goPay} payDisabled={!rec || lines.length === 0} />
 
       <section className="card stack">
         <div className="row">

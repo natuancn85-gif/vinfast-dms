@@ -728,3 +728,218 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
 .glist-icon { background: var(--accent); color: var(--accent-ink); }
 .card h2 { color: var(--text); }
 .perm-row:has(> input:checked), .perm-card-head:has(> input:checked), .kv-check:has(> input:checked) { color: inherit; font-weight: var(--fw-regular); }
+
+/* ───────── W49 (anh dặn): điện thoại như ứng dụng, cùng màu xanh VinFast của thanh menu web (W48) ─────────
+   Thanh dưới 5 nút (Tổng quan, Bán xe, Tìm xe/PT, Kho, Thêm); "Thêm" mở mọi chức năng; thanh trên chỉ còn logo + chi nhánh;
+   bộ lọc gập; mã QR chuyển khoản. Máy tính giữ nguyên. */
+.m-tabs, .m-sheet, .inv-filter-toggle { display: none; }
+.install-app { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); padding: var(--s-3) var(--s-4); border-radius: var(--r-inner); background: var(--accent-soft); }
+.install-app .install-actions { display: flex; gap: var(--s-2); margin-left: auto; }
+@media (max-width: 1000px) {
+  .inv-filter-toggle { display: inline-flex; align-items: center; justify-self: start; }
+  .inv-filter { display: none; position: static; }
+  .inv-filter.open { display: flex; order: 0; }
+}
+@media (max-width: 760px) {
+  :root { --m-tabs-h: 60px; }
+  .nav-toggle, .w-menu, .w-menu.open { display: none !important; }
+  .topbar-user, .topbar-logout { display: none !important; }
+  .topbar { min-height: 52px; }
+  .topbar .branch-select { max-width: 64vw; }
+  .w-body { padding-bottom: calc(var(--m-tabs-h) + var(--s-5) + env(safe-area-inset-bottom)); }
+  .m-tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; height: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); padding: 0 var(--s-1) env(safe-area-inset-bottom); background: var(--accent); box-shadow: 0 -4px 16px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .m-tab { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; background: transparent; color: rgba(255, 255, 255, 0.78); font: inherit; font-size: 11px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .m-tab.on { color: #fff; font-weight: var(--fw-semibold); }
+  .m-tab.on::before { content: ''; position: absolute; top: 0; left: 26%; right: 26%; height: 3px; border-radius: 0 0 3px 3px; background: #fff; }
+  .m-tab:active { background: rgba(255, 255, 255, 0.12); }
+  .m-sheet { display: block; position: fixed; left: 0; right: 0; top: 0; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 65; overflow-y: auto; background: var(--bg); padding: calc(var(--s-3) + env(safe-area-inset-top)) var(--s-3) var(--s-4); }
+  .m-sheet__group { margin-bottom: var(--s-4); }
+  .m-sheet__group h2 { margin: 0 var(--s-1) var(--s-2); font-size: var(--fs-caption); font-weight: var(--fw-semibold); color: var(--text-2); }
+  .m-sheet__items { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2); }
+  .m-sheet__item { display: flex; align-items: center; min-height: 52px; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-inner); background: var(--card); box-shadow: var(--shadow-card); color: var(--text); font: inherit; font-size: 15px; text-align: left; line-height: 1.25; cursor: pointer; }
+  .m-sheet__item:hover { text-decoration: none; }
+  .m-sheet__item.on { background: var(--accent); color: var(--accent-ink); }
+  .m-sheet__out { color: var(--negative); }
+  .modal-back { z-index: 80; }
+  .toast { left: var(--s-3); right: var(--s-3); bottom: calc(var(--m-tabs-h) + var(--s-3) + env(safe-area-inset-bottom)); }
+}
+@media (display-mode: standalone) {
+  .w-head { padding-top: env(safe-area-inset-top); }
+}
+
+/* Mã QR chuyển khoản (W49): mã bên trái, số tiền + tài khoản bên phải; bấm mã để phóng to cho khách quét. */
+.vietqr { display: flex; gap: var(--s-3); align-items: center; padding: var(--s-3); border-radius: var(--r-inner); background: var(--card); }
+.vietqr__code { flex: none; width: 132px; padding: var(--s-1); border: 0; border-radius: var(--r-small); background: #fff; cursor: zoom-in; }
+.vietqr__code svg { display: block; width: 100%; height: auto; }
+.vietqr__info { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.vietqr__amount { color: var(--accent); font-size: var(--fs-title); }
+.vietqr.big { flex-direction: column; text-align: center; }
+.vietqr.big .vietqr__code { width: min(300px, 80vw); cursor: zoom-out; }
+
+/* W49 Bán xe trên điện thoại: gọn, ít vuốt. */
+/* W49 bán 2 bước: thanh dưới + đầu màn thanh toán chỉ dùng trên điện thoại. */
+.pick-bar, .pay-head { display: none; }
+.pick-bar__count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; margin-left: 4px; border: 1.5px solid var(--accent); border-radius: var(--r-pill); color: var(--accent); font-size: var(--fs-caption); font-weight: var(--fw-semibold); }
+.pay-head h2 { margin: 0; font-size: var(--fs-title); }
+.pay-head__back { display: inline-flex; align-items: center; gap: 2px; align-self: flex-start; min-height: 40px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.pay-head__items { border-radius: var(--r-inner); background: var(--fill); padding: var(--s-3); }
+.pay-head__items summary { cursor: pointer; font-weight: var(--fw-semibold); }
+.pay-head__items .stack { margin-top: var(--s-2); }
+.pay-item { display: flex; justify-content: space-between; gap: var(--s-3); font-size: var(--fs-body); }
+.pay-tabs { margin-bottom: var(--s-1); }
+.drafts-chip { display: inline-flex; align-items: center; gap: var(--s-1); align-self: flex-start; min-height: 40px; margin-bottom: var(--s-3); padding: 0 var(--s-4); border: 0; border-radius: var(--r-pill); background: var(--fill); color: var(--accent); font: inherit; font-weight: var(--fw-semibold); cursor: pointer; }
+@media (max-width: 760px) {
+  .mode-switch { width: 100%; }
+  .sale-main { gap: var(--s-3); }
+  .sale-main > .card { padding: var(--s-4); }
+  .sale-main > .card > h2:first-child, .sale-main .card .row > h2 { margin-bottom: var(--s-2); font-size: 16px; }
+  /* Loại xe + Màu xe cùng một hàng, Số khung cả hàng. */
+  .car-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2); }
+  .car-grid > :nth-child(3) { grid-column: 1 / -1; }
+  /* Quà tặng chưa chọn xe thì ẩn hẳn (máy tính vẫn hiện mờ). */
+  .sale-gifts.is-off { display: none; }
+  /* Thanh tổng tiền: dải phẳng liền trên thanh dưới (không nổi đè lên ô nhập); trang chừa chỗ để cuộn qua. */
+  /* W49 bán 2 bước (kiểu KiotViet): bước chọn hàng ẩn phần thanh toán, bước thanh toán ẩn phần chọn hàng. */
+  .sale-grid { padding-bottom: 128px; }
+  .sale-grid.step-pick .sale-pay { display: none; }
+  .sale-grid.step-pay .sale-main { display: none; }
+  .sale-grid.step-pay { padding-bottom: var(--s-4); }
+  .sale-grid.step-pay .sale-pay { overflow: visible; }
+  .pick-bar { display: flex; flex-direction: column; gap: var(--s-2); position: fixed; left: 0; right: 0; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 60; padding: var(--s-3) var(--s-4); background: var(--elevated); border-top: 1px solid var(--separator); box-shadow: var(--shadow-float); }
+  .pick-bar__sum { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+  .pick-bar__sum strong { font-size: var(--fs-title); }
+  .pick-bar__btns { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+  .pick-bar__btns .btn { min-height: 48px; }
+  .pay-head { display: flex; flex-direction: column; gap: var(--s-2); }
+  .sale-pay .pay-actions { position: sticky; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 5; margin: 0 calc(-1 * var(--s-4)); padding: var(--s-3) var(--s-4); background: var(--card); border-top: 1px solid var(--separator); }
+  .pay-tabs { display: flex; width: 100%; }
+  .pay-tabs .seg__btn { flex: 1 1 0; min-width: 0; padding: 0 var(--s-1); white-space: nowrap; font-size: var(--fs-caption); }
+  /* Màn thanh toán (như KiotViet): hàng trong đơn, tiền, cách trả lên trước; người tạo, người bán xuống dưới. */
+  .sale-pay > .row.small.muted, .sale-pay > label.row.small, .sale-pay > .pay-cust { order: 8; }
+  .sale-pay > .pay-actions { order: 9; }
+  .sale-pay > p.small.muted { order: 10; }
+  /* Khách hàng: hai nút một hàng chia đôi, quét QR căn cước dòng dưới; câu nhắc nhỏ. */
+  .cccd-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2); }
+  .cccd-row > .btn { width: 100%; min-height: 44px; padding: 0 var(--s-2); white-space: nowrap; }
+  .cccd-row > .btn:only-of-type { grid-column: 1 / -1; }
+  .cccd-row > details { grid-column: 1 / -1; }
+  /* Loại xe, Màu xe: hai ô cao bằng nhau. */
+  .car-grid .input, .car-grid select { min-height: 44px; height: 44px; }
+  .car-grid select { padding-right: var(--s-6); text-overflow: ellipsis; }
+  .find-total { gap: var(--s-2); }
+}
+@media (max-width: 760px) {
+  /* Ô quét QR căn cước xuống dòng riêng, không chen cạnh nút. */
+  /* Giỏ hàng: mỗi món một khối — tên cả hàng, dưới là SL, đơn giá, giảm, thành tiền (nhãn bên trái). */
+  .cart thead { display: none; }
+  .cart, .cart tbody { display: block; }
+  .cart tr { position: relative; display: block; padding: var(--s-2) 0; border-bottom: 1px solid var(--separator); }
+  .cart td { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); padding: 2px 0; border: 0; text-align: right; }
+  .cart td:first-child { display: block; padding-right: 40px; text-align: left; font-weight: var(--fw-semibold); }
+  .cart td:first-child .small { font-weight: var(--fw-regular); }
+  .cart td[data-label]:not(:first-child)::before { content: attr(data-label); color: var(--text-2); font-size: var(--fs-caption); }
+  .cart td:first-child::before { content: none; }
+  .cart td:last-child { position: absolute; top: var(--s-2); right: 0; padding: 0; }
+  .cart td[style] { width: auto !important; }
+  .cart td .input { max-width: 140px; }
+}
+
+/* W49 Tìm xe / Tìm phụ tùng trên điện thoại: mỗi nhóm lọc một hàng ngang, vuốt ngang để xem thêm (không chiếm nhiều dòng). */
+@media (max-width: 760px) {
+  .find-row { flex-direction: row; align-items: center; gap: var(--s-2); }
+  .find-label { min-width: 56px; padding-top: 0; font-size: var(--fs-caption); }
+  .find-row .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .find-row .chips::-webkit-scrollbar { display: none; }
+  .find-row .chip { flex: none; white-space: nowrap; min-height: 36px; }
+  .find-car.card { gap: var(--s-2); }
+  .find-total { padding: var(--s-3) var(--s-4); }
+  .find-total strong { font-size: 26px; }
+}
+
+/* ===== W49 khung app cố định trên điện thoại (anh dặn, như app KiotViet) =====
+   Thanh trên, tiêu đề + nút chuyển, thanh dưới và khung nút quyết định đứng yên; chỉ phần giữa cuộn.
+   Trang không cuộn nữa nên Safari iPhone không kéo các thanh lên xuống. Máy tính giữ như cũ. */
+@media (min-width: 761px) {
+  .m-actbar:not(.pay-actions) { display: contents; }
+  .fold-head { display: none; }
+}
+.fold-head { align-items: center; gap: var(--s-3); width: 100%; min-height: 48px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fold-icon { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: var(--r-pill); background: var(--fill); color: var(--accent); }
+.fold-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.fold-label { color: var(--text-2); font-size: var(--fs-caption); }
+.fold-sum { overflow: hidden; font-weight: var(--fw-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.fold-chev { flex: none; color: var(--text-2); transition: transform 0.15s; }
+.fold.open .fold-chev { transform: rotate(90deg); }
+@media (max-width: 760px) {
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  .w-app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+  .w-head { position: relative; flex: none; }
+  .w-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; padding-top: 0; }
+  .w-body .page-head { position: sticky; top: 0; z-index: 30; margin: 0 calc(-1 * var(--page-x)) var(--s-3); padding: var(--s-3) var(--page-x) var(--s-2); background: var(--bg); }
+  .m-actbar, .sale-pay .pay-actions.m-actbar { display: flex; position: fixed; left: 0; right: 0; bottom: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); z-index: 60; gap: var(--s-2); margin: 0; padding: var(--s-3) var(--s-4); background: var(--elevated); border-top: 1px solid var(--separator); box-shadow: var(--shadow-float); }
+  .m-actbar .btn { flex: 1; min-height: 48px; }
+  .w-body .page-head { flex-wrap: nowrap; }
+  .w-body .page-head:has(.seg, .input, select) { flex-wrap: wrap; }
+  .page-actions:not(:has(.seg, .input, select)) { width: auto; flex: none; }
+  .page:has(.sale-grid.step-pay) .page-actions { display: none; }
+  .fold-head { display: flex; }
+  .fold .fold-title { display: none; }
+  .fold:not(.open) > .fold-body { display: none; }
+  .sale-main > .fold { padding-top: var(--s-2); padding-bottom: var(--s-2); }
+  .sale-main > .fold.open { padding-bottom: var(--s-4); }
+  .m-actbar .btn-ghost { flex: 0 0 auto; }
+  .sale-grid, .sale-grid.step-pay { padding-bottom: 0; }
+  .w-body:has(.m-actbar) { padding-bottom: calc(var(--m-tabs-h) + 88px + env(safe-area-inset-bottom)); }
+  .w-body:has(.pick-bar) { padding-bottom: calc(var(--m-tabs-h) + 128px + env(safe-area-inset-bottom)); }
+}
+
+/* ===== W49 màn làm việc toàn màn hình + bỏ chú thích trên điện thoại (anh dặn, như KiotViet) ===== */
+.page-close { display: none; }
+@media (max-width: 760px) {
+  /* Màn làm việc (bán hàng, lập phiếu…): ẩn thanh trên + thanh 5 nút, nút X góc trên về màn chính. */
+  .w-app--task { --m-tabs-h: 0px; }
+  .w-app--task .w-head, .w-app--task .m-tabs, .w-app--task .m-sheet { display: none; }
+  .w-app--task .w-body .page-head { padding-top: calc(var(--s-3) + env(safe-area-inset-top)); }
+  .w-app--task .page-close { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; margin-left: calc(-1 * var(--s-2)); border: 0; border-radius: var(--r-pill); background: none; color: var(--text); cursor: pointer; }
+  .w-app--task .page-head h1 { font-size: 20px; }
+  .w-app--task .m-dup { display: none; }
+  .w-app--task .page:has(.sale-grid.step-pay) .page-close { display: none; }
+  /* Bỏ chú thích, câu hướng dẫn: giao diện gọn (vẫn giữ cảnh báo, lỗi, kết quả). */
+  .w-body p.small.muted:not([role]), .w-body p.muted.small:not([role]), .w-body .field-hint { display: none; }
+}
+
+/* ===== W49 phiếu / form mở khung trên điện thoại (anh dặn): tiêu đề cố định trên, 2 nút cố định dưới, nhãn trên ô ===== */
+@media (max-width: 760px) {
+  .modal-back:has(.modal-md, .modal-lg) { padding: 0; align-items: stretch; overflow: hidden; }
+  .modal.modal-md, .modal.modal-lg { height: 100dvh; min-height: 0; max-width: none; gap: 0; padding: 0; border-radius: 0; }
+  .modal-md > .modal-head, .modal-lg > .modal-head { flex: none; padding: calc(var(--s-3) + env(safe-area-inset-top)) var(--s-4) var(--s-3); border-bottom: 1px solid var(--separator); }
+  .modal-md > .modal-note, .modal-lg > .modal-note { display: none; }
+  .modal-md > .modal-body, .modal-lg > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: var(--s-4); }
+  .modal-md > .modal-foot, .modal-lg > .modal-foot { position: static; flex: none; padding: var(--s-3) var(--s-4) calc(var(--s-3) + env(safe-area-inset-bottom)); }
+  .modal-foot .btn { flex: 1; min-height: 48px; }
+  /* Nhãn trên ô; ô ngắn xếp 2 ô một hàng. */
+  .modal .kv-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--s-3); }
+  .modal .kv-row { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); gap: var(--s-1); align-items: start; min-height: 0; padding: var(--s-2) 0; }
+  .modal .kv-row--half { grid-column: auto; }
+  .modal .kv-label { font-size: var(--fs-caption); }
+  .modal .kv-ctl { min-width: 0; }
+  .modal .kv-ctl > .small.muted, .modal .modal-body .field > .field-hint { display: none; }
+  .modal-body .field { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); align-items: start; min-height: 0; }
+  .modal-body .field > .field-label { font-size: var(--fs-caption); }
+  .m-hide, .modal .kv-row:has(input:disabled[placeholder^='Mã tự']) { display: none !important; }
+  input[type='date'].input, .input[type='date'] { display: block; width: 100%; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; }
+}
+
+/* ===== W49 rà theo cẩm nang giao diện (docs/cam-nang-giao-dien.md) — điện thoại =====
+   Tầng bằng màu nền, không bóng; không thẻ lồng thẻ; một con số chính; không nhãn nhỏ thừa. */
+.pick-bar__count { border: 0; background: var(--accent-soft); }
+.fold-icon { background: var(--accent-soft); }
+@media (max-width: 760px) {
+  .pick-bar, .m-actbar, .sale-pay .pay-actions.m-actbar, .m-tabs { box-shadow: none; }
+  .fold-label { display: none; }
+  .pay-hero { padding: var(--s-2) 0 var(--s-1); }
+  .sale-pay .pay-total, .sale-pay > .pay-cust, .sale-pay > .row.small.muted { display: none; }
+  .pay-head__items { padding: var(--s-3) 0; border-radius: 0; background: none; border-bottom: 1px solid var(--separator); }
+  .sale-pay .bank-row { padding: 0; border-radius: 0; background: none; }
+  .sale-pay .vietqr { padding: 0; background: none; }
+}

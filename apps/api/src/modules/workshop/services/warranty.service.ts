@@ -98,6 +98,9 @@ export async function recordWtyPart(
     const [ro] = await tx.select().from(repairOrders).where(eq(repairOrders.id, p.roId)).for('update');
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);
     const [dup] = await tx.select().from(wtyParts).where(eq(wtyParts.scrapDocId, p.key));
+    // QA 14/12 vòng 4 (lỗi 5): khóa trùng của lệnh khác, hoặc bấm lại mà đã đổi dòng / serial cũ → báo, không trả phụ tùng đã quét trước như serial mới.
+    if (dup && (dup.roId !== ro.id || dup.roLineId !== p.dto.lineId || dup.oldSerial !== p.dto.oldSerial.trim().toUpperCase()))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã quét một phụ tùng cũ khác. Tải lại lệnh để xem phụ tùng đã quét.', 409);
     if (dup) return { part: dup, duplicate: true };
     if (ro.status !== 'in_progress' && ro.status !== 'done') throw new DomainError('RO_BAD_STATUS', 'Chỉ quét phụ tùng cũ khi lệnh đang làm.');
     const [line] = await tx.select().from(repairOrderLines).where(eq(repairOrderLines.id, p.dto.lineId));
@@ -207,6 +210,9 @@ export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: st
     const [old] = await tx.select().from(wtyDecisions).where(eq(wtyDecisions.id, p.key));
     // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng của lệnh / chi nhánh khác thì không trả quyết định đó ra.
     if (old && (old.branchId !== p.branchId || old.roId !== p.dto.roId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho việc khác', 409);
+    // QA 14/12 vòng 3 (lỗi 4): bấm lại cùng khóa mà đã đổi ai chịu / số tiền / ĐXBH → báo, không trả quyết định cũ như đã ghi theo số mới.
+    if (old && (old.dmsWcNo !== p.dto.dmsWcNo || old.bearer !== p.dto.bearer || !money(old.amount).eq(money(p.dto.amount))))
+      throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi: ${old.bearer === 'customer' ? 'khách trả' : 'đại lý chịu'} ${money(old.amount).toFixed(0)}đ. Tải lại để xem quyết định đã ghi.`, 409);
     if (old) return { decision: old, duplicate: true };
     const [ro] = await tx.select().from(repairOrders).where(eq(repairOrders.id, p.dto.roId)).for('update');
     if (!ro || ro.branchId !== p.branchId) throw new DomainError('RO_NOT_FOUND', 'Không tìm thấy lệnh sửa chữa.', 404);

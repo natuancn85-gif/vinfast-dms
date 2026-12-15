@@ -57,7 +57,10 @@ export class CashController {
     const dto = parseBody(createCustomerDto, body);
     if (dto.ownerUserId && dto.ownerUserId !== req.user.id && !(await this.auth.can(req.user.id, req.branchId, 'customer.owner')))
       throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được giao khách cho người phụ trách khác.', 403);
-    return createCustomer(this.db, req.branchId, dto, req.user.username, req.user.id);
+    // QA 14/12 vòng 7 (lỗi 5): màn gửi kèm Idempotency-Key thì dùng làm mã khách: mất mạng bấm lại không tạo khách thứ hai (khách không SĐT).
+    const k = req.headers['idempotency-key'];
+    const key = typeof k === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k) ? k : undefined;
+    return createCustomer(this.db, req.branchId, dto, req.user.username, req.user.id, { mineOnly: await this.mineOnly(req), phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone') }, key);
   }
 
   /** GET /api/v1/customers/list?q=&group= — W26: màn Khách hàng (kèm số xe, tổng mua, nợ). */
@@ -123,7 +126,7 @@ export class CashController {
       if ((dto.ownerUserId || '') !== cur) throw new DomainError('FORBIDDEN', 'Vai trò của bạn không được đổi người phụ trách khách.', 403);
       delete dto.ownerUserId;
     }
-    return updateCustomer(this.db, req.branchId, id, dto, req.user.username);
+    return updateCustomer(this.db, req.branchId, id, dto, req.user.username, { mineOnly: await this.mineOnly(req), phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone') });
   }
 
   /** GET /api/v1/customers/:id — thông tin + khách còn nợ, tiền cọc đang gửi. */

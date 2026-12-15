@@ -124,7 +124,9 @@ describe.skipIf(!TEST_DB_URL)('T10: xưởng W1', () => {
     const key = randomUUID();
     const r = await call('thukhogia', 'POST', ro('/issue'), { warehouseId: wh, lines: [{ productCode: 'PT-MA-PHANH', qty: '2' }, { productCode: 'PT-LOC', qty: '2' }] }, key);
     expect([r.status, r.body.docNo.slice(0, 3)]).toEqual([201, 'XL-']);
-    expect((await call('thukhogia', 'POST', ro('/issue'), { warehouseId: wh, lines: [{ productCode: 'PT-MA-PHANH', qty: '2' }] }, key)).body.duplicate).toBe(true);
+    expect((await call('thukhogia', 'POST', ro('/issue'), { warehouseId: wh, lines: [{ productCode: 'PT-MA-PHANH', qty: '2' }, { productCode: 'PT-LOC', qty: '2' }] }, key)).body.duplicate).toBe(true);
+    // QA 14/12 vòng 3: cùng khóa mà nội dung khác → 409, không trả "đã xuất".
+    expect((await call('thukhogia', 'POST', ro('/issue'), { warehouseId: wh, lines: [{ productCode: 'PT-MA-PHANH', qty: '2' }] }, key)).body.code).toBe('IDEMPOTENCY_CONFLICT');
     // 2 má phanh × 100.000 + 2 lọc × 30.000 + 1 gương 50.000
     expect(await acct('wip_service')).toBe('310000');
     const v = (await call('covngia', 'GET', ro())).body;

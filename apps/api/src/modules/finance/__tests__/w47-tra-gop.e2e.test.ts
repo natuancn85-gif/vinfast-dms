@@ -37,6 +37,7 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     for (const [user, role] of [
       ['tvbhgia', 'sales'],
       ['quanlygia', 'manager'],
+      ['quanly2gia', 'manager'],
     ]) {
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
       await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, env.hb.branchId, role]);
@@ -61,7 +62,7 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     app.setGlobalPrefix('api/v1');
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost') + '/api/v1';
-    for (const n of ['tvbhgia', 'quanlygia']) {
+    for (const n of ['tvbhgia', 'quanlygia', 'quanly2gia']) {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
@@ -101,6 +102,7 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     customerId = (await call('tvbhgia', 'POST', '/customers', { name: 'Khách Giả Trả Góp', phone: '0900000123' })).body.id;
     expect((await call('tvbhgia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
     expect((await call('quanlygia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
+    expect((await call('quanly2gia', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
     const over = await call('tvbhgia', 'POST', '/vehicle-sales', order({ vin: VIN1, installment: { financeCompanyId: fcA, amount: '31000000' }, payments: [{ method: 'cash', amount: '20000000' }] }), randomUUID());
     expect(over.body.code).toBe('FINANCE_OVER_TOTAL');
     sale1 = randomUUID();
@@ -157,6 +159,9 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
     expect(r.status).toBe(201);
     expect(r.body.docNo).toMatch(/^TG-/);
     expect((await call('quanlygia', 'POST', '/finance/receipts', { ...base, amount: '70000000', lines }, receipt)).body.duplicate).toBe(true);
+    // QA 14/12 vòng 2 (lỗi 5): cùng khóa, cùng số tiền nhưng đổi cách chia vào xe / mã giao dịch → báo, không trả "đã ghi".
+    expect((await call('quanlygia', 'POST', '/finance/receipts', { ...base, amount: '70000000', lines: [{ vehicleSaleId: sale1, amount: '35000000' }, { vehicleSaleId: sale2, amount: '35000000' }] }, receipt)).body.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect((await call('quanlygia', 'POST', '/finance/receipts', { ...base, bankRef: 'FT26348GIA999', amount: '70000000', lines }, receipt)).body.code).toBe('IDEMPOTENCY_CONFLICT');
     expect(await acct('ar_finance', fcA)).toBe('0');
     expect(await acct('bank')).toBe('70000000');
     const pay = await pool.query(`select direction, method, amount::text, source, bank_ref from payments where source = 'finance_payment'`);
@@ -178,10 +183,12 @@ describe.skipIf(!TEST_DB_URL)('W47: trả góp', () => {
   it('tiền đã về thì không nhận lại xe; hủy phiếu ghi nhầm (quản lý) → nợ trả góp hiện lại, mã giao dịch dùng lại được', async () => {
     expect((await call('quanlygia', 'POST', `/vehicle-sales/${sale1}/return-delivery`, { reason: 'khách trả xe thử' }, randomUUID())).body.code).toBe('VEHICLE_SALE_FINANCE_PAID');
     expect((await call('tvbhgia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm' }, randomUUID())).status).toBe(403);
+    // QA 14/12 lỗi 6: người ghi phiếu không tự hủy; quản lý khác hủy được.
+    expect((await call('quanlygia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm' }, randomUUID())).body.code).toBe('FINANCE_CANCEL_SELF');
     const key = randomUUID();
-    const c = await call('quanlygia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key);
+    const c = await call('quanly2gia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key);
     expect(c.status).toBe(201);
-    expect((await call('quanlygia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key)).body.duplicate).toBe(true);
+    expect((await call('quanly2gia', 'POST', `/finance/receipts/${receipt}/cancel`, { reason: 'ghi nhầm số tiền' }, key)).body.duplicate).toBe(true);
     expect(await acct('ar_finance', fcA)).toBe('70000000');
     expect(await acct('bank')).toBe('0');
     expect((await call('quanlygia', 'GET', `/finance/receipts`)).body[0].cancelled).toBe(true);

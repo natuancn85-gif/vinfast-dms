@@ -216,10 +216,13 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
     const mk = await call('chugia', 'POST', '/inventory/issues', { warehouseId: wh['N64703:main'], kind: 'internal', reason: 'dùng cho xe trưng bày', lines: [{ productCode: 'PTGIA000001', qty: '2' }] }, id);
     expect(mk.status).toBe(201);
     expect((await call('thukhogia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID())).status).toBe(403);
-    const c = await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID());
+    const ck = randomUUID();
+    const c = await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, ck);
     expect([c.status, !!c.body.issue.cancelledAt]).toEqual([201, true]);
     expect((await pool.query(`select sum(qty)::text q, sum(value)::text v from stock_ledger where product_code = 'PTGIA000001'`)).rows[0]).toEqual(before);
-    expect((await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID())).body.duplicate).toBe(true);
+    expect((await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, ck)).body.duplicate).toBe(true);
+    // QA 14/12 vòng 7 (lỗi 7): lần hủy khác (khóa mới) không được báo "đã hủy" như do mình làm.
+    expect((await call('chugia', 'POST', `/inventory/issues/${id}/cancel`, { reason: 'lập nhầm' }, randomUUID())).body.code).toBe('ALREADY_CANCELLED');
   });
 
   it('Vòng 14, lỗi 2: phiếu nhập sai giá đã xuất bớt theo giá bình quân thì không hủy được (tránh giá trị tồn âm)', async () => {

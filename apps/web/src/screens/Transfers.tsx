@@ -661,7 +661,7 @@ export function TransferEditor({ id }: { id?: string }) {
     return (
       <Page title="Chuyển chi nhánh">
         <Notice>Phiếu {draft.data.code} đã chuyển, không sửa được nữa.</Notice>
-        <Link to="/transfers">← Danh sách phiếu chuyển</Link>
+        <Link to="/transfers" className="m-dup">← Danh sách phiếu chuyển</Link>
       </Page>
     );
   const sources = w.mine.filter((x) => x.kind === 'main' || x.kind === 'showroom' || x.kind === 'gift');
@@ -801,7 +801,7 @@ export function TransferEditor({ id }: { id?: string }) {
           <DocInput value={docs} onChange={setDocs} hint="Phiếu giao hàng, biên bản bàn giao, ảnh hàng" />
           <ErrorBox error={err} />
           {done && <Notice tone="ok">{done}</Notice>}
-          <div className="pay-actions">
+          <div className="pay-actions m-actbar">
             <Button kind="secondary" busy={busy} disabled={!ok} onClick={() => save(false)}>
               Lưu tạm
             </Button>

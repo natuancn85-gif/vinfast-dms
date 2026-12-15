@@ -9,7 +9,7 @@ import { ITEM_KIND_LABEL, type ItemKind } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
-import { SearchBar } from '../components/ListKit';
+import { SearchBar, FilterPane } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 import { useWarehouses } from '../lib/warehouses';
 import { NewItem, type CatalogRow } from './Catalog';
@@ -194,7 +194,7 @@ export function Products() {
       {msg && <Notice tone="ok">{msg}</Notice>}
       {adding && <NewItem onCancel={() => setAdding(false)} onSaved={(it) => done(`Đã thêm ${it.productCode}.`)} />}
       <div className="inv-layout">
-        <aside className="card inv-filter">
+        <FilterPane>
           <div>
             <h3>
               Nhóm hàng{' '}
@@ -302,7 +302,7 @@ export function Products() {
           <Button kind="ghost" onClick={clear}>
             Bỏ hết lọc
           </Button>
-        </aside>
+        </FilterPane>
 
         <div>
           <div className="wh-tabs" role="group" aria-label="Chọn kho">

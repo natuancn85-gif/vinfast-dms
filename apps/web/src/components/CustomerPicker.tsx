@@ -5,7 +5,7 @@
  * Khách đã chọn: bấm "Bổ sung thông tin" để điền thêm sau.
  */
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { maskPhone } from '../lib/format';
 import { ScanInput } from './ScanInput';
 import { Button, ErrorBox, Field, Input, Notice, Select } from './ui';
@@ -58,26 +58,23 @@ const SOURCES = ['Khách đi ngang', 'Người quen giới thiệu', 'Facebook',
  */
 export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setForm: (f: Form) => void; requirePhone?: boolean; openExtra?: boolean }) {
   const set = (k: FormKey) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
-  const org = form.customerType === 'Tổ chức';
+  // W49 (anh dặn): bỏ SĐT phụ / Zalo, Facebook, Cá nhân / Tổ chức, ô Số CCCD (CCCD vào bằng quét / tải ảnh căn cước) (dữ liệu cũ vẫn giữ, chỉ không nhập nữa).
   return (
     <div className="kv-grid">
       <div className="kv-col">
-        <KvRow label="Mã khách hàng">
+        <KvRow label="Mã khách hàng" className="m-hide">
           <Input aria-label="Mã khách hàng" disabled placeholder="Mã tự động" />
         </KvRow>
         <KvRow req label="Tên khách hàng">
           <Input aria-label="Tên khách hàng" value={form.name} onChange={set('name')} autoFocus maxLength={120} />
         </KvRow>
-        <KvRow req={requirePhone} label="Điện thoại">
+        <KvRow half req={requirePhone} label="Điện thoại">
           <Input aria-label="Điện thoại" inputMode="tel" value={form.phone} onChange={set('phone')} maxLength={14} />
         </KvRow>
-        <KvRow label="SĐT phụ, Zalo">
-          <Input aria-label="SĐT phụ" inputMode="tel" value={form.subPhone} onChange={set('subPhone')} maxLength={14} />
-        </KvRow>
-        <KvRow label="Ngày sinh">
+        <KvRow half label="Ngày sinh">
           <Input aria-label="Ngày sinh" type="date" value={form.birthDate} onChange={set('birthDate')} />
         </KvRow>
-        <KvRow label="Giới tính">
+        <KvRow half label="Giới tính">
           <span className="kv-inline" role="group" aria-label="Giới tính">
             {['Nam', 'Nữ'].map((g) => (
               <label key={g} className="row">
@@ -86,34 +83,12 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
             ))}
           </span>
         </KvRow>
-        <KvRow label="Số CCCD" hint="12 số, cần khi khai DMS">
-          <Input aria-label="Số CCCD" inputMode="numeric" value={form.idNo} onChange={set('idNo')} maxLength={12} />
-        </KvRow>
-        <KvRow label="Email">
+        <KvRow half label="Email">
           <Input aria-label="Email" type="email" value={form.email} onChange={set('email')} maxLength={120} />
         </KvRow>
       </div>
       <div className="kv-col">
-        <KvRow label="Loại khách">
-          <span className="kv-inline">
-            {['Cá nhân', 'Tổ chức'].map((t) => (
-              <label key={t} className="row">
-                <input type="radio" name="kh-loai" checked={(form.customerType || 'Cá nhân') === t} onChange={() => setForm({ ...form, customerType: t === 'Cá nhân' ? '' : t })} /> {t}
-              </label>
-            ))}
-          </span>
-        </KvRow>
-        {org && (
-          <>
-            <KvRow label="Tên công ty" hint="Để xuất hóa đơn">
-              <Input aria-label="Tên công ty" value={form.companyName} onChange={set('companyName')} />
-            </KvRow>
-            <KvRow label="Mã số thuế">
-              <Input aria-label="Mã số thuế" value={form.taxCode} onChange={set('taxCode')} />
-            </KvRow>
-          </>
-        )}
-        <KvRow label="Khu vực">
+        <KvRow half label="Khu vực">
           <Input aria-label="Khu vực" list="khu-vuc" value={form.area} onChange={set('area')} placeholder="VD: TP Hòa Bình, Kim Bôi…" />
           <datalist id="khu-vuc">
             {AREAS.map((x) => (
@@ -121,7 +96,7 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
             ))}
           </datalist>
         </KvRow>
-        <KvRow label="Nhóm khách">
+        <KvRow half label="Nhóm khách">
           <Input aria-label="Nhóm khách" list="customer-groups" value={form.groupName} onChange={set('groupName')} placeholder="Khách VIP, Khách sỉ…" />
           <datalist id="customer-groups">
             {['Khách lẻ', 'Khách VIP', 'Khách sỉ', 'Shipper', 'Nhân viên'].map((x) => (
@@ -140,9 +115,6 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
         <KvRow label="Người phụ trách" hint="Nhân viên chăm sóc khách này.">
           <OwnerPick value={form.ownerUserId} onChange={(v) => set('ownerUserId')({ target: { value: v } })} />
         </KvRow>
-        <KvRow label="Facebook">
-          <Input aria-label="Facebook khách" placeholder="Tên hoặc đường dẫn Facebook" value={form.facebook} onChange={set('facebook')} maxLength={200} />
-        </KvRow>
         <KvRow label="Ghi chú">
           <Input aria-label="Ghi chú khách" value={form.note} onChange={set('note')} maxLength={500} />
         </KvRow>
@@ -152,6 +124,21 @@ export function CustomerForm({ form, setForm, requirePhone }: { form: Form; setF
 }
 
 /** Thân gửi API: bỏ ô trống khi tạo; khi sửa gửi cả ô trống (= xóa ô). */
+/**
+ * Kiểm tra 14/12 (QA lỗi 10, vòng 2 dùng chung): tạo khách mới. Rớt mạng sau khi máy chủ đã tạo khách → bấm lại báo
+ * "SĐT đã có khách" và kẹt. Khách trùng SĐT mà đúng tên vừa gõ (chỉ một người) thì dùng luôn khách đó.
+ */
+export async function createCustomerOnce(form: Form): Promise<Customer> {
+  try {
+    return await api<Customer>('/customers', { body: customerBody(form) });
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === 'CUSTOMER_PHONE_TAKEN')) throw e;
+    const same = (await api<Customer[]>('/customers', { query: { q: form.phone.trim() } }).catch(() => [] as Customer[])).filter((x) => x.name.trim().toLowerCase() === form.name.trim().toLowerCase());
+    if (same.length !== 1) throw e;
+    return same[0]!;
+  }
+}
+
 export function customerBody(form: Form, forUpdate = false) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(form)) {
@@ -259,7 +246,7 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
     setBusy(true);
     setErr(null);
     try {
-      const c = await api<Customer>('/customers', { body: customerBody(form) });
+      const c = await createCustomerOnce(form);
       onChange(c);
     } catch (e) {
       setErr(e as Error);

@@ -207,10 +207,12 @@ export async function updateLead(db: Db, p: { branchId: string; id: string; user
 }
 
 /** Đổi thành khách: tìm khách cùng số điện thoại, chưa có thì tạo. */
-export async function convertLead(db: Db, p: { branchId: string; id: string; actor: string; canCreateCustomer?: boolean }) {
+export async function convertLead(db: Db, p: { branchId: string; id: string; actor: string; userId?: string; manager?: boolean; canCreateCustomer?: boolean }) {
   const companyId = await companyOfBranch(db, p.branchId);
   const [l] = await db.select().from(onlineLeads).where(eq(onlineLeads.id, p.id));
   if (!l || l.branchId !== p.branchId) throw new DomainError('LEAD_NOT_FOUND', 'Không tìm thấy khách online.', 404);
+  // QA 14/12 vòng 4 (lỗi 8): khách web đã có người nhận thì chỉ người đó hoặc quản lý mới đổi thành khách hàng (như Nhận khách, đổi trạng thái).
+  if (p.userId && l.assignedTo && l.assignedTo !== p.userId && !p.manager) throw new DomainError('LEAD_TAKEN', 'Khách này đã có người nhận. Người nhận hoặc quản lý mới đổi thành khách hàng được.', 403);
   if (l.customerId) return { customerId: l.customerId, created: false };
   const [c] = await db.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, companyId), eq(customers.phone, l.phone)));
   // W42: chưa có khách trùng SĐT thì phải tạo khách mới → cần ô "Khách hàng: tạo".

@@ -12,6 +12,7 @@ import { Decimal, money, vnDay, type FinanceReceiptIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { assertNotMethodFixed, companyOfBranch, recordPayments } from '../../cash/index.js';
 import type { MoneyLine, PostingEngine } from '../../ledger/index.js';
+import { hasBranchPermission } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
 
 type Q = Db | Tx;
@@ -182,6 +183,15 @@ export async function recordFinanceReceipt(db: Db, engine: PostingEngine, p: { k
       if (!old) return null;
       if (old.branchId !== p.branchId || old.financeCompanyId !== p.dto.financeCompanyId || !new Decimal(old.amount).eq(p.dto.amount))
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi một phiếu khác với khóa này. Tải lại trang rồi xem phiếu vừa ghi.', 409);
+      // QA 14/12 vòng 2 (lỗi 4): cùng số tiền nhưng đã sửa mã giao dịch hoặc cách chia tiền vào từng xe sau khi rớt mạng → báo,
+      // không trả "đã ghi" (phiếu đã ghi theo cách chia cũ: xe trên màn và xe trên sổ khác nhau).
+      const had = await tx.select({ id: financeReceiptLines.vehicleSaleId, amount: financeReceiptLines.amount }).from(financeReceiptLines).where(eq(financeReceiptLines.receiptId, old.id));
+      const sig = (xs: { id: string; amount: string }[]) => xs.map((x) => `${x.id}:${new Decimal(x.amount).toFixed(0)}`).sort().join('|');
+      // QA 14/12 vòng 6 (lỗi 2): cả tài khoản nhận và ngày tiền về (đổi tài khoản → tiền nằm sai tài khoản, sao kê không khớp).
+      if ((old.bankAccountId ?? null) !== (p.dto.bankAccountId ?? null) || old.receivedOn !== p.dto.receivedOn)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu này vào tài khoản / ngày tiền về khác. Tải lại trang, xem phiếu vừa ghi: sai thì hủy phiếu rồi ghi lại.', 409);
+      if (old.bankRef !== p.dto.bankRef.trim() || sig(had) !== sig(p.dto.lines.map((l) => ({ id: l.vehicleSaleId, amount: l.amount }))))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu này với mã giao dịch / cách chia vào xe khác. Tải lại trang, xem phiếu vừa ghi: sai thì hủy phiếu rồi ghi lại.', 409);
       const [d] = (await tx.execute<{ doc_no: string }>(sql`select doc_no from documents where id = ${old.docId}`)).rows;
       return { id: old.id, docNo: d!.doc_no, duplicate: true };
     };
@@ -255,6 +265,10 @@ export async function cancelFinanceReceipt(db: Db, engine: PostingEngine, p: { k
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'bank-reconcile:' + p.branchId}))`);
     const [r] = await tx.select().from(financeReceipts).where(eq(financeReceipts.id, p.id));
     if (!r || r.branchId !== p.branchId) throw new DomainError('NOT_FOUND', 'Không tìm thấy phiếu tiền trả góp.', 404);
+    // Kiểm tra 14/12 (QA lỗi 6): hủy phiếu tiền về làm xe "còn nợ" lại và tiền ngân hàng trên sổ giảm (như phiếu thu bị hủy, V7.1):
+    // người ghi phiếu không tự hủy (trừ chủ đại lý).
+    if (r.createdBy === p.userId && !(await hasBranchPermission(tx, p.userId, p.branchId, 'approve.owner')))
+      throw new DomainError('FINANCE_CANCEL_SELF', 'Không tự hủy phiếu tiền trả góp mình ghi. Nhờ quản lý khác hoặc chủ đại lý hủy.', 403);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'finance:' + p.branchId + ':' + r.financeCompanyId}))`);
     const rev = await engine.cancel({ id: p.key, docId: r.docId, reason: p.reason, by: p.userId }, tx);
     if (rev.duplicate) return { docNo: rev.doc.docNo, duplicate: true };

@@ -3,11 +3,11 @@
  * Chứng từ BL: kho (giá vốn bình quân) + Nợ tiền/ngân hàng/khách nợ, Có doanh thu bán quầy + thuế GTGT đầu ra; Nợ giá vốn / Có hàng tồn.
  */
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { alerts, customers, documents, items, moneyLedger, payments, retailSaleLines, retailSales, stockLedger, type Db } from '@vin/db';
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
+import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, refKey, sameBankRefs, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, splitValue, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -42,6 +42,20 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
       };
       if ((old.customerId ?? null) !== (p.dto.customerId ?? null) || sum(had) !== sum(p.dto.lines.map((l) => ({ productCode: l.productCode, qty: String(l.qty) }))))
         throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với nội dung khác (trước khi sửa giỏ hàng). Tải lại trang, xem đơn vừa ghi trong Hóa đơn rồi mới bán tiếp.', 409);
+      // Kiểm tra 14/12 (QA lỗi 3): cùng giỏ nhưng đã sửa giảm giá hoặc cách trả (tiền mặt ↔ chuyển khoản) sau khi rớt mạng → cũng báo,
+      // không trả "đã bán" như thể cách trả mới đã được ghi (két / tài khoản sẽ lệch).
+      const want = (m: string) => p.dto.payments.filter((x) => x.method === m).reduce((a, x) => a.plus(money(x.amount)), new Decimal(0));
+      const gotPays = old.docId ? await tx.select({ method: payments.method, amount: payments.amount, bankRef: payments.bankRef, source: payments.source }).from(payments).where(and(eq(payments.docId, old.docId), eq(payments.direction, 'in'))) : [];
+      const got = (m: string) => gotPays.filter((x) => x.method === m).reduce((a, x) => a.plus(x.amount), new Decimal(0));
+      const wantDiscount = p.dto.lines.reduce((a, l) => a.plus(money(l.discount ?? '0')), new Decimal(0));
+      if (!wantDiscount.eq(old.discount) || !want('cash').eq(got('cash')) || !want('bank').eq(got('bank')) || !want('cash').plus(want('bank')).plus(want('deposit')).eq(old.paid))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với giảm giá / cách trả khác. Tải lại trang, xem đơn vừa ghi trong Hóa đơn: cần đổi thì hủy đơn hoặc sửa hình thức thu.', 409);
+      // QA 14/12 vòng 7 (lỗi 6): đã đổi người bán → báo (doanh số, hoa hồng tính cho người cũ).
+      if (p.dto.sellerId && old.sellerId && old.sellerId !== p.dto.sellerId)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này cho người bán khác. Tải lại trang, xem đơn vừa ghi trong Hóa đơn.', 409);
+      // QA 14/12 vòng 6 (lỗi 4): cùng số tiền nhưng đã sửa mã giao dịch chuyển khoản → báo.
+      if (!sameBankRefs(gotPays.filter((x) => x.source !== 'method_fix' && x.source !== 'cancel'), p.dto.payments))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi đơn này với mã giao dịch chuyển khoản khác. Tải lại trang, xem đơn vừa ghi trong Hóa đơn.', 409);
       return { sale: old, duplicate: true };
     }
     const wh = await warehouseOf(tx, p.dto.warehouseId);
@@ -114,6 +128,9 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     const debt = priced.total.minus(paid);
     if (debt.gt(0) && !p.dto.customerId) throw new DomainError('DEBT_NEEDS_CUSTOMER', 'Khách nợ phải chọn khách hàng.');
     // Giảm giá quá ngưỡng hoặc cho khách nợ: quản lý duyệt (chống thu tiền thật rồi ghi giảm giá / ghi nợ để lấy tiền).
+    // Kiểm tra 14/12 (QA lỗi 4): cho nợ thì khóa nợ của khách TRƯỚC khi đọc nợ cũ (cùng khóa với thu nợ / trả hàng): hai đơn nợ cùng khách
+    // ghi cùng lúc ở hai quầy không cùng đọc "nợ cũ 0đ" rồi mỗi đơn đều dưới ngưỡng chủ đại lý.
+    if (debt.gt(0) && p.dto.customerId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + p.dto.customerId}))`);
     if (over.length || debt.gt(0)) {
       const overDiscount = over.reduce((s, l) => s.plus(l.discount), new Decimal(0));
       const [cu] = p.dto.customerId ? await tx.select({ name: customers.name, phone: customers.phone }).from(customers).where(eq(customers.id, p.dto.customerId)) : [];
@@ -201,8 +218,18 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') {
       // W22: bấm lại sau khi mạng rớt (cùng khóa) → trả kết quả cũ.
-      const [doc] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
-      if (doc || s.cancelReason === p.reason) return { docNo: doc?.docNo ?? null, duplicate: true };
+      const [doc] = await tx.select({ docNo: documents.docNo, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
+      // QA 14/12 vòng 5 (lỗi 7): chỉ coi là "đã hủy" khi khóa đúng là chứng từ đảo của đơn này, hoặc cùng người hủy cùng lý do.
+      // Trước: khóa của chứng từ khác, hay người khác đã hủy với lý do giống (VD "khách đổi ý") cũng trả "đã hủy, đã hoàn tiền".
+      if (doc && doc.reversesId !== s.docId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      const [mine] = doc ? [] : await tx.select({ id: documents.id }).from(documents).where(and(eq(documents.reversesId, s.docId!), eq(documents.createdBy, p.userId)));
+      // QA 14/12 vòng 7 (lỗi 3): hoàn chuyển khoản mà đã sửa mã giao dịch hoàn → báo (sổ giữ mã gõ nhầm, sao kê không khớp).
+      if (doc && p.refundBankRef?.trim()) {
+        const refs = await tx.select({ bankRef: payments.bankRef }).from(payments).where(and(eq(payments.docId, p.key), eq(payments.source, 'refund')));
+        if (refs.some((x) => x.bankRef && refKey(x.bankRef) !== refKey(p.refundBankRef!)))
+          throw new DomainError('IDEMPOTENCY_CONFLICT', `Đơn đã hủy, tiền hoàn ghi với mã ${refs[0]!.bankRef}. Mã sai thì sửa ở Sổ quỹ.`, 409);
+      }
+      if (doc || (s.cancelReason === p.reason && mine)) return { docNo: doc?.docNo ?? null, duplicate: true };
       throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
     }
     if (s.invoiceNo) throw new DomainError('SALE_INVOICED', `Đơn đã xuất hóa đơn ${s.invoiceNo}: hủy hóa đơn trước.`);
@@ -275,13 +302,29 @@ export async function cancelSale(db: Db, engine: PostingEngine, p: { saleId: str
 export async function returnSale(
   db: Db,
   engine: PostingEngine,
-  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank' | 'deposit'; bankRef?: string; reason: string; approvalId?: string }; now: Date },
+  p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank' | 'deposit'; bankRef?: string; bankAccountId?: string; reason: string; approvalId?: string }; now: Date },
 ) {
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
     // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu trả hàng của chính đơn này.
     if (old && (old.branchId !== p.branchId || old.docType !== 'TH' || (old.payload as { saleId?: string } | null)?.saleId !== p.saleId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
-    if (old) return { docNo: old.docNo, duplicate: true };
+    if (old) {
+      // QA 14/12 vòng 2 (lỗi 6): bấm lại sau rớt mạng mà đã sửa số lượng trả / cách hoàn → báo (trước trả "đã ghi" như thể theo số mới).
+      const back = await tx.select({ c: stockLedger.productCode, q: stockLedger.qty }).from(stockLedger).where(and(eq(stockLedger.docId, old.id), sql`${stockLedger.qty} > 0`));
+      const sig = (xs: { c: string; q: string | Decimal }[]) => {
+        const m = new Map<string, Decimal>();
+        for (const x of xs) m.set(x.c, (m.get(x.c) ?? new Decimal(0)).plus(x.q));
+        return [...m].map(([c, q]) => `${c}:${q.toString()}`).sort().join('|');
+      };
+      const outs = await tx.select({ method: payments.method, bankRef: payments.bankRef, bankAccountId: payments.bankAccountId }).from(payments).where(and(eq(payments.docId, old.id), eq(payments.direction, 'out')));
+      const sameMethod = p.dto.method === 'deposit' ? outs.length === 0 : outs.every((x) => x.method === p.dto.method);
+      if (sig(back) !== sig(p.dto.lines.map((l) => ({ c: l.productCode, q: l.qty }))) || !sameMethod)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu trả hàng ${old.docNo} với số lượng / cách hoàn khác. Tải lại đơn để xem số đã trả.`, 409);
+      // QA 14/12 vòng 7 (lỗi 2): hoàn chuyển khoản mà đã sửa mã giao dịch / tài khoản chuyển trả → báo (sổ giữ mã cũ, sao kê không khớp).
+      if (p.dto.method === 'bank' && outs.some((x) => (p.dto.bankRef && x.bankRef && refKey(x.bankRef) !== refKey(p.dto.bankRef)) || (p.dto.bankAccountId && x.bankAccountId && x.bankAccountId !== p.dto.bankAccountId)))
+        throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã ghi phiếu trả hàng ${old.docNo} với mã giao dịch / tài khoản khác. Tải lại đơn để xem.`, 409);
+      return { docNo: old.docNo, duplicate: true };
+    }
     const [s] = await tx.select().from(retailSales).where(eq(retailSales.id, p.saleId)).for('update');
     if (!s || s.branchId !== p.branchId) throw new DomainError('SALE_NOT_FOUND', 'Không tìm thấy đơn bán.', 404);
     if (s.status === 'cancelled') throw new DomainError('SALE_CANCELLED', 'Đơn đã hủy.');
@@ -383,7 +426,18 @@ export async function returnSale(
       money_.push({ account: 'cogs', amount: cost.neg(), memo: 'Hàng trả lại về kho' });
     }
     const doc = await engine.post({ id: p.key, docType: 'TH', branchId: p.branchId, createdBy: p.userId, stock, money: money_, payload: { saleId: s.id, reason: p.dto.reason } }, tx);
-    if (p.dto.method !== 'deposit') await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef }] });
+    // Kiểm tra 14/12 (QA lỗi 2): chuyển trả từ tài khoản đã nhận tiền của đơn (trước: luôn ghi vào tài khoản mặc định → số dư từng tài khoản lệch).
+    let refundAccount = p.dto.bankAccountId;
+    if (p.dto.method === 'bank' && !refundAccount) {
+      const [got] = await tx
+        .select({ a: payments.bankAccountId })
+        .from(payments)
+        .where(and(eq(payments.method, 'bank'), eq(payments.direction, 'in'), or(eq(payments.docId, s.docId!), and(eq(payments.source, 'method_fix'), sql`${payments.refId} in (select x.id from payments x where x.doc_id = ${s.docId})`))))
+        .orderBy(desc(payments.createdAt))
+        .limit(1);
+      refundAccount = got?.a ?? undefined;
+    }
+    if (p.dto.method !== 'deposit') await recordPayments(tx, { branchId: p.branchId, userId: p.userId, docId: doc.doc.id, rows: [{ direction: 'out', method: p.dto.method, amount: cashBack, source: 'refund', refId: s.id, customerId: s.customerId, note: p.dto.reason, bankRef, ...(p.dto.method === 'bank' && refundAccount ? { bankAccountId: refundAccount } : {}) }] });
     for (const u of updates) await tx.update(retailSaleLines).set({ returnedQty: u.returned.toString() }).where(eq(retailSaleLines.id, u.id));
     // Kiểm tra 13/12 (vòng 3, lỗi 6): phần trả hàng đã trừ nợ thì nợ ghi trên đơn giảm theo (trước đây đơn vẫn hiện còn nợ đủ).
     if (offDebt.gt(0)) await tx.update(retailSales).set({ debt: new Decimal(s.debt).minus(offDebt).toFixed(0) }).where(eq(retailSales.id, s.id));

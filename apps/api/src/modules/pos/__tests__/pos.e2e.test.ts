@@ -94,7 +94,9 @@ describe.skipIf(!TEST_DB_URL)('T09: bán quầy, quỹ, kết ca', () => {
     const r = await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '2', discount: '20000' }], payments: [{ method: 'cash', amount: '100000' }, { method: 'bank', amount: '100000', ref: 'FT-GIA-001' }] }, key);
     expect(r.status).toBe(201);
     expect([r.body.sale.total, r.body.sale.paid, r.body.sale.debt, r.body.docNo.slice(0, 10)]).toEqual(['200000', '200000', '0', 'BL-N64703-']);
-    expect((await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '2' }], payments: [] }, key)).body.duplicate).toBe(true);
+    expect((await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '2', discount: '20000' }], payments: [{ method: 'cash', amount: '100000' }, { method: 'bank', amount: '100000', ref: 'FT-GIA-001' }] }, key)).body.duplicate).toBe(true);
+    // W50 (QA 14/12, lỗi 3): gửi lại cùng khóa nhưng bỏ giảm giá / tiền trả → báo khác nội dung, không trả "đã bán".
+    expect((await call('thungangia', 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PTGIA000001', qty: '2' }], payments: [] }, key)).body.code).toBe('IDEMPOTENCY_CONFLICT');
     expect([await acct('revenue_retail'), await acct('vat_output'), await acct('cogs')]).toEqual(['-181818', '-18182', '120000']);
   });
 

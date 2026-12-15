@@ -124,6 +124,9 @@ async function execute(c: Ctx, k: string, params: unknown) {
   }
 }
 
+const sortKeys = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(sortKeys) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sortKeys(x)])) : v;
+
 export async function submitCommand(
   db: Db,
   engine: PostingEngine,
@@ -134,6 +137,9 @@ export async function submitCommand(
   if (old) {
     // Kiểm tra 13/12 (vòng 5, lỗi 4): khóa trùng lệnh của NGƯỜI KHÁC thì không trả lệnh (kèm kết quả) đó ra.
     if (old.branchId !== p.branchId || old.kind !== p.kind || old.requestedBy !== p.userId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
+    // QA 14/12 vòng 4 (lỗi 9): cùng khóa mà tham số khác (VD đổi ngày của đợt claim) → báo, không trả lệnh cũ như lệnh theo tham số mới.
+    const now = def(p.kind).params.safeParse(p.params ?? {});
+    if (now.success && JSON.stringify(sortKeys(now.data)) !== JSON.stringify(sortKeys(old.params))) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã gửi lệnh này với tham số khác. Tải lại để xem lệnh đã gửi.', 409);
     return { command: old, duplicate: true };
   }
   const d = def(p.kind);

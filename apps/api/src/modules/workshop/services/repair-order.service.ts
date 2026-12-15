@@ -9,7 +9,7 @@ import { customers, dmsWorkOrders, documents, items, moneyLedger, repairOrderLin
 import { Decimal, dmsLabel, formatDate, money, PAY_TYPE_LABEL, type DmsFieldKey, type PayType } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
-import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, tillRows } from '../../cash/index.js';
+import { assertSamePaySums, CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, tillRows } from '../../cash/index.js';
 import { pricesAt } from '../../catalog/index.js';
 import { issueLines, lockStocks, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
@@ -247,6 +247,19 @@ export async function createRo(
     if (old) {
       // Kiểm tra 13/12 (vòng 4, lỗi 9): khóa trùng lệnh của chi nhánh khác thì không trả lệnh đó ra.
       if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho lệnh khác', 409);
+      // QA 14/12 vòng 3 (lỗi 2): bấm lại sau rớt mạng mà đã đổi khách / xe / dòng → báo, không trả lệnh cũ như đã lưu theo nội dung mới
+      // (màn Sửa chữa gộp còn đi tiếp xuất phụ tùng, thu tiền trên lệnh cũ).
+      const sig = (xs: { lineType: string; productCode: string; qty: string | Decimal }[]) => {
+        const m = new Map<string, Decimal>();
+        for (const x of xs) m.set(`${x.lineType}:${x.productCode}`, (m.get(`${x.lineType}:${x.productCode}`) ?? new Decimal(0)).plus(x.qty));
+        return [...m].filter(([, q]) => !q.isZero()).map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
+      };
+      const same =
+        old.customerId === p.dto.customerId &&
+        old.vin === p.dto.vin.trim().toUpperCase() &&
+        (old.templateCode ?? null) === (p.dto.templateCode ?? null) &&
+        (p.dto.templateCode ? true : sig((await linesOf(tx, old.id)).map((l) => ({ lineType: l.lineType, productCode: l.productCode, qty: l.qty }))) === sig(p.dto.lines));
+      if (!same) throw new DomainError('IDEMPOTENCY_CONFLICT', `Lần bấm trước đã lập lệnh ${old.roNo} với nội dung khác. Mở lệnh đó để kiểm tra, sửa trên lệnh đó.`, 409, { roId: old.id });
       return { ro: old, duplicate: true };
     }
     await customerCard(tx, p.branchId, p.dto.customerId);
@@ -338,12 +351,29 @@ export const finishRo = async (db: Db, p: { roId: string; branchId: string; acto
   return r;
 };
 
+/**
+ * QA 14/12 vòng 3 (lỗi 9): bấm lại cùng khóa xuất / trả phụ tùng (màn giữ khóa tới khi thành công) mà đã đổi mã, số lượng, kho
+ * → báo 409, không trả "đã xuất" cho số cũ như thể đã xuất theo số mới.
+ */
+function assertSameMove(dup: typeof roPartMoves.$inferSelect, want: { roId: string; kind: string; warehouseId: string; lines: { productCode: string; qty: string }[] }) {
+  const sig = (xs: { productCode: string; qty: string }[]) => {
+    const m = new Map<string, Decimal>();
+    for (const x of xs) m.set(x.productCode, (m.get(x.productCode) ?? new Decimal(0)).plus(x.qty));
+    return [...m].map(([k, q]) => `${k}:${q.toString()}`).sort().join('|');
+  };
+  if (dup.roId !== want.roId || dup.kind !== want.kind || dup.warehouseId !== want.warehouseId || sig(dup.lines as { productCode: string; qty: string }[]) !== sig(want.lines))
+    throw new DomainError('IDEMPOTENCY_CONFLICT', 'Lần bấm trước đã ghi phiếu xuất / trả phụ tùng với nội dung khác. Tải lại lệnh để xem số đã xuất.', 409);
+}
+
 /** Thủ kho xuất phụ tùng theo lệnh. Mã không có trong lệnh hoặc vượt số lượng: chỉ quản lý (thêm/tăng dòng, ghi người duyệt). */
 export async function issueParts(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; warehouseId: string; lines: { productCode: string; qty: string }[]; now: Date }) {
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
     const [dup] = await tx.select().from(roPartMoves).where(eq(roPartMoves.id, p.key));
-    if (dup) return { duplicate: true, docId: dup.docId };
+    if (dup) {
+      assertSameMove(dup, { roId: ro.id, kind: 'issue', warehouseId: p.warehouseId, lines: p.lines });
+      return { duplicate: true, docId: dup.docId };
+    }
     if (ro.status !== 'in_progress') throw new DomainError('RO_NOT_RELEASED', 'Chỉ xuất phụ tùng cho lệnh đang làm (khách đã đồng ý báo giá).');
     const wh = await warehouseOf(tx, p.warehouseId);
     if (wh.branchId !== p.branchId) throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Chỉ xuất từ kho của chi nhánh đang chọn.', 403);
@@ -439,7 +469,10 @@ export async function returnParts(db: Db, engine: PostingEngine, p: { key: strin
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
     const [dup] = await tx.select().from(roPartMoves).where(eq(roPartMoves.id, p.key));
-    if (dup) return { duplicate: true, docId: dup.docId };
+    if (dup) {
+      assertSameMove(dup, { roId: ro.id, kind: 'return', warehouseId: p.warehouseId, lines: p.lines });
+      return { duplicate: true, docId: dup.docId };
+    }
     if (!OPEN.includes(ro.status as (typeof OPEN)[number])) throw new DomainError('RO_CLOSED', 'Lệnh đã đóng hoặc đã hủy.');
     const wh = await warehouseOf(tx, p.warehouseId);
     if (wh.branchId !== p.branchId || wh.kind === 'in_transit') throw new DomainError('WAREHOUSE_WRONG_BRANCH', 'Trả về kho của chi nhánh đang chọn.', 403);
@@ -500,7 +533,12 @@ export async function techLog(db: Db, p: { roId: string; branchId: string; userI
 export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; roId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; payments: Pay[]; now: Date }) {
   return db.transaction(async (tx) => {
     const ro = await lockRo(tx, p.branchId, p.roId);
-    if (ro.status === 'closed' && ro.closeDocId === p.key) return { ro, duplicate: true };
+    if (ro.status === 'closed' && ro.closeDocId === p.key) {
+      // QA 14/12 vòng 3 (lỗi 1): bấm lại sau rớt mạng mà đã đổi tiền / cách trả → báo, không hiện "đã đóng lệnh" như thu theo số mới.
+      const [d] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
+      await assertSamePaySums(tx, { docId: p.key, docNo: d?.docNo ?? ro.roNo, rows: p.payments });
+      return { ro, duplicate: true };
+    }
     if (ro.status !== 'in_progress' && ro.status !== 'done') throw new DomainError('RO_BAD_STATUS', `Lệnh đang "${ro.status}": không đóng được.`);
     const lines = await linesOf(tx, ro.id);
     const bad = partsMismatch(lines.filter((l) => l.lineType === 'part').map(partLine));
@@ -513,6 +551,8 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
     const debt = total.minus(paid);
     // W40 (Gemini vòng 3): nợ phải gắn khách, không thì khoản nợ không hiện ở công nợ khách và không thu lại được (như bán quầy).
     if (debt.gt(0) && !ro.customerId) throw new DomainError('DEBT_NEEDS_CUSTOMER', 'Khách nợ thì lệnh phải có khách hàng. Gắn khách vào lệnh rồi đóng lại.');
+    // Kiểm tra 14/12 (QA lỗi 4): khóa nợ của khách trước khi đọc nợ cũ (hai lệnh / đơn nợ cùng khách cùng lúc không né ngưỡng chủ đại lý).
+    if (debt.gt(0)) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'debt:' + ro.customerId}))`);
     if (debt.gt(0))
       await requireApproval(tx, {
         branchId: p.branchId,
@@ -535,10 +575,14 @@ export async function closeRo(db: Db, engine: PostingEngine, p: { key: string; r
     if (debt.gt(0)) m.push({ account: 'ar_customer', partner: ro.customerId ?? undefined, amount: debt, memo: `Lệnh ${ro.roNo} khách nợ` });
     let net = new Decimal(0);
     let vat = new Decimal(0);
-    for (const l of lines.filter((x) => x.payType === 'customer')) {
-      const n = D(l.amount).mul(100).div(100 + l.vatRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    // Kiểm tra 14/12 (QA lỗi 8): thuế tính trên TỔNG từng thuế suất (như bán quầy W14 và hóa đơn điện tử), không làm tròn từng dòng
+    // (lệnh nhiều dòng nhỏ lệch hóa đơn vài đồng).
+    const byRate = new Map<number, Decimal>();
+    for (const l of lines.filter((x) => x.payType === 'customer')) byRate.set(l.vatRate, (byRate.get(l.vatRate) ?? new Decimal(0)).plus(D(l.amount)));
+    for (const [rate, amt] of byRate) {
+      const n = amt.mul(100).div(100 + rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       net = net.plus(n);
-      vat = vat.plus(D(l.amount).minus(n));
+      vat = vat.plus(amt.minus(n));
     }
     if (net.gt(0)) m.push({ account: 'revenue_service', amount: net.neg(), memo: `Lệnh ${ro.roNo}` });
     if (vat.gt(0)) m.push({ account: 'vat_output', amount: vat.neg(), memo: `Lệnh ${ro.roNo}` });
@@ -581,7 +625,12 @@ export async function reopenRo(db: Db, engine: PostingEngine, p: { key: string; 
     const [again] = await tx.select({ id: documents.id, branchId: documents.branchId, reversesId: documents.reversesId }).from(documents).where(eq(documents.id, p.key));
     // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng chỉ coi là "đã mở lại" khi đúng là chứng từ đảo của chi nhánh này.
     if (again && (again.branchId !== p.branchId || !again.reversesId)) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
-    if (again) return { ro, duplicate: true, keptAsDeposit: '0' };
+    if (again) {
+      // QA 14/12 vòng 4 (lỗi 10): chứng từ đảo của lệnh KHÁC (khóa dùng lại) không được coi là "đã mở lại lệnh này".
+      const [orig] = await tx.select({ payload: documents.payload }).from(documents).where(eq(documents.id, again.reversesId!));
+      if ((orig?.payload as { roId?: string } | null)?.roId !== ro.id) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho chứng từ khác', 409);
+      return { ro, duplicate: true, keptAsDeposit: '0' };
+    }
     if (ro.status !== 'closed' || !ro.closeDocId) throw new DomainError('RO_NOT_CLOSED', 'Chỉ mở lại lệnh đã đóng.');
     // Kiểm tra 13/12 (vòng 8, lỗi 2): mở lại lệnh xóa khoản nợ ghi lúc đóng. Đóng lệnh cho nợ quá ngưỡng phải chủ đại lý duyệt,
     // nên xóa khoản nợ đó cũng xét cùng ngưỡng (như nhận lại xe đã giao, vòng 7).

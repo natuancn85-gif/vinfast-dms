@@ -20,6 +20,7 @@ import { ItemSearch, specOf } from '../components/ItemSearch';
 import type { ProductRow } from './Products';
 import { useWarehouses, whLabel } from '../lib/warehouses';
 import { NewItem } from './Catalog';
+import { moneyPaste } from '../components/Payments';
 
 interface ScannedVehicle {
   vin: string;
@@ -86,10 +87,11 @@ function Head({ tab, setTab, children }: { tab: Tab; setTab: (t: Tab) => void; c
   return (
     <>
       <div className="row">
-        <Link to="/receiving" aria-label="Quay lại danh sách">
+        {/* W49: điện thoại đã có nút X + tiêu đề ở trên: ẩn bản trùng (m-dup). */}
+        <Link to="/receiving" aria-label="Quay lại danh sách" className="m-dup">
           ←
         </Link>
-        <strong>Nhập hàng</strong>
+        <strong className="m-dup">Nhập hàng</strong>
         <div className="chips" style={{ margin: 0 }}>
           {TABS.map(([k, l]) => (
             <button key={k} type="button" className={`chip${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>
@@ -344,9 +346,11 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         {pending.length > 0 && <Notice tone="warn">Còn {pending.length} dòng chưa có số khung đúng.</Notice>}
         {done && <Notice tone="ok">{done}</Notice>}
         {queued && <Queued />}
-        <Button busy={busy} disabled={!wh || !ready.length || pending.length > 0} onClick={receive}>
-          Hoàn thành ({ready.length} xe)
-        </Button>
+        <div className="m-actbar">
+          <Button busy={busy} disabled={!wh || !ready.length || pending.length > 0} onClick={receive}>
+            Hoàn thành ({ready.length} xe)
+          </Button>
+        </div>
       </aside>
     </div>
   );
@@ -606,7 +610,7 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
                     <Input aria-label={`Số lượng ${l.productCode}`} inputMode="decimal" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/[^\d.]/g, '') })} style={{ width: 80, textAlign: 'center' }} />
                   </td>
                   <td>
-                    <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} style={{ width: 120, textAlign: 'right' }} />
+                    <Input aria-label={`Giá nhập ${l.productCode}`} inputMode="numeric" placeholder="Giá nhập" value={l.unitCost} onChange={(e) => set(i, { unitCost: e.target.value.replace(/\D/g, '') })} onPaste={moneyPaste((v) => set(i, { unitCost: v }))} style={{ width: 120, textAlign: 'right' }} />
                   </td>
                   <td className="num">{fmtMoney(lineValue(l).toFixed(0))}</td>
                   <td>
@@ -643,9 +647,11 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
           <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
         </Field>
         {ok && <Notice tone="ok">{ok}</Notice>}
-        <Button busy={busy} disabled={!ready} onClick={save}>
-          Hoàn thành
-        </Button>
+        <div className="m-actbar">
+          <Button busy={busy} disabled={!ready} onClick={save}>
+            Hoàn thành
+          </Button>
+        </div>
       </aside>
     </div>
   );

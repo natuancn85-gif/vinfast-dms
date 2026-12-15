@@ -301,7 +301,9 @@ export class InventoryController {
     const d = await countDetail(this.db, id, req.branchId);
     // W42: không tick "Kiểm kho: xem tồn kho" = kiểm mù: không thấy số trên sổ, chỉ thấy số mình đã đếm.
     if (await this.auth.can(req.user.id, req.branchId, 'count.view_stock')) return { ...d, blind: false };
-    return { ...d, blind: true, lines: d.lines.filter((l) => l.counted !== null).map((l) => ({ ...l, expected: null })) };
+    // QA 14/12 vòng 4 (lỗi 1): phiên quét số khung ghi 0 cho MỌI xe trên sổ ngay lần quét đầu → trước đây kiểm mù vẫn thấy cả danh sách
+    // số khung sổ đang có (dòng "đếm 0"). Kiểm mù chỉ thấy xe mình đã quét.
+    return { ...d, blind: true, lines: d.lines.filter((l) => l.counted !== null && !(l.serial && Number(l.counted) === 0)).map((l) => ({ ...l, expected: null })) };
   }
 
   /** PUT /api/v1/inventory/counts/:id/entries — ghi số đếm / danh sách xe đã quét. */
@@ -311,7 +313,7 @@ export class InventoryController {
     const lines = await recordCount(this.db, { id, branchId: req.branchId, entry: parseBody(countEntryDto, body) });
     // Kiểm tra 13/12 (vòng 2, lỗi 8): kiểm mù thì lệnh lưu số đếm cũng không trả số tồn hệ thống (trước chỉ che ở lệnh xem).
     if (await this.auth.can(req.user.id, req.branchId, 'count.view_stock')) return lines;
-    return lines.filter((l) => l.countedQty !== null).map(({ expectedQty: _e, ...l }) => l);
+    return lines.filter((l) => l.countedQty !== null && !(l.serial && l.countedQty.isZero())).map(({ expectedQty: _e, ...l }) => l);
   }
 
   /** POST /api/v1/inventory/counts/:id/submit — gửi; lệch thì chờ quản lý duyệt. */

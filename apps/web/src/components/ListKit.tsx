@@ -37,11 +37,25 @@ export function inTime(iso: string | null | undefined, t: TimeValue): boolean {
   return (!r.from || d >= r.from) && (!r.to || d <= r.to);
 }
 
+/** W45: cột lọc bên trái; điện thoại gập lại sau nút "Bộ lọc" để danh sách hiện ngay (máy tính luôn mở, nút ẩn bằng CSS). */
+export function FilterPane({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="btn btn-secondary inv-filter-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? 'Ẩn bộ lọc ▴' : 'Bộ lọc ▾'}
+      </button>
+      <aside className={`card inv-filter${open ? ' open' : ''}`}>{children}</aside>
+    </>
+  );
+}
+
 /** Khung trang danh sách: lọc trái, tìm + nút trên, bảng dưới. */
 export function ListLayout({ filters, search, actions, children }: { filters: ReactNode; search: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  // W45: điện thoại gập cột lọc lại sau nút "Bộ lọc", để danh sách hiện ngay (máy tính luôn mở, nút ẩn bằng CSS).
   return (
     <div className="inv-layout">
-      <aside className="card inv-filter">{filters}</aside>
+      <FilterPane>{filters}</FilterPane>
       <div>
         <div className="row list-top">
           {search}
