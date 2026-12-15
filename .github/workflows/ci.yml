@@ -102,6 +102,8 @@ jobs:
       # W51 vòng 7 (1.33): quét lỗ hổng hai ảnh Docker; HIGH / CRITICAL đã có bản vá thì đỏ (cập nhật ảnh gốc / thư viện rồi chạy lại).
       - name: Quét lỗ hổng ảnh
         run: |
+          rc=0
           for img in vin-dms-api:ci vin-dms-web:ci; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$img"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$img" || rc=1
           done
+          exit $rc

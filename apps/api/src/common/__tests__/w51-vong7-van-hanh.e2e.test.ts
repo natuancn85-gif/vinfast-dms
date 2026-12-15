@@ -3,6 +3,7 @@
  */
 import 'reflect-metadata';
 import { spawnSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,10 +19,11 @@ import { Public } from '../can.decorator.js';
 import { DB } from '../../db.provider.js';
 
 const API_DIR = join(import.meta.dirname, '../../..');
+// Khóa mạnh sinh lúc chạy (không ghi khóa trong mã: máy quét lộ bí mật coi là khóa thật).
 const GOOD = {
   NODE_ENV: 'production',
-  AUTH_SECRET: '3f9a1c7e5b2d4f608a1c3e5b7d9f1a2c4e6b8d0f2a4c6e8b',
-  DATA_KEY: 'b7d9f1a2c4e6b8d0f2a4c6e83f9a1c7e5b2d4f608a1c3e5b',
+  AUTH_SECRET: randomBytes(24).toString('hex'),
+  DATA_KEY: randomBytes(24).toString('hex'),
   DATABASE_URL: 'postgres://vin:Xk7-pq9Rz2Lm4Tw8@postgres:5432/vin_dms',
 };
 
