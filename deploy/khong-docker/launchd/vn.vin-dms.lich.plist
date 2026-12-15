@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Mẫu việc chạy theo lịch (sao lưu, bản cơ sở, thử phục hồi, theo dõi). deploy/scripts/dat-lich.sh thay:
+     __TEN__ (tên việc), __SCRIPT__ (đường dẫn script), __LOG__ (file nhật ký), __LICH__ (khối giờ chạy), dòng người chạy rồi nạp vào launchd.
+     Máy đang ngủ lúc tới giờ thì launchd chạy bù khi máy thức. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>vn.vin-dms.__TEN__</string>
+	__USER__
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>__SCRIPT__</string>
+	</array>
+	__LICH__
+	<key>StandardOutPath</key><string>__LOG__</string>
+	<key>StandardErrorPath</key><string>__LOG__</string>
+</dict>
+</plist>

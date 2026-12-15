@@ -41,7 +41,7 @@ deploy/scripts/cap-nhat.sh --lui
 | Hiện tượng | Xem gì | Làm gì |
 |---|---|---|
 | Không vào được trang | `docker compose ps` (web, api, postgres phải `Up`) | `docker compose up -d`; máy chủ mất điện thì kiểm Docker tự bật |
-| Báo "Không kết nối được CSDL" | `docker compose logs postgres` | Ổ đầy: xóa bản sao lưu cũ ngoài 14 bản, `docker system prune` ảnh cũ |
+| Báo "Không kết nối được CSDL" | `docker compose logs postgres` | Ổ đầy: xóa bản sao lưu cũ quá hạn giữ, `docker system prune` ảnh cũ |
 | Đăng nhập báo hết phiên liên tục | Giờ máy chủ, giờ điện thoại sai | Bật tự chỉnh giờ (mã 2 bước cũng cần giờ đúng ±30 giây) |
 | Mất điện thoại có app mã 2 bước | — | Chủ đại lý vào **Nhân viên → đặt lại mật khẩu** người đó (xóa luôn mã 2 bước, thiết bị ghi nhớ); người đó đăng nhập lại và quét mã mới |
 | Quên PIN / nhập sai 5 lần | — | Đăng nhập bằng mật khẩu; máy bị quên, đặt PIN lại |
@@ -59,7 +59,7 @@ deploy/scripts/cap-nhat.sh --lui
 |---|---|---|
 | Mất dữ liệu tối đa (RPO) | **5 phút** khi máy chủ còn ổ đĩa (WAL chép liên tục, chậm nhất 5 phút một đoạn, mục 11); 24 giờ khi mất cả máy (bản ngoài cửa hàng 1 lần/đêm) | `docker-compose.prod.yml` (archive), `sao-luu-co-so.sh`, `sao-luu.sh` |
 | Thời gian chạy lại (RTO) | 2 giờ khi máy chủ còn; 1 ngày khi phải lắp máy mới từ bản sao ngoài | `kiem-tra-sao-luu.sh` đo thời gian phục hồi mỗi tuần |
-| Giữ bản sao | 14 bản ngày + 8 bản Chủ nhật tại máy; bản ngoài cửa hàng mã hóa | |
+| Giữ bản sao | 7 ngày mọi bản (5 lần mỗi ngày), 30 ngày mỗi ngày một bản, 12 tháng mỗi tháng một bản; bản ngoài cửa hàng mã hóa | |
 | Chứng từ | Không xóa (Luật Kế toán giữ 10 năm), hủy = đảo | sổ chỉ ghi thêm |
 
 Người liên hệ (điền khi lắp máy, giữ bản in cạnh máy chủ):

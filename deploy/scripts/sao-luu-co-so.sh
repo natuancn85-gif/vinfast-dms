@@ -7,6 +7,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$here/../.env" ] && set -a && . "$here/../.env" && set +a
+# Chạy không Docker (Homebrew): launchd / cron không có sẵn đường dẫn lệnh của Homebrew.
+PATH="${PG_BIN:+$PG_BIN:}/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/vin-dms}"
 KEEP="${BASE_KEEP:-2}"
 stamp="$(date +%Y-%m-%d_%H%M%S)"
@@ -17,6 +19,9 @@ if [ -n "${PG_CONTAINER:-}" ]; then
   # /co-so trong máy chứa = $BACKUP_DIR/co-so trên máy chủ (docker-compose.prod.yml).
   docker exec "$PG_CONTAINER" pg_basebackup -U vin -D "/co-so/$stamp" -Ft -z -X stream -c fast -l "vin-dms $stamp"
 else
+  # Chạy không Docker: người dùng vin (có quyền REPLICATION, cai-dat.sh cấp) với mật khẩu trong .env.
+  export PGPASSWORD="${PGPASSWORD:-${POSTGRES_PASSWORD:-}}"
+  mkdir -p "$BACKUP_DIR/wal"
   "${PG_BIN:?Thiếu PG_CONTAINER hoặc PG_BIN}/pg_basebackup" -U "${PGUSER:-vin}" -D "$dest" -Ft -z -X stream -c fast -l "vin-dms $stamp"
 fi
 [ -s "$dest/base.tar.gz" ] || { echo "LỖI: bản cơ sở rỗng ($dest)"; exit 1; }

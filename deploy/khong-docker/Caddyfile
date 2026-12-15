@@ -1,0 +1,13 @@
+# Chạy KHÔNG Docker (W51): Caddy cài bằng Homebrew, chỉ nghe trong máy (127.0.0.1:$WEB_PORT, http thường).
+# HTTPS do Cloudflare Tunnel lo: trỏ tên miền con của tunnel vào http://127.0.0.1:8080.
+# Dùng lại nguyên khối trang của deploy/Caddyfile (cùng CSP, cùng header), chỉ đổi biến (chay-web.sh đặt).
+{
+	admin off
+	auto_https off
+	default_bind 127.0.0.1
+	servers {
+		# cloudflared chạy cùng máy: tin header X-Forwarded-Proto (https) nó gửi, để cookie đăng nhập có cờ Secure.
+		trusted_proxies static 127.0.0.1 ::1
+	}
+}
+import ../Caddyfile

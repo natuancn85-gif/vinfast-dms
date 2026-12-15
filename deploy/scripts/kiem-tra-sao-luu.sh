@@ -5,6 +5,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$here/../.env" ] && set -a && . "$here/../.env" && set +a
+# Chạy không Docker (Homebrew): launchd / cron không có sẵn đường dẫn lệnh của Homebrew.
+PATH="${PG_BIN:+$PG_BIN:}/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/vin-dms}"
 if [ -n "${PG_CONTAINER:-}" ]; then
   ADMIN_URL="${ADMIN_URL:-postgres://vin@/postgres}"

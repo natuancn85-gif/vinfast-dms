@@ -19,5 +19,7 @@ const app = await NestFactory.create(AppModule);
 app.setGlobalPrefix('api/v1');
 // W51 vòng 7 (6.9): SIGTERM / SIGINT (docker stop, cập nhật) → ngừng nhận yêu cầu mới, chờ yêu cầu đang chạy xong, đóng CSDL.
 app.enableShutdownHooks(['SIGTERM', 'SIGINT']);
-await app.listen(Number(process.env.PORT ?? 3100));
+// W51 (chạy không Docker): LISTEN_HOST=127.0.0.1 để cổng API chỉ nhận từ chính máy (Caddy, Cloudflare Tunnel đứng trước); không đặt = mọi địa chỉ như cũ.
+if (process.env.LISTEN_HOST) await app.listen(Number(process.env.PORT ?? 3100), process.env.LISTEN_HOST);
+else await app.listen(Number(process.env.PORT ?? 3100));
 console.log(`API chạy ở cổng ${process.env.PORT ?? 3100}`);

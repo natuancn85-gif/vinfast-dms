@@ -7,6 +7,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$here/../.env" ] && set -a && . "$here/../.env" && set +a
+# Chạy không Docker (Homebrew): launchd / cron không có sẵn đường dẫn lệnh của Homebrew.
+PATH="${PG_BIN:+$PG_BIN:}/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 target="${1:?Cách dùng: phuc-hoi-thoi-diem.sh \"YYYY-MM-DD HH:MM[:SS]\" (giờ Việt Nam)}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/vin-dms}"
 PORT="${RESTORE_PORT:-5433}"
@@ -41,6 +43,7 @@ echo "Bản cơ sở: $base"
 echo "Thư mục phục hồi: $out — đang phát lại WAL tới $target (giờ VN)…"
 
 if [ -n "${PG_BIN:-}" ]; then
+  export PGPASSWORD="${PGPASSWORD:-${POSTGRES_PASSWORD:-}}"
   "$PG_BIN/pg_ctl" -D "$out" -o "-p $PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp" -l "$out/phuc-hoi.log" -w -t 300 start
   psqlr() { "$PG_BIN/psql" -h 127.0.0.1 -p "$PORT" -U "${PGUSER:-vin}" -d "${PGDATABASE:-vin_dms}" -tAc "$1"; }
 else
@@ -56,6 +59,24 @@ done
 [ "$(psqlr 'select pg_is_in_recovery()')" = "f" ] || { echo "LỖI: chưa phát lại xong sau 5 phút (xem nhật ký phục hồi)."; exit 1; }
 echo "Đã phục hồi tới: $(psqlr "select to_char(max(created_at) at time zone 'Asia/Ho_Chi_Minh', 'DD/MM/YYYY HH24:MI:SS') from documents") (chứng từ mới nhất)"
 echo "Số dòng: chứng từ $(psqlr 'select count(*) from documents'), sổ kho $(psqlr 'select count(*) from stock_ledger'), sổ tiền $(psqlr 'select count(*) from money_ledger')"
+if [ -n "${PG_BIN:-}" ]; then
+cat <<TXT
+
+Bản phục hồi đang chạy thử ở 127.0.0.1:$PORT (chưa thay CSDL thật). Xem thử: $PG_BIN/psql -h 127.0.0.1 -p $PORT -U vin vin_dms
+Đổi sang bản phục hồi (chạy không Docker; chỉ thay CSDL vin_dms, CSDL của app khác trong cùng PostgreSQL không đổi):
+  1. Dừng phần mềm: launchctl bootout gui/\$(id -u)/vn.vin-dms.api   (app có người dùng riêng: sudo launchctl bootout system/vn.vin-dms.api)
+  2. deploy/scripts/sao-luu.sh                                 (giữ lại bản hiện tại phòng khi cần)
+  3. $PG_BIN/pg_dump -h 127.0.0.1 -p $PORT -U vin -Fc -f $out.dump vin_dms
+  4. $PG_BIN/psql "\$ADMIN_URL" -c "alter database vin_dms rename to vin_dms_cu_$(date +%Y%m%d_%H%M)" -c "create database vin_dms" -c "revoke connect on database vin_dms from public"
+     (ADMIN_URL lấy trong deploy/.env:  set -a; . deploy/.env; set +a)
+     $PG_BIN/pg_restore -h 127.0.0.1 -p \${PGPORT:-5432} -U vin --no-owner -d vin_dms $out.dump
+  5. $PG_BIN/pg_ctl -D $out stop                               (tắt bản chạy thử)
+  6. Bật lại: launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/vn.vin-dms.api.plist
+     (người dùng riêng: sudo launchctl bootstrap system /Library/LaunchDaemons/vn.vin-dms.api.plist); kiểm /health/ready rồi mở PM
+  (mật khẩu người dùng vin: dòng POSTGRES_PASSWORD trong deploy/.env)
+TXT
+exit 0
+fi
 cat <<TXT
 
 Bản phục hồi đang chạy thử ở 127.0.0.1:$PORT (chưa thay CSDL thật). Đổi sang bản phục hồi:

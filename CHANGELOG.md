@@ -5,6 +5,8 @@ Chi tiết từng đợt: `docs/viec/Wxx.md`.
 
 ## W51 (15/12/2026) — kiểm tra theo bộ tiêu chí
 ### Thêm
+- Chạy máy chủ **không cần Docker** trên Mac mini (PostgreSQL Homebrew, launchd, Caddy, Cloudflare Tunnel): `deploy/khong-docker/cai-dat.sh`, hướng dẫn `docs/huong-dan/khong-docker.md`. Mỗi app một thư mục, một người dùng macOS, một CSDL riêng.
+- Sao lưu 5 lần mỗi ngày (08:00, 10:00, 12:00, 15:30, 20:00); giữ 7 ngày mọi bản, 30 ngày mỗi ngày một bản, 12 tháng mỗi tháng một bản; bản ngoài cửa hàng tự dọn theo hạn. Trên Mac lịch chạy bằng launchd thay cron.
 - In hóa đơn 58 / 80 mm, A5, A4; hóa đơn điện tử qua file (xuất, nhập số hóa đơn, điều chỉnh giảm khi trả hàng); bảng kê theo thuế suất.
 - Đơn vị quy đổi, bảng giá theo nhóm khách.
 - Mã 2 bước, PIN máy ghi nhớ, cookie làm mới phiên.

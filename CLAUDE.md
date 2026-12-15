@@ -234,6 +234,7 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 | `pnpm vong-import` | dò vòng import (madge, W51 vòng 7; CI chạy) |
 | `pnpm --filter @vin/api dot-bien` | kiểm thử đột biến luật lõi (Stryker, ≥70%, không cần CSDL) |
 | `pnpm --filter @vin/api kiem-nhat-ky` | kiểm chuỗi băm nhật ký thao tác (máy chủ thật) |
+| `deploy/khong-docker/cai-dat.sh` | cài máy chủ không Docker (Mac mini: Homebrew + launchd), xem `docs/huong-dan/khong-docker.md`; lệnh quản trị: `deploy/khong-docker/chay-lenh.sh cua-hang\|nguoi-dung` |
 | `pnpm db:migrate:prod` | migration trên máy chủ (bộ migrator drizzle-orm) |
 | `pnpm --filter @vin/api cua-hang ...` · `nguoi-dung ...` | tạo công ty / chi nhánh / kho thật · tạo tài khoản (máy chủ thật) |
 | `E2E_USER=.. E2E_PASS=.. node apps/web/e2e/chay-het.cjs` | chạy hết kịch bản trình duyệt trên dữ liệu giả (cần API + web chạy) |

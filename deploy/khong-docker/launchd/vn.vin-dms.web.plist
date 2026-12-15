@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Caddy: giao diện web vin-dms + chuyển /api sang API (127.0.0.1:8080).
+     Mẫu: cai-dat.sh thay __REPO__ (thư mục mã) và __LOG__ (thư mục nhật ký) và dòng người chạy rồi nạp:
+     cùng một người dùng macOS thì vào ~/Library/LaunchAgents; app có người dùng riêng thì vào /Library/LaunchDaemons kèm UserName.
+     Chết thì launchd bật lại sau 10 giây. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>vn.vin-dms.web</string>
+	__USER__
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>__REPO__/deploy/khong-docker/chay-web.sh</string>
+	</array>
+	<key>WorkingDirectory</key><string>__REPO__</string>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>10</integer>
+	<!-- Tắt êm: cho 30 giây làm xong yêu cầu đang chạy trước khi buộc dừng. -->
+	<key>ExitTimeOut</key><integer>30</integer>
+	<key>StandardOutPath</key><string>__LOG__/vin-dms-web.log</string>
+	<key>StandardErrorPath</key><string>__LOG__/vin-dms-web.log</string>
+</dict>
+</plist>

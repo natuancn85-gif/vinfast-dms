@@ -20,11 +20,12 @@
 	handle /api/* {
 		# Kiểm tra 13/12 (vòng 1, lỗi 1): máy chủ không sau Cloudflare thì bỏ header người gọi tự gửi; sau Cloudflare Tunnel thì
 		# đặt TRUST_CF_CONNECTING_IP=1 cho api và xóa dòng dưới.
-		request_header -CF-Connecting-IP
-		reverse_proxy api:3100
+		# Chạy không Docker (deploy/khong-docker): ba chỗ {$...} dưới đây đổi bằng biến môi trường, bản Docker giữ mặc định.
+		request_header -{$BO_HEADER_NGUOI_GOI:CF-Connecting-IP}
+		reverse_proxy {$API_UPSTREAM:api:3100}
 	}
 	handle {
-		root * /srv
+		root * {$WEB_ROOT:/srv}
 		@static path /assets/*
 		header @static Cache-Control "public, max-age=31536000, immutable"
 		# Web bán hàng cho khách (W6): http(s)://<địa chỉ>/shop, không cần đăng nhập.

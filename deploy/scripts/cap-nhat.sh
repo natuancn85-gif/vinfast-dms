@@ -10,6 +10,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(cd "$here/.." && pwd)"
 repo="$(cd "$deploy/.." && pwd)"
+# Chạy không Docker (deploy/.env có KHONG_DOCKER=1): dựng mã ngay trên máy, khởi động lại dịch vụ launchd vn.vin-dms.api.
+KHONG_DOCKER="${KHONG_DOCKER:-$(sed -n 's/^KHONG_DOCKER=//p' "$deploy/.env" 2>/dev/null | head -1)}"
+PATH="/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 dc() { docker compose -f "$deploy/docker-compose.prod.yml" --project-directory "$deploy" "$@"; }
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3100/api/v1/health/ready}"
 mark="$deploy/.ban-truoc"
@@ -24,6 +27,14 @@ wait_ok() {
 switch_to() {
   git -C "$repo" checkout --quiet "$1" || return 1
   # W51 vòng 4: số phiên bản = thẻ git gần nhất + mã commit (hiện ở /health và trong PM).
+  if [ -n "$KHONG_DOCKER" ]; then
+    (cd "$repo" && pnpm install --frozen-lockfile >/dev/null && VITE_APP_VERSION="$(git describe --tags --always)" pnpm build >/dev/null) || return 1
+    # chay-api.sh chạy migration rồi bật API; web là file tĩnh trong apps/web/dist (Caddy đọc thẳng, không cần khởi động lại).
+    # Dừng êm tiến trình API (số tiến trình do chay-api.sh ghi); launchd tự bật lại sau 10 giây với mã mới. Không cần sudo.
+    local pidf; pidf="$(sed -n 's/^LOG_DIR=//p' "$deploy/.env" | head -1)/vin-dms-api.pid"
+    if [ -f "$pidf" ] && kill "$(cat "$pidf")" 2>/dev/null; then sleep 3; else echo "Không thấy tiến trình API đang chạy ($pidf): launchd sẽ bật khi nạp dịch vụ."; fi
+    return
+  fi
   APP_VERSION="$(git -C "$repo" describe --tags --always)" dc up -d --build
 }
 
@@ -46,6 +57,6 @@ if wait_ok; then
   echo "Xong. Bản trước: ${cur:0:7} (lùi: deploy/scripts/cap-nhat.sh --lui)"
 else
   echo "Bản mới không lên được, tự quay về ${cur:0:7} ..."
-  switch_to "$cur" && wait_ok && echo "Đã quay về bản cũ, phần mềm chạy bình thường. Báo người kỹ thuật xem log: docker compose logs api" || echo "Quay về vẫn lỗi: gọi người kỹ thuật."
+  switch_to "$cur" && wait_ok && echo "Đã quay về bản cũ, phần mềm chạy bình thường. Báo người kỹ thuật xem log: $([ -n "$KHONG_DOCKER" ] && echo "~/vin-dms-log/vin-dms-api.log" || echo "docker compose logs api")" || echo "Quay về vẫn lỗi: gọi người kỹ thuật."
   exit 1
 fi
