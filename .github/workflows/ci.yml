@@ -41,7 +41,6 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     env:
       DATABASE_URL: postgres://vin:vin@localhost:5432/vin_e2e
-      AUTH_SECRET: ci-chi-de-thu-khong-dung-that-0123456789abcdef
       REQUIRE_2FA: '0'
       LOG_REQUESTS: '0'
     steps:
@@ -55,7 +54,8 @@ jobs:
       - run: npm install --prefix /tmp/pw playwright-core@1.63.0
       - name: Bật API và web
         run: |
-          nohup node apps/api/dist/main.js > /tmp/api.log 2>&1 &
+          # Khóa ký phiên sinh ngẫu nhiên mỗi lần chạy (không ghi khóa cố định vào repo).
+          AUTH_SECRET=$(openssl rand -hex 32) nohup node apps/api/dist/main.js > /tmp/api.log 2>&1 &
           (cd apps/web && nohup npx vite preview --port 4174 --strictPort > /tmp/web.log 2>&1 &)
           for i in $(seq 1 60); do curl -sf localhost:4174/api/v1/health && break; sleep 1; done
       - name: Bấm hết các màn
