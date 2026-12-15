@@ -46,7 +46,7 @@ export const pastedMoney = (s: string) => onlyDigits(s.trim().replace(/[.,]\d{1,
 /** Gắn vào ô tiền gõ tay khác (giá nhập, giá bán): dán số có phần lẻ thì bỏ phần lẻ. */
 export const moneyPaste = (set: (v: string) => void) => (e: { clipboardData: DataTransfer; preventDefault: () => void }) => {
   const t = e.clipboardData.getData('text');
-  if (/[.,]\d{1,2}\s*(?:đ|₫|vnd)?\s*$/i.test(t.trim())) {
+  if (/[.,]\d{1,2}\s*(?:đ|₫|vnd)?$/i.test(t.trim())) {
     e.preventDefault();
     set(pastedMoney(t));
   }

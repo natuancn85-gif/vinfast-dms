@@ -457,7 +457,7 @@ const emptyProfile = (p?: Partial<Record<keyof Profile, string | null>>): Profil
 });
 const profileBody = (p: Profile) => ({ phone: p.phone.trim(), email: p.email.trim(), birthDate: p.birthDate, gender: p.gender as 'male' | 'female' | '', address: p.address.trim(), title: p.title.trim(), startDate: p.startDate, note: p.note.trim() });
 const phoneOk = (x: string) => !x.trim() || /^(\+?84|0)\d{9,10}$/.test(x.replace(/\s/g, ''));
-const emailOk = (x: string) => !x.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.trim());
+const emailOk = (x: string) => !x.trim() || /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(x.trim());
 
 /** Ô hồ sơ nhân viên (dùng cho Thêm mới và Sửa). */
 function ProfileFields({ p, set }: { p: Profile; set: (p: Profile) => void }) {

@@ -12,6 +12,7 @@ import { Link } from '../lib/router';
 import { SearchBar, usePager, FilterPane } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 import { Modal } from '../components/Modal';
+import { useSession } from '../lib/session';
 
 interface Row {
   id: string;
@@ -48,6 +49,8 @@ function Detail({ id, onSaved, onClose }: { id: string; onSaved: () => void; onC
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [ok, setOk] = useState(false);
+  const [wipe, setWipe] = useState<string | null>(null);
+  const { can } = useSession();
   const cur = c.data;
   const keys = Object.keys(emptyForm());
   const edit = form ?? (cur ? emptyForm(Object.fromEntries(Object.entries(cur).filter(([k]) => keys.includes(k)).map(([k, v]) => [k, v == null ? '' : String(v)]))) : null);
@@ -111,7 +114,56 @@ function Detail({ id, onSaved, onClose }: { id: string; onSaved: () => void; onC
           Sửa thông tin
         </Button>
         {cur?.freeDeposit && cur.freeDeposit !== '0' && <span className="small">Tiền cọc còn: {fmtMoney(cur.freeDeposit)}</span>}
+        {can('customer.anonymize') && (
+          <Button kind="danger" onClick={() => setWipe('')}>
+            Xóa thông tin cá nhân
+          </Button>
+        )}
       </div>
+      {wipe !== null && (
+        <Modal
+          title="Xóa thông tin cá nhân của khách"
+          note="Khi khách yêu cầu (NĐ 13/2023). Xóa SĐT, CCCD, ngày sinh, email, địa chỉ, Facebook, ghi chú; giữ mã khách và chứng từ đã bán. Không lấy lại được."
+          onClose={() => setWipe(null)}
+          footer={
+            <>
+              <Button kind="ghost" onClick={() => setWipe(null)}>
+                Bỏ qua
+              </Button>
+              <Button
+                kind="danger"
+                busy={busy}
+                disabled={wipe.trim().length < 5}
+                onClick={() =>
+                  void (async () => {
+                    setBusy(true);
+                    setErr(null);
+                    try {
+                      await api(`/customers/${id}/anonymize`, { body: { reason: wipe } });
+                      setWipe(null);
+                      setOk(true);
+                      c.reload();
+                      onSaved();
+                    } catch (e) {
+                      setErr(e as Error);
+                    } finally {
+                      setBusy(false);
+                    }
+                  })()
+                }
+              >
+                Xóa thông tin
+              </Button>
+            </>
+          }
+        >
+          <label className="stack">
+            <span>Lý do (ví dụ: khách yêu cầu qua điện thoại ngày …)</span>
+            <Input aria-label="Lý do xóa thông tin" value={wipe} onChange={(e) => setWipe(e.target.value)} />
+          </label>
+          <ErrorBox error={err} />
+        </Modal>
+      )}
       {form && (
         <Modal
           title={`Sửa khách hàng ${cur?.code ?? ''}`}

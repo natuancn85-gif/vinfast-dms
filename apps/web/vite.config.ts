@@ -15,5 +15,10 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), shop: fileURLToPath(new URL('./shop.html', import.meta.url)) } },
   },
-  test: { environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'] },
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.test.{ts,tsx}'],
+    // W51 vòng 4: ngưỡng độ phủ giữ không tụt (đo 15/12/2026: câu 24,9%; giao diện kiểm thêm bằng kịch bản trình duyệt e2e/*.cjs).
+    coverage: { provider: 'v8', thresholds: { statements: 24, branches: 18, functions: 17, lines: 25 } },
+  },
 });

@@ -4,6 +4,8 @@ import type { Db } from '@vin/db';
 import { einvoiceExportDto, hasPermission, vnDay, vnToUtc } from '@vin/shared';
 import { parseBody } from '../../../common/parse-body.js';
 import { exportEinvoices, importEinvoiceNumbers, pendingEinvoices } from '../services/einvoice.service.js';
+import { vatListing, vatListingXlsx } from '../services/vat-listing.service.js';
+import { selfCheck } from '../services/self-check.service.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { dashboard } from '../services/dashboard.service.js';
 import { Can } from '../../../common/can.decorator.js';
@@ -135,6 +137,31 @@ export class ReportsController {
     if (!file) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chưa chọn file' });
     const canManage = await this.auth.can(req.user.id, req.branchId, 'invoice.cancel');
     return importEinvoiceNumbers(this.db, { branchId: req.branchId, buf: new Uint8Array(file.buffer), canManage, actor: req.user.username });
+  }
+
+  /** GET /api/v1/reports/vat-listing?from=&to=&format=xlsx — W51 vòng 4: bảng kê hóa đơn bán ra theo thuế suất (khai thuế). */
+  @Get('vat-listing')
+  @Can('report.daily')
+  async vatListing(@Req() req: { branchId: string }, @Res({ passthrough: true }) res: { setHeader: (k: string, v: string) => void }, @Query('from') from?: string, @Query('to') to?: string, @Query('format') format?: string) {
+    const d = (s: string | undefined) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s ?? '');
+      if (!m) throw new DomainError('VALIDATION_FAILED', 'Chọn từ ngày, đến ngày (năm-tháng-ngày).');
+      return vnToUtc(+m[1]!, +m[2]!, +m[3]!);
+    };
+    const start = d(from);
+    const end = new Date(d(to).getTime() + 86400_000);
+    if (end <= start || end.getTime() - start.getTime() > 400 * 86400_000) throw new DomainError('VALIDATION_FAILED', 'Khoảng ngày từ 1 ngày đến 1 năm.');
+    if (format !== 'xlsx') return vatListing(this.db, { branchId: req.branchId, from: start, to: end });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="bang-ke-ban-ra-${from}-${to}.xlsx"`);
+    return new StreamableFile(await vatListingXlsx(this.db, { branchId: req.branchId, from: start, to: end, label: `${from} đến ${to}` }));
+  }
+
+  /** POST /api/v1/reports/self-check — W51 vòng 4: chạy tự đối soát sổ ngay (máy chủ cũng tự chạy mỗi 6 giờ). */
+  @Post('self-check')
+  @Can('report.daily')
+  runSelfCheck(@Req() req: { branchId: string }) {
+    return selfCheck(this.db, req.branchId);
   }
 
   @Get('invoices/sellers')

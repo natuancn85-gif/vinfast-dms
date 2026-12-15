@@ -1,0 +1,22 @@
+# Nhật ký phiên bản
+
+Mỗi lần cập nhật máy chủ (`deploy/scripts/cap-nhat.sh`) ghi một mục ở đây. Phiên bản = thẻ git (`git tag w51.4`), hiện ở màn đăng nhập và `/api/v1/health`.
+Chi tiết từng đợt: `docs/viec/Wxx.md`.
+
+## W51 (15/12/2026) — kiểm tra theo bộ tiêu chí
+### Thêm
+- In hóa đơn 58 / 80 mm, A5, A4; hóa đơn điện tử qua file (xuất, nhập số hóa đơn, điều chỉnh giảm khi trả hàng); bảng kê theo thuế suất.
+- Đơn vị quy đổi, bảng giá theo nhóm khách.
+- Mã 2 bước, PIN máy ghi nhớ, cookie làm mới phiên.
+- Xóa thông tin cá nhân khi khách yêu cầu.
+- Tự đối soát sổ, dọn phiên hết hạn, chỉ số theo dõi, mã yêu cầu trong lỗi.
+### Đổi
+- Luôn HTTPS (`SITE_ADDRESS` bắt buộc). Mật khẩu tối thiểu 10 ký tự. Số CCCD lưu mã hóa.
+- Bản sao lưu ra ngoài cửa hàng phải mã hóa (đặt `BACKUP_AGE_RECIPIENT` hoặc `BACKUP_PASSFILE`).
+### Cần làm khi cập nhật
+- Thêm vào `deploy/.env`: `SITE_ADDRESS`, `DATA_KEY` (một lần, không đổi), khóa sao lưu. Xem `deploy/.env.prod.example`.
+- Chủ đại lý, quản lý, kế toán quét mã 2 bước lần đầu đăng nhập.
+- Chạy `deploy/scripts/dat-lich.sh` để đặt lịch sao lưu, thử phục hồi, theo dõi.
+
+## W50 trở về trước
+Xem `docs/viec/W1.md` … `docs/viec/W50.md`.

@@ -41,7 +41,7 @@ const FIELDS = ['code', 'name', 'phone', 'email', 'address', 'province', 'ward',
 type Form = Record<(typeof FIELDS)[number], string>;
 const toForm = (s?: Supplier | null): Form => Object.fromEntries(FIELDS.map((k) => [k, (s?.[k] as string | null) ?? ''])) as Form;
 const phoneOk = (v: string) => !v.trim() || /^(\+?84|0)\d{9,10}$/.test(v.replace(/[\s.]/g, ''));
-const emailOk = (v: string) => !v.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
+const emailOk = (v: string) => !v.trim() || /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(v.trim());
 
 export function SupplierForm({ sup, groups, onClose, onSaved }: { sup: Supplier | null; groups: string[]; onClose: () => void; onSaved: (s: Supplier) => void }) {
   const [f, setF] = useState<Form>(() => toForm(sup));

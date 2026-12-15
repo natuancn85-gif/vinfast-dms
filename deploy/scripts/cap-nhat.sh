@@ -21,7 +21,11 @@ wait_ok() {
   done
   return 1
 }
-switch_to() { git -C "$repo" checkout --quiet "$1" && dc up -d --build; }
+switch_to() {
+  git -C "$repo" checkout --quiet "$1" || return 1
+  # W51 vòng 4: số phiên bản = thẻ git gần nhất + mã commit (hiện ở /health và trong PM).
+  APP_VERSION="$(git -C "$repo" describe --tags --always)" dc up -d --build
+}
 
 if [ "${1:-}" = "--lui" ]; then
   [ -f "$mark" ] || { echo "Không có bản trước để lùi."; exit 1; }

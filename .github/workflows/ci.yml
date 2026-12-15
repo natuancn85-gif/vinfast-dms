@@ -19,10 +19,16 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - run: pnpm test:ci
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm audit --prod --audit-level high
+  secrets:
+    # W51 vòng 4 (tiêu chí 1.22): quét khóa, mật khẩu lộ trong mã (mật khẩu giả của test được cho qua trong .gitleaks.toml).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /repo --config /repo/.gitleaks.toml --redact --no-banner
   docker:
     runs-on: ubuntu-latest
     steps:

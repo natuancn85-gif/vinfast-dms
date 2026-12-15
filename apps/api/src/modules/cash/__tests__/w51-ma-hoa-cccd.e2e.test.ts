@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decryptPii, encryptPii } from '@vin/db';
 import { freshDb, TEST_DB_URL } from '../../../test-kit/db.js';
 import { hashPassword } from '../../platform/index.js';
+import { housekeeping } from '../../platform/services/housekeeping.js';
 
 describe('encryptPii', () => {
   it('cùng số ra cùng chuỗi mã, giải lại đúng; chuỗi cũ không mã hóa giữ nguyên', () => {
@@ -91,5 +92,38 @@ describe.skipIf(!TEST_DB_URL)('W51: CCCD mã hóa trong CSDL', () => {
     expect(JSON.stringify(list.body)).toContain('Khách Cũ Giả');
     const dup = await call('quanly', 'POST', '/customers', { name: 'Trùng Giả', phone: '0901000054', idNo: '001099000053' });
     expect(dup.status).toBe(409);
+  });
+
+  it('xóa thông tin cá nhân khi khách yêu cầu: cần quyền riêng, ghi lý do, giữ mã khách', async () => {
+    const c = await call('quanly', 'POST', '/customers', { name: 'Khách Xin Xóa Giả', phone: '0901000055', idNo: '001099000055', email: 'gia@example.com' });
+    expect(c.status).toBe(201);
+    expect((await call('quanly', 'POST', `/customers/${c.body.id}/anonymize`, { reason: 'khách yêu cầu' })).status).toBe(403);
+    await pool.query(`update roles set permissions = permissions || '{customer.anonymize}' where code = 'manager'`);
+    expect((await call('quanly', 'POST', `/customers/${c.body.id}/anonymize`, { reason: 'x' })).body.code).toBe('REASON_REQUIRED');
+    const r = await call('quanly', 'POST', `/customers/${c.body.id}/anonymize`, { reason: 'Khách gọi điện yêu cầu' });
+    expect(r.status).toBe(201);
+    expect(r.body.cleared).toEqual(expect.arrayContaining(['phone', 'idNo', 'email']));
+    const row = (await pool.query(`select name, phone, id_no, email, code from customers where id = $1`, [c.body.id])).rows[0];
+    expect(row).toMatchObject({ phone: null, id_no: null, email: null });
+    expect(row.name).toBe(`Khách đã xóa thông tin (${row.code})`);
+    const log = (await pool.query(`select after::text a from audit_log where entity = 'customers' and entity_id = $1 and action = 'anonymize'`, [c.body.id])).rows[0].a;
+    expect(log).not.toContain('0901000055');
+    // Số điện thoại đã xóa dùng lại được cho khách mới.
+    expect((await call('quanly', 'POST', '/customers', { name: 'Khách Mới Giả', phone: '0901000055' })).status).toBe(201);
+  });
+
+  it('dọn phiên hết hạn và thiết bị lâu không dùng, không xóa phiên còn dùng', async () => {
+    const u = (await pool.query(`select id from users where username = 'quanly'`)).rows[0].id;
+    const old = new Date(Date.now() - 400 * 86400_000);
+    await pool.query(`insert into user_sessions (user_id, created_at, last_seen_at, refresh_hash) values ($1, $2, $2, 'cu-gia-1'), ($1, now() - interval '13 hours', now() - interval '13 hours', 'cu-gia-2')`, [u, old]);
+    await pool.query(`insert into trusted_devices (user_id, secret_hash, pin_hash, password_stamp, created_at) values ($1, 'x', 'y', 'z', $2)`, [u, old]);
+    const r = await housekeeping(env.db);
+    expect(r.expired).toBeGreaterThanOrEqual(1);
+    expect(r.devices).toBe(1);
+    expect(r.deleted).toBe(1);
+    const left = (await pool.query(`select refresh_hash, revoked_by from user_sessions where refresh_hash = 'cu-gia-2' or revoked_by like 'tự động%'`)).rows;
+    expect(left.every((x) => x.refresh_hash === null)).toBe(true);
+    // Phiên đang dùng (vừa đăng nhập) vẫn gọi được API.
+    expect((await call('quanly', 'GET', '/customers')).status).toBe(200);
   });
 });

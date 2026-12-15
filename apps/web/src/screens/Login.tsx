@@ -9,6 +9,9 @@ import { Button, ErrorBox, Field, Input } from '../components/ui';
 import { listDevices, type RememberedDevice } from '../lib/devices';
 import { useSession } from '../lib/session';
 
+/** Số phiên bản do ảnh Docker đặt lúc dựng (VITE_APP_VERSION). */
+export const APP_VERSION: string = (import.meta.env.VITE_APP_VERSION as string | undefined) || 'dev';
+
 /** W51 (tiêu chí 1.15): trang mở bằng http thường (không phải máy mình) thì cảnh báo trước khi gõ mật khẩu. */
 export function plainHttp(loc: Pick<Location, 'protocol' | 'hostname'> = window.location) {
   return loc.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(loc.hostname);
@@ -142,6 +145,8 @@ export function Login() {
         </>
       )}
       <InstallApp />
+      {/* W51 vòng 4 (tiêu chí 6.6): số phiên bản đang chạy (báo người kỹ thuật khi gặp lỗi). */}
+      <p className="small muted">Phiên bản {APP_VERSION}</p>
     </form>
   );
 }

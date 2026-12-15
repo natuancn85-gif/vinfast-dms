@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import type pg from 'pg';
+import { encryptPii } from '@vin/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freshDb, TEST_DB_URL } from '../../../test-kit/db.js';
 import { hashPassword } from '../../platform/index.js';
@@ -51,7 +52,8 @@ describe.skipIf(!TEST_DB_URL)('W43: kiểm toán Gemini G2', () => {
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
     cust = (await call('chu', 'POST', '/customers', { name: 'Khách G30 giả', phone: '0912300301' })).body.id;
-    await pool.query(`update customers set id_no = '001099000301', owner_user_id = $2 where id = $1`, [cust, ids.chu]);
+    // W51 vòng 4: CCCD lưu mã hóa (ghi tay bằng SQL thì phải tự mã hóa).
+    await pool.query(`update customers set id_no = $3, owner_user_id = $2 where id = $1`, [cust, ids.chu, encryptPii('001099000301')]);
     for (const u of ['quanly', 'quanly2']) expect((await call(u, 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);
   });
   afterAll(async () => {

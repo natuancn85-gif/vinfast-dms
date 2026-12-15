@@ -44,6 +44,10 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   COUNT_DIFF_PENDING: A('stock', 'yellow', ['manager'], 'Kiểm kê lệch chờ duyệt', 'Quản lý duyệt hoặc cho đếm lại.'),
   TRANSFER_STUCK: A('stock', 'yellow', ['warehouse'], 'Phiếu chuyển kho chưa nhận', 'Bên nhận quét nhận hàng.'),
   TRANSFER_SCAN_MISMATCH: A('stock', 'red', ['warehouse', 'manager'], 'Nhận chuyển kho thiếu / sai', 'Kiểm hàng hai đầu.'),
+  // W51 vòng 4 (tiêu chí 2.17): tự đối soát sổ (chạy định kỳ, tự đóng khi hết lệch).
+  SELF_SERIAL_BAD: A('stock', 'red', ['warehouse', 'manager'], 'Sổ kho: một số khung nhập / xuất lệch', 'Mở thẻ kho số khung này, tìm chứng từ ghi trùng hoặc thiếu; báo người kỹ thuật.'),
+  SELF_STOCK_NEGATIVE: A('stock', 'red', ['warehouse', 'manager'], 'Sổ kho: tồn âm', 'Kiểm phiếu nhập / xuất gần nhất của mã này; báo người kỹ thuật.'),
+  SELF_DOC_UNBALANCED: A('cash', 'red', ['manager'], 'Sổ tiền: chứng từ không cân Nợ / Có', 'Báo người kỹ thuật ngay, không sửa tay CSDL.'),
   // Nhận hàng
   DO_NOT_RECEIVED: A('receiving', 'yellow', ['warehouse'], 'DO VinFast đã giao, chưa nhận trên PM', 'Nhận hàng trên PM.'),
   DO_NOT_CONFIRMED_DMS: A('receiving', 'yellow', ['warehouse', 'dms_clerk'], 'Đã nhận trên PM, chưa xác nhận trên DMS', 'Xác nhận nhận hàng trên app DMS.'),

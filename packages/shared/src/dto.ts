@@ -652,6 +652,6 @@ export const cancelStockDocDto = z.object({ reason: z.string().trim().min(3, 'Gh
 
 /** W51 (tiêu chí 2.11): chọn đơn để xuất file cho phần mềm hóa đơn điện tử. */
 export const einvoiceExportDto = z.object({
-  items: z.array(z.object({ kind: z.enum(['goods', 'workshop']), id: z.string().uuid() })).min(1).max(500),
+  items: z.array(z.object({ kind: z.enum(['goods', 'workshop', 'return']), id: z.string().uuid() })).min(1).max(500),
 });
 export type EinvoiceExportIn = z.infer<typeof einvoiceExportDto>;

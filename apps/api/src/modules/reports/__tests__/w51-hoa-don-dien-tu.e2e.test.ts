@@ -105,6 +105,7 @@ describe.skipIf(!TEST_DB_URL)('W51: hóa đơn điện tử qua file', () => {
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
 
+  const perms = (p: string) => pool.query(`update roles set permissions = permissions || '{${p}}' where code = 'manager'`);
   const upload = async (rows: (string | number)[][], branch = env.hb.branchId) => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('KQ');
@@ -185,6 +186,61 @@ describe.skipIf(!TEST_DB_URL)('W51: hóa đơn điện tử qua file', () => {
     expect((await call('quanly', 'GET', '/reports/einvoice/pending')).body).toEqual([]);
     const ex = await call('quanly', 'POST', '/reports/einvoice/export', { items: [{ kind: 'goods', id: saleId }] });
     expect(ex.body.code).toBe('EINVOICE_DONE');
+  });
+
+
+  it('vòng 4 (2.16): trả hàng của đơn đã có HĐĐT → chờ lập hóa đơn điều chỉnh (dòng âm, ghi số HĐ gốc) → nhập số điều chỉnh', async () => {
+    perms('invoice.cancel,sales.return,pos.return');
+    const r = await call('quanly', 'POST', `/pos/sales/${saleId}/return`, { lines: [{ productCode: 'PT-IN2', qty: '1' }], method: 'cash', reason: 'Khách trả giả' }, randomUUID());
+    expect([r.status, r.body.code]).toEqual([201, undefined]);
+    const thNo = r.body.docNo as string;
+    const pend = (await call('quanly', 'GET', '/reports/einvoice/pending')).body as { kind: string; id: string; no: string; original?: string }[];
+    const ret = pend.find((x) => x.kind === 'return')!;
+    expect([ret.no, ret.original]).toEqual([thNo, '0000123']);
+    const ex = await fetch(`${base}/reports/einvoice/export`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokens.quanly}`, 'x-branch-id': env.hb.branchId, 'content-type': 'application/json' },
+      body: JSON.stringify({ items: [{ kind: 'return', id: ret.id }] }),
+    });
+    expect(ex.status).toBe(201);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await ex.arrayBuffer());
+    const ws = wb.getWorksheet('Hoa don')!;
+    const head = (ws.getRow(1).values as string[]).slice(1);
+    const row = ws.getRow(2);
+    const cell = (h: string) => row.getCell(head.indexOf(h) + 1);
+    expect(cell('Điều chỉnh cho hóa đơn số').text).toBe('0000123');
+    // Tiền trước thuế + thuế âm, bằng đúng sổ của phiếu trả hàng.
+    const led = (await pool.query(`select coalesce(sum(amount) filter (where account = 'revenue_retail'), 0)::text n, coalesce(sum(amount) filter (where account = 'vat_output'), 0)::text v from money_ledger m join documents d on d.id = m.doc_id where d.doc_no = $1`, [thNo])).rows[0];
+    expect([Number(cell('Thành tiền trước thuế').value), Number(cell('Tiền thuế').value)]).toEqual([-Number(led.n), -Number(led.v)]);
+    const up = await upload([['Mã tham chiếu', 'Số hóa đơn'], [thNo, '0000130']]);
+    expect(up.body.linked).toBe(1);
+    expect((await pool.query(`select invoice_no from einvoice_adjustments a join documents d on d.id = a.doc_id where d.doc_no = $1`, [thNo])).rows[0].invoice_no).toBe('0000130');
+    expect(((await call('quanly', 'GET', '/reports/einvoice/pending')).body as unknown[]).length).toBe(0);
+  });
+
+  it('vòng 4 (2.15): bảng kê bán ra theo thuế suất: phần bán đồ + trả hàng khớp thuế trên sổ', async () => {
+    perms('report.daily');
+    const day = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+    const v = await call('quanly', 'GET', `/reports/vat-listing?from=${day}&to=${day}`);
+    expect(v.status).toBe(200);
+    const goodsVat = (v.body.rows as { kind: string; vat: string }[]).filter((r) => r.kind === 'goods' || r.kind === 'return').reduce((a, r) => a + Number(r.vat), 0);
+    const led = (await pool.query(`select coalesce(-sum(m.amount), 0)::text v from money_ledger m join documents d on d.id = m.doc_id where d.branch_id = $1 and d.doc_type in ('BL', 'TH') and m.account = 'vat_output'`, [env.hb.branchId])).rows[0].v;
+    expect(goodsVat).toBe(Number(led));
+    expect(v.body.totals.map((t: { rate: number }) => t.rate)).toEqual([8, 10]);
+    const x = await fetch(`${base}/reports/vat-listing?from=${day}&to=${day}&format=xlsx`, { headers: { authorization: `Bearer ${tokens.quanly}`, 'x-branch-id': env.hb.branchId } });
+    expect(x.headers.get('content-type')).toContain('spreadsheetml');
+  });
+
+  it('vòng 4 (2.17): tự đối soát: sổ đúng thì không cảnh báo; chứng từ sổ tiền lệch thì mở cảnh báo, cân lại thì tự đóng', async () => {
+    expect((await call('quanly', 'POST', '/reports/self-check')).body.issues).toBe(0);
+    const doc = (await pool.query(`select d.id, d.branch_id from documents d where d.doc_no = (select doc_no from documents where doc_type = 'BL' limit 1)`)).rows[0];
+    await pool.query(`insert into money_ledger (doc_id, line_no, branch_id, account, amount, txn_time) values ($1, 900, $2, 'cash', 7, now())`, [doc.id, doc.branch_id]);
+    const a = await call('quanly', 'POST', '/reports/self-check');
+    expect([a.body.issues, a.body.opened]).toEqual([1, 1]);
+    expect((await pool.query(`select count(*)::int n from alerts where code = 'SELF_DOC_UNBALANCED' and resolved_at is null`)).rows[0].n).toBe(1);
+    await pool.query(`insert into money_ledger (doc_id, line_no, branch_id, account, amount, txn_time) values ($1, 901, $2, 'cash', -7, now())`, [doc.id, doc.branch_id]);
+    expect((await call('quanly', 'POST', '/reports/self-check')).body.closed).toBe(1);
   });
 
   it('chi nhánh khác không thấy, không ghi được số cho đơn chi nhánh này; file thiếu cột báo rõ', async () => {

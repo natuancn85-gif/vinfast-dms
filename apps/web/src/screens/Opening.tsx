@@ -47,7 +47,7 @@ export const OPENING_STEPS: { kind: Kind; label: string; hint: string }[] = [
  * phần lẻ ".00" / ",00" ở cuối bỏ đi (không nhân 100 lần), rồi bỏ dấu nghìn.
  */
 export function parseVinCost(line: string): { vin: string; cost: string } | null {
-  const m = /^\s*([A-Za-z0-9]+)[\s;\t,]+(.+?)\s*$/.exec(line);
+  const m = /^([A-Za-z0-9]+)[\s;,]+([^\s;,].*)$/.exec(line.trim());
   if (!m) return null;
   const raw = m[2]!.replace(/[^\d.,]/g, '');
   const noDec = raw.replace(/[.,]\d{1,2}$/, '');

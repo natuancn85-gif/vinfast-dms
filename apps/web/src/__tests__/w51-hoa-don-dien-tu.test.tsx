@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi as v } from 'vitest';
 import { Einvoice } from '../screens/Einvoice';
 import { plainHttp } from '../screens/Login';
+import { SessionProvider } from '../lib/session';
 
 afterEach(() => {
   cleanup();
@@ -25,7 +26,11 @@ describe('W51: hóa đơn điện tử', () => {
       if (url.startsWith('/api/v1/reports/einvoice/import')) return json({ linked: 1, rows: [{ ref: 'BL000123', invoiceNo: '0000123', status: 'linked' }, { ref: 'X', invoiceNo: '9', status: 'not_found', message: 'Không có đơn' }] }, 201);
       return json({}, 404);
     });
-    render(<Einvoice />);
+    render(
+      <SessionProvider>
+        <Einvoice />
+      </SessionProvider>,
+    );
     expect(await screen.findByText('RO-GIA-51')).toBeTruthy();
     expect(screen.getByText('Cty Giả (MST 0100000000)')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Chọn RO-GIA-51'));

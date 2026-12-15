@@ -1,4 +1,5 @@
 import { Catch, HttpException, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
+import { currentRequestId } from './observability.js';
 
 /** Lỗi nghiệp vụ: `code` cho máy, `message` tiếng Việt cho người dùng (quy ước 05 mục 3). */
 export class DomainError extends Error {
@@ -32,8 +33,10 @@ export class ErrorFilter implements ExceptionFilter {
     // W17: ngày / số không hợp lệ lọt tới CSDL (30/02, ngày 31 tháng 4...): lỗi nhập, không phải lỗi hệ thống.
     if (pg === '22008' || pg === '22007' || pg === '22P02' || pg === '22003')
       return res.status(400).json({ code: 'VALIDATION_FAILED', message: 'Giá trị nhập không hợp lệ (ngày không có trên lịch hoặc số sai dạng).' });
-    console.error(e);
-    return res.status(500).json({ code: 'INTERNAL', message: 'Có lỗi hệ thống, thử lại sau.' });
+    // W51 vòng 4 (tiêu chí 4.10): lỗi lạ ghi kèm mã yêu cầu; người dùng thấy mã để báo người kỹ thuật tra đúng dòng nhật ký.
+    const ref = currentRequestId();
+    console.error(JSON.stringify({ t: new Date().toISOString(), id: ref, level: 'error', error: e instanceof Error ? e.message : String(e), stack: e instanceof Error ? e.stack : undefined }));
+    return res.status(500).json({ code: 'INTERNAL', message: `Có lỗi hệ thống, thử lại sau.${ref ? ` Mã tra cứu: ${ref.slice(0, 8)}` : ''}`, ref });
   }
 }
 

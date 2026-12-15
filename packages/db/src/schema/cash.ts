@@ -237,3 +237,19 @@ export const approvalRequests = pgTable(
   },
   (t) => [index('approval_requests_branch_idx').on(t.branchId, t.status, t.createdAt)],
 );
+
+/**
+ * W51 vòng 4 (tiêu chí 2.16): số hóa đơn điều chỉnh giảm cho phiếu trả hàng (chứng từ TH) của đơn đã xuất hóa đơn điện tử.
+ * Bảng riêng vì chứng từ đã ghi sổ không sửa được (trigger khóa sổ, W51).
+ */
+export const einvoiceAdjustments = pgTable('einvoice_adjustments', {
+  docId: uuid('doc_id')
+    .primaryKey()
+    .references(() => documents.id),
+  branchId: uuid('branch_id')
+    .notNull()
+    .references(() => branches.id),
+  invoiceNo: text('invoice_no').notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+});

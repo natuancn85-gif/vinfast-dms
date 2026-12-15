@@ -7,13 +7,16 @@
 import { Download, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page } from '../components/ui';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, download } from '../lib/api';
+import { useSession } from '../lib/session';
 import { fmtDateTime, fmtMoney } from '../lib/format';
 import { useApi } from '../lib/use-api';
 import { vnDay } from '@vin/shared';
 
 interface Pending {
-  kind: 'goods' | 'workshop';
+  kind: 'goods' | 'workshop' | 'return';
+  /** Phiếu trả hàng: số hóa đơn gốc cần lập hóa đơn điều chỉnh (W51 vòng 4). */
+  original?: string;
   id: string;
   no: string;
   at: string;
@@ -41,6 +44,7 @@ export function Einvoice() {
   const [err, setErr] = useState<ApiError | null>(null);
   const [result, setResult] = useState<{ rows: ImportRow[]; linked: number } | null>(null);
   const rows = list.data ?? [];
+  const { can } = useSession();
   const key = (r: Pending) => `${r.kind}:${r.id}`;
   const toggle = (k: string) => setPicked((s) => (s.has(k) ? new Set([...s].filter((x) => x !== k)) : new Set([...s, k])));
   const chosen = rows.filter((r) => picked.has(key(r)));
@@ -110,7 +114,7 @@ export function Einvoice() {
           columns={[
             { key: 'p', label: 'Chọn', render: (r) => <input type="checkbox" aria-label={`Chọn ${r.no}`} checked={picked.has(key(r))} onChange={() => toggle(key(r))} onClick={(e) => e.stopPropagation()} /> },
             { key: 'no', label: 'Mã', render: (r) => r.no },
-            { key: 'k', label: 'Loại', render: (r) => (r.kind === 'goods' ? 'Bán đồ' : 'Sửa chữa') },
+            { key: 'k', label: 'Loại', render: (r) => (r.kind === 'goods' ? 'Bán đồ' : r.kind === 'workshop' ? 'Sửa chữa' : `Điều chỉnh giảm HĐ ${r.original ?? ''}`) },
             { key: 'at', label: 'Giờ', render: (r) => fmtDateTime(r.at) },
             { key: 'c', label: 'Khách', render: (r) => (r.customer ?? 'Khách lẻ') + (r.taxCode ? ` (MST ${r.taxCode})` : '') },
             { key: 't', label: 'Tổng tiền', align: 'right', render: (r) => fmtMoney(r.total) },
@@ -124,6 +128,11 @@ export function Einvoice() {
         <Button kind="ghost" onClick={() => setPicked(new Set(rows.map(key)))} disabled={!rows.length}>
           Chọn hết
         </Button>
+        {can('report.daily') && (
+          <Button kind="ghost" onClick={() => void download('/reports/vat-listing', `bang-ke-ban-ra-${from}-${to}.xlsx`, { from, to, format: 'xlsx' }).catch((e) => setErr(e as ApiError))}>
+            Bảng kê bán ra theo thuế suất
+          </Button>
+        )}
         <label className="btn btn-secondary">
           <Upload size={18} strokeWidth={1.75} aria-hidden /> Nhập số hóa đơn
           <input type="file" accept=".xlsx" hidden aria-label="File hóa đơn đã phát hành" onChange={(e) => void importFile(e.target.files?.[0])} />

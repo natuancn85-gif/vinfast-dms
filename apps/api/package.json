@@ -8,8 +8,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
     "test": "vitest run",
+    "test:ci": "vitest run --coverage --coverage.reporter=text-summary",
     "nguoi-dung": "node dist/cli/nguoi-dung.js",
-    "cua-hang": "node dist/cli/cua-hang.js"
+    "cua-hang": "node dist/cli/cua-hang.js",
+    "tai-lieu-api": "tsc -p tsconfig.json && node dist/cli/tai-lieu-api.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
@@ -32,6 +34,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "exceljs": "^4.4.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

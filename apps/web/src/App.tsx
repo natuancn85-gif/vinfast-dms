@@ -1,23 +1,18 @@
 import { scrollToTop } from './lib/scroll';
 import { isTaskPath, setHomePath } from './lib/task-mode';
-import { Staff, StaffRoles } from './screens/Staff';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { BookLock, History } from './screens/Settings';
-import { CommissionReport, Commissions } from './screens/Commissions';
 import { vi } from '@vin/shared';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { ChevronDown, CircleUser, LogOut, Menu as MenuIcon, X } from 'lucide-react';
 import { ALL_ITEMS, MENU } from './menu';
 import { Link, match, navigate, usePath } from './lib/router';
 import { useSession } from './lib/session';
 import { BranchPicker } from './screens/BranchPicker';
 import { ChangePassword } from './screens/ChangePassword';
-import { Agent } from './screens/Agent';
 import { AlertDetail } from './screens/AlertDetail';
 import { Alerts } from './screens/Alerts';
 import { Approvals, MyWork } from './screens/Approvals';
 import { DmsToday } from './screens/DmsToday';
-import { MorningReport } from './screens/Morning';
 import { Counts, CountSession } from './screens/Counts';
 import { QueueScreen, useQueue } from './screens/Queue';
 import { Receiving, ReceivingNew } from './screens/Receiving';
@@ -30,33 +25,52 @@ import { FindCar } from './screens/FindCar';
 import { FindPart } from './screens/FindPart';
 import { RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
 import { WorkshopDesk } from './screens/WorkshopDesk';
-import { Warranty, WarrantyClaim } from './screens/Warranty';
-import { ClaimBatch, Claims } from './screens/Claims';
 import { DailyReport, Money, MoneyVoucher } from './screens/Money';
 import { Suppliers } from './screens/Suppliers';
-import { VfLedger } from './screens/VfLedger';
-import { Installments } from './screens/Installments';
 import { Purchasing, PurchasingNew, Stock } from './screens/Stock';
-import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
 import { Dashboard } from './screens/Dashboard';
 import { Customers } from './screens/Customers';
 import { PinSetup, TotpSetup } from './screens/Security';
-import { PrintInvoice } from './screens/PrintInvoice';
 import { Invoices } from './screens/Invoices';
-import { Einvoice } from './screens/Einvoice';
 import { BankAccounts } from './screens/BankAccounts';
 import { Login } from './screens/Login';
 import { InstallApp } from './components/InstallApp';
 import { MobileNav } from './components/MobileNav';
 import { startTableLabels } from './lib/table-labels';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
-import { Opening } from './screens/Opening';
 import { Products } from './screens/Products';
 import { Pricing, VfPrograms } from './screens/Pricing';
 import { StockIssueNew, StockIssues } from './screens/StockIssues';
 
 /** Màn hình đã làm: đường dẫn → (tham số) → màn hình. Màn hình bản sau tự thêm vào đây. */
+/**
+ * W51 vòng 4 (tiêu chí 5.9): màn ít dùng (cài đặt, nhân viên, claim, công nợ VinFast, in, trợ lý…) tải riêng khi mở,
+ * để lần đầu mở app trên điện thoại nhẹ hơn. Màn bán hàng, kho, thu ngân vẫn nằm trong gói chính (mở ngay, chạy được khi mạng chập chờn).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function lazyScreen<M extends Record<string, any>, K extends keyof M & string>(load: () => Promise<M>, name: K): M[K] {
+  return lazy(() => load().then((m) => ({ default: m[name] as ComponentType<unknown> }))) as unknown as M[K];
+}
+const Staff = lazyScreen(() => import('./screens/Staff'), 'Staff');
+const StaffRoles = lazyScreen(() => import('./screens/Staff'), 'StaffRoles');
+const BookLock = lazyScreen(() => import('./screens/Settings'), 'BookLock');
+const History = lazyScreen(() => import('./screens/Settings'), 'History');
+const CommissionReport = lazyScreen(() => import('./screens/Commissions'), 'CommissionReport');
+const Commissions = lazyScreen(() => import('./screens/Commissions'), 'Commissions');
+const Agent = lazyScreen(() => import('./screens/Agent'), 'Agent');
+const MorningReport = lazyScreen(() => import('./screens/Morning'), 'MorningReport');
+const Warranty = lazyScreen(() => import('./screens/Warranty'), 'Warranty');
+const WarrantyClaim = lazyScreen(() => import('./screens/Warranty'), 'WarrantyClaim');
+const ClaimBatch = lazyScreen(() => import('./screens/Claims'), 'ClaimBatch');
+const Claims = lazyScreen(() => import('./screens/Claims'), 'Claims');
+const VfLedger = lazyScreen(() => import('./screens/VfLedger'), 'VfLedger');
+const Installments = lazyScreen(() => import('./screens/Installments'), 'Installments');
+const ShopListings = lazyScreen(() => import('./screens/ShopListings'), 'ShopListings');
+const PrintInvoice = lazyScreen(() => import('./screens/PrintInvoice'), 'PrintInvoice');
+const Einvoice = lazyScreen(() => import('./screens/Einvoice'), 'Einvoice');
+const Opening = lazyScreen(() => import('./screens/Opening'), 'Opening');
+
 export const ROUTES: {
   pattern: string;
   perm?: string | string[];
@@ -235,7 +249,7 @@ function Screen({ path }: { path: string }) {
   const { can } = useSession();
   for (const r of ROUTES) {
     const p = match(r.pattern, path);
-    if (p) return r.perm && !can(r.perm) ? <NotAllowed /> : <>{r.render(p)}</>;
+    if (p) return r.perm && !can(r.perm) ? <NotAllowed /> : <Suspense fallback={<p className="muted">Đang tải…</p>}>{r.render(p)}</Suspense>;
   }
   const item = ALL_ITEMS.find((i) => match(i.path, path));
   if (item) return can(item.perm) ? <Placeholder title={item.label} /> : <NotAllowed />;

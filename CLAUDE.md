@@ -120,6 +120,8 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | (W49 bán 2 bước) | Điện thoại: chọn hàng (thanh dưới Lưu tạm / Thanh toán) → màn Thanh toán riêng (thẻ Tiền mặt / Chuyển khoản / Nhiều cách); Lưu tạm đơn trên máy | components/CheckoutSteps.tsx, lib/sale-drafts.ts; VehicleSales.tsx, WorkshopDesk.tsx | — |
 | (W51 in) | In hóa đơn 58 / 80 mm, A5, A4 `/print/:kind/:id` (kind = goods, vehicle, workshop); nút "In hóa đơn" ở Hóa đơn, đơn xe, lệnh xưởng | PrintInvoice.tsx (`PrintLink`) | `/reports/invoices/:kind/:id/print` (reports, print.service.ts) |
 | (W51 bảo mật) | Bật mã 2 bước (bắt buộc chủ, quản lý, kế toán), đặt PIN máy ghi nhớ; Đăng nhập 3 kiểu (PIN / mật khẩu / mã 2 bước) | Security.tsx (`TotpSetup`, `PinSetup`), Login.tsx | `/auth/totp/*`, `/auth/pin-login`, `/auth/refresh`, `/auth/devices` (platform) |
+| (W51 HĐ điện tử) | Hóa đơn điện tử `/invoices/einvoice`: xuất file hóa đơn chờ phát hành (cả điều chỉnh giảm khi trả hàng), nhập lại số HĐ, tải bảng kê theo thuế suất | Einvoice.tsx | `/reports/einvoice/*`, `/reports/vat-listing` (reports) |
+| (W51 riêng tư) | Xóa thông tin cá nhân khách khi khách yêu cầu (nút ở chi tiết khách, quyền `customer.anonymize`) | Customers.tsx `Detail` | `POST /customers/:id/anonymize` (cash) |
 | (W49 QR) | Mã QR chuyển khoản có sẵn số tiền (VietQR, tạo trên máy) dưới mỗi dòng chuyển khoản ở mọi màn thu tiền | components/VietQr.tsx, lib/vietqr.ts (bảng mã BIN ngân hàng), Payments.tsx | — |
 
 ### 3.3 Phiếu / form mở khung riêng (kiểu KiotViet, W38)
@@ -228,6 +230,7 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 | `pnpm typecheck` | kiểm kiểu |
 | `pnpm dev:api` | chạy API (cổng 3100) |
 | `pnpm dev:web` | chạy web (cổng 5173, /api chuyển sang 3100) |
+| `pnpm --filter @vin/api tai-lieu-api` | sinh lại `docs/api.md` (W51; test so khớp, thêm đường dẫn mà quên chạy thì CI đỏ) |
 | `pnpm db:migrate:prod` | migration trên máy chủ (bộ migrator drizzle-orm) |
 | `pnpm --filter @vin/api cua-hang ...` · `nguoi-dung ...` | tạo công ty / chi nhánh / kho thật · tạo tài khoản (máy chủ thật) |
 | `E2E_USER=.. E2E_PASS=.. node apps/web/e2e/chay-het.cjs` | chạy hết kịch bản trình duyệt trên dữ liệu giả (cần API + web chạy) |
@@ -235,4 +238,6 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 ## 6. Git
 
 Nhánh `txx-ten-ngan` / `wNN-...`, PR nhỏ, tiêu đề / commit tiếng Việt có mã đợt (`W39: ...`). CI xanh mới gộp.
-Từ W51 làm nhánh mới từ `main`, mở PR nháp. Vận hành máy chủ (cập nhật, lùi bản, theo dõi): `docs/huong-dan/van-hanh.md`.
+Từ W51 làm nhánh mới từ `main`, mở PR nháp. Vận hành máy chủ (cập nhật, lùi bản, theo dõi, RPO/RTO, phục hồi): `docs/huong-dan/van-hanh.md`.
+Bảo mật: `docs/bao-mat/mo-hinh-rui-ro.md`, dữ liệu cá nhân (NĐ 13/2023) `docs/bao-mat/du-lieu-ca-nhan.md`. Cập nhật máy chủ thì ghi `CHANGELOG.md`.
+W51 vòng 4: màn ít dùng tải riêng (`lazyScreen` trong App.tsx); màn mới hay dùng (bán, kho, thu ngân) import thường.

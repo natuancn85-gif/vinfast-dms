@@ -9,7 +9,7 @@
  */
 import ExcelJS from 'exceljs';
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
-import { customers, documents, repairOrders, retailSales, type Db } from '@vin/db';
+import { customers, documents, einvoiceAdjustments, moneyLedger, payments, repairOrders, retailSaleLines, retailSales, stockLedger, type Db } from '@vin/db';
 import { assertXlsxSafe } from '@vin/dms';
 import { Decimal, formatDate } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -18,7 +18,8 @@ import { setInvoice } from '../../pos/index.js';
 import { splitVat } from '../../cash/index.js';
 import { printInvoice, type PrintInvoice } from './print.service.js';
 
-export type EinvoiceKind = 'goods' | 'workshop';
+/** goods: bán đồ; workshop: lệnh sửa chữa; return: phiếu trả hàng của đơn đã có HĐĐT (lập hóa đơn điều chỉnh giảm, W51 vòng 4). */
+export type EinvoiceKind = 'goods' | 'workshop' | 'return';
 export interface EinvoiceRef {
   kind: EinvoiceKind;
   id: string;
@@ -61,7 +62,19 @@ export async function pendingEinvoices(db: Db, p: { branchId: string; from: Date
     )
     .orderBy(desc(repairOrders.closedAt))
     .limit(MAX_EXPORT);
+  // Trả hàng của đơn đã có số HĐĐT, chưa có số hóa đơn điều chỉnh.
+  const rets = await db.execute<{ id: string; doc_no: string; at: Date; total: string; customer: string | null; tax_code: string | null; orig: string }>(sql`
+    select d.id, d.doc_no, d.created_at as at, s.invoice_no as orig, c.name as customer, c.tax_code,
+      coalesce((select -sum(m.amount) from money_ledger m where m.doc_id = d.id and m.account in ('revenue_retail', 'vat_output')), 0)::text as total
+    from documents d
+    join retail_sales s on s.id::text = d.payload->>'saleId'
+    left join customers c on c.id = s.customer_id
+    left join einvoice_adjustments a on a.doc_id = d.id
+    where d.doc_type = 'TH' and d.branch_id = ${p.branchId} and d.status = 'posted' and s.invoice_no is not null and a.doc_id is null
+      and d.created_at >= ${p.from} and d.created_at < ${p.to}
+    order by d.created_at desc limit ${MAX_EXPORT}`);
   return [
+    ...rets.rows.map((r) => ({ kind: 'return' as const, id: r.id, no: r.doc_no, at: new Date(r.at), customer: r.customer, taxCode: r.tax_code, total: D(r.total).toFixed(0), requested: true, original: r.orig })),
     ...goods.map((g) => ({ kind: 'goods' as const, id: g.id, no: g.docNo ?? 'BL' + g.id.slice(0, 6).toUpperCase(), at: g.at, customer: g.customer, taxCode: g.taxCode, total: D(g.total).toFixed(0), requested: g.requested })),
     ...ros.map((r) => ({ kind: 'workshop' as const, id: r.id, no: r.no, at: r.at!, customer: r.customer, taxCode: r.taxCode, total: D(r.total).toFixed(0), requested: true })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime());
@@ -85,6 +98,8 @@ export interface EinvoiceRow {
   vatRate: number;
   vat: string;
   amount: string;
+  /** Hóa đơn điều chỉnh: số hóa đơn gốc bị điều chỉnh. */
+  original: string;
 }
 
 /**
@@ -150,6 +165,7 @@ export const EINVOICE_COLUMNS: [keyof EinvoiceRow, string][] = [
   ['vatRate', 'Thuế suất (%)'],
   ['vat', 'Tiền thuế'],
   ['amount', 'Thành tiền sau thuế'],
+  ['original', 'Điều chỉnh cho hóa đơn số'],
 ];
 
 /** Các dòng file gửi phần mềm HĐĐT (dùng cho file Excel và test). Đơn đã có số HĐĐT, đã hủy thì báo lỗi, không xuất lại. */
@@ -158,11 +174,15 @@ export async function einvoiceRows(db: Db, p: { branchId: string; items: readonl
   if (p.items.length > MAX_EXPORT) throw new DomainError('EINVOICE_TOO_MANY', `Mỗi lần xuất tối đa ${MAX_EXPORT} đơn.`);
   const rows: EinvoiceRow[] = [];
   for (const it of p.items) {
+    if (it.kind === 'return') {
+      rows.push(...(await returnRows(db, p.branchId, it.id)));
+      continue;
+    }
     const inv = await printInvoice(db, { branchId: p.branchId, kind: it.kind, id: it.id, phoneOk: true });
     if (inv.status === 'cancelled') throw new DomainError('EINVOICE_CANCELLED', `Đơn ${inv.no} đã hủy, không xuất hóa đơn.`);
     if (inv.invoiceNo) throw new DomainError('EINVOICE_DONE', `Đơn ${inv.no} đã có hóa đơn ${inv.invoiceNo}.`);
     if (it.kind === 'workshop' && inv.status !== 'closed') throw new DomainError('EINVOICE_RO_OPEN', `Lệnh ${inv.no} chưa đóng, chưa xuất hóa đơn được.`);
-    const c = await customerFull(db, it);
+    const c = await customerFull(db, { kind: it.kind, id: it.id });
     const head = {
       ref: inv.no,
       date: formatDate(new Date(inv.at)),
@@ -173,12 +193,69 @@ export async function einvoiceRows(db: Db, p: { branchId: string; items: readonl
       email: c?.email ?? '',
       payMethod: payMethodOf(inv),
     };
-    for (const l of einvoiceLines(inv)) rows.push({ ...head, ...l, unit: unitOf(l.name) });
+    for (const l of einvoiceLines(inv)) rows.push({ ...head, ...l, unit: unitOf(l.name), original: '' });
   }
   return rows;
 }
 
-async function customerFull(db: Db, it: EinvoiceRef) {
+/** Hóa đơn điều chỉnh giảm cho phiếu trả hàng: mỗi mặt hàng trả một dòng âm, tiền trước thuế / thuế khớp sổ của phiếu trả. */
+async function returnRows(db: Db, branchId: string, docId: string): Promise<EinvoiceRow[]> {
+  const [d] = await db.select().from(documents).where(and(eq(documents.id, docId), eq(documents.branchId, branchId), eq(documents.docType, 'TH')));
+  if (!d) throw new DomainError('INVOICE_NOT_FOUND', 'Không tìm thấy phiếu trả hàng ở chi nhánh này.', 404);
+  if (d.status !== 'posted') throw new DomainError('EINVOICE_CANCELLED', `Phiếu ${d.docNo} đã hủy, không lập hóa đơn điều chỉnh.`);
+  const [adj] = await db.select().from(einvoiceAdjustments).where(eq(einvoiceAdjustments.docId, d.id));
+  if (adj) throw new DomainError('EINVOICE_DONE', `Phiếu ${d.docNo} đã có hóa đơn điều chỉnh ${adj.invoiceNo}.`);
+  const saleId = (d.payload as { saleId?: string } | null)?.saleId;
+  const [s] = saleId ? await db.select().from(retailSales).where(eq(retailSales.id, saleId)) : [];
+  if (!s?.invoiceNo) throw new DomainError('EINVOICE_NO_ORIGINAL', `Đơn gốc của phiếu ${d.docNo} chưa có hóa đơn điện tử: không cần hóa đơn điều chỉnh.`);
+  const ml = await db.select({ account: moneyLedger.account, amount: moneyLedger.amount }).from(moneyLedger).where(eq(moneyLedger.docId, d.id));
+  const net = ml.filter((m) => m.account === 'revenue_retail').reduce((a, m) => a.plus(m.amount), new Decimal(0));
+  const vat = ml.filter((m) => m.account === 'vat_output').reduce((a, m) => a.plus(m.amount), new Decimal(0));
+  const back = await db.select({ code: stockLedger.productCode, qty: stockLedger.qty }).from(stockLedger).where(eq(stockLedger.docId, d.id));
+  const ls = await db.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id));
+  const items = back.map((b) => {
+    const l = ls.find((x) => x.productCode === b.code);
+    const amount = l && !D(l.qty).isZero() ? D(l.amount).div(l.qty).mul(b.qty) : new Decimal(0);
+    return { code: b.code, name: l?.name ?? b.code, qty: D(b.qty), rate: l?.vatRate ?? 0, amount };
+  });
+  // Chia tiền trước thuế, thuế của phiếu cho từng dòng theo tỉ lệ thành tiền; dòng cuối nhận phần lệch làm tròn: tổng = sổ.
+  const all = items.reduce((a, x) => a.plus(x.amount), new Decimal(0));
+  let netLeft = net;
+  let vatLeft = vat;
+  const c = await customerFull(db, { kind: 'goods', id: s.id });
+  const pays = await db.select({ method: payments.method }).from(payments).where(eq(payments.refId, s.id));
+  const m = new Set(pays.map((x) => x.method));
+  return items.map((x, i) => {
+    const last = i === items.length - 1;
+    const share = all.isZero() ? new Decimal(1).div(items.length) : x.amount.div(all);
+    const n = last ? netLeft : net.mul(share).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    const v = last ? vatLeft : vat.mul(share).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    netLeft = netLeft.minus(n);
+    vatLeft = vatLeft.minus(v);
+    return {
+      ref: d.docNo,
+      date: formatDate(d.createdAt),
+      buyer: c?.taxCode ? '' : (c?.name ?? 'Khách lẻ'),
+      company: c?.taxCode ? (c.name ?? '') : '',
+      taxCode: c?.taxCode ?? '',
+      address: c?.address ?? '',
+      email: c?.email ?? '',
+      payMethod: m.has('cash') && m.has('bank') ? 'TM/CK' : m.has('bank') ? 'CK' : 'TM',
+      code: x.code,
+      name: `Điều chỉnh giảm do trả lại: ${x.name}`,
+      unit: unitOf(x.name),
+      qty: x.qty.neg().toString(),
+      unitPrice: x.qty.isZero() ? n.toFixed(0) : n.div(x.qty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString(),
+      net: n.neg().toFixed(0),
+      vatRate: x.rate,
+      vat: v.neg().toFixed(0),
+      amount: n.plus(v).neg().toFixed(0),
+      original: s.invoiceNo!,
+    };
+  });
+}
+
+async function customerFull(db: Db, it: { kind: 'goods' | 'workshop'; id: string }) {
   const t = it.kind === 'goods' ? retailSales : repairOrders;
   const [r] = await db
     .select({ name: customers.name, taxCode: customers.taxCode, address: customers.address, email: customers.email })
@@ -263,6 +340,11 @@ export async function importEinvoiceNumbers(db: Db, p: { branchId: string; buf: 
     .select({ id: repairOrders.id, roNo: repairOrders.roNo, invoiceNo: repairOrders.invoiceNo, status: repairOrders.status, customerId: repairOrders.customerId })
     .from(repairOrders)
     .where(and(eq(repairOrders.branchId, p.branchId), inArray(repairOrders.roNo, refs)));
+  const rets = await db
+    .select({ id: documents.id, docNo: documents.docNo, adj: einvoiceAdjustments.invoiceNo })
+    .from(documents)
+    .leftJoin(einvoiceAdjustments, eq(einvoiceAdjustments.docId, documents.id))
+    .where(and(eq(documents.branchId, p.branchId), eq(documents.docType, 'TH'), inArray(documents.docNo, refs)));
   const out: { ref: string; invoiceNo: string; status: 'linked' | 'same' | 'not_found' | 'error'; message?: string }[] = [];
   for (const [ref, no] of pairs) {
     const g = goods.find((x) => x.docNo === ref);
@@ -275,6 +357,18 @@ export async function importEinvoiceNumbers(db: Db, p: { branchId: string; buf: 
           continue;
         }
         await setInvoice(db, { saleId: g.id, branchId: p.branchId, invoiceNo: no, canManage: p.canManage, actor: p.actor });
+        out.push({ ref, invoiceNo: no, status: 'linked' });
+      } else if (rets.find((x) => x.docNo === ref)) {
+        const r = rets.find((x) => x.docNo === ref)!;
+        if (r.adj === no) {
+          out.push({ ref, invoiceNo: no, status: 'same' });
+          continue;
+        }
+        if (r.adj) throw new DomainError('INVOICE_LOCKED', `Phiếu đã ghi hóa đơn điều chỉnh ${r.adj}.`, 403);
+        await db.transaction(async (tx) => {
+          await tx.insert(einvoiceAdjustments).values({ docId: r.id, branchId: p.branchId, invoiceNo: no, createdBy: p.actor });
+          await audit(tx, { actor: p.actor, action: 'invoice', entity: 'einvoice_adjustments', entityId: r.id, after: { invoiceNo: no } });
+        });
         out.push({ ref, invoiceNo: no, status: 'linked' });
       } else if (o) {
         if (o.invoiceNo === no) {

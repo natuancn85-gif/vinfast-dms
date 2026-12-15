@@ -1515,3 +1515,28 @@ async function voucherCategory(q: Q, branchId: string, direction: 'in' | 'out', 
   const [c] = await q.select().from(cashCategories).where(and(eq(cashCategories.companyId, companyId), eq(cashCategories.direction, d.direction), eq(cashCategories.name, d.name)));
   return c!;
 }
+
+/**
+ * W51 vòng 4 (tiêu chí 1.25, NĐ 13/2023): xóa thông tin cá nhân khi khách yêu cầu.
+ * Giữ dòng khách và mã KH (chứng từ, công nợ, bảo hành vẫn trỏ được: Luật Kế toán giữ chứng từ 10 năm),
+ * xóa SĐT, CCCD, ngày sinh, giới tính, email, địa chỉ, Facebook, ghi chú; tên thay bằng "Khách đã xóa thông tin".
+ * Tổ chức (có mã số thuế) giữ tên + MST vì cần cho hóa đơn. Nhật ký chỉ ghi các ô đã xóa và lý do, không ghi giá trị cũ.
+ */
+export async function anonymizeCustomer(db: Db, branchId: string, id: string, reason: string, actor: string) {
+  if (reason.trim().length < 5) throw new DomainError('REASON_REQUIRED', 'Ghi lý do xóa thông tin (ví dụ: khách yêu cầu ngày …).');
+  return db.transaction(async (tx) => {
+    const [old] = await tx.select().from(customers).where(eq(customers.id, id)).for('update');
+    if (!old || old.companyId !== (await companyOf(tx, branchId))) throw new DomainError('NOT_FOUND', 'Không tìm thấy khách.', 404);
+    const org = old.customerType === 'Tổ chức' && !!old.taxCode;
+    const set = {
+      name: org ? old.name : `Khách đã xóa thông tin (${old.code ?? 'không mã'})`,
+      phone: null, subPhone: null, idNo: null, birthDate: null, gender: null, email: null,
+      address: null, province: null, ward: null, area: null, facebook: null, note: null,
+      ...(org ? {} : { taxCode: null, companyName: null }),
+    };
+    await tx.update(customers).set(set).where(eq(customers.id, id));
+    const cleared = Object.keys(set).filter((k) => (old as Record<string, unknown>)[k] != null && k !== 'name');
+    await audit(tx, { actor, action: 'anonymize', entity: 'customers', entityId: id, after: { cleared, reason: reason.trim() } });
+    return { id, cleared };
+  });
+}

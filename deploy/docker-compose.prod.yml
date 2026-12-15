@@ -2,7 +2,7 @@
 # Chạy: cd deploy && cp .env.prod.example .env && (sửa mật khẩu, khóa) && docker compose -f docker-compose.prod.yml up -d --build
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
     environment:
       POSTGRES_USER: vin
@@ -12,7 +12,7 @@ services:
     healthcheck: { test: ["CMD", "pg_isready", "-U", "vin"], interval: 10s, retries: 10 }
     # Không mở cổng CSDL ra mạng cửa hàng.
   api:
-    build: { context: .., dockerfile: deploy/Dockerfile }
+    build: { context: .., dockerfile: deploy/Dockerfile, args: { APP_VERSION: "${APP_VERSION:-dev}" } }
     restart: unless-stopped
     depends_on: { postgres: { condition: service_healthy } }
     environment:
@@ -29,11 +29,19 @@ services:
       REQUIRE_2FA: ${REQUIRE_2FA:-1}
       # W51: bỏ máy không thao tác quá số phút này thì phải đăng nhập lại (mặc định 120). Phiên dài nhất 12 giờ.
       SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-120}
+      # W51 vòng 4: khóa mã hóa CCCD (trống = dùng AUTH_SECRET; đặt một lần, không đổi), giới hạn tần suất, tự đối soát, dọn phiên, nhật ký JSON.
+      DATA_KEY: ${DATA_KEY:-}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-600}
+      SELF_CHECK_HOURS: ${SELF_CHECK_HOURS:-6}
+      HOUSEKEEPING_HOURS: ${HOUSEKEEPING_HOURS:-24}
+      TRUSTED_DEVICE_DAYS: ${TRUSTED_DEVICE_DAYS:-90}
+      LOG_REQUESTS: ${LOG_REQUESTS:-1}
+      APP_VERSION: ${APP_VERSION:-dev}
       PORT: 3100
     ports: ["${API_BIND:-127.0.0.1}:3100:3100"]
   web:
     # Giao diện web + cổng vào /api (W1). Mở trình duyệt: http://<IP máy chủ> hoặc tên miền trong SITE_ADDRESS.
-    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP_VERSION: "${APP_VERSION:-dev}" } }
     restart: unless-stopped
     depends_on: [api]
     environment:

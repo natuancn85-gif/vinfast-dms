@@ -1,0 +1,9 @@
+# W51 vòng 4 (tiêu chí 1.22): quét lộ bí mật mỗi PR (CI). Dùng bộ luật mặc định của gitleaks.
+# Bỏ qua mật khẩu giả trong test (luôn bắt đầu bằng "matkhau" / "tam-gia"), không bỏ qua cả thư mục test.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Mật khẩu giả trong test"
+regexTarget = "secret"
+regexes = ['''^(matkhau|tam-gia)[-a-z0-9]*$''']
