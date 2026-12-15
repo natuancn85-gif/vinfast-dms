@@ -57,6 +57,6 @@ if wait_ok; then
   echo "Xong. Bản trước: ${cur:0:7} (lùi: deploy/scripts/cap-nhat.sh --lui)"
 else
   echo "Bản mới không lên được, tự quay về ${cur:0:7} ..."
-  switch_to "$cur" && wait_ok && echo "Đã quay về bản cũ, phần mềm chạy bình thường. Báo người kỹ thuật xem log: $([ -n "$KHONG_DOCKER" ] && echo "~/vin-dms-log/vin-dms-api.log" || echo "docker compose logs api")" || echo "Quay về vẫn lỗi: gọi người kỹ thuật."
+  switch_to "$cur" && wait_ok && echo "Đã quay về bản cũ, phần mềm chạy bình thường. Báo người kỹ thuật xem log: $([ -n "$KHONG_DOCKER" ] && echo "$(sed -n 's/^LOG_DIR=//p' "$deploy/.env" | head -1)/vin-dms-api.log" || echo "docker compose logs api")" || echo "Quay về vẫn lỗi: gọi người kỹ thuật."
   exit 1
 fi

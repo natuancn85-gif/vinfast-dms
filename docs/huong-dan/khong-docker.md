@@ -21,7 +21,8 @@ App khác trùng cổng 3100 / 8080 thì đổi `API_PORT`, `WEB_PORT` khi chạ
 Làm bằng **tài khoản quản trị máy** (tài khoản đã cài Homebrew).
 
 1. Cài công cụ (một lần cho cả máy):
-   `brew install postgresql@16 node@22 pnpm caddy rclone age` rồi `brew services start postgresql@16`.
+   `brew install postgresql@16 node@22 pnpm caddy rclone age cloudflared` rồi `sudo brew services start --sudo-service-user="$(whoami)" postgresql@16`
+   (có `sudo`: PostgreSQL chạy từ lúc máy khởi động; không `sudo` thì chỉ chạy khi tài khoản quản trị đăng nhập).
 2. (Nên làm) tạo người dùng macOS riêng cho app: Cài đặt hệ thống → Người dùng & Nhóm → Thêm người dùng, loại **Chuẩn**, tên tài khoản `vindms`.
 3. Lấy mã vào thư mục app. Có người dùng riêng:
    `sudo -u vindms -H sh -c 'mkdir -p ~/apps/vin-dms && git clone <địa chỉ kho> ~/apps/vin-dms/ma'`
@@ -29,13 +30,14 @@ Làm bằng **tài khoản quản trị máy** (tài khoản đã cài Homebrew)
 4. Chạy cài đặt (hỏi mật khẩu sudo nếu app có người dùng riêng):
    `/Users/vindms/apps/vin-dms/ma/deploy/khong-docker/cai-dat.sh`
    Script tự: tạo `.env` với mật khẩu và khóa ngẫu nhiên, tạo người dùng + CSDL, cài thư viện, dựng mã, nạp hai dịch vụ, chờ phần mềm lên. Chạy lại được, không ghi đè `.env`.
+   Script cũng **siết `pg_hba.conf`**: Homebrew tạo PostgreSQL kiểu `trust` (mọi người dùng macOS vào mọi CSDL không cần mật khẩu). Sau khi siết: qua socket chỉ vào bằng đúng tên mình (`peer`), qua 127.0.0.1 phải có mật khẩu. Bản cũ giữ cạnh file (`pg_hba.conf.truoc-vin-dms-*`); không muốn siết thì chạy với `GIU_PG_HBA=1`.
    **Nạp lại dữ liệu từ máy cũ**: sau bước này sửa `AUTH_SECRET`, `DATA_KEY` trong `.env` cho đúng bằng máy cũ, rồi phục hồi bản sao lưu (mục 4).
-5. Cloudflare Tunnel: trỏ tên miền con vào `http://127.0.0.1:8080`.
+5. Cloudflare Tunnel: trỏ tên miền con vào `http://127.0.0.1:8080` (mẫu nhiều tên miền con: `deploy/khong-docker/cloudflared/config.example.yml`). Web công ty tĩnh: `deploy/web-cong-ty/cai-dat.sh` (127.0.0.1:8090).
 6. Tạo công ty, chi nhánh, tài khoản (người dùng tự gõ mật khẩu tạm), thêm `sudo -u vindms -H` phía trước nếu app có người dùng riêng:
    `deploy/khong-docker/chay-lenh.sh cua-hang <MST> "<Tên công ty>" "N64703:Hòa Bình:co-xuong"` và `deploy/khong-docker/chay-lenh.sh nguoi-dung`.
 7. Đặt lịch: `deploy/scripts/dat-lich.sh` (mục 3).
 
-Máy: đặt múi giờ Việt Nam, tắt ngủ, bật "khởi động lại sau mất điện". Dùng chung tài khoản của anh thì dịch vụ chỉ chạy khi tài khoản đó đăng nhập: bật tự đăng nhập. App có người dùng riêng thì dịch vụ bật ngay khi máy khởi động.
+Máy: đặt múi giờ Việt Nam, tắt ngủ, bật "khởi động lại sau mất điện". FileVault bật thì sau mất điện máy chờ gõ mật khẩu, dịch vụ chưa chạy. Các bước tối 15/12: [cai-mac-mini-toi-nay.md](cai-mac-mini-toi-nay.md). Dùng chung tài khoản của anh thì dịch vụ chỉ chạy khi tài khoản đó đăng nhập: bật tự đăng nhập. App có người dùng riêng thì dịch vụ bật ngay khi máy khởi động.
 
 ## 3. Sao lưu
 

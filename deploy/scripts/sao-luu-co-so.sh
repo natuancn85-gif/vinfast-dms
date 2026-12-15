@@ -21,6 +21,8 @@ if [ -n "${PG_CONTAINER:-}" ]; then
 else
   # Chạy không Docker: người dùng vin (có quyền REPLICATION, cai-dat.sh cấp) với mật khẩu trong .env.
   export PGPASSWORD="${PGPASSWORD:-${POSTGRES_PASSWORD:-}}"
+  # Qua 127.0.0.1 bằng mật khẩu (cai-dat.sh siết pg_hba: qua socket chỉ vào được bằng đúng tên người dùng macOS).
+  export PGHOST="${PGHOST:-127.0.0.1}"
   mkdir -p "$BACKUP_DIR/wal"
   "${PG_BIN:?Thiếu PG_CONTAINER hoặc PG_BIN}/pg_basebackup" -U "${PGUSER:-vin}" -D "$dest" -Ft -z -X stream -c fast -l "vin-dms $stamp"
 fi

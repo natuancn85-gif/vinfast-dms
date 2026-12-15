@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Web công ty (Caddy, trang tĩnh). cai-dat.sh thay __USER__, __CADDY__, __HOME__, __PORT__ rồi nạp vào /Library/LaunchDaemons:
+     chạy từ lúc máy khởi động, không cần ai đăng nhập. Chết thì launchd bật lại sau 10 giây. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>vn.web-cong-ty</string>
+	<key>UserName</key><string>__USER__</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__CADDY__</string>
+		<string>run</string>
+		<string>--config</string>
+		<string>__HOME__/Caddyfile</string>
+		<string>--adapter</string>
+		<string>caddyfile</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>WEB_CTY_ROOT</key><string>__HOME__/site</string>
+		<key>WEB_CTY_PORT</key><string>__PORT__</string>
+	</dict>
+	<key>WorkingDirectory</key><string>__HOME__</string>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>10</integer>
+	<key>StandardOutPath</key><string>__HOME__/logs/web-cong-ty.log</string>
+	<key>StandardErrorPath</key><string>__HOME__/logs/web-cong-ty.log</string>
+</dict>
+</plist>
