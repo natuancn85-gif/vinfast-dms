@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Query, Req } from '@nestjs/common';
+import { Controller, Get, Inject, Param, Query, Req } from '@nestjs/common';
 import type { Db } from '@vin/db';
 import { hasPermission, vnDay } from '@vin/shared';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
@@ -9,6 +9,7 @@ import { DB } from '../../../db.provider.js';
 import { dailyReport } from '../services/daily.service.js';
 import { morningBrief } from '../services/morning.service.js';
 import { invoiceSellers, listInvoices, type InvoiceQuery } from '../services/invoices.service.js';
+import { PRINT_KINDS, printInvoice, type PrintKind } from '../services/print.service.js';
 
 @Controller('reports')
 export class ReportsController {
@@ -85,6 +86,16 @@ export class ReportsController {
       phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone'),
     };
     return listInvoices(this.db, p);
+  }
+
+  /** GET /api/v1/reports/invoices/:kind/:id/print — W51: số liệu bản in hóa đơn (58 mm, 80 mm, A5, A4), lấy từ chứng từ đã lưu. */
+  @Get('invoices/:kind/:id/print')
+  @Can('invoice.view')
+  async print(@Req() req: { branchId: string; user: CurrentUser }, @Param('kind') kind: string, @Param('id') id: string) {
+    if (!PRINT_KINDS.includes(kind as PrintKind) || !/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError('INVOICE_NOT_FOUND', 'Không tìm thấy hóa đơn.', 404);
+    const mineOnly = (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? undefined : req.user.id;
+    const phoneOk = await this.auth.can(req.user.id, req.branchId, 'customer.phone');
+    return printInvoice(this.db, { branchId: req.branchId, kind: kind as PrintKind, id, mineOnly, phoneOk });
   }
 
   @Get('invoices/sellers')

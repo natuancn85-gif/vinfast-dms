@@ -18,6 +18,7 @@ import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Selec
 import { api, ApiError } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty, maskPhone } from '../lib/format';
 import { currentPath, Link, navigate } from '../lib/router';
+import { PrintLink } from './PrintInvoice';
 import { useSession } from '../lib/session';
 import { ModeSwitch } from '../components/ModeSwitch';
 import { useApi } from '../lib/use-api';
@@ -612,6 +613,7 @@ export function NewVehicleSale() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [lastSale, setLastSale] = useState<string | null>(null);
 
   const all = cars.data ?? [];
   const stockOf = (code: string) => (stock.data ?? []).filter((x) => x.productCode === code);
@@ -827,7 +829,8 @@ export function NewVehicleSale() {
         const d = own + extra;
         return { productCode: r.item.productCode, qty: r.qty, ...(d > 0n ? { discount: d.toString() } : {}) };
       });
-      await api('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, sellerId: seller || undefined, approvalId }, idempotencyKey: key });
+      const sold = await api<{ sale?: { id: string } }>('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, sellerId: seller || undefined, approvalId }, idempotencyKey: key });
+      setLastSale(sold?.sale?.id ?? null);
       if (draftId) dropDraft(draftId);
       reset();
       setDone(`Đã bán đồ ${fmtMoney(total.toString())} cho ${c?.name ?? 'khách lẻ'}. Xem ở mục Hóa đơn.`);
@@ -913,7 +916,11 @@ export function NewVehicleSale() {
       }
     >
       <ErrorBox error={err} />
-      {done && <Notice tone="ok">{done}</Notice>}
+      {done && (
+        <Notice tone="ok">
+          {done} {lastSale && <PrintLink kind="goods" id={lastSale} />}
+        </Notice>
+      )}
       <AskApproval error={err} onApproved={(id) => void submit(id)} />
       {drafts.length > 0 && step === 'pick' && (
         <button type="button" className="drafts-chip" onClick={() => setDraftsOpen(true)}>
@@ -1485,7 +1492,7 @@ export function VehicleSaleDetail({ id }: { id: string }) {
   if (!s) return <Page title="Đơn bán xe">{r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading />}</Page>;
   const open = s.status === 'ordered' || s.status === 'vin_matched';
   return (
-    <Page title={`Đơn xe: ${s.customerName}`} actions={<Link to="/sales/vehicles">← Danh sách</Link>}>
+    <Page title={`Đơn xe: ${s.customerName}`} actions={<><PrintLink kind="vehicle" id={s.id} /> <Link to="/sales/vehicles">← Danh sách</Link></>}>
       {ok && <Notice tone="ok">{ok}</Notice>}
       <ErrorBox error={err} />
       <div className="card stack">

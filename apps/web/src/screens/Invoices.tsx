@@ -6,7 +6,7 @@
  * Bố cục theo màn Hóa đơn KiotViet / kiot-dvnn: cột lọc bên trái (thời gian, loại, trạng thái, hình thức trả, tài khoản nhận,
  * người bán), ô tìm chung + tìm nâng cao (mã hóa đơn, khách, hàng, số khung / biển số, mã giao dịch), dòng tổng, bảng hóa đơn.
  */
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { Printer, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { FilterPane } from '../components/ListKit';
 import { hasPermission } from '@vin/shared';
@@ -481,6 +481,9 @@ export function Invoices() {
                             {x.returnNos ? `Trả hàng: ${x.returnNos}. ` : ''}
                             {x.bankRefs ? `Mã giao dịch: ${x.bankRefs}${x.accounts ? ` · vào ${x.accounts}` : ''}.` : ''}
                           </p>
+                          <Button kind="secondary" onClick={() => navigate(`/print/goods/${x.id}`)}>
+                            <Printer size={16} aria-hidden /> In hóa đơn
+                          </Button>
                         </td>
                       </tr>
                     ),

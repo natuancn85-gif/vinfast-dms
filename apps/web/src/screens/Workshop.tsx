@@ -16,6 +16,7 @@ import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Selec
 import { api } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { Link, navigate } from '../lib/router';
+import { PrintLink } from './PrintInvoice';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
 import { useWarehouses, whLabel } from '../lib/warehouses';
@@ -646,7 +647,7 @@ export function RepairOrder({ id }: { id: string }) {
   const closeRo = (approvalId?: string) => run('Đã đóng lệnh, thu tiền vào ca.', () => api(`/workshop/repair-orders/${ro.id}/close`, { body: { payments: pays, approvalId }, idempotencyKey: closeKey }));
 
   return (
-    <Page title={`Lệnh ${ro.roNo}`} actions={<Link to="/workshop">← Danh sách</Link>}>
+    <Page title={`Lệnh ${ro.roNo}`} actions={<><PrintLink kind="workshop" id={ro.id} /> <Link to="/workshop">← Danh sách</Link></>}>
       {ok && <Notice tone="ok">{ok}</Notice>}
       <ErrorBox error={err} />
       <AskApproval error={err} onApproved={(id) => void closeRo(id)} />

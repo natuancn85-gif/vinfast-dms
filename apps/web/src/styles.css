@@ -943,3 +943,31 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .sale-pay .bank-row { padding: 0; border-radius: 0; background: none; }
   .sale-pay .vietqr { padding: 0; background: none; }
 }
+
+/* ===== W51: in hóa đơn 58 mm, 80 mm, A5, A4 (tiêu chí 5.6) ===== */
+.print-bar { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; margin-bottom: var(--s-4); }
+.receipt { background: #fff; color: #000; margin: 0 auto; padding: var(--s-3); font-size: 12px; line-height: 1.35; box-shadow: 0 0 0 1px var(--separator); }
+.receipt--58 { width: 54mm; font-size: 10px; }
+.receipt--80 { width: 76mm; font-size: 11px; }
+.receipt--A5 { width: 128mm; }
+.receipt--A4 { width: 190mm; font-size: 13px; }
+.receipt__head { text-align: center; }
+.receipt__title { text-align: center; font-size: 1.3em; margin: var(--s-2) 0; }
+.receipt__void { text-align: center; font-weight: 700; color: var(--negative); }
+.receipt__meta { margin-bottom: var(--s-2); }
+.receipt__lines { width: 100%; border-collapse: collapse; }
+.receipt__lines th, .receipt__lines td { padding: 2px 0; border-bottom: 1px dashed #999; vertical-align: top; text-align: left; }
+.receipt__lines .num { text-align: right; padding-left: 4px; white-space: nowrap; }
+.receipt__sub { color: #444; font-size: 0.9em; }
+.receipt__sum { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--s-2); margin: var(--s-2) 0; }
+.receipt__sum span { display: contents; }
+.receipt__sum dd { margin: 0; text-align: right; white-space: nowrap; }
+.receipt__total { font-weight: 700; font-size: 1.15em; }
+.receipt__vat { color: #444; }
+.receipt__thanks, .receipt__note { text-align: center; margin-top: var(--s-2); }
+@media print {
+  body * { visibility: hidden; }
+  .receipt, .receipt * { visibility: visible; }
+  .receipt { position: absolute; left: 0; top: 0; box-shadow: none; padding: 0; }
+  .no-print { display: none !important; }
+}
