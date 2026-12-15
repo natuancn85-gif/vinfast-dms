@@ -6,7 +6,7 @@ import { Lock } from 'lucide-react';
 import { accessHoursText, ACTION_COLS, ALL, cardKeys, dependentsOf, effectivePermissions, isPermission, OWNER_ONLY_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_TREE, PERMISSIONS, permLabel, withRequires, type PermCard, type PermGroup, type Permission } from '@vin/shared';
 import { Fragment, useMemo, useState } from 'react';
 import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, matchText, usePager } from '../components/ListKit';
-import { Button, ErrorBox, Field, Input, Loading, Notice, Page } from '../components/ui';
+import { Button, ErrorBox, Input, Loading, Notice, Page } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { Link } from '../lib/router';
@@ -244,7 +244,7 @@ function StaffDetail({ s, meta, roles, onDone, onEdit }: { s: Staff; meta: Meta;
           <Button kind={s.active ? 'danger' : 'secondary'} busy={busy} onClick={() => run(() => api(`/staff/users/${s.id}/active`, { body: { active: !s.active } }), s.active ? 'Đã khóa tài khoản: nhân viên không đăng nhập được nữa.' : 'Đã mở lại tài khoản.')}>
             {s.active ? 'Khóa tài khoản (nghỉ việc)' : 'Mở lại tài khoản'}
           </Button>
-          <Input aria-label="Mật khẩu tạm mới" type="password" autoComplete="new-password" placeholder="Mật khẩu tạm mới (ít nhất 8 ký tự)" value={pw} onChange={(e) => setPw(e.target.value)} style={{ maxWidth: 280 }} />
+          <Input aria-label="Mật khẩu tạm mới" type="password" autoComplete="new-password" placeholder="Mật khẩu tạm mới (ít nhất 10 ký tự)" value={pw} onChange={(e) => setPw(e.target.value)} style={{ maxWidth: 280 }} />
           <Button kind="secondary" busy={busy} disabled={pw.length < 8} onClick={() => run(() => api(`/staff/users/${s.id}/password`, { body: { tempPassword: pw } }).then(() => setPw('')), 'Đã đặt mật khẩu tạm: nhân viên phải đổi khi đăng nhập.')}>
             Đặt mật khẩu tạm
           </Button>
@@ -457,7 +457,7 @@ const emptyProfile = (p?: Partial<Record<keyof Profile, string | null>>): Profil
 });
 const profileBody = (p: Profile) => ({ phone: p.phone.trim(), email: p.email.trim(), birthDate: p.birthDate, gender: p.gender as 'male' | 'female' | '', address: p.address.trim(), title: p.title.trim(), startDate: p.startDate, note: p.note.trim() });
 const phoneOk = (x: string) => !x.trim() || /^(\+?84|0)\d{9,10}$/.test(x.replace(/\s/g, ''));
-const emailOk = (x: string) => !x.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.trim());
+const emailOk = (x: string) => !x.trim() || /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(x.trim());
 
 /** Ô hồ sơ nhân viên (dùng cho Thêm mới và Sửa). */
 function ProfileFields({ p, set }: { p: Profile; set: (p: Profile) => void }) {
@@ -575,7 +575,7 @@ function NewStaff({ meta, roles, onDone, onClose }: { meta: Meta; roles: Role[];
             </KvRow>
           </KvCol>
           <KvCol>
-            <KvRow req label="Mật khẩu tạm" hint="Ít nhất 8 ký tự">
+            <KvRow req label="Mật khẩu tạm" hint="Ít nhất 10 ký tự, không dùng mật khẩu phổ biến">
               <Input aria-label="Mật khẩu tạm" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
             </KvRow>
             <KvRow req label="Gõ lại mật khẩu" hint={pw2 && pw !== pw2 ? <span className="warn-text">Hai lần gõ chưa giống nhau</span> : undefined}>

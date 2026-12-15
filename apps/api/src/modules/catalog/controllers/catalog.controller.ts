@@ -1,11 +1,12 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import type { Db } from '@vin/db';
-import { BRANCH_MEMBER, bulkPriceDto, createItemDto, ITEM_KINDS, setPriceDto, updateItemDto, type ItemKind } from '@vin/shared';
+import { BRANCH_MEMBER, bulkPriceDto, createItemDto, ITEM_KINDS, itemUnitsDto, setPriceDto, updateItemDto, type ItemKind } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
+import { setItemUnits } from '../services/units.service.js';
 import { bulkSetPrices, createItem, lookupItem, priceHistory, searchItems, setPrice, updateItem } from '../services/catalog.service.js';
 
 type Req = { user: CurrentUser; branchId: string };
@@ -19,6 +20,7 @@ export class CatalogController {
   ) {}
 
   /** GET /api/v1/catalog/items?q=&kind=&all=1&limit= — tìm theo mã, tên, mã vạch; kèm giá bán lẻ hiện tại. */
+  // eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   @Get()
   @Can(BRANCH_MEMBER)
   async list(@Req() req: Req, @Query('q') q?: string, @Query('kind') kind?: string, @Query('all') all?: string, @Query('limit') limit?: string, @Query('gift') gift?: string, @Query('kinds') kinds?: string, @Query('onHand') onHand?: string, @Query('priceBookId') priceBookId?: string) {
@@ -69,6 +71,13 @@ export class CatalogController {
   @Can('product.update')
   update(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return updateItem(this.db, req.branchId, id, parseBody(updateItemDto, body), req.user.username, new Date(), req.user.id);
+  }
+
+  /** POST /api/v1/catalog/items/:id/units — W51: đặt đơn vị quy đổi (hộp, thùng…) của mã hàng. */
+  @Post(':id/units')
+  @Can('product.update')
+  units(@Req() req: { branchId: string; user: CurrentUser }, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return setItemUnits(this.db, { branchId: req.branchId, itemId: id, units: parseBody(itemUnitsDto, body).units, actor: req.user.username });
   }
 
   /** GET /api/v1/catalog/items/:id/prices — lịch sử giá. */

@@ -206,7 +206,10 @@ describe.skipIf(!TEST_DB_URL)('T05: nhận hàng theo đơn giao hàng', () => {
     const again = await call('thukhogia', 'POST', '/receiving/vehicles', { warehouseId: wh['N64703:main'], vehicles: [{ vin }] }, randomUUID());
     expect(again.status).toBe(201);
     // Xe đã chuyển sang kho khác → không hủy phiếu nhập được.
+    // Giả lập dữ liệu lệch (sổ kho chỉ ghi thêm từ W51: tắt tạm trigger để dựng tình huống).
+    await pool.query(`alter table stock_ledger disable trigger stock_ledger_no_update_delete`);
     await pool.query(`update stock_ledger set warehouse_id = $1 where serial = $2 and doc_id = $3`, [wh['N64703:showroom'] ?? wh['N64703:gift'], vin, again.body.receipt.docId]);
+    await pool.query(`alter table stock_ledger enable trigger stock_ledger_no_update_delete`);
     expect((await call('chugia', 'POST', `/receiving/receipts/${again.body.receipt.id}/cancel`, { reason: 'thử hủy' }, randomUUID())).body.code).toBe('RECEIPT_GOODS_MOVED');
   });
 

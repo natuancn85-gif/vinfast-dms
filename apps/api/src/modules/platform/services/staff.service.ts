@@ -10,12 +10,13 @@
  *  7. Chỉ sửa vai trò ở chi nhánh mình có quyền quản lý người dùng; vai trò ở chi nhánh khác giữ nguyên.
  *  8. Mọi thay đổi ghi nhật ký (trước, sau).
  */
+import { securityAlert } from './security-alerts.js';
 import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
-import { branchPermissions, branches, roles, staffProfiles, userBranchRoles, userSessions, users, type Db, type Tx } from '@vin/db';
+import { branchPermissions, branches, roles, staffProfiles, userBranchRoles, trustedDevices, userSessions, users, type Db, type Tx } from '@vin/db';
 import { ALL, beyondActor, DEFAULT_ROLES, effectivePermissions, hasPermission, isLegacyPermission, isPermission, withRequires, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit, snapshot } from './audit.service.js';
-import { hashPassword, MIN_PASSWORD_LENGTH } from './password.js';
+import { hashPassword, passwordProblem } from './password.js';
 
 type Q = Db | Tx;
 export interface Actor {
@@ -248,7 +249,8 @@ export async function updateStaffProfile(db: Db, a: Actor, userId: string, p: St
 }
 
 export async function createStaff(db: Db, a: Actor, dto: { username: string; fullName: string; tempPassword: string; roles: Assign[]; profile?: StaffProfileIn }) {
-  if (dto.tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
+  const bad = passwordProblem(dto.tempPassword, dto.username);
+  if (bad) throw new DomainError('PASSWORD_WEAK', bad);
   return db.transaction(async (tx) => {
     const ctx = await actorCtx(tx, a, 'user.create');
     const want = dedupe(dto.roles);
@@ -309,6 +311,7 @@ export async function setStaffRoles(db: Db, a: Actor, userId: string, dto: { rol
     await tx.delete(userBranchRoles).where(and(eq(userBranchRoles.userId, u.id), inArray(userBranchRoles.branchId, ctx.scope)));
     for (const x of want) await tx.insert(userBranchRoles).values({ userId: u.id, branchId: x.branchId, roleId: x.roleId, extraPermissions: x.extra ?? [] });
     await assertOwnersLeft(tx, ctx.scope);
+    await securityAlert(tx, { code: 'SEC_ROLE_CHANGED', userId: u.id, refId: `staff|${u.id}|${Date.now()}`, message: `${a.username} đổi vai trò / quyền của ${u.username}.` });
     await audit(tx, { actor: a.username, action: 'staff_roles', entity: 'users', entityId: u.id, before: { roles: before }, after: { roles: [...keepOutside, ...want] } });
     return { ok: true };
   });
@@ -330,11 +333,13 @@ export async function setStaffActive(db: Db, a: Actor, userId: string, active: b
 
 /** Đặt mật khẩu tạm mới (người quản lý tự gõ, nhân viên phải đổi khi đăng nhập). Máy đang đăng nhập bằng mật khẩu cũ bị đăng xuất. */
 export async function resetStaffPassword(db: Db, a: Actor, userId: string, tempPassword: string) {
-  if (tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
+  const bad = passwordProblem(tempPassword);
+  if (bad) throw new DomainError('PASSWORD_WEAK', bad);
   return db.transaction(async (tx) => {
     const ctx = await actorCtx(tx, a, 'user.update');
     const { u } = await targetOf(tx, ctx, a, userId, true);
-    await tx.update(users).set({ passwordHash: await hashPassword(tempPassword), mustChangePassword: true }).where(eq(users.id, u.id));
+    // W51: đặt lại mật khẩu (mất điện thoại, quên mật khẩu) cũng xóa xác thực 2 bước: người đó bật lại khi đăng nhập.
+    await tx.update(users).set({ passwordHash: await hashPassword(tempPassword), mustChangePassword: true, totpSecret: null, totpEnabledAt: null, totpLastStep: null }).where(eq(users.id, u.id));
     await revokeAll(tx, u.id, `đặt mật khẩu tạm (${a.username})`);
     await audit(tx, { actor: a.username, action: 'staff_password_reset', entity: 'users', entityId: u.id });
     return { ok: true };
@@ -406,6 +411,8 @@ export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: 
     if (dup) throw new DomainError('ROLE_NAME_TAKEN', `Đã có vai trò «${dto.name}».`, 409);
     const description = dto.description === undefined ? r.description : dto.description || null;
     await tx.update(roles).set({ name: dto.name, description, permissions: perms }).where(eq(roles.id, r.id));
+    if ([...r.permissions].sort().join() !== [...perms].sort().join())
+      await securityAlert(tx, { code: 'SEC_ROLE_CHANGED', refId: `role|${r.id}|${Date.now()}`, message: `${a.username} sửa quyền của vai trò «${dto.name}».` });
     await audit(tx, { actor: a.username, action: 'role_update', entity: 'roles', entityId: r.id, before: { name: r.name, description: r.description, permissions: r.permissions }, after: { name: dto.name, description, permissions: perms } });
     return { ok: true };
   });
@@ -450,6 +457,8 @@ export async function branchStaff(q: Q, branchId: string, withUsername = false) 
 
 async function revokeAll(tx: Tx, userId: string, by: string) {
   await tx.update(userSessions).set({ revokedAt: new Date(), revokedBy: by }).where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)));
+  // W51: máy đã ghi nhớ (đăng nhập PIN) cũng hết hiệu lực.
+  await tx.update(trustedDevices).set({ revokedAt: new Date(), revokedBy: by }).where(and(eq(trustedDevices.userId, userId), isNull(trustedDevices.revokedAt)));
 }
 
 /** Cờ dữ liệu (xem giao dịch / khách của nhân viên khác) và khung giờ được đăng nhập. Ghi lịch sử trước, sau. */
@@ -488,6 +497,15 @@ export async function revokeStaffSessions(db: Db, a: Actor, userId: string, sess
     }
     const where = and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt), sessionId ? eq(userSessions.id, sessionId) : undefined);
     const done = await tx.update(userSessions).set({ revokedAt: new Date(), revokedBy: a.username }).where(where).returning({ id: userSessions.id });
+    // W51: "đăng xuất mọi thiết bị" bỏ luôn ghi nhớ PIN; đăng xuất một phiên PIN thì bỏ ghi nhớ máy đó.
+    const devs = sessionId
+      ? (await tx.select({ d: userSessions.deviceId }).from(userSessions).where(eq(userSessions.id, sessionId))).map((r) => r.d).filter((d): d is string => !!d)
+      : null;
+    if (!sessionId || devs?.length)
+      await tx
+        .update(trustedDevices)
+        .set({ revokedAt: new Date(), revokedBy: a.username })
+        .where(and(eq(trustedDevices.userId, userId), isNull(trustedDevices.revokedAt), devs ? inArray(trustedDevices.id, devs) : undefined));
     if (sessionId && !done.length) throw new DomainError('NOT_FOUND', 'Thiết bị này đã đăng xuất rồi.', 404);
     await audit(tx, { actor: a.username, action: 'staff_sessions_revoke', entity: 'users', entityId: userId, after: { sessions: done.map((d) => d.id) } });
     return { ok: true, count: done.length };

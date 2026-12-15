@@ -10,6 +10,14 @@ afterEach(() => {
 });
 
 describe('api', () => {
+  it('W51 vòng 5 (tiêu chí 1.20): token chỉ ở bộ nhớ trang, không ghi localStorage / sessionStorage', () => {
+    store.token = 'bi-mat';
+    expect(store.token).toBe('bi-mat');
+    expect(JSON.stringify({ ...localStorage })).not.toContain('bi-mat');
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain('bi-mat');
+    store.token = null;
+  });
+
   it('gắn token, chi nhánh, Idempotency-Key; trả JSON', async () => {
     store.token = 'tk';
     store.branchId = 'b1';

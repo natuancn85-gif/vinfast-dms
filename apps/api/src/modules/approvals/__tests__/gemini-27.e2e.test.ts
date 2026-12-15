@@ -79,7 +79,6 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 12', () => {
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
-  const acct = async (a: string) => (await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = $1`, [a])).rows[0].s as string;
 
   it('1. Chốt khách web với đơn xe: tự gắn khách của đơn (không cần bấm chuyển thành khách)', async () => {
     const company = (await pool.query(`select company_id from branches where id = $1`, [env.hb.branchId])).rows[0].company_id;

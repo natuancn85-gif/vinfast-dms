@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm';
 import { boolean, index, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, created, money, ts, warehouses } from './core.js';
 import { documents, users } from './ledger.js';
+import { suppliers } from './partners.js';
 
 export const receiptKind = pgEnum('receipt_kind', ['do_vehicle', 'do_parts', 'manual']);
 
@@ -24,7 +25,7 @@ export const receipts = pgTable(
     /** Hàng ngoài: tên nhà cung cấp. */
     supplier: text('supplier'),
     /** W39: nhà cung cấp trong danh mục (công nợ NCC ghi theo `supplier:<id>`). */
-    supplierId: uuid('supplier_id'),
+    supplierId: uuid('supplier_id').references(() => suppliers.id),
     note: text('note'),
     createdBy: uuid('created_by').references(() => users.id),
     createdAt: created(),

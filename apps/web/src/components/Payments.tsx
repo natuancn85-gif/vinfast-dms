@@ -14,13 +14,9 @@ export interface PayRow {
   bankAccountId?: string;
 }
 
-export interface BankAccount {
-  id: string;
-  bankName: string;
-  accountNo: string;
-  accountName: string;
-  isDefault: boolean;
-}
+import type { BankAccount } from '../lib/vietqr';
+
+export type { BankAccount };
 
 /** W26: tài khoản ngân hàng dùng được ở chi nhánh đang chọn (mặc định lên đầu). */
 export function useBankAccounts() {
@@ -46,7 +42,7 @@ export const pastedMoney = (s: string) => onlyDigits(s.trim().replace(/[.,]\d{1,
 /** Gắn vào ô tiền gõ tay khác (giá nhập, giá bán): dán số có phần lẻ thì bỏ phần lẻ. */
 export const moneyPaste = (set: (v: string) => void) => (e: { clipboardData: DataTransfer; preventDefault: () => void }) => {
   const t = e.clipboardData.getData('text');
-  if (/[.,]\d{1,2}\s*(?:đ|₫|vnd)?\s*$/i.test(t.trim())) {
+  if (/[.,]\d{1,2}\s*(?:đ|₫|vnd)?$/i.test(t.trim())) {
     e.preventDefault();
     set(pastedMoney(t));
   }

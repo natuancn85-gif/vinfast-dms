@@ -161,6 +161,7 @@ function Companies({ onClose }: { onClose: () => void }) {
 }
 
 /** Ghi một lần đơn vị trả góp chuyển tiền: chọn đơn vị, số tiền, mã giao dịch (trên tin nhắn ngân hàng), tick các xe và số tiền từng xe. */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 function ReceiptForm({ companies, preset, onDone }: { companies: Summary[]; preset: string; onDone: (msg?: string) => void }) {
   const accounts = useBankAccounts();
   const [fc, setFc] = useState(preset || (companies.length === 1 ? companies[0]!.id : ''));
@@ -363,6 +364,7 @@ function CancelReceipt({ r, onDone }: { r: Receipt; onDone: (msg?: string) => vo
   );
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function Installments() {
   const { can } = useSession();
   const sum = useApi<Summary[]>('/finance/summary');

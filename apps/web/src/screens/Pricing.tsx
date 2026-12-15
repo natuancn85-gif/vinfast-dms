@@ -34,6 +34,7 @@ export interface PriceBook {
   validFrom: string | null;
   validTo: string | null;
   branchIds: string[];
+  customerGroups?: string[];
   branchNames: string;
   note: string | null;
   items: number;
@@ -65,14 +66,14 @@ function BookForm({ book, onDone, onCancel }: { book: PriceBook | null; onDone: 
     for (const x of w.all) m.set(x.branchId, x.branchName);
     return [...m];
   }, [w.all]);
-  const [f, setF] = useState({ name: book?.name ?? '', validFrom: book?.validFrom ?? '', validTo: book?.validTo ?? '', branchIds: book?.branchIds ?? [], note: book?.note ?? '', active: book?.active ?? true, copy: book ? 'none' : 'general', pct: '0' });
+  const [f, setF] = useState({ name: book?.name ?? '', validFrom: book?.validFrom ?? '', validTo: book?.validTo ?? '', branchIds: book?.branchIds ?? [], groups: (book?.customerGroups ?? []).join(', '), note: book?.note ?? '', active: book?.active ?? true, copy: book ? 'none' : 'general', pct: '0' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | null>(null);
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const body = { name: f.name.trim(), validFrom: f.validFrom || null, validTo: f.validTo || null, branchIds: f.branchIds, note: f.note.trim() || null, active: f.active };
+      const body = { name: f.name.trim(), validFrom: f.validFrom || null, validTo: f.validTo || null, branchIds: f.branchIds, customerGroups: [...new Set(f.groups.split(',').map((x) => x.trim()).filter(Boolean))], note: f.note.trim() || null, active: f.active };
       if (book) {
         await api(`/catalog/price-books/${book.id}`, { method: 'PATCH', body });
         onDone(`Đã lưu bảng giá ${body.name}.`);
@@ -108,6 +109,9 @@ function BookForm({ book, onDone, onCancel }: { book: PriceBook | null; onDone: 
           <KvCol>
             <KvRow label="Tên bảng giá" req>
               <Input aria-label="Tên bảng giá" autoFocus maxLength={80} placeholder="VD: Bán buôn, Khách quen, Đại lý con" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            </KvRow>
+            <KvRow label="Nhóm khách tự áp dụng" hint="Khách thuộc nhóm này tự bán theo bảng giá này. Nhiều nhóm cách nhau dấu phẩy; để trống = chỉ chọn tay.">
+              <Input aria-label="Nhóm khách tự áp dụng" maxLength={300} placeholder="VD: Khách quen, Đại lý con" value={f.groups} onChange={(e) => setF({ ...f, groups: e.target.value })} />
             </KvRow>
             <KvRow label="Hiệu lực từ">
               <Input type="date" aria-label="Hiệu lực từ" value={f.validFrom} onChange={(e) => setF({ ...f, validFrom: e.target.value })} />
@@ -185,6 +189,7 @@ function exportCsv(rows: ProductRow[], cols: { id: string; name: string }[], pri
  * Bảng: Mã hàng, Tên hàng, Giá vốn, Giá nhập cuối, mỗi bảng giá đã chọn một cột; dòng tìm trên cột (Tìm mã hàng, Tìm tên hàng).
  * Gõ giá vào ô rồi rời ô (hoặc Enter) là lưu ngay, hiện "Cập nhật dữ liệu thành công".
  */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 function PriceBooks() {
   const { can } = useSession();
   const books = useApi<PriceBook[]>('/catalog/price-books');

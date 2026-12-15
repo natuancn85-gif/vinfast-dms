@@ -2,6 +2,8 @@
 import { sql } from 'drizzle-orm';
 import { index, integer, jsonb, pgEnum, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, created, money, ts } from './core.js';
+import { documents, users } from './ledger.js';
+import { customers } from './cash.js';
 
 // ================================================================ T02: Cổng DMS — nhận file
 
@@ -169,8 +171,8 @@ export const repairOrders = pgTable(
     dmsStatus: text('dms_status'),
     idempotencyKey: text('idempotency_key').unique(),
     // ----- T10 (W1)
-    customerId: uuid('customer_id'),
-    advisorId: uuid('advisor_id'),
+    customerId: uuid('customer_id').references(() => customers.id),
+    advisorId: uuid('advisor_id').references(() => users.id),
     odometer: integer('odometer'),
     serviceType: text('service_type'),
     promisedAt: ts('promised_at'),
@@ -180,9 +182,11 @@ export const repairOrders = pgTable(
     note: text('note'),
     /** Phần khách trả (dòng Phân loại TT = Khách hàng). */
     customerTotal: money('customer_total'),
+    /** W51 (tiêu chí 2.11): số hóa đơn điện tử phần khách trả (nhập lại từ file phần mềm hóa đơn điện tử). */
+    invoiceNo: text('invoice_no'),
     paid: money('paid'),
     debt: money('debt'),
-    closeDocId: uuid('close_doc_id'),
+    closeDocId: uuid('close_doc_id').references(() => documents.id),
     cancelReason: text('cancel_reason'),
     createdAt: created(),
   },

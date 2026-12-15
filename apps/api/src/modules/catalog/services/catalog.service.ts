@@ -5,17 +5,16 @@ import { Decimal, money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind,
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
+import { unitsOf } from './units.service.js';
+import { companyOf } from './company.js';
 import { dropPct, pickPrice, priceDropRef, priceDropRefWide, PRICE_DROP_OWNER_PCT, trackingOf, type PriceRow } from './catalog-rules.js';
+
+export { companyOf };
 
 type Q = Db | Tx;
 export type PriceKind = 'retail' | 'wholesale';
 
 /** Danh mục dùng chung cả công ty: tìm công ty của chi nhánh đang chọn. */
-export async function companyOf(q: Q, branchId: string): Promise<string> {
-  const [b] = await q.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
-  if (!b) throw new DomainError('BRANCH_UNKNOWN', 'Không tìm thấy chi nhánh đang chọn.', 404);
-  return b.companyId;
-}
 
 export async function priceRows(q: Q, itemIds: string[], kind: PriceKind) {
   if (!itemIds.length) return new Map<string, (PriceRow & { id: string })[]>();
@@ -80,10 +79,13 @@ export interface ItemView {
   active: boolean;
   /** Giá bán lẻ hiện tại ở chi nhánh đang chọn (chuỗi đồng), trống = chưa có giá. */
   retailPrice: string | null;
+  /** W51: đơn vị quy đổi (hộp, thùng…). */
+  units: { unit: string; factor: string; barcode: string | null }[];
 }
 
 async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: string, now: Date, bookId?: string): Promise<ItemView[]> {
   const prices = await pricesAt(q, rows.map((r) => r.id), { branchId, at: now, bookId });
+  const units = await unitsOf(q, rows.map((r) => r.id));
   return rows.map((r) => ({
     id: r.id,
     groupName: r.groupName,
@@ -101,6 +103,7 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
     source: r.source,
     active: r.active,
     retailPrice: moneyToDb(prices.get(r.id)),
+    units: units.get(r.id) ?? [],
   }));
 }
 
@@ -119,7 +122,7 @@ export async function searchItems(
   const t = o.text?.trim();
   if (t) {
     const like = `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-    conds.push(or(ilike(items.productCode, like), ilike(items.name, like), sql`${t} = any(${items.barcodes})`)!);
+    conds.push(or(ilike(items.productCode, like), ilike(items.name, like), sql`${items.barcodes} @> array[${t}]::text[]`)!);
   }
   const rows = await q
     .select()
@@ -243,6 +246,7 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
   });
 }
 
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function updateItem(db: Db, branchId: string, id: string, dto: UpdateItem, actor: string, now: Date, userId: string | null = null) {
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
@@ -330,6 +334,7 @@ async function assertCompanyPrice(tx: Q, companyId: string, userId: string | nul
 }
 
 /** Hạ giá quá 10% (so với giá cao nhất 30 ngày, cùng phạm vi) chỉ chủ đại lý (W13, chống hạ giá để né duyệt giảm giá). */
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 async function assertPriceDrops(tx: Tx, branchId: string, kind: PriceKind, branchOnly: boolean, lines: { id: string; productCode: string; price: Money }[], userId: string | null, now: Date) {
   if (!userId || !lines.length) return;
   const all = await priceRows(tx, lines.map((l) => l.id), kind);
@@ -347,6 +352,7 @@ async function assertPriceDrops(tx: Tx, branchId: string, kind: PriceKind, branc
   );
 }
 
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 async function insertPrice(
   tx: Tx,
   branchId: string,

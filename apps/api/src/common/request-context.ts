@@ -11,6 +11,8 @@ export interface RequestContext {
   username?: string;
   branchId?: string;
   sessionId?: string;
+  /** W51 vòng 4: mã yêu cầu (X-Request-Id), ghi kèm nhật ký và lỗi. */
+  requestId?: string;
 }
 
 export const requestContext = new AsyncLocalStorage<RequestContext>();

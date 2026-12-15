@@ -13,6 +13,7 @@ import { assertApproveDomain, assertApproveLevel, hasBranchPermission, releaseSe
 import { audit, snapshot } from '../../platform/index.js';
 import { companyOf } from '../../catalog/index.js';
 import { getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
+import { companyOfBranch, getCustomer, likeAny, likeEsc, usableBankAccounts } from './cash-base.js';
 import { CASH_THRESHOLDS, expectedCash, SHIFT_START_ZERO, TILL_MODE } from './cash-rules.js';
 
 type Q = Db | Tx;
@@ -27,11 +28,6 @@ function normalizePhone(v: string): string {
 
 // ---------------------------------------------------------------- khách hàng
 
-export async function companyOfBranch(q: Q, branchId: string) {
-  const [b] = await q.select({ c: branches.companyId }).from(branches).where(eq(branches.id, branchId));
-  if (!b) throw new DomainError('BRANCH_UNKNOWN', 'Không tìm thấy chi nhánh.', 404);
-  return b.c;
-}
 
 const OPTIONAL_FIELDS = ['taxCode', 'address', 'idNo', 'birthDate', 'gender', 'subPhone', 'email', 'customerType', 'companyName', 'province', 'ward', 'source', 'note', 'groupName', 'area', 'ownerUserId', 'facebook'] as const;
 const blank = (v: string | undefined) => (v === undefined ? undefined : v.trim() === '' ? null : v.trim());
@@ -68,6 +64,7 @@ async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null
 }
 
 /** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null, viewer?: CustomerViewer, key?: string) {
   const companyId = await companyOfBranch(db, branchId);
   const phone = phoneOf(dto.phone) ?? null;
@@ -126,9 +123,6 @@ export async function assertCustomerVisible(q: Q, id: string, mineOnly?: string)
   if (c?.owner && c.owner !== mineOnly) throw new DomainError('CUSTOMER_NOT_FOUND', 'Khách hàng này do nhân viên khác phụ trách.', 404);
 }
 
-/** Chữ người gõ dùng trong ILIKE: thoát \ % _ để không thành ký tự đặc biệt (và không lỗi khi kết thúc bằng \). */
-const likeEsc = (s: string) => s.replace(/[\\%_]/g, (x) => '\\' + x);
-const likeAny = (s: string) => `%${likeEsc(s)}%`;
 
 /** `phoneOk` = có quyền xem SĐT. W43 (Gemini H1): không có quyền thì chỉ tìm được theo SĐT / CCCD đủ số — gõ một đoạn số
  * rồi thử dần sẽ dò ra số đang bị che. */
@@ -154,7 +148,7 @@ export async function findCustomers(q: Q, branchId: string, text: string, mineOn
             ? eq(customers.idNo, t)
             : // W16/W27: gõ một đoạn số (đầu, giữa hay đuôi SĐT, CCCD) cũng tìm được, như KiotViet.
               /^\d{4,11}$/.test(t) && phoneOk
-              ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'} or ${customers.idNo} like ${'%' + t + '%'})`
+              ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'})` // W51: CCCD mã hóa, chỉ tìm đủ 12 số
               : // W43 (người thử 09/12): thoát \ % _ — gõ một dấu \ làm máy chủ báo lỗi hệ thống.
                 sql`(${customers.name} ilike ${likeAny(t)} or ${customers.companyName} ilike ${likeAny(t)} or ${customers.code} ilike ${likeEsc(t)})`,
       ),
@@ -162,11 +156,6 @@ export async function findCustomers(q: Q, branchId: string, text: string, mineOn
     .limit(20);
 }
 
-async function getCustomer(q: Q, branchId: string, id: string) {
-  const [c] = await q.select().from(customers).where(eq(customers.id, id));
-  if (!c || c.companyId !== (await companyOfBranch(q, branchId))) throw new DomainError('CUSTOMER_NOT_FOUND', 'Không tìm thấy khách hàng.', 404);
-  return c;
-}
 
 /** Khách còn nợ (tài khoản Khách hàng nợ, theo mã khách). */
 export async function customerDebt(q: Q, customerId: string): Promise<Decimal> {
@@ -480,6 +469,7 @@ const bankRefOf = (s: string | undefined) => s?.trim() || null;
 /** Dòng tiền là phần đảo của một phiếu cũ (hủy, sửa hình thức): mang lại mã giao dịch cũ, không kiểm trùng. */
 const isReversal = (r: PaymentIn) => r.source === 'cancel' || r.source === 'method_fix';
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function recordPayments(tx: Tx, p: { branchId: string; userId: string; docId: string; rows: PaymentIn[] }) {
   const rows = p.rows.filter((r) => !r.amount.isZero());
   if (!rows.length) return null;
@@ -832,6 +822,7 @@ export async function postVoucher(
     bankAccountId?: string;
   },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.id) });
     // W43 (Gemini G5): khóa gửi trùng chỉ trả kết quả cũ khi đúng là phiếu thu / chi của chi nhánh này.
@@ -1141,6 +1132,7 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
  * ca ghi một dòng đảo và một dòng mới (két phải có thay đổi theo). Chỉ quản lý (thu ngân tự đổi là lách két).
  */
 export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: string; paymentId: string; branchId: string; userId: string; actor: string; method: 'cash' | 'bank'; bankRef?: string; reason: string }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     // W43 (Gemini G2): hủy phiếu, sửa hình thức, đối chiếu sao kê cùng một khóa theo chi nhánh: chạy cùng lúc thì lần lượt,
     // lần sau thấy kết quả lần trước (trước: hủy + sửa hình thức cùng lúc → tiền mặt rời két 2 lần; khớp sao kê dòng vừa sửa / hủy).
@@ -1334,133 +1326,6 @@ export async function shiftPayments(q: Q, branchId: string, shiftId: string) {
   return rows.map(({ p, docNo }) => ({ ...p, docNo }));
 }
 
-// ---------------------------------------------------------------- W26: tài khoản ngân hàng
-
-/** Tài khoản ngân hàng đang dùng được ở chi nhánh (của chi nhánh hoặc dùng chung). */
-export async function usableBankAccounts(q: Q, branchId: string) {
-  const companyId = await companyOfBranch(q, branchId);
-  return q
-    .select()
-    .from(bankAccounts)
-    .where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.active, true), sql`(${bankAccounts.branchId} is null or ${bankAccounts.branchId} = ${branchId})`))
-    .orderBy(desc(bankAccounts.isDefault), asc(bankAccounts.bankName));
-}
-
-/**
- * W40 (Gemini vòng 6–7): tiền chuyển khoản với VinFast (chứng từ TV) cũng ghi một dòng thu/chi (không thuộc ca) để có số dư từng
- * tài khoản ngân hàng, hiện ở đối chiếu sao kê và giữ mã giao dịch (không lấy mã VinFast chuyển ghi cho phiếu thu khách).
- */
-export async function recordVfBankPayment(tx: Tx, p: { branchId: string; userId: string; docId: string; direction: 'in' | 'out'; amount: Decimal; bankRef: string; note: string }) {
-  await assertBankRefFree(tx, p.branchId, p.bankRef);
-  const usable = await usableBankAccounts(tx, p.branchId);
-  const account = usable.find((a) => a.isDefault)?.id ?? (usable.length === 1 ? usable[0]!.id : null);
-  await tx.insert(payments).values({ branchId: p.branchId, shiftId: null, direction: p.direction, method: 'bank', amount: p.amount.toFixed(0), source: 'vf_payment', docId: p.docId, note: p.note, bankRef: p.bankRef.trim(), bankAccountId: account, createdBy: p.userId });
-}
-
-/** Danh sách tài khoản (cả ngừng dùng) kèm số tiền vào / ra qua từng tài khoản. */
-export async function listBankAccounts(q: Q, branchId: string) {
-  const companyId = await companyOfBranch(q, branchId);
-  const rows = await q.execute<{ id: string; bank_name: string; account_no: string; account_name: string; branch_id: string | null; is_default: boolean; active: boolean; money_in: string; money_out: string }>(sql`
-    select a.id, a.bank_name, a.account_no, a.account_name, a.branch_id, a.is_default, a.active,
-      coalesce(sum(p.amount) filter (where (p.direction = 'in' and p.source not in ('deposit_bank', 'vf_payment')) or (p.source = 'deposit_bank' and d.status = 'posted') or (p.source = 'vf_payment' and p.direction = 'in' and d.status = 'posted')), 0)::text as money_in,
-      coalesce(sum(p.amount) filter (where (p.direction = 'out' and p.source not in ('deposit_bank', 'vf_payment')) or (p.source = 'vf_payment' and p.direction = 'out' and d.status = 'posted')), 0)::text as money_out
-    from bank_accounts a
-      -- Kiểm tra 13/12 (vòng 6, lỗi 1): dòng đảo của phiếu VinFast đã hủy không tính (dòng gốc đã bị loại khi phiếu hủy; tính dòng đảo là lệch số dư).
-      left join payments p on p.bank_account_id = a.id and not (p.source = 'cancel' and exists (select 1 from documents o where o.id = p.ref_id and o.doc_type = 'TV'))
-      left join documents d on d.id = p.doc_id
-    where a.company_id = ${companyId}
-    group by a.id order by a.active desc, a.is_default desc, a.bank_name`);
-  return rows.rows.map((r) => ({ id: r.id, bankName: r.bank_name, accountNo: r.account_no, accountName: r.account_name, branchId: r.branch_id, isDefault: r.is_default, active: r.active, moneyIn: r.money_in, moneyOut: r.money_out, balance: new Decimal(r.money_in).minus(r.money_out).toFixed(0) }));
-}
-
-export async function saveBankAccount(db: Db, p: { branchId: string; id?: string; actor: string; dto: { bankName: string; accountNo: string; accountName: string; branchId?: string; isDefault: boolean; active: boolean } }) {
-  const companyId = await companyOfBranch(db, p.branchId);
-  return db.transaction(async (tx) => {
-    if (p.dto.branchId && (await companyOfBranch(tx, p.dto.branchId)) !== companyId) throw new DomainError('BRANCH_UNKNOWN', 'Chi nhánh không thuộc công ty.');
-    if (p.dto.isDefault) await tx.update(bankAccounts).set({ isDefault: false }).where(eq(bankAccounts.companyId, companyId));
-    const v = { bankName: p.dto.bankName, accountNo: p.dto.accountNo.replace(/\s+/g, ''), accountName: p.dto.accountName.toUpperCase(), branchId: p.dto.branchId ?? null, isDefault: p.dto.isDefault, active: p.dto.active };
-    let id = p.id;
-    if (id) {
-      const [old] = await tx.select().from(bankAccounts).where(eq(bankAccounts.id, id));
-      if (!old || old.companyId !== companyId) throw new DomainError('BANK_ACCOUNT_NOT_FOUND', 'Không tìm thấy tài khoản.', 404);
-      await tx.update(bankAccounts).set(v).where(eq(bankAccounts.id, id));
-    } else {
-      const [dup] = await tx.select({ id: bankAccounts.id }).from(bankAccounts).where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.bankName, v.bankName), eq(bankAccounts.accountNo, v.accountNo)));
-      if (dup) throw new DomainError('BANK_ACCOUNT_TAKEN', 'Tài khoản này đã có.', 409);
-      id = (await tx.insert(bankAccounts).values({ companyId, ...v }).returning())[0]!.id;
-    }
-    await audit(tx, { actor: p.actor, action: p.id ? 'update' : 'create', entity: 'bank_accounts', entityId: id, after: v });
-    const [r] = await tx.select().from(bankAccounts).where(eq(bankAccounts.id, id));
-    return r!;
-  });
-}
-
-// ---------------------------------------------------------------- W26: màn Khách hàng
-
-/** Danh sách khách (mới nhất trước): tìm theo tên / SĐT / CCCD, lọc nhóm; kèm số xe đã mua, tổng mua, nợ. */
-/**
- * Danh sách khách. W29: ô tìm khớp mọi thông tin của khách (tên, SĐT, SĐT phụ, CCCD, email, công ty, mã số thuế, khu vực,
- * địa chỉ cũ, nguồn, nhóm, giới tính, ghi chú, người tạo) và số xe đã mua. Lọc nhóm, giới tính, khu vực, ngày tạo.
- */
-export async function listCustomers(q: Q, branchId: string, o: { text?: string; group?: string; gender?: string; area?: string; from?: string; to?: string; owner?: string; mineOnly?: string; limit?: number; phoneOk?: boolean }) {
-  const companyId = await companyOfBranch(q, branchId);
-  const t = (o.text ?? '').trim();
-  const digits = t.replace(/\D/g, '');
-  const like = `%${t.replace(/[\\%_]/g, (x) => '\\' + x)}%`;
-  const conds = [sql`c.company_id = ${companyId}`];
-  if (t)
-    conds.push(sql`(concat_ws(' ', c.code, c.name, ${o.phoneOk === false ? sql`null, null, null` : sql`c.phone, c.sub_phone, c.id_no`}, c.email, c.company_name, c.tax_code, c.area, c.address, c.province, c.ward, c.source, c.group_name, c.gender, c.note, c.facebook, u.full_name, u.username, ow.full_name, ow.username) ilike ${like}
-      ${o.phoneOk === false ? sql`or c.phone = ${digits} or c.phone = ${'0' + digits.replace(/^(84|0)/, '')} or c.id_no = ${digits}` : sql``}
-      ${o.phoneOk !== false && digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'} or c.id_no like ${'%' + digits + '%'}` : sql``}
-      or exists (select 1 from vehicle_sales v where v.customer_id = c.id and v.vin ilike ${like}))`);
-  if (o.group) conds.push(sql`c.group_name = ${o.group}`);
-  if (o.mineOnly) conds.push(sql`(c.owner_user_id is null or c.owner_user_id = ${o.mineOnly}::uuid)`);
-  if (o.owner) conds.push(o.owner === '-' ? sql`c.owner_user_id is null` : sql`c.owner_user_id = ${o.owner}::uuid`);
-  if (o.gender) conds.push(sql`c.gender = ${o.gender}`);
-  if (o.area) conds.push(sql`c.area ilike ${likeAny(o.area)}`);
-  if (o.from) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date >= ${o.from}::date`);
-  if (o.to) conds.push(sql`(c.created_at at time zone 'Asia/Ho_Chi_Minh')::date <= ${o.to}::date`);
-  const rows = await q.execute<Record<string, string | null>>(sql`
-    select c.id, c.code, c.name, c.phone, c.group_name, c.province, c.source, c.created_at, c.gender, c.area, c.id_no, u.full_name as created_by_name, c.owner_user_id, coalesce(ow.full_name, ow.username) owner_name,
-      (select count(*) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')::text vehicles,
-      ((select coalesce(sum(total), 0) from vehicle_sales v where v.customer_id = c.id and v.status <> 'cancelled')
-        + (select coalesce(sum(total), 0) from retail_sales r where r.customer_id = c.id and r.status = 'posted')
-        -- Kiểm tra 14/12 (vòng 23, lỗi 1): trừ hàng khách đã trả lại (chứng từ TH), như màn Hóa đơn. Trước: trả hàng rồi "tổng mua" vẫn nguyên.
-        - (select coalesce(sum(ml.amount), 0) from retail_sales r join documents d on d.doc_type = 'TH' and d.status <> 'cancelled' and d.payload->>'saleId' = r.id::text
-            join money_ledger ml on ml.doc_id = d.id and ml.account in ('revenue_retail', 'vat_output') where r.customer_id = c.id and r.status = 'posted')
-        + (select coalesce(sum(customer_total), 0) from repair_orders o where o.customer_id = c.id and o.closed_at is not null))::text spent,
-      (select coalesce(sum(amount), 0) from money_ledger m where m.account = 'ar_customer' and m.partner = c.id::text)::text debt
-    from customers c left join users u on u.id = c.created_by left join users ow on ow.id = c.owner_user_id
-    where ${sql.join(conds, sql` and `)}
-    order by c.created_at desc limit ${Math.min(o.limit ?? 100, 500)}`);
-  return rows.rows.map((r) => ({ id: r.id, code: r.code, name: r.name, phone: r.phone, groupName: r.group_name, province: r.province, source: r.source, createdAt: r.created_at, gender: r.gender, area: r.area, idNo: r.id_no, createdByName: r.created_by_name, ownerUserId: r.owner_user_id, ownerName: r.owner_name, vehicles: Number(r.vehicles), spent: new Decimal(r.spent ?? '0').toFixed(0), debt: new Decimal(r.debt ?? '0').toFixed(0) }));
-}
-
-/** Lịch sử mua của một khách: xe, hàng quầy, sửa chữa (mới nhất trước). */
-export async function customerHistory(q: Q, branchId: string, id: string, scope?: { branchIds: string[]; mineOnly?: string }) {
-  await getCustomer(q, branchId, id);
-  // Kiểm tra 13/12 (vòng 6, lỗi 5): chỉ giao dịch ở chi nhánh người xem có vai trò; tắt cờ "xem giao dịch người khác" thì chỉ giao dịch của mình.
-  const br = (col: ReturnType<typeof sql>) => (scope ? sql`and ${col} in (${sql.join([...scope.branchIds, '00000000-0000-0000-0000-000000000000'].map((b) => sql`${b}::uuid`), sql`, `)})` : sql``);
-  const me = scope?.mineOnly;
-  const rows = await q.execute<{ kind: string; id: string; at: string; title: string; amount: string; status: string }>(sql`
-    select 'vehicle' kind, v.id, v.created_at at, concat(v.model, coalesce(' · ' || v.color, ''), coalesce(' · ' || v.vin, '')) title, v.total::text amount, v.status::text status
-      from vehicle_sales v where v.customer_id = ${id} ${br(sql`v.branch_id`)} ${me ? sql`and (v.created_by = ${me} or v.salesperson_id = ${me})` : sql``}
-    union all
-    select 'pos', r.id, r.created_at, coalesce(d.doc_no, 'Bán quầy'), r.total::text, r.status::text
-      from retail_sales r left join documents d on d.id = r.doc_id where r.customer_id = ${id} ${br(sql`r.branch_id`)} ${me ? sql`and (r.created_by = ${me} or r.seller_id = ${me})` : sql``}
-    union all
-    select 'workshop', o.id, o.opened_at, concat(o.ro_no, ' · ', coalesce(o.plate_no, o.vin)), coalesce(o.customer_total, 0)::text, o.status::text
-      from repair_orders o where o.customer_id = ${id} ${br(sql`o.branch_id`)} ${me ? sql`and o.advisor_id = ${me}` : sql``}
-    order by 3 desc limit 200`);
-  return rows.rows;
-}
-
-export async function customerGroups(q: Q, branchId: string) {
-  const companyId = await companyOfBranch(q, branchId);
-  const rows = await q.execute<{ g: string; n: string }>(sql`select group_name g, count(*)::text n from customers where company_id = ${companyId} and group_name is not null group by 1 order by 1`);
-  return rows.rows.map((r) => ({ name: r.g, count: Number(r.n) }));
-}
-
 // ---------------------------------------------------------------- W39 loại thu / loại chi (KiotViet: danh mục có cờ hạch toán KQKD)
 
 /** Loại mặc định theo kiểu phiếu: tạo sẵn lần đầu cho công ty (thu nợ, trả NCC, nộp ngân hàng không phải doanh thu / chi phí). */
@@ -1514,3 +1379,7 @@ async function voucherCategory(q: Q, branchId: string, direction: 'in' | 'out', 
   const [c] = await q.select().from(cashCategories).where(and(eq(cashCategories.companyId, companyId), eq(cashCategories.direction, d.direction), eq(cashCategories.name, d.name)));
   return c!;
 }
+
+// W51 vòng 5 (tiêu chí 4.11): tách bớt cho file dưới 1.500 dòng; module khác vẫn import từ đây.
+
+export { companyOfBranch, getCustomer, likeAny, usableBankAccounts } from './cash-base.js';

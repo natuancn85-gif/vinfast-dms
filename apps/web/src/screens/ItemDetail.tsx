@@ -4,13 +4,13 @@
  * Tồn kho (tồn ở từng chi nhánh, từng kho).
  */
 import { useState } from 'react';
-import { DOC_TYPES, ITEM_KIND_LABEL } from '@vin/shared';
+import { Decimal, DOC_TYPES, ITEM_KIND_LABEL } from '@vin/shared';
 import { Button, ErrorBox, Loading, Select } from '../components/ui';
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { useApi } from '../lib/use-api';
 import { useSession } from '../lib/session';
 import { EditItem } from './Catalog';
-import type { ProductRow } from './Products';
+import type { ProductRow } from './Catalog';
 
 interface CardRow {
   docNo: string;
@@ -141,7 +141,7 @@ function StockAll({ it }: { it: ProductRow }) {
   const { branch } = useSession();
   const r = useApi<BranchStock[]>('/inventory/item-stock', { productCode: it.productCode });
   const whNames = [...new Set((r.data ?? []).flatMap((b) => b.warehouses.map((w) => w.name)))];
-  const total = (r.data ?? []).reduce((s, b) => s + Number(b.total), 0);
+  const total = (r.data ?? []).reduce((s, b) => s.plus(b.total), new Decimal(0)).toString();
   return (
     <div className="stack">
       <ErrorBox error={r.error} />

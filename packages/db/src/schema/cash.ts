@@ -4,6 +4,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { encryptedText } from '../pii.js';
 import { branches, companies, created, money, ts, warehouses } from './core.js';
 import { documents, users } from './ledger.js';
 
@@ -21,7 +22,7 @@ export const customers = pgTable(
     taxCode: text('tax_code'),
     address: text('address'),
     /** Số CCCD 12 số (quét QR, T08). */
-    idNo: text('id_no'),
+    idNo: encryptedText('id_no'),
     birthDate: date('birth_date', { mode: 'string' }),
     gender: text('gender'),
     /** W25: trường tùy chọn (như app kiot-dvnn của anh): để trống vẫn lưu được. */
@@ -198,6 +199,9 @@ export const retailSaleLines = pgTable(
     cost: money('cost').notNull(),
     /** Số lượng khách đã trả lại (phiếu TH). */
     returnedQty: numeric('returned_qty', { precision: 18, scale: 3 }).notNull().default('0'),
+    /** W51: bán theo đơn vị quy đổi (hộp, thùng…): tên đơn vị và số lượng theo đơn vị đó. `qty` luôn là đơn vị gốc. */
+    unit: text('unit'),
+    unitQty: numeric('unit_qty', { precision: 18, scale: 3 }),
   },
   (t) => [index('retail_sale_lines_sale_idx').on(t.saleId)],
 );
@@ -233,3 +237,19 @@ export const approvalRequests = pgTable(
   },
   (t) => [index('approval_requests_branch_idx').on(t.branchId, t.status, t.createdAt)],
 );
+
+/**
+ * W51 vòng 4 (tiêu chí 2.16): số hóa đơn điều chỉnh giảm cho phiếu trả hàng (chứng từ TH) của đơn đã xuất hóa đơn điện tử.
+ * Bảng riêng vì chứng từ đã ghi sổ không sửa được (trigger khóa sổ, W51).
+ */
+export const einvoiceAdjustments = pgTable('einvoice_adjustments', {
+  docId: uuid('doc_id')
+    .primaryKey()
+    .references(() => documents.id),
+  branchId: uuid('branch_id')
+    .notNull()
+    .references(() => branches.id),
+  invoiceNo: text('invoice_no').notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+});

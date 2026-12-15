@@ -83,6 +83,7 @@ export async function syncReceivingAlerts(tx: Tx, branchId: string, now: Date) {
 // ---------------------------------------------------------------- xe
 
 /** Quét số khung: xe thuộc DO nào, số máy, pin trên DMS; đã nhận chưa. Xe chưa có trên file DMS → nhận tạm. */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function scanVehicle(q: Q, branchId: string, vinRaw: string) {
   const vin = vinRaw.trim().toUpperCase();
   if (!isVin(vin)) throw new DomainError('VIN_INVALID', `${vin} không phải số khung (17 ký tự, không có I, O, Q).`);
@@ -137,6 +138,7 @@ const qtySig = (xs: { code: string; qty: string | Decimal; cost?: string | Decim
 
 /** Nhận nhiều xe một lần (quét liên tục rồi bấm Nhận). Trả các số DO để xác nhận trên app DMS. */
 export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: string; branchId: string; warehouseId: string; vehicles: VehicleIn[]; userId: string; actor: string; now: Date }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     // W43 (Gemini vòng 2): hai máy gửi cùng khóa chống trùng → người sau chờ, rồi nhận lại phiếu đã tạo (không lỗi 409).
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'receipt:' + p.id}))`);

@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline/promises';
 import { eq, inArray } from 'drizzle-orm';
 import { auditLog, branches, createDb, roles, userBranchRoles, users } from '@vin/db';
 import { userInfo } from 'node:os';
-import { hashPassword, MIN_PASSWORD_LENGTH } from '../modules/platform/services/password.js';
+import { hashPassword, passwordProblem } from '../modules/platform/services/password.js';
 
 const [username, fullName, roleCode, dealerCodes] = process.argv.slice(2);
 if (!username || !fullName || !roleCode || !dealerCodes) {
@@ -20,8 +20,9 @@ if (!username || !fullName || !roleCode || !dealerCodes) {
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 const pw = process.env.NEW_USER_PASSWORD ?? (await rl.question('Mật khẩu tạm (người dùng phải đổi khi đăng nhập): '));
 rl.close();
-if (pw.length < MIN_PASSWORD_LENGTH) {
-  console.error(`Mật khẩu cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự`);
+const weak = passwordProblem(pw, username);
+if (weak) {
+  console.error(weak);
   process.exit(1);
 }
 

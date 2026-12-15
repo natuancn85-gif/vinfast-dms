@@ -10,7 +10,7 @@ import { Decimal, dmsLabel, money, type InstallmentIn, needsOwner, vnDay, vnToUt
 import { DomainError } from '../../../common/domain-error.js';
 import { syncAlerts } from '../../alerts/index.js';
 import { companyOfBranch, customerCard, depositLines, recordPayments, refKey, sameBankRefs, tillRows, type PaymentIn } from '../../cash/index.js';
-import { pricesAt } from '../../catalog/index.js';
+import { bookForGroup, pricesAt } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, warehouseOf, whereIsSerial } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveDomain, assertApproveLevel, hasBranchPermission, requireApproval } from '../../approvals/index.js';
@@ -180,6 +180,7 @@ const pendingApproval = (s: Sale) => s.needsApproval && !s.approvedBy;
 
 /** Chốt đơn khi khách ngồi tại bàn: giá theo Ngày lấy giá, ưu đãi vượt ngưỡng chờ duyệt, thu cọc (nếu có), ghép số khung (nếu xe có sẵn). */
 export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: VehicleSaleIn; now: Date }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const old = await tx.query.vehicleSales.findFirst({ where: eq(vehicleSales.id, p.id) });
     if (old) {
@@ -249,7 +250,13 @@ export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: 
     // W25: chương trình giảm giá VinFast: phải còn hạn ngày lấy giá và áp cho mã xe này.
     const vfPolicy = p.dto.vfProgramCode ? await vfProgramFor(tx, companyId, p.dto.vfProgramCode, veh.productCode, priceDate) : null;
     const vfDiscount = vfPolicy ? new Decimal(vfPolicy.amount) : new Decimal(0);
-    const ex = await priceExtras(tx, companyId, p.branchId, endOfVnDay(priceDate), p.dto.extras ?? [], p.dto.priceBookId);
+    // W51 (tiêu chí 2.13): khách thuộc nhóm có bảng giá riêng → hàng bán kèm tự theo bảng đó khi người bán không chọn bảng.
+    let extrasBook = p.dto.priceBookId;
+    if (!extrasBook && p.dto.extras?.length && p.dto.customerId) {
+      const [c] = await tx.select({ g: customers.groupName }).from(customers).where(eq(customers.id, p.dto.customerId));
+      extrasBook = (await bookForGroup(tx, p.branchId, c?.g, endOfVnDay(priceDate))) ?? undefined;
+    }
+    const ex = await priceExtras(tx, companyId, p.branchId, endOfVnDay(priceDate), p.dto.extras ?? [], extrasBook);
     // W24: giảm giá dòng bán kèm cũng tính vào ngưỡng duyệt ưu đãi (không lách duyệt bằng cách giảm ở dòng bán kèm).
     // W43: tính cả giá trị quà tặng và phần bảng giá riêng thấp hơn giá thường (trước chỉ tính ô giảm → dồn ưu đãi vào quà / bảng giá để tự duyệt).
     const extrasDiscount = extrasOffer(ex.extras);
@@ -465,6 +472,7 @@ export async function deliverVehicleSale(
   engine: PostingEngine,
   p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; handover: { checklist: string[]; photos: string[]; signature: string }; now: Date },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
     if (s.status === 'delivered' && s.deliveryDocId === p.key) return { sale: s, duplicate: true };

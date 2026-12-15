@@ -44,6 +44,11 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   COUNT_DIFF_PENDING: A('stock', 'yellow', ['manager'], 'Kiểm kê lệch chờ duyệt', 'Quản lý duyệt hoặc cho đếm lại.'),
   TRANSFER_STUCK: A('stock', 'yellow', ['warehouse'], 'Phiếu chuyển kho chưa nhận', 'Bên nhận quét nhận hàng.'),
   TRANSFER_SCAN_MISMATCH: A('stock', 'red', ['warehouse', 'manager'], 'Nhận chuyển kho thiếu / sai', 'Kiểm hàng hai đầu.'),
+  // W51 vòng 4 (tiêu chí 2.17): tự đối soát sổ (chạy định kỳ, tự đóng khi hết lệch).
+  SELF_SERIAL_BAD: A('stock', 'red', ['warehouse', 'manager'], 'Sổ kho: một số khung nhập / xuất lệch', 'Mở thẻ kho số khung này, tìm chứng từ ghi trùng hoặc thiếu; báo người kỹ thuật.'),
+  SELF_STOCK_NEGATIVE: A('stock', 'red', ['warehouse', 'manager'], 'Sổ kho: tồn âm', 'Kiểm phiếu nhập / xuất gần nhất của mã này; báo người kỹ thuật.'),
+  SELF_DOC_UNBALANCED: A('cash', 'red', ['manager'], 'Sổ tiền: chứng từ không cân Nợ / Có', 'Báo người kỹ thuật ngay, không sửa tay CSDL.'),
+  SELF_AUDIT_CHAIN: A('other', 'red', ['owner'], 'Nhật ký thao tác bị sửa / xóa ngoài phần mềm', 'Chuỗi băm nhật ký đứt: có người sửa CSDL trực tiếp. Không sửa thêm; chụp lại, báo người kỹ thuật, đối chiếu bản sao lưu.'),
   // Nhận hàng
   DO_NOT_RECEIVED: A('receiving', 'yellow', ['warehouse'], 'DO VinFast đã giao, chưa nhận trên PM', 'Nhận hàng trên PM.'),
   DO_NOT_CONFIRMED_DMS: A('receiving', 'yellow', ['warehouse', 'dms_clerk'], 'Đã nhận trên PM, chưa xác nhận trên DMS', 'Xác nhận nhận hàng trên app DMS.'),
@@ -63,6 +68,10 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   LEAD_NOT_CONTACTED: A('sales', 'red', ['sales', 'manager'], 'Khách để lại thông tin trên web chưa được gọi', 'Gọi khách ngay.'),
   PAID_NOT_DELIVERED: A('sales', 'yellow', ['sales'], 'Khách trả đủ chưa giao xe', 'Hẹn giao xe.'),
   // Tiền
+  // W51 vòng 5 (tiêu chí 1.24): sự kiện an ninh, báo chủ đại lý.
+  SEC_NEW_DEVICE: A('other', 'yellow', ['owner'], 'Đăng nhập từ máy lạ', 'Hỏi nhân viên có đúng là họ không. Không phải: Nhân viên → đăng xuất mọi thiết bị, đặt lại mật khẩu.', true),
+  SEC_LOGIN_LOCKED: A('other', 'red', ['owner'], 'Tài khoản bị khóa tạm vì sai nhiều lần', 'Hỏi nhân viên có quên mật khẩu không. Không phải họ: có người đoán mật khẩu, đổi mật khẩu và xem Lịch sử thao tác.', true),
+  SEC_ROLE_CHANGED: A('other', 'yellow', ['owner'], 'Quyền nhân viên vừa thay đổi', 'Xem Lịch sử thao tác: ai đổi, đổi gì. Không đúng ý anh thì sửa lại vai trò.', true),
   SHIFT_CASH_DIFF: A('cash', 'red', ['manager'], 'Kết ca lệch tiền mặt', 'Quản lý duyệt ca.'),
   PAYMENT_FIXED_TO_BANK: A('cash', 'red', ['owner', 'accountant'], 'Tiền mặt sửa thành chuyển khoản', 'Tiền mặt rời két theo phiếu sửa hình thức: dán sao kê, thấy đúng khoản chuyển với mã này thì bấm Đã xử lý (ghi lý do).', true),
   BANK_REF_SPLIT: A('cash', 'yellow', ['manager', 'accountant'], 'Một mã chuyển khoản cho nhiều phiếu', 'Dán sao kê / xem tài khoản: tổng các phiếu cùng mã phải đúng số tiền khách chuyển. Khớp thì bấm Đã xử lý.', true),

@@ -7,7 +7,7 @@ export interface PasteTable {
   rows: { rowNo: number; cells: Record<string, string> }[];
 }
 
-const clean = (s: string) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (s: string) => s.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 const key = (s: string) => clean(s).normalize('NFC').toLowerCase();
 
 /**

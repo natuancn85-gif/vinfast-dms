@@ -19,7 +19,6 @@ describe.skipIf(!TEST_DB_URL)('W26: viết lại theo bản mô tả của anh',
   let wh = '';
   let showroom = '';
   let cust = '';
-  let companyId = '';
   const VIN = 'RPXW26AAA00000001';
   const VIN2 = 'RPXW26AAA00000002';
 
@@ -48,7 +47,6 @@ describe.skipIf(!TEST_DB_URL)('W26: viết lại theo bản mô tả của anh',
       const it = await pool.query(`insert into items (company_id, kind, product_code, name, dms_name, tracking, source) values ($1, 'vehicle', $2, $3, $3, 'serial', 'dms') returning id`, [company, code, name]);
       await pool.query(`insert into item_prices (item_id, kind, price, effective_from, source) values ($1, 'retail', '30000000', now() - interval '1 day', 'manual')`, [it.rows[0].id]);
     }
-    companyId = company;
     await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source, is_gift) values ($1, 'external', 'MU-QUA-26', 'Mũ quà giả', 'qty', 'manual', true)`, [company]);
     await new PostingEngine(env.db).post({
       id: randomUUID(),

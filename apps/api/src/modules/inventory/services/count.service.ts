@@ -6,7 +6,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm
 import { branches, dmsDeliveryOrderLines, items, locations, serialUnits, stockCountLines, stockCounts, stockLedger, vehicleSales, warehouses, type Db, type Tx } from '@vin/db';
 import { Decimal, type CountEntry, type CreateCount } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
-import { syncAlerts } from '../../alerts/index.js';
+import { provideCountValuer, syncAlerts } from '../../alerts/index.js';
 import type { PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveDomain, assertApproveLevel, hasBranchPermission } from '../../approvals/index.js';
 import { audit } from '../../platform/index.js';
@@ -249,6 +249,8 @@ async function adjPlan(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
 export async function countDiffValue(q: Db | Tx, c: typeof stockCounts.$inferSelect) {
   return (await adjPlan(q, c)).value;
 }
+// W51 vòng 7 (4.12): hộp Chờ duyệt (alerts) lấy giá trị lệch qua cổng, không import ngược inventory.
+provideCountValuer(countDiffValue);
 
 export async function decideCount(db: Db, engine: PostingEngine, p: { id: string; branchId: string; approve: boolean; note?: string; userId: string; actor: string; now: Date }) {
   return db.transaction(async (tx) => {

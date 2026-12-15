@@ -132,6 +132,7 @@ export async function releaseSelfApproval(tx: Tx, p: { branchId: string; userId:
 }
 
 /** Gọi trong giao dịch của lệnh. Không đủ điều kiện thì ném 403 kèm `approval` để màn hình hiện nút "Xin duyệt". */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function requireApproval(tx: Tx, p: NeedApproval) {
   const now = p.now ?? new Date();
   const amount = p.amount ? p.amount.toFixed(0) : null;

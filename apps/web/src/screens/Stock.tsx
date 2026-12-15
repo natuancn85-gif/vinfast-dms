@@ -14,7 +14,7 @@ import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
 import { DOC_TYPES } from '@vin/shared';
 import type { ProductRow } from './Products';
-import { MAIN_KINDS, useWarehouses, WAREHOUSE_KIND, whLabel } from '../lib/warehouses';
+import {  useWarehouses, whLabel } from '../lib/warehouses';
 
 interface StockRow {
   productCode: string;

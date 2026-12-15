@@ -7,6 +7,7 @@
  * W28: người giao, người nhận, chứng từ kèm; bên nhận quét nhận (W18/W23: nhận thiếu, nhận tiếp).
  */
 import { Search, SlidersHorizontal } from 'lucide-react';
+import { Decimal } from '@vin/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { DocInput, DocLinks } from '../components/Docs';
 import { Queued } from '../components/QueueResult';
@@ -541,6 +542,7 @@ interface EdLine {
 }
 
 /** Màn tạo / sửa phiếu chuyển (ảnh 2 anh gửi): tìm hàng trên cùng, bảng hàng, cột bên phải: mã phiếu, trạng thái, tổng SL, chuyển tới, ghi chú, Lưu tạm / Hoàn thành. */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function TransferEditor({ id }: { id?: string }) {
   const { branch, user, can } = useSession();
   const w = useWarehouses();
@@ -567,7 +569,8 @@ export function TransferEditor({ id }: { id?: string }) {
   const stockOf = (c: string) => stock.data?.find((s) => s.productCode === c);
   const costOf = (c: string) => {
     const s = stockOf(c);
-    return s?.value && Number(s.qty) > 0 ? Math.round(Number(s.value) / Number(s.qty)) : null;
+    // W51 vòng 4: giá vốn bình quân tính bằng Decimal (làm tròn như sổ), không dùng Number.
+    return s?.value && new Decimal(s.qty).gt(0) ? new Decimal(s.value).div(s.qty).toDecimalPlaces(0, Decimal.ROUND_HALF_UP) : null;
   };
   // Kho đi mặc định Kho phụ tùng.
   useEffect(() => {
@@ -606,7 +609,7 @@ export function TransferEditor({ id }: { id?: string }) {
   };
   const qtyOf = (l: EdLine) => (l.serialTracked ? l.serials.length : Number(l.qty) || 0);
   const totalQty = lines.reduce((s, l) => s + qtyOf(l), 0);
-  const totalValue = lines.reduce((s, l) => s + qtyOf(l) * (costOf(l.productCode) ?? 0), 0);
+  const totalValue = lines.reduce((s, l) => s.plus((costOf(l.productCode) ?? new Decimal(0)).mul(qtyOf(l))), new Decimal(0));
   const over = lines.filter((l) => !l.serialTracked && qtyOf(l) > Number(stockOf(l.productCode)?.qty ?? 0));
   const body = () => ({
     fromWarehouseId: fromWh,
@@ -726,8 +729,8 @@ export function TransferEditor({ id }: { id?: string }) {
                         <Input aria-label={`SL chuyển ${l.productCode}`} inputMode="numeric" value={l.qty} style={{ width: 70, textAlign: 'center' }} onChange={(e) => setLines((ls) => ls.map((x) => (x.productCode === l.productCode ? { ...x, qty: e.target.value.replace(/\D/g, '') } : x)))} />
                       )}
                     </td>
-                    <td className="num">{cost !== null ? fmtMoney(String(cost)) : ''}</td>
-                    <td className="num">{cost !== null ? fmtMoney(String(cost * qtyOf(l))) : ''}</td>
+                    <td className="num">{cost !== null ? fmtMoney(cost.toFixed(0)) : ''}</td>
+                    <td className="num">{cost !== null ? fmtMoney(cost.mul(qtyOf(l)).toFixed(0)) : ''}</td>
                     <td>
                       <button type="button" className="x-btn" aria-label={`Bỏ ${l.productCode}`} onClick={() => setLines((ls) => ls.filter((x) => x.productCode !== l.productCode))}>
                         ×
@@ -753,7 +756,7 @@ export function TransferEditor({ id }: { id?: string }) {
             <dt>Tổng số lượng</dt>
             <dd>{totalQty}</dd>
             <dt>Giá trị chuyển</dt>
-            <dd>{fmtMoney(String(totalValue))}</dd>
+            <dd>{fmtMoney(totalValue.toFixed(0))}</dd>
           </dl>
           <label className="field">
             <span className="field-label">Chuyển từ kho</span>

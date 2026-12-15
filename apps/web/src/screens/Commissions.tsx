@@ -88,6 +88,7 @@ function Cell({ table, rule, target, canEdit, onSaved, hint }: { hint?: string; 
   );
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function Commissions() {
   const { can } = useSession();
   const canEdit = can('commission.update');

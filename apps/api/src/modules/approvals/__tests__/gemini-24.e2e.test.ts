@@ -79,11 +79,7 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 8', () => {
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
-  const acct = async (a: string) => (await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = $1`, [a])).rows[0].s as string;
 
-  const sellCash = (user: string, amount = '300000') =>
-    call(user, 'POST', '/pos/sales', { warehouseId: wh, lines: [{ productCode: 'PT-W40-C', qty: '1' }], payments: [{ method: 'cash', amount }] }, randomUUID());
-  const handovers = async () => (await call('ketoan', 'GET', '/cash/handovers')).body;
 
 
 

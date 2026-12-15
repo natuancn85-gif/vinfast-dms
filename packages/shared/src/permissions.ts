@@ -80,6 +80,7 @@ export const PERMISSIONS = {
   'customer.update': 'Khách hàng: sửa',
   'customer.owner': 'Khách hàng: đổi người phụ trách',
   'customer.phone': 'Khách hàng: xem và sửa số điện thoại (không tick thì che số)',
+  'customer.anonymize': 'Khách hàng: xóa thông tin cá nhân khi khách yêu cầu (NĐ 13/2023)',
   'customer_debt.view': 'Công nợ khách hàng: xem',
   // ---- Sổ quỹ
   'cashbook.view': 'Sổ quỹ: xem phiếu thu chi, tồn quỹ',
@@ -307,7 +308,7 @@ export const PERMISSION_TREE: PermGroup[] = [
           view: [i('customer.view', 'Khách hàng')],
           create: [i('customer.create', 'Khách hàng')],
           update: [i('customer.update', 'Khách hàng'), i('customer.owner', 'Người phụ trách')],
-          other: [i('customer.phone', 'Xem và sửa số điện thoại')],
+          other: [i('customer.phone', 'Xem và sửa số điện thoại'), i('customer.anonymize', 'Xóa thông tin cá nhân (khách yêu cầu)')],
         },
       },
       { code: 'CustomerAdjustment', title: 'Công nợ khách hàng', cols: { view: [i('customer_debt.view', 'Công nợ')] } },

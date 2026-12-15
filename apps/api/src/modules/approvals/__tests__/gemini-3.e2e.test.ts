@@ -20,8 +20,6 @@ describe.skipIf(!TEST_DB_URL)('W11: sửa theo kiểm toán Gemini lần 3', () 
   let company = '';
   let cust = '';
   const VIN_A = 'RLLW11TEST0000001';
-  const VIN_STUB = 'RLLW11STUB0000001';
-  const start = new Date(Date.now() - 60_000);
 
   beforeAll(async () => {
     env = await freshDb();
@@ -94,8 +92,6 @@ describe.skipIf(!TEST_DB_URL)('W11: sửa theo kiểm toán Gemini lần 3', () 
   };
   const card = async () => (await call('quanly', 'GET', `/customers/${cust}`)).body;
   const expectedOf = async (user: string) => (await call('quanly', 'GET', '/cash/shifts')).body.find((s: any) => s.cashier === user && s.status === 'open')?.expectedCash;
-  const sum = async (account: string, docType?: string) =>
-    (await pool.query(`select coalesce(sum(m.amount),0)::text s from money_ledger m join documents d on d.id = m.doc_id where m.account = $1 and ($2::text is null or d.doc_type = $2)`, [account, docType ?? null])).rows[0].s;
 
   it('4b. Một mã giao dịch ngân hàng chỉ dùng cho một lần thu; hủy phiếu thì dùng lại được', async () => {
     const pay = (ref: string) => ({ warehouseId: wh, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'bank', amount: '100000', ref }] });

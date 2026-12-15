@@ -51,6 +51,8 @@ export function maskNames(s: string, names: readonly string[]): string {
     // W40 (Gemini vòng 11): tên ngắn (2–3 chữ, VD "An", "Bình") cũng che, nhưng chỉ khi đứng thành chữ riêng.
     if (t.length < 2) continue;
     const esc = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Đã thoát mọi ký tự đặc biệt (dòng trên): chuỗi người dùng không thành biểu thức chạy được.
+    // eslint-disable-next-line security/detect-non-literal-regexp
     const re = new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'gu');
     const folded = viFold(out);
     let res = '';

@@ -4,7 +4,7 @@
  * nhập hàng ghi Có (tăng nợ), phiếu chi trả NCC ghi Nợ (giảm nợ). Không sửa số dư trực tiếp.
  */
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { suppliers, type Db, type Tx } from '@vin/db';
+import { decryptPii, suppliers, type Db, type Tx } from '@vin/db';
 import { Decimal, type SupplierIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { companyOf } from '../../catalog/index.js';
@@ -126,7 +126,7 @@ export async function listSuppliers(db: Db, branchId: string) {
     groupName: x.group_name as string | null,
     companyName: x.company_name as string | null,
     taxCode: x.tax_code as string | null,
-    idNo: x.id_no as string | null,
+    idNo: x.id_no ? decryptPii(x.id_no as string) : null,
     note: x.note as string | null,
     active: x.active as boolean,
     branchName: x.branch_name as string | null,

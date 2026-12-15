@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi as v } from 'vitest';
 import { App } from '../App';
 import { SessionProvider } from '../lib/session';
+import { store } from '../lib/api';
 
 afterEach(() => {
   cleanup();
@@ -56,7 +57,7 @@ describe('Khung ứng dụng', () => {
   });
 
   it('màn hình không có quyền → báo, không gọi API', async () => {
-    localStorage.setItem('vin.token', 't');
+    store.token = 't';
     localStorage.setItem('vin.branch', 'b1');
     window.location.hash = '/dms';
     const f = v.fn(async (url: string) => (url.endsWith('/auth/me') ? json(ME) : json({}, 404)));

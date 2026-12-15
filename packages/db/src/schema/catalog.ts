@@ -122,6 +122,8 @@ export const priceBooks = pgTable(
     validFrom: date('valid_from', { mode: 'string' }),
     validTo: date('valid_to', { mode: 'string' }),
     branchIds: uuid('branch_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** W51 (tiêu chí 2.13): nhóm khách tự dùng bảng giá này khi bán (trống = chỉ chọn tay). */
+    customerGroups: text('customer_groups').array().notNull().default(sql`'{}'::text[]`),
     note: text('note'),
     createdBy: uuid('created_by').references(() => users.id),
     createdAt: created(),
@@ -142,4 +144,22 @@ export const priceBookItems = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.bookId, t.itemId] }), check('price_book_items_price_ck', sql`${t.price} >= 0`)],
+);
+
+/**
+ * W51 (tiêu chí 2.13): đơn vị quy đổi của mã hàng (hộp, thùng, bộ…). Tồn kho, giá vốn, sổ luôn tính theo đơn vị gốc (`items.uom`);
+ * bán theo đơn vị quy đổi thì số lượng gốc = số lượng × `factor`, giá = giá đơn vị gốc × `factor`.
+ */
+export const itemUnits = pgTable(
+  'item_units',
+  {
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    unit: text('unit').notNull(),
+    factor: numeric('factor', { precision: 18, scale: 3 }).notNull(),
+    barcode: text('barcode'),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.unit] }), check('item_units_factor_ck', sql`${t.factor} > 1`), uniqueIndex('item_units_barcode_uq').on(t.barcode)],
 );

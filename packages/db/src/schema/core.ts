@@ -10,7 +10,7 @@
  * Khi có `01-mo-hinh-du-lieu.md`: đối chiếu lại tên bảng, cột.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, date, index, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, date, index, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export const money = (name: string) => numeric(name, { precision: 18, scale: 0 });
 export const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -103,8 +103,15 @@ export const auditLog = pgTable(
     branchId: uuid('branch_id'),
     ip: text('ip'),
     userAgent: text('user_agent'),
+    /**
+     * W51 vòng 7 (tiêu chí 1.30): chuỗi băm chống sửa lén. Trigger CSDL tự điền khi ghi: số thứ tự, băm dòng trước,
+     * băm dòng này = sha256(băm trước + nội dung). Sửa tay một dòng (kể cả tắt trigger) thì lệnh kiểm chuỗi phát hiện.
+     */
+    seq: bigint('seq', { mode: 'number' }),
+    prevHash: text('prev_hash'),
+    hash: text('hash'),
   },
-  (t) => [index('audit_log_entity_idx').on(t.entity, t.entityId, t.at), index('audit_log_at_idx').on(t.at)],
+  (t) => [index('audit_log_entity_idx').on(t.entity, t.entityId, t.at), index('audit_log_at_idx').on(t.at), uniqueIndex('audit_log_seq_uq').on(t.seq)],
 );
 
 /** Trung tâm cảnh báo (Bảng lệch). Mã theo `04-danh-muc-canh-bao.md`. Một cảnh báo mở cho mỗi (mã, đối tượng). */

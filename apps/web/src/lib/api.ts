@@ -25,16 +25,24 @@ export class ApiError extends Error {
   }
 }
 
-const TOKEN_KEY = 'vin.token';
 const BRANCH_KEY = 'vin.branch';
+/**
+ * W51 vòng 5 (tiêu chí 1.20): token 15 phút chỉ giữ trong bộ nhớ của trang, không ghi localStorage (mã độc chèn vào trang không lấy
+ * được token để dùng nơi khác sau khi đóng trang). Tải lại trang / mở tab mới: lấy token mới bằng cookie làm mới HttpOnly.
+ */
+let memToken: string | null = null;
+try {
+  localStorage.removeItem('vin.token'); // bản cũ (trước vòng 5) có ghi ở đây: xóa đi
+} catch {
+  /* trình duyệt chặn bộ nhớ */
+}
 
 export const store = {
   get token() {
-    return localStorage.getItem(TOKEN_KEY);
+    return memToken;
   },
   set token(v: string | null) {
-    if (v) localStorage.setItem(TOKEN_KEY, v);
-    else localStorage.removeItem(TOKEN_KEY);
+    memToken = v || null;
   },
   get branchId() {
     return localStorage.getItem(BRANCH_KEY);
@@ -47,6 +55,29 @@ export const store = {
 
 /** Khi API trả 401 (hết phiên): màn hình gốc nghe để quay về đăng nhập. */
 export const onUnauthorized = new EventTarget();
+
+/**
+ * W51 (tiêu chí 1.4): token đăng nhập sống 15 phút; hết hạn thì lấy token mới bằng mã làm mới trong cookie HttpOnly
+ * (trang không đọc được). Nhiều lệnh cùng hết hạn một lúc chỉ làm mới một lần.
+ */
+let refreshing: Promise<boolean> | null = null;
+const refreshOnce = () =>
+  fetch('/api/v1/auth/refresh', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    .then(async (r) => {
+      if (!r.ok) return false;
+      const j = (await r.json()) as { token?: string };
+      if (!j.token) return false;
+      store.token = j.token;
+      return true;
+    })
+    .catch(() => false);
+export function refreshToken(): Promise<boolean> {
+  // Hai tab cùng làm mới một lúc bằng cùng cookie: tab chậm bị từ chối, thử lại một lần với cookie mới tab kia vừa nhận.
+  refreshing ??= refreshOnce()
+    .then(async (ok) => ok || (await new Promise((r) => setTimeout(r, 400)), await refreshOnce()))
+    .finally(() => setTimeout(() => (refreshing = null), 0));
+  return refreshing;
+}
 
 export interface ApiOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -61,6 +92,8 @@ export interface ApiOptions {
   branchId?: string;
   /** W43: không hỏi lại (màn đã tự hỏi, hoặc hàng đợi gửi lại). */
   noConfirm?: boolean;
+  /** W51: đã làm mới token một lần cho lệnh này. */
+  retried?: boolean;
 }
 
 /**
@@ -86,6 +119,7 @@ export function apiUrl(path: string, query?: ApiOptions['query']): string {
   return `/api/v1${path.startsWith('/') ? path : `/${path}`}${qs ? `?${qs}` : ''}`;
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? 'POST' : 'GET');
   const ask = !opts.noConfirm && import.meta.env.MODE !== 'test' ? confirmText(method, path.split('?')[0]!) : null;
@@ -108,6 +142,10 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError('NETWORK', 'Mất kết nối tới máy chủ. Kiểm tra mạng rồi thử lại.', 0);
+  }
+  if (res.status === 401 && token && !opts.retried && !path.startsWith('/auth/')) {
+    // Token hết hạn: làm mới rồi gửi lại đúng lệnh đó (cùng Idempotency-Key, không ra chứng từ thứ hai).
+    if (await refreshToken()) return api<T>(path, { ...opts, noConfirm: true, retried: true });
   }
   if (res.status === 401 && token) onUnauthorized.dispatchEvent(new Event('401'));
   if (!res.ok) {

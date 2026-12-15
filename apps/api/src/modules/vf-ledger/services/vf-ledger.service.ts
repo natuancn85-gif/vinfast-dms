@@ -67,7 +67,7 @@ async function ledgerRows(q: Q, branchId: string, to?: Date): Promise<Row[]> {
     where ml.branch_id = ${branchId} and ml.account in (${sql.join(VF_ACCOUNTS.map((a) => sql`${a}`), sql`, `)})
       ${to ? sql`and ${EFFECTIVE_TIME} < ${to}` : sql``}
     order by ${EFFECTIVE_TIME}, d.doc_no, ml.line_no`);
-  return (r.rows as any[]).map((x) => ({ ...x, txnTime: new Date(x.txnTime) }));
+  return (r.rows as (Omit<Row, 'txnTime'> & { txnTime: string | Date })[]).map((x) => ({ ...x, txnTime: new Date(x.txnTime) }));
 }
 
 /**
@@ -276,6 +276,7 @@ export async function recordVfPayment(
   engine: PostingEngine,
   p: { key: string; branchId: string; userId: string; actor: string; now: Date; dto: { kind: 'in' | 'out' | 'offset'; method: 'bank' | 'cash'; txnDate?: string; bankRef?: string; note?: string; approvalId?: string; lines: { account: VfAccount; ref: string; amount: string }[] } },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const [old] = (await tx.execute(sql`select id, doc_no "docNo", doc_type "docType", branch_id "branchId" from documents where id = ${p.key}`)).rows as { id: string; docNo: string; docType: string; branchId: string }[];
     if (old) {

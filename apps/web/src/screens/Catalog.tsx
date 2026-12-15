@@ -3,7 +3,7 @@
  * đặt giá bán lẻ mới (thêm dòng, không sửa giá cũ; chung mọi chi nhánh hoặc riêng chi nhánh đang chọn), xem lịch sử giá.
  * Mã VinFast (xe, pin, phụ tùng) tự vào danh mục khi thả file DMS; ở đây chủ yếu đặt giá và thêm mã ngoài VinFast.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ITEM_KIND_LABEL, ITEM_KINDS, parseVnMoney, type ItemKind } from '@vin/shared';
 import { PasteTable, type PasteResult } from '../components/PasteTable';
 import { Button, DataTable, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
@@ -38,6 +38,20 @@ export interface CatalogRow {
   minStock?: string | null;
   maxStock?: string | null;
   note?: string | null;
+}
+
+/** Dòng danh sách Hàng hóa (W51 vòng 7: chuyển từ Products.tsx để ItemDetail không vòng import). */
+export interface ProductRow extends CatalogRow {
+  dmsName: string | null;
+  createdAt: string;
+  onHand: string;
+  cost: string | null;
+  byWarehouse: Record<string, number>;
+  tracking: string;
+  /** W30: giá ở các bảng giá được hỏi (id bảng → giá). */
+  bookPrices?: Record<string, string>;
+  /** W31: giá nhập cuối. */
+  lastCost?: string | null;
 }
 
 /** W28: thông tin thêm như KiotViet: nhóm hàng, thương hiệu, vị trí, nhà cung cấp, định mức tồn, mã vạch, ghi chú. */
@@ -435,6 +449,7 @@ export function EditItem({ item, onSaved, onClose }: { item: CatalogRow; onSaved
           </label>
         )}
       </div>
+      {stockable && <UnitsEditor itemId={item.id} code={item.productCode} uom={d.uom} />}
       {/* W24: dòng xe và màu để chọn xe 2 bước khi bán, tránh nhầm. */}
       {vehicle && (
         <div className="row">
@@ -654,5 +669,63 @@ export function Catalog() {
         />
       )}
     </Page>
+  );
+}
+
+/**
+ * W51 (tiêu chí 2.13): đơn vị quy đổi của mã (hộp, thùng, bộ…). Tồn kho luôn theo đơn vị gốc; bán theo thùng thì máy tự nhân.
+ */
+export function UnitsEditor({ itemId, code, uom }: { itemId: string; code: string; uom: string }) {
+  const found = useApi<{ id: string; units?: { unit: string; factor: string; barcode: string | null }[] }[]>('/catalog/items', { q: code, all: '1', limit: '10' });
+  const [rows, setRows] = useState<{ unit: string; factor: string; barcode: string }[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const loaded = found.data?.find((x) => x.id === itemId)?.units;
+  const list = rows ?? (loaded ?? []).map((u) => ({ unit: u.unit, factor: u.factor, barcode: u.barcode ?? '' }));
+  const set = (i: number, k: 'unit' | 'factor' | 'barcode', v: string) => setRows(list.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    setOk(null);
+    try {
+      const units = list.filter((r) => r.unit.trim()).map((r) => ({ unit: r.unit.trim(), factor: r.factor.trim(), barcode: r.barcode.trim() || null }));
+      await api(`/catalog/items/${itemId}/units`, { method: 'POST', body: { units } });
+      setOk('Đã lưu đơn vị quy đổi.');
+      found.reload();
+      setRows(null);
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <fieldset className="stack" aria-label="Đơn vị quy đổi">
+      <legend>Đơn vị quy đổi</legend>
+      <p className="small muted">VD: 1 Thùng = 12 {uom || 'đơn vị gốc'}. Bán theo thùng thì trừ kho và tính tiền theo số {uom || 'đơn vị gốc'} quy đổi.</p>
+      {list.map((r, i) => (
+        <div className="row" key={i}>
+          <Input aria-label={`Tên đơn vị ${i + 1}`} placeholder="Thùng" maxLength={20} value={r.unit} onChange={(e) => set(i, 'unit', e.target.value)} style={{ width: 110 }} />
+          <span>=</span>
+          <Input aria-label={`Số quy đổi ${i + 1}`} inputMode="decimal" value={r.factor} onChange={(e) => set(i, 'factor', e.target.value.replace(/[^\d.]/g, ''))} style={{ width: 80 }} />
+          <span>{uom || 'đơn vị gốc'}</span>
+          <Input aria-label={`Mã vạch ${i + 1}`} placeholder="Mã vạch (nếu có)" maxLength={60} value={r.barcode} onChange={(e) => set(i, 'barcode', e.target.value)} style={{ width: 160 }} />
+          <Button kind="ghost" onClick={() => setRows(list.filter((_, j) => j !== i))}>
+            Bỏ
+          </Button>
+        </div>
+      ))}
+      <div className="row">
+        <Button kind="secondary" onClick={() => setRows([...list, { unit: '', factor: '', barcode: '' }])}>
+          Thêm đơn vị
+        </Button>
+        <Button kind="secondary" disabled={busy || rows === null} onClick={() => void save()}>
+          Lưu đơn vị
+        </Button>
+      </div>
+      {ok && <Notice tone="ok">{ok}</Notice>}
+      <ErrorBox error={err} />
+    </fieldset>
   );
 }

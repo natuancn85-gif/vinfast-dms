@@ -259,4 +259,25 @@ describe.skipIf(!TEST_DB_URL)('T12B: claim DC, GSM', () => {
     expect((await call('ketoangia', 'POST', '/gsm-claims/GSMGIA01/book', undefined, randomUUID())).body.duplicate).toBe(true);
     expect([await acct('ar_vf_gsm'), await acct('dealer_expense')]).toEqual(['2200000', '-2200000']);
   });
+  it('W51 vòng 8 (2.19): hủy đợt nháp, bấm lại cùng khóa → vẫn "đã hủy", không thêm chứng từ; mở lại bấm hai lần không báo lỗi', async () => {
+    const [b] = (await pool.query(`insert into claim_batches (id, branch_id, batch_no, up_to) values (gen_random_uuid(), $1, 'DC-GIA-HUY', current_date) returning id`, [env.hb.branchId])).rows;
+    const key = randomUUID();
+    const docs = async () => (await pool.query(`select count(*)::int n from documents`)).rows[0].n;
+    const n0 = await docs();
+    const c1 = await call('ketoangia', 'POST', `/claim-batches/${b.id}/cancel`, { reason: 'mở nhầm đợt' }, key);
+    expect([c1.status, c1.body.batch.status, c1.body.duplicate]).toEqual([201, 'cancelled', false]);
+    const c2 = await call('ketoangia', 'POST', `/claim-batches/${b.id}/cancel`, { reason: 'mở nhầm đợt' }, key);
+    expect([c2.status, c2.body.batch.status, c2.body.duplicate]).toEqual([201, 'cancelled', true]);
+    expect(await docs()).toBe(n0);
+    // Mở lại đợt đã tạo hồ sơ (chưa ghi nợ): lần hai cùng khóa, cùng lý do trả đợt nháp như lần đầu.
+    const [r] = (await pool.query(`insert into claim_batches (id, branch_id, batch_no, up_to, status) values (gen_random_uuid(), $1, 'DC-GIA-MO', current_date, 'built') returning id`, [env.hb.branchId])).rows;
+    const k2 = randomUUID();
+    const o1 = await call('ketoangia', 'POST', `/claim-batches/${r.id}/reopen`, { reason: 'thiếu file tri ân' }, k2);
+    const o2 = await call('ketoangia', 'POST', `/claim-batches/${r.id}/reopen`, { reason: 'thiếu file tri ân' }, k2);
+    expect([o1.status, o1.body.batch.status, o2.status, o2.body.batch.status]).toEqual([201, 'draft', 201, 'draft']);
+    // Đợt nháp chưa từng mở lại: bấm "mở lại" vẫn bị từ chối như cũ.
+    const [d] = (await pool.query(`insert into claim_batches (id, branch_id, batch_no, up_to) values (gen_random_uuid(), $1, 'DC-GIA-NHAP', current_date) returning id`, [env.hb.branchId])).rows;
+    expect((await call('ketoangia', 'POST', `/claim-batches/${d.id}/reopen`, { reason: 'thử' }, randomUUID())).body.code).toBe('CLAIM_BATCH_STATE');
+  });
+
 });

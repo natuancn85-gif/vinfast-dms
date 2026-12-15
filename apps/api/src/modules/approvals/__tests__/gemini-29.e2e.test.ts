@@ -129,7 +129,7 @@ describe.skipIf(!TEST_DB_URL)('W43: Gemini vòng 11 — sửa cấp tài khoản
 describe.skipIf(!TEST_DB_URL)('W43: Gemini H1 — không dò được SĐT bị che', () => {
   it('không có quyền xem SĐT: gõ một đoạn số không ra khách, gõ đủ số thì ra', async () => {
     const env = await freshDb();
-    const cs = await import('../../cash/services/cash.service.js');
+    const cs = { ...(await import('../../cash/services/cash.service.js')), ...(await import('../../cash/services/customer-list.service.js')) };
     const co = (await env.pool.query(`select company_id from branches where id = $1`, [env.hb.branchId])).rows[0].company_id;
     await env.pool.query(`insert into customers (company_id, code, name, phone) values ($1, 'KHG29', 'Khach Gia G29', '0987650029')`, [co]);
     expect((await cs.findCustomers(env.db, env.hb.branchId, '6500', undefined, true)).some((c) => c.code === 'KHG29')).toBe(true);

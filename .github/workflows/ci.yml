@@ -13,16 +13,101 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     env:
       TEST_DATABASE_URL: postgres://vin:vin@localhost:5432/vin_test
+      # W51 vòng 8 (2.19): mọi lệnh ghi sổ gọi qua HTTP trong test được gửi lại lần hai cùng khóa; file này ghi đường dẫn đã thử.
+      GUI_LAI_LOG: /tmp/gui-lai.log
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - run: pnpm test:ci
+      # Thiếu đường dẫn ghi sổ nào chưa được gửi hai lần thì đỏ (viết thêm test e2e gọi nó qua HTTP).
+      - run: pnpm --filter @vin/api kiem-gui-lai
       - run: pnpm typecheck
-  docker:
+      - run: pnpm lint
+      - run: pnpm vong-import
+      - run: pnpm audit --prod --audit-level high
+      # W51 vòng 7 (1.28): thư viện chạy thật không có giấy phép GPL / AGPL / SSPL.
+      - run: pnpm licenses list --prod --json > /tmp/giay-phep.json && node scripts/kiem-giay-phep.mjs /tmp/giay-phep.json
+  mutation:
+    # W51 vòng 7 (7.8): kiểm thử đột biến luật lõi; điểm < 70% thì đỏ (báo cáo tải về ở mục Artifacts).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @vin/shared build && pnpm --filter @vin/db build && pnpm --filter @vin/dms build
+      - run: pnpm --filter @vin/api dot-bien
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: dot-bien, path: apps/api/reports/mutation/ }
+  secrets:
+    # W51 vòng 4 (tiêu chí 1.22): quét khóa, mật khẩu lộ trong mã (mật khẩu giả của test được cho qua trong .gitleaks.toml).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /repo --config /repo/.gitleaks.toml --redact --no-banner
+  browser:
+    # W51 vòng 5 (tiêu chí 7.5): bản build thật + API + CSDL dữ liệu giả; trình duyệt mở mọi màn, bấm tab / dòng / nút mở phiếu,
+    # có màn trắng, màn văng lỗi hay lỗi máy chủ 500 thì đỏ (apps/web/e2e/w43-bam-het.cjs).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: vin, POSTGRES_PASSWORD: vin, POSTGRES_DB: vin_e2e }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://vin:vin@localhost:5432/vin_e2e
+      REQUIRE_2FA: '0'
+      LOG_REQUESTS: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - run: pnpm db:migrate && pnpm --filter @vin/db seed
+      - run: npm install --prefix /tmp/pw playwright-core@1.63.0
+      - name: Bật API và web
+        run: |
+          # Khóa ký phiên sinh ngẫu nhiên mỗi lần chạy (không ghi khóa cố định vào repo).
+          AUTH_SECRET=$(openssl rand -hex 32) nohup node apps/api/dist/main.js > /tmp/api.log 2>&1 &
+          (cd apps/web && nohup npx vite preview --port 4174 --strictPort > /tmp/web.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:4174/api/v1/health/ready && break; sleep 1; done
+      - name: Bấm hết các màn
+        run: |
+          export BRANCH_ID=$(psql "$DATABASE_URL" -Atc "select id from branches where dms_dealer_code = 'N64703'")
+          # W51 vòng 7: chạy dưới CSP chặt (vite preview, 1.31), axe-core quét mọi màn (5.10), cả khổ máy tính lẫn điện thoại 390×844 (5.11).
+          WEB_URL=http://localhost:4174 PW=/tmp/pw/node_modules/playwright-core PW_CHANNEL=chrome STRICT=1 AXE=1 BAO_CAO=/tmp/w43.txt node apps/web/e2e/w43-bam-het.cjs
+          WEB_URL=http://localhost:4174 PW=/tmp/pw/node_modules/playwright-core PW_CHANNEL=chrome STRICT=1 AXE=1 DIEN_THOAI=1 BAO_CAO=/tmp/w43-dt.txt node apps/web/e2e/w43-bam-het.cjs
+      - if: failure()
+        run: tail -n 80 /tmp/w43.txt /tmp/w43-dt.txt /tmp/api.log /tmp/web.log || true
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      TRIVY: ghcr.io/aquasecurity/trivy:0.77.0
+    steps:
+      - uses: actions/checkout@v4
       - run: docker build -f deploy/Dockerfile -t vin-dms-api:ci .
+      - run: docker build -f deploy/Dockerfile.web -t vin-dms-web:ci .
+      # W51 vòng 7 (1.28): danh mục thư viện (SBOM, CycloneDX) của mã nguồn và của ảnh api, lưu kèm lần chạy CI.
+      - name: SBOM
+        run: |
+          mkdir -p sbom
+          docker run --rm -v "$PWD:/src" "$TRIVY" fs --quiet --format cyclonedx --output /src/sbom/ma-nguon.cdx.json /src
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom:/out" "$TRIVY" image --quiet --format cyclonedx --output /out/anh-api.cdx.json vin-dms-api:ci
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom/ }
+      # W51 vòng 7 (1.33): quét lỗ hổng hai ảnh Docker; HIGH / CRITICAL đã có bản vá thì đỏ (cập nhật ảnh gốc / thư viện rồi chạy lại).
+      - name: Quét lỗ hổng ảnh
+        run: |
+          rc=0
+          for img in vin-dms-api:ci vin-dms-web:ci; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$img" || rc=1
+          done
+          exit $rc

@@ -4,6 +4,7 @@ import * as schema from './schema/index.js';
 
 export * from './schema/index.js';
 export { schema };
+export { decryptPii, encryptPii, isEncrypted } from './pii.js';
 
 export function createDb(url = process.env.DATABASE_URL) {
   if (!url) throw new Error('Thiếu DATABASE_URL');

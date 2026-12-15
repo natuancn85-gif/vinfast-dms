@@ -78,7 +78,6 @@ describe.skipIf(!TEST_DB_URL)('W40: sửa theo kiểm toán Gemini vòng 5', () 
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
-  const acct = async (a: string) => (await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = $1`, [a])).rows[0].s as string;
 
   it('1. Bảng giá: mã chỉ có giá riêng chi nhánh cũng bị kiểm hạ giá; giá 0đ cần chủ đại lý', async () => {
     const company = (await pool.query(`select company_id from branches where id = $1`, [env.hb.branchId])).rows[0].company_id;

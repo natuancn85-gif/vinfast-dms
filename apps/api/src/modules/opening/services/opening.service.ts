@@ -126,6 +126,7 @@ export async function previewCash(db: Db, p: { branchId: string; cash: string; b
 
 /** Ghi bản xem trước thành chứng từ OB. Còn dòng lỗi → sửa file rồi xem lại. Phụ tùng, khách, tiền chỉ ghi một lần mỗi chi nhánh. */
 export async function postOpening(db: Db, engine: PostingEngine, p: { id: string; key: string; branchId: string; userId: string; actor: string; now: Date }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     // W40 (Gemini vòng 4): hai người Ghi hai bản xem trước cùng lúc → khóa theo chi nhánh, người sau chờ rồi thấy OPENING_ALREADY_POSTED.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'opening:' + p.branchId}))`);

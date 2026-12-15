@@ -18,8 +18,6 @@ describe.skipIf(!TEST_DB_URL)('W28: kho theo KiotViet', () => {
   const tokens: Record<string, string> = {};
   let wh = '';
   let showroom = '';
-  let cust = '';
-  let companyId = '';
   const VIN = 'RPXW28AAA00000001';
   const VIN2 = 'RPXW28AAA00000002';
 
@@ -50,7 +48,6 @@ describe.skipIf(!TEST_DB_URL)('W28: kho theo KiotViet', () => {
       const it = await pool.query(`insert into items (company_id, kind, product_code, name, dms_name, tracking, source) values ($1, 'vehicle', $2, $3, $3, 'serial', 'dms') returning id`, [company, code, name]);
       await pool.query(`insert into item_prices (item_id, kind, price, effective_from, source) values ($1, 'retail', '30000000', now() - interval '1 day', 'manual')`, [it.rows[0].id]);
     }
-    companyId = company;
     await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source, is_gift) values ($1, 'external', 'MU-QUA-26', 'Mũ quà giả', 'qty', 'manual', true)`, [company]);
     for (const [code, name, price] of [['PT-W28', 'Gương giả W28', '150000'], ['MU-QUA-26', 'Mũ quà giả', '100000']]) {
       const it = code === 'PT-W28' ? await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source) values ($1, 'part', $2, $3, 'qty', 'manual') returning id`, [company, code, name]) : await pool.query(`select id from items where product_code = $1`, [code]);
@@ -85,7 +82,7 @@ describe.skipIf(!TEST_DB_URL)('W28: kho theo KiotViet', () => {
       const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: n, password: 'matkhau-gia-1' }) });
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
-    cust = (await call('banhang', 'POST', '/customers', { name: 'Khách Giả W28', phone: '0900002801' })).body.id;
+    await call('banhang', 'POST', '/customers', { name: 'Khách Giả W28', phone: '0900002801' });
   });
   afterAll(async () => {
     await app?.close();

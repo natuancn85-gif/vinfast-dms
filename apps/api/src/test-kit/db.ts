@@ -9,6 +9,13 @@ import { seed } from '@vin/db/seed';
 export const TEST_DB_URL = process.env.TEST_DATABASE_URL;
 
 export async function freshDb(url = TEST_DB_URL) {
+  // W51: test cũ đăng nhập quản lý không qua bước 2; test riêng của 2 bước tự bật lại (REQUIRE_2FA=1).
+  process.env.REQUIRE_2FA ??= '0';
+  // Test gọi API dồn dập (thử từng ô mọi đường dẫn): nới giới hạn tần suất; test riêng w51-gioi-han tự đặt thấp.
+  process.env.RATE_LIMIT_PER_MIN ??= '1000000';
+  process.env.SELF_CHECK_HOURS ??= '0';
+  process.env.HOUSEKEEPING_HOURS ??= '0';
+  process.env.LOG_REQUESTS ??= '0';
   const pool = new pg.Pool({ connectionString: url });
   await pool.query('drop schema public cascade; create schema public;');
   const dir = join(import.meta.dirname, '../../../../packages/db/migrations');

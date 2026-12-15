@@ -281,6 +281,7 @@ export async function receiveTransfer(
   engine: PostingEngine,
   p: { transferId: string; key: string; branchId: string; scanned: string[]; partial?: { reason: string }; parts?: Record<string, string>; userId: string; actor: string; now: Date },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const [t] = await tx.select().from(transfers).where(eq(transfers.id, p.transferId)).for('update');
     if (!t) throw new DomainError('TRANSFER_NOT_FOUND', 'Không tìm thấy phiếu chuyển.', 404);

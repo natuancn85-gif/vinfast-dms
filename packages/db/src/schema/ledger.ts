@@ -3,7 +3,7 @@
  * Chỉ bộ ghi sổ (apps/api modules/ledger) được ghi `documents`, `stock_ledger`, `money_ledger`.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, boolean, check, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, created, locations, money, ts, warehouses } from './core.js';
 
 // ================================================================ Người dùng, vai trò
@@ -22,6 +22,11 @@ export const users = pgTable('users', {
   viewOthersCustomers: boolean('view_others_customers').notNull().default(true),
   /** W41: khung giờ được đăng nhập, giờ VN: [{ day: 0..6 (0 = Chủ nhật), from: 'HH:MM', to: 'HH:MM' }]. Trống = toàn thời gian. */
   accessHours: jsonb('access_hours').$type<{ day: number; from: string; to: string }[]>(),
+  /** W51 (tiêu chí 1.5): xác thực 2 bước bằng mã 6 số (TOTP, app Authenticator). Khóa bí mật đã mã hóa AES-GCM bằng khóa suy từ AUTH_SECRET. */
+  totpSecret: text('totp_secret'),
+  totpEnabledAt: ts('totp_enabled_at'),
+  /** Bước thời gian (30 giây) của mã đã dùng gần nhất: không dùng lại một mã hai lần. */
+  totpLastStep: integer('totp_last_step'),
   createdAt: created(),
 });
 
@@ -39,8 +44,41 @@ export const userSessions = pgTable(
     lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
     revokedAt: ts('revoked_at'),
     revokedBy: text('revoked_by'),
+    /** W51 (tiêu chí 1.4): băm SHA-256 của mã làm mới (refresh token, nằm trong cookie HttpOnly). Đổi mới mỗi lần dùng. */
+    refreshHash: text('refresh_hash'),
+    /** W51: phiên mở bằng PIN trên thiết bị đã ghi nhớ. */
+    // W51 vòng 7 (3.14): khóa ngoại tới máy ghi nhớ.
+    deviceId: uuid('device_id').references(() => trustedDevices.id),
   },
-  (t) => [index('user_sessions_user_idx').on(t.userId, t.createdAt)],
+  (t) => [index('user_sessions_user_idx').on(t.userId, t.createdAt), uniqueIndex('user_sessions_refresh_uq').on(t.refreshHash)],
+);
+
+/**
+ * W51 (tiêu chí 1.2, 1.3): thiết bị đã ghi nhớ + PIN 4–6 số. Lần đầu đăng nhập bằng mật khẩu đầy đủ (và mã 2 bước nếu có),
+ * rồi đặt PIN cho máy này. Sai PIN 5 lần → thiết bị bị bỏ ghi nhớ, phải đăng nhập lại bằng mật khẩu.
+ * Đổi / đặt lại mật khẩu, khóa tài khoản, đăng xuất mọi thiết bị → thiết bị hết hiệu lực.
+ */
+export const trustedDevices = pgTable(
+  'trusted_devices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    /** SHA-256 của khóa thiết bị (chuỗi ngẫu nhiên lưu trên máy). */
+    secretHash: text('secret_hash').notNull(),
+    /** scrypt của PIN. */
+    pinHash: text('pin_hash').notNull(),
+    /** Dấu mật khẩu lúc ghi nhớ: đổi mật khẩu → thiết bị hết hiệu lực. */
+    passwordStamp: text('password_stamp').notNull(),
+    failedPins: integer('failed_pins').notNull().default(0),
+    userAgent: text('user_agent'),
+    createdAt: created(),
+    lastUsedAt: ts('last_used_at'),
+    revokedAt: ts('revoked_at'),
+    revokedBy: text('revoked_by'),
+  },
+  (t) => [index('trusted_devices_user_idx').on(t.userId), check('trusted_devices_failed_ck', sql`${t.failedPins} >= 0`)],
 );
 
 export const roles = pgTable('roles', {
@@ -112,7 +150,7 @@ export const documents = pgTable(
     createdBy: uuid('created_by').references(() => users.id),
     /** Lý do (bắt buộc với chứng từ đảo). */
     reason: text('reason'),
-    reversesId: uuid('reverses_id'),
+    reversesId: uuid('reverses_id').references((): AnyPgColumn => documents.id),
     payload: jsonb('payload'),
     createdAt: created(),
   },

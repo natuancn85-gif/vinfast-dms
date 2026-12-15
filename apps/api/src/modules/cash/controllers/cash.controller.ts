@@ -9,7 +9,9 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, maskPhones, type CurrentUser } from '../../platform/index.js';
-import { assertCustomerVisible, handoverShift, handoverShifts, listHandovers, setHandoverMethod, shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { assertCustomerVisible, handoverShift, handoverShifts, listHandovers, setHandoverMethod, shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, usableBankAccounts, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { listBankAccounts, saveBankAccount } from '../services/bank-accounts.service.js';
+import { anonymizeCustomer, customerGroups, customerHistory, listCustomers } from '../services/customer-list.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });
@@ -127,6 +129,15 @@ export class CashController {
       delete dto.ownerUserId;
     }
     return updateCustomer(this.db, req.branchId, id, dto, req.user.username, { mineOnly: await this.mineOnly(req), phoneOk: await this.auth.can(req.user.id, req.branchId, 'customer.phone') });
+  }
+
+  /** POST /api/v1/customers/:id/anonymize { reason } — W51 vòng 4 (NĐ 13/2023): xóa thông tin cá nhân khi khách yêu cầu; giữ mã khách và chứng từ. */
+  @Post('customers/:id/anonymize')
+  @Can('customer.anonymize')
+  async anonymizeCustomer(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    await assertCustomerVisible(this.db, id, await this.mineOnly(req));
+    const { reason } = parseBody(z.object({ reason: z.string().max(500) }), body);
+    return anonymizeCustomer(this.db, req.branchId, id, reason, req.user.username);
   }
 
   /** GET /api/v1/customers/:id — thông tin + khách còn nợ, tiền cọc đang gửi. */

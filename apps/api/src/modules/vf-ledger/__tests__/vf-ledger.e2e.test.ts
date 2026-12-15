@@ -178,4 +178,14 @@ describe.skipIf(!TEST_DB_URL)('T13: sổ công nợ VinFast, đối soát', () =
     await call('ketoangia', 'GET', '/vf-recons');
     expect(await alerts('RECON_DUE')).toEqual(expect.arrayContaining([r2.body.recon.id]));
   });
+  it('W51 vòng 8 (2.19): hủy phiếu tiền với VinFast, bấm lại cùng khóa → đúng một chứng từ đảo', async () => {
+    const [tv] = (await pool.query(`select d.id, d.doc_no from documents d where d.doc_type = 'TV' and not exists (select 1 from documents r where r.reverses_id = d.id) order by d.created_at limit 1`)).rows;
+    const key = randomUUID();
+    const c1 = await call('chugia', 'POST', `/vf-payments/${tv.id}/cancel`, { reason: 'ghi nhầm khoản' }, key);
+    expect([c1.status, !!c1.body.docNo]).toEqual([201, true]);
+    const c2 = await call('chugia', 'POST', `/vf-payments/${tv.id}/cancel`, { reason: 'ghi nhầm khoản' }, key);
+    expect([c2.status, c2.body.duplicate, c2.body.docNo]).toEqual([201, true, c1.body.docNo]);
+    expect((await pool.query(`select count(*)::int n from documents where reverses_id = $1`, [tv.id])).rows[0].n).toBe(1);
+  });
+
 });

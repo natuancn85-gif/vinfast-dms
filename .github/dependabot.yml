@@ -1,0 +1,15 @@
+# W51 (kiểm tra tiêu chí 4.6): mỗi tuần tự mở PR nâng thư viện có lỗ hổng / bản mới. CI xanh mới gộp.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      nho-le: { update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule: { interval: monthly }

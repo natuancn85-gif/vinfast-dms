@@ -8,18 +8,19 @@ import { alerts, customers, documents, items, moneyLedger, payments, retailSaleL
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, refKey, sameBankRefs, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
-import { pricesAt } from '../../catalog/index.js';
+import { bookForGroup, pricesAt, toBaseUnits } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, splitValue, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit, sellerOf, snapshot } from '../../platform/index.js';
+import { saleMoneyLines, splitPaid } from './pos-rules.js';
 
 const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
 
 export interface SaleIn {
   warehouseId: string;
   customerId?: string;
-  lines: { productCode: string; qty: string; discount?: string }[];
+  lines: { productCode: string; qty: string; discount?: string; unit?: string }[];
   payments: { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string }[];
   invoiceRequested?: boolean;
   approvalId?: string;
@@ -29,7 +30,17 @@ export interface SaleIn {
 }
 
 export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
+    // W51 (tiêu chí 2.13): dòng bán theo hộp / thùng đổi về đơn vị gốc trước mọi phép tính (tồn kho, giá, so lần bấm lại);
+    // khách thuộc nhóm có bảng giá riêng thì tự dùng bảng đó khi người bán không chọn bảng giá.
+    const conv = await toBaseUnits(tx, await companyOfBranch(tx, p.branchId), p.dto.lines);
+    let bookId = p.dto.priceBookId;
+    if (!bookId && p.dto.customerId) {
+      const [c] = await tx.select({ g: customers.groupName }).from(customers).where(eq(customers.id, p.dto.customerId));
+      bookId = (await bookForGroup(tx, p.branchId, c?.g, p.now)) ?? undefined;
+    }
+    p = { ...p, dto: { ...p.dto, lines: conv.map((c) => c.line), priceBookId: bookId } };
     const old = await tx.query.retailSales.findFirst({ where: eq(retailSales.id, p.id) });
     if (old) {
       if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409); // vòng 6, lỗi 8
@@ -123,9 +134,9 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     }
     priced.lines.forEach((_, i) => costs.push(lineCost.get(i)!));
 
-    const paid = p.dto.payments.reduce((s, x) => s.plus(money(x.amount)), new Decimal(0));
+    const pays = p.dto.payments.map((x) => ({ method: x.method, amount: money(x.amount) }));
+    const { paid, debt } = splitPaid(priced.total, pays);
     if (paid.gt(priced.total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn tiền hàng ${priced.total.toFixed(0)}đ. Tiền thối không ghi vào phiếu.`);
-    const debt = priced.total.minus(paid);
     if (debt.gt(0) && !p.dto.customerId) throw new DomainError('DEBT_NEEDS_CUSTOMER', 'Khách nợ phải chọn khách hàng.');
     // Giảm giá quá ngưỡng hoặc cho khách nợ: quản lý duyệt (chống thu tiền thật rồi ghi giảm giá / ghi nợ để lấy tiền).
     // Kiểm tra 14/12 (QA lỗi 4): cho nợ thì khóa nợ của khách TRƯỚC khi đọc nợ cũ (cùng khóa với thu nợ / trả hàng): hai đơn nợ cùng khách
@@ -156,16 +167,15 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     const totalCost = costs.reduce((s, c) => s.plus(c), new Decimal(0));
     const net = priced.lines.reduce((s, l) => s.plus(l.net), new Decimal(0));
     const vat = priced.lines.reduce((s, l) => s.plus(l.vat), new Decimal(0));
-    const moneyLines: MoneyLine[] = [];
-    for (const x of tillRows(p.dto.payments)) if (money(x.amount).gt(0)) moneyLines.push({ account: x.method, amount: money(x.amount), memo: 'Bán quầy' });
-    moneyLines.push(...(await depositLines(tx, { customerId: p.dto.customerId, rows: p.dto.payments, memo: 'Bán quầy: trừ tiền cọc' })));
-    if (debt.gt(0)) moneyLines.push({ account: 'ar_customer', partner: p.dto.customerId!, amount: debt, memo: 'Bán quầy khách nợ' });
-    if (net.gt(0)) moneyLines.push({ account: 'revenue_retail', amount: net.neg(), memo: 'Bán quầy' });
-    if (vat.gt(0)) moneyLines.push({ account: 'vat_output', amount: vat.neg(), memo: 'Bán quầy' });
-    if (totalCost.gt(0)) {
-      moneyLines.push({ account: 'cogs', amount: totalCost, memo: 'Giá vốn bán quầy' });
-      moneyLines.push({ account: 'inventory', amount: totalCost.neg(), memo: 'Giá vốn bán quầy' });
-    }
+    const moneyLines: MoneyLine[] = saleMoneyLines({
+      pays,
+      deposit: await depositLines(tx, { customerId: p.dto.customerId, rows: p.dto.payments, memo: 'Bán quầy: trừ tiền cọc' }),
+      debt,
+      customerId: p.dto.customerId,
+      net,
+      vat,
+      cost: totalCost,
+    });
 
     const doc = await engine.post({ id: p.id, docType: 'BL', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines, payload: { saleId: p.id } }, tx);
     const shiftId = await recordPayments(tx, {
@@ -204,6 +214,8 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
         amount: l.amount.toFixed(0),
         vatRate: l.vatRate,
         cost: costs[i]!.toFixed(0),
+        unit: conv[i]!.unit?.unit ?? null,
+        unitQty: conv[i]!.unit?.qty ?? null,
       })),
     );
     if (over.length) await audit(tx, { actor: p.actor, action: 'discount_over_limit', entity: 'retail_sales', entityId: p.id, after: { codes: over.map((l) => l.productCode) } });
@@ -304,6 +316,7 @@ export async function returnSale(
   engine: PostingEngine,
   p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank' | 'deposit'; bankRef?: string; bankAccountId?: string; reason: string; approvalId?: string }; now: Date },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
     // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu trả hàng của chính đơn này.

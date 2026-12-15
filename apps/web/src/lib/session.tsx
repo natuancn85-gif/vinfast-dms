@@ -1,7 +1,8 @@
 /** Phiên đăng nhập: người dùng, chi nhánh được làm, chi nhánh đang chọn, quyền ở chi nhánh đó. */
 import { hasPermission } from '@vin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, onUnauthorized, store } from './api';
+import { api, ApiError, onUnauthorized, refreshToken, store } from './api';
+import { dropDevice, type RememberedDevice } from './devices';
 import { setQueueUser } from './offline-queue';
 
 export interface BranchAccess {
@@ -23,7 +24,18 @@ interface Session {
   mustChangePassword: boolean;
   /** W42: nhiều quyền = có một trong các quyền. */
   can: (perm: string | readonly string[]) => boolean;
-  login: (username: string, password: string) => Promise<void>;
+  /** Trả `ticket` khi tài khoản có xác thực 2 bước (màn đăng nhập hỏi mã 6 số). */
+  login: (username: string, password: string, remember?: boolean) => Promise<{ ticket: string } | void>;
+  /** W51: bước 2 (mã 6 số). */
+  loginTotp: (ticket: string, code: string) => Promise<void>;
+  /** W51: đăng nhập nhanh bằng PIN trên máy đã ghi nhớ. */
+  pinLogin: (d: RememberedDevice, pin: string) => Promise<void>;
+  /** W51: quản lý chưa bật 2 bước (máy chủ chặn mọi việc khác). */
+  mustSetupTotp: boolean;
+  totpDone: () => void;
+  /** W51: vừa đăng nhập bằng mật khẩu và chọn "ghi nhớ máy này": mời đặt PIN. */
+  offerPin: boolean;
+  pinOffered: () => void;
   logout: (remote?: boolean) => void;
   selectBranch: (id: string) => void;
   /** W21: máy chủ trả token mới khi đổi mật khẩu (token cũ hết hiệu lực). */
@@ -38,6 +50,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [branches, setBranches] = useState<BranchAccess[]>([]);
   const [branchId, setBranchId] = useState<string | null>(store.branchId);
   const [mustChange, setMustChange] = useState(false);
+  const [mustTotp, setMustTotp] = useState(false);
+  const [offerPin, setOfferPin] = useState(false);
 
   /** W41: người dùng bấm Đăng xuất thì báo máy chủ (phiên hết hiệu lực, ghi Lịch sử thao tác); bị đẩy ra (401) thì chỉ xóa token. */
   const logout = useCallback((remote = true) => {
@@ -54,21 +68,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => onUnauthorized.removeEventListener('401', on);
   }, [logout]);
 
-  useEffect(() => {
-    if (!store.token) {
-      setLoading(false);
-      return;
-    }
-    api<{ user: SessionUser; branches: BranchAccess[]; mustChangePassword?: boolean }>('/auth/me')
-      .then((r) => {
-        setUser(r.user);
-        setBranches(r.branches);
-        // W20: tải lại trang vẫn phải đổi mật khẩu tạm (máy chủ cũng chặn mọi việc khác).
-        setMustChange(!!r.mustChangePassword);
-      })
-      .catch(() => (store.token = null))
-      .finally(() => setLoading(false));
+  const loadMe = useCallback(async () => {
+    const me = await api<{ user: SessionUser; branches: BranchAccess[]; mustChangePassword?: boolean; mustSetupTotp?: boolean }>('/auth/me');
+    setUser(me.user);
+    setBranches(me.branches);
+    // W20: tải lại trang vẫn phải đổi mật khẩu tạm (máy chủ cũng chặn mọi việc khác).
+    setMustChange(!!me.mustChangePassword);
+    setMustTotp(!!me.mustSetupTotp);
   }, []);
+
+  useEffect(() => {
+    // W51: không còn token (đóng trình duyệt lâu) nhưng phiên còn: lấy token mới bằng cookie làm mới.
+    void (async () => {
+      if (!store.token && !(await refreshToken())) return;
+      await loadMe().catch(() => (store.token = null));
+    })().finally(() => setLoading(false));
+  }, [loadMe]);
 
   // Hàng đợi mất mạng chỉ gửi lệnh của người đang đăng nhập.
   useEffect(() => setQueueUser(user ? { id: user.id, username: user.username } : null), [user]);
@@ -94,14 +109,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       branch,
       mustChangePassword: mustChange,
       can: (perm) => !!branch && (typeof perm === 'string' ? [perm] : perm).some((p) => hasPermission(branch.permissions, p)),
-      login: async (username, password) => {
-        const r = await api<{ token: string; mustChangePassword: boolean; branches: BranchAccess[] }>('/auth/login', { body: { username, password } });
-        store.token = r.token;
-        const me = await api<{ user: SessionUser; branches: BranchAccess[] }>('/auth/me');
-        setUser(me.user);
-        setBranches(me.branches);
-        setMustChange(r.mustChangePassword);
+      login: async (username, password, remember) => {
+        const r = await api<{ token?: string; mfaRequired?: boolean; ticket?: string; mustChangePassword?: boolean; mustSetupTotp?: boolean }>('/auth/login', { body: { username, password } });
+        setOfferPin(!!remember);
+        if (r.mfaRequired && r.ticket) return { ticket: r.ticket };
+        store.token = r.token!;
+        await loadMe();
+        if (r.mustChangePassword) setMustChange(true);
+        if (r.mustSetupTotp) setMustTotp(true);
       },
+      loginTotp: async (ticket, code) => {
+        const r = await api<{ token: string }>('/auth/login/totp', { body: { ticket, code } });
+        store.token = r.token;
+        await loadMe();
+      },
+      pinLogin: async (d, pin) => {
+        try {
+          const r = await api<{ token: string }>('/auth/pin-login', { body: { deviceId: d.deviceId, deviceSecret: d.deviceSecret, pin } });
+          store.token = r.token;
+          setOfferPin(false);
+          await loadMe();
+        } catch (e) {
+          // Sai PIN 5 lần / máy bị bỏ ghi nhớ: xóa khỏi máy, quay về mật khẩu.
+          if (e instanceof ApiError && (e.code === 'PIN_LOCKED' || e.code === 'DEVICE_NOT_TRUSTED')) dropDevice(d.deviceId);
+          throw e;
+        }
+      },
+      mustSetupTotp: mustTotp,
+      totpDone: () => setMustTotp(false),
+      offerPin,
+      pinOffered: () => setOfferPin(false),
       logout,
       selectBranch: (id) => {
         store.branchId = id;
@@ -112,7 +149,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setMustChange(false);
       },
     };
-  }, [loading, user, branches, branchId, mustChange, logout]);
+  }, [loading, user, branches, branchId, mustChange, mustTotp, offerPin, logout, loadMe]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

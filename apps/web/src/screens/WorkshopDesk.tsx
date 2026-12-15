@@ -12,7 +12,7 @@ import { ScanInput } from '../components/ScanInput';
 import { setLeaveGuard } from '../lib/task-mode';
 import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
 import { UserRound } from 'lucide-react';
-import { Button, DataTable, ErrorBox, Field, Input, Notice, Page, Select, Textarea } from '../components/ui';
+import { Button, DataTable, ErrorBox, Input, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { Link, navigate } from '../lib/router';
@@ -92,6 +92,7 @@ function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
 }
 
 /** `initialKind` từ menu (W43: Sửa chữa / Bảo hành riêng): đã chọn rồi thì quét xe còn bảo hành KHÔNG tự đổi sang Bảo hành. */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
   const [kind, setKind] = useState<Kind>(initialKind ?? 'repair');
   const [rec, setRec] = useState<Reception | null>(null);

@@ -16,7 +16,6 @@ describe.skipIf(!TEST_DB_URL)('W25: bán xe theo dòng xe, màu, chương trình
   let base: string;
   let env: Awaited<ReturnType<typeof freshDb>>;
   const tokens: Record<string, string> = {};
-  let wh = '';
   let showroom = '';
   let cust = '';
   let companyId = '';
@@ -36,7 +35,6 @@ describe.skipIf(!TEST_DB_URL)('W25: bán xe theo dòng xe, màu, chương trình
       const u = await pool.query(`insert into users (username, full_name, password_hash, must_change_password) values ($1, $1, $2, false) returning id`, [user, h]);
       await pool.query(`insert into user_branch_roles select $1, $2, id from roles where code = $3`, [u.rows[0].id, env.hb.branchId, role]);
     }
-    wh = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'main'`, [env.hb.branchId])).rows[0].id;
     showroom = (await pool.query(`select id from warehouses where branch_id = $1 and kind = 'showroom'`, [env.hb.branchId])).rows[0].id;
     const company = (await pool.query(`select company_id from branches where id = $1`, [env.hb.branchId])).rows[0].company_id;
     // Mã xe giả kiểu DMS: Mã sản phẩm + Tên phiên bản (không ghi tay dòng xe, màu).

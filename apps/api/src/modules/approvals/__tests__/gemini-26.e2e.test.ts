@@ -83,7 +83,6 @@ describe.skipIf(!TEST_DB_URL)('W40: Gemini vòng 11', () => {
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
-  const acct = async (a: string) => (await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = $1`, [a])).rows[0].s as string;
 
   it('1. Đơn đã hoàn tiền (trả hàng): không sửa hình thức khoản thu gốc', async () => {
     expect((await call('thungan', 'POST', '/cash/shifts', { openingCash: '0' }, randomUUID())).status).toBe(201);

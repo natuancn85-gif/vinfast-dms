@@ -6,14 +6,14 @@
  * Bố cục theo màn Hóa đơn KiotViet / kiot-dvnn: cột lọc bên trái (thời gian, loại, trạng thái, hình thức trả, tài khoản nhận,
  * người bán), ô tìm chung + tìm nâng cao (mã hóa đơn, khách, hàng, số khung / biển số, mã giao dịch), dòng tổng, bảng hóa đơn.
  */
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { Printer, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { FilterPane } from '../components/ListKit';
-import { hasPermission } from '@vin/shared';
+import { Decimal, hasPermission } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Page, Select } from '../components/ui';
 import { useSession } from '../lib/session';
 import type { BankAccount } from '../components/Payments';
-import { api } from '../lib/api';
+
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { useApi } from '../lib/use-api';
@@ -137,7 +137,7 @@ function Checks<T extends string>({ value, onChange, opts }: { value: T[]; onCha
 }
 
 export function Invoices() {
-  const { branch, branches } = useSession();
+  const { branch, branches, can } = useSession();
   const myBranches = branches.filter((b) => hasPermission(b.permissions, 'invoice.view'));
   const [brs, setBrs] = useState<string[]>([]);
   const [timeMode, setTimeMode] = useState<'preset' | 'custom'>('preset');
@@ -224,8 +224,9 @@ export function Invoices() {
   const visible = COLS.filter(([c]) => show(c));
   const s = r.data?.summary;
   const sumCell = (c: Col) => (!s ? '' : c === 'gross' ? fmtMoney(s.gross) : c === 'disc' ? fmtMoney(s.discount) : c === 'total' ? fmtMoney(s.total) : c === 'paid' ? fmtMoney(s.paid) : c === 'due' ? fmtMoney(s.due) : '');
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   const cell = (x: Inv, c: Col) => {
-    const due = Number(x.total) - Number(x.paid) - Number(x.financed ?? 0);
+    const due = new Decimal(x.total).minus(x.paid).minus(x.financed ?? 0);
     switch (c) {
       case 'no':
         return <strong>{x.no}</strong>;
@@ -259,7 +260,7 @@ export function Invoices() {
       case 'paid':
         return (
           <>
-            <span className={due > 0 && x.status !== 'cancelled' ? 'error' : ''}>{fmtMoney(x.paid)}</span>
+            <span className={due.gt(0) && x.status !== 'cancelled' ? 'error' : ''}>{fmtMoney(x.paid)}</span>
             {(x.cash !== '0' || x.bank !== '0') && (
               <div className="small muted">
                 {x.cash !== '0' ? `TM ${fmtMoney(x.cash)}` : ''}
@@ -270,7 +271,7 @@ export function Invoices() {
           </>
         );
       case 'due':
-        return due > 0 && x.status !== 'cancelled' ? <span className="error">{fmtMoney(String(due))}</span> : '';
+        return due.gt(0) && x.status !== 'cancelled' ? <span className="error">{fmtMoney(due.toFixed(0))}</span> : '';
       case 'seller':
         return x.seller ?? '';
       case 'creator':
@@ -412,6 +413,11 @@ export function Invoices() {
             <Link to="/sales/vehicles/new" className="btn btn-primary">
               + Hóa đơn
             </Link>
+            {can('invoice.update_extra') && (
+              <Link to="/invoices/einvoice" className="btn btn-ghost">
+                Hóa đơn điện tử
+              </Link>
+            )}
             <Button kind="ghost" onClick={() => setPickCols((x) => !x)}>
               Chọn cột
             </Button>
@@ -481,6 +487,9 @@ export function Invoices() {
                             {x.returnNos ? `Trả hàng: ${x.returnNos}. ` : ''}
                             {x.bankRefs ? `Mã giao dịch: ${x.bankRefs}${x.accounts ? ` · vào ${x.accounts}` : ''}.` : ''}
                           </p>
+                          <Button kind="secondary" onClick={() => navigate(`/print/goods/${x.id}`)}>
+                            <Printer size={16} aria-hidden /> In hóa đơn
+                          </Button>
                         </td>
                       </tr>
                     ),

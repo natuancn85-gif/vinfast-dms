@@ -7,7 +7,7 @@ import { boolean, date, index, integer, jsonb, pgEnum, pgTable, text, uniqueInde
 import { branches, created, money, ts, warehouses } from './core.js';
 import { customers } from './cash.js';
 import { documents, users } from './ledger.js';
-import { claimPolicies } from './claims.js';
+import { claimPolicies } from './claim-policies.js';
 
 /** ordered: đã chốt đơn · vin_matched: đã ghép số khung · delivered: đã giao (xuất kho) · cancelled. */
 export const vehicleSaleStatus = pgEnum('vehicle_sale_status', ['ordered', 'vin_matched', 'delivered', 'cancelled']);

@@ -32,7 +32,7 @@ Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `d
 
 ## 3. Bản đồ code (cập nhật 08/12/2026, bản W39)
 
-> Code mới nhất trên GitHub nằm ở nhánh `w26-viet-lai` (W26 → W39). Nhánh `main` gần như trống.
+> W51: code mới nhất trên GitHub là nhánh `main` (đã gộp các đợt tới W50); nhánh `w26-viet-lai` là bản cũ.
 > Máy nhà của anh có thể mới hơn GitHub: trước khi sửa, hỏi anh hoặc so `git log -1` với máy anh.
 
 ### 3.1 Thư mục
@@ -118,6 +118,10 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | (W49 điện thoại) | Thanh dưới 5 nút (Tổng quan, Bán xe, Tìm xe/PT, Kho, Thêm) + bảng "Thêm" (≤760px); bảng, giỏ hàng tự nhãn cột; bộ lọc gập `FilterPane`; nút chuyển `ModeSwitch` (Bán xe / Phụ tùng / Bảo hành; Tìm xe / Tìm phụ tùng) | components/MobileNav.tsx, ModeSwitch.tsx, lib/table-labels.ts, ListKit.tsx | — |
 | (W49 PWA) | Cài lên điện thoại: khung mời cài (đăng nhập + trang đầu) | components/InstallApp.tsx; public/manifest.webmanifest, sw.js, icons/, apple-touch-icon.png | — |
 | (W49 bán 2 bước) | Điện thoại: chọn hàng (thanh dưới Lưu tạm / Thanh toán) → màn Thanh toán riêng (thẻ Tiền mặt / Chuyển khoản / Nhiều cách); Lưu tạm đơn trên máy | components/CheckoutSteps.tsx, lib/sale-drafts.ts; VehicleSales.tsx, WorkshopDesk.tsx | — |
+| (W51 in) | In hóa đơn 58 / 80 mm, A5, A4 `/print/:kind/:id` (kind = goods, vehicle, workshop); nút "In hóa đơn" ở Hóa đơn, đơn xe, lệnh xưởng | PrintInvoice.tsx (`PrintLink`) | `/reports/invoices/:kind/:id/print` (reports, print.service.ts) |
+| (W51 bảo mật) | Bật mã 2 bước (bắt buộc chủ, quản lý, kế toán), đặt PIN máy ghi nhớ; Đăng nhập 3 kiểu (PIN / mật khẩu / mã 2 bước) | Security.tsx (`TotpSetup`, `PinSetup`), Login.tsx | `/auth/totp/*`, `/auth/pin-login`, `/auth/refresh`, `/auth/devices` (platform) |
+| (W51 HĐ điện tử) | Hóa đơn điện tử `/invoices/einvoice`: xuất file hóa đơn chờ phát hành (cả điều chỉnh giảm khi trả hàng), nhập lại số HĐ, tải bảng kê theo thuế suất | Einvoice.tsx | `/reports/einvoice/*`, `/reports/vat-listing` (reports) |
+| (W51 riêng tư) | Xóa thông tin cá nhân khách khi khách yêu cầu (nút ở chi tiết khách, quyền `customer.anonymize`) | Customers.tsx `Detail` | `POST /customers/:id/anonymize` (cash) |
 | (W49 QR) | Mã QR chuyển khoản có sẵn số tiền (VietQR, tạo trên máy) dưới mỗi dòng chuyển khoản ở mọi màn thu tiền | components/VietQr.tsx, lib/vietqr.ts (bảng mã BIN ngân hàng), Payments.tsx | — |
 
 ### 3.3 Phiếu / form mở khung riêng (kiểu KiotViet, W38)
@@ -129,6 +133,7 @@ Khung dùng `Modal` + `KvGrid`/`KvCol`/`KvRow`/`KvSection` trong `components/Mod
 | Phiếu thu / phiếu chi (loại thu chi, trả NCC) | Cash.tsx `Voucher` (+ `CategoryPick`); dùng lại ở Money.tsx, Suppliers.tsx |
 | Thêm / sửa khách hàng | Customers.tsx `NewCustomer`, `Detail`; trong màn bán: components/CustomerPicker.tsx, VehicleSales.tsx `CustomerBox` |
 | Thêm hàng hóa (chọn kho, vị trí) | Catalog.tsx `NewItem` (dùng cả trong phiếu nhập hàng) |
+| Đơn vị quy đổi của hàng (W51) | Catalog.tsx `UnitsEditor` (trong `EditItem`) |
 | Thêm nhóm hàng | Products.tsx `NewGroup` |
 | Thêm / sửa bảng giá; Chương trình VinFast | Pricing.tsx `BookForm`, `Programs` |
 | Thêm / sửa nhà cung cấp | Suppliers.tsx `SupplierForm` (`SupplierPick` để chọn NCC trong phiếu nhập) |
@@ -216,6 +221,7 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 
 | Lệnh | Việc |
 | --- | --- |
+| `pnpm lint` | ESLint (W51, chạy trong CI) |
 | `pnpm install` | cài |
 | `pnpm db:up` | bật PostgreSQL + Redis (Docker) |
 | `pnpm db:migrate` · `pnpm --filter @vin/db seed` | migration · dữ liệu mẫu giả |
@@ -224,6 +230,11 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 | `pnpm typecheck` | kiểm kiểu |
 | `pnpm dev:api` | chạy API (cổng 3100) |
 | `pnpm dev:web` | chạy web (cổng 5173, /api chuyển sang 3100) |
+| `pnpm --filter @vin/api tai-lieu-api` | sinh lại `docs/api.md` (W51; test so khớp, thêm đường dẫn mà quên chạy thì CI đỏ) |
+| `pnpm vong-import` | dò vòng import (madge, W51 vòng 7; CI chạy) |
+| `pnpm --filter @vin/api dot-bien` | kiểm thử đột biến luật lõi (Stryker, ≥70%, không cần CSDL) |
+| `pnpm --filter @vin/api kiem-nhat-ky` | kiểm chuỗi băm nhật ký thao tác (máy chủ thật) |
+| `deploy/khong-docker/cai-dat.sh` | cài máy chủ không Docker (Mac mini: Homebrew + launchd), xem `docs/huong-dan/khong-docker.md`; lệnh quản trị: `deploy/khong-docker/chay-lenh.sh cua-hang\|nguoi-dung` |
 | `pnpm db:migrate:prod` | migration trên máy chủ (bộ migrator drizzle-orm) |
 | `pnpm --filter @vin/api cua-hang ...` · `nguoi-dung ...` | tạo công ty / chi nhánh / kho thật · tạo tài khoản (máy chủ thật) |
 | `E2E_USER=.. E2E_PASS=.. node apps/web/e2e/chay-het.cjs` | chạy hết kịch bản trình duyệt trên dữ liệu giả (cần API + web chạy) |
@@ -231,4 +242,7 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 ## 6. Git
 
 Nhánh `txx-ten-ngan` / `wNN-...`, PR nhỏ, tiêu đề / commit tiếng Việt có mã đợt (`W39: ...`). CI xanh mới gộp.
-Hiện mỗi đợt W26 → W39 commit nối tiếp trên nhánh `w26-viet-lai`; hỏi anh trước khi đẩy lên GitHub.
+Từ W51 làm nhánh mới từ `main`, mở PR nháp. Vận hành máy chủ (cập nhật, lùi bản, theo dõi, RPO/RTO, phục hồi): `docs/huong-dan/van-hanh.md`.
+Bảo mật: `docs/bao-mat/mo-hinh-rui-ro.md`, dữ liệu cá nhân (NĐ 13/2023) `docs/bao-mat/du-lieu-ca-nhan.md`. Cập nhật máy chủ thì ghi `CHANGELOG.md`.
+W51 vòng 7: máy chủ có `/health/live`, `/health/ready` (Docker dùng); phục hồi về thời điểm `deploy/scripts/phuc-hoi-thoi-diem.sh`; thêm màn mới thì ghi lại mẫu `apps/web/src/__tests__/mau/man-hinh.json` (test `w51-man-hinh` đòi đủ màn).
+W51 vòng 4: màn ít dùng tải riêng (`lazyScreen` trong App.tsx); màn mới hay dùng (bán, kho, thu ngân) import thường.
