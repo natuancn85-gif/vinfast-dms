@@ -9,7 +9,8 @@ BACKUP_DIR="${BACKUP_DIR:-/var/backups/vin-dms}"
 if [ -n "${PG_CONTAINER:-}" ]; then
   ADMIN_URL="${ADMIN_URL:-postgres://vin@/postgres}"
   psql() { docker exec -i "$PG_CONTAINER" psql "$@"; }
-  pg_restore() { local a=("$@"); local f="${a[-1]}"; unset 'a[-1]'; docker exec -i "$PG_CONTAINER" pg_restore "${a[@]}" < "$f"; }
+  # File là tham số cuối; viết kiểu chạy được cả bash 3.2 của Mac (không có chỉ số âm).
+  pg_restore() { local a=("$@"); local n=$(( ${#a[@]} - 1 )); local f="${a[$n]}"; unset "a[$n]"; docker exec -i "$PG_CONTAINER" pg_restore "${a[@]}" < "$f"; }
 fi
 : "${ADMIN_URL:?Thiếu ADMIN_URL (kết nối tới CSDL postgres để tạo CSDL tạm) hoặc PG_CONTAINER}"
 file="${1:-$(ls -1t "$BACKUP_DIR/ngay"/*.dump | head -1)}"

@@ -26,7 +26,8 @@ else
   psql "$DATABASE_URL" -tAc "$q" > "$file.info" || true
 fi
 # File rỗng / hỏng thì dừng, không xoay vòng (giữ bản cũ).
-pg_restore --list "$file" > /dev/null
+# Máy chủ Docker không cài sẵn lệnh postgres trên máy: kiểm bằng lệnh trong container.
+if [ -n "${PG_CONTAINER:-}" ]; then docker exec -i "$PG_CONTAINER" pg_restore --list < "$file" > /dev/null; else pg_restore --list "$file" > /dev/null; fi
 sha256sum "$file" > "$file.sha256" 2>/dev/null || shasum -a 256 "$file" > "$file.sha256"
 if [ "$(date +%u)" = "7" ]; then cp "$file" "$file.sha256" "$BACKUP_DIR/tuan/"; cp "$file.info" "$BACKUP_DIR/tuan/" 2>/dev/null || true; fi
 
