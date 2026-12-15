@@ -7,6 +7,7 @@ import { itemUnits, items, priceBooks, type Db, type Tx } from '@vin/db';
 import { Decimal } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
+import { toBaseQty } from './catalog-rules.js';
 import { companyOf } from './company.js';
 
 type Q = Db | Tx;
@@ -69,8 +70,8 @@ export async function toBaseUnits<L extends { productCode: string; qty: string |
     if (name.toLowerCase() === (it.uom ?? '').trim().toLowerCase()) return { line: { ...l, unit: undefined }, unit: null };
     const u = (units.get(it.id) ?? []).find((x) => x.unit.toLowerCase() === name.toLowerCase());
     if (!u) throw new DomainError('UNIT_NOT_FOUND', `Mã ${l.productCode} không có đơn vị "${name}". Đặt đơn vị quy đổi ở trang Hàng hóa.`);
-    const base = new Decimal(l.qty).mul(u.factor);
-    if (base.decimalPlaces() > 3) throw new DomainError('UNIT_QTY_INVALID', `Mã ${l.productCode}: số lượng quy đổi lẻ quá 3 chữ số.`);
+    const base = toBaseQty(l.qty, u.factor);
+    if (!base) throw new DomainError('UNIT_QTY_INVALID', `Mã ${l.productCode}: số lượng quy đổi lẻ quá 3 chữ số.`);
     return { line: { ...l, qty: base.toString(), unit: undefined }, unit: { unit: u.unit, qty: new Decimal(l.qty).toString(), factor: u.factor } };
   });
 }

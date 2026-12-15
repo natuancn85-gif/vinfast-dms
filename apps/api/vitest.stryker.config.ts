@@ -9,6 +9,8 @@ export default defineConfig({
       'src/modules/ledger/__tests__/w51-dot-bien-so.test.ts',
       'src/modules/inventory/__tests__/inventory-rules.test.ts',
       'src/modules/vehicle-sales/__tests__/vehicle-sale-rules.test.ts',
+      'src/modules/pos/__tests__/w51-thuoc-tinh-ban-quay.test.ts',
+      'src/modules/catalog/__tests__/catalog-rules.test.ts',
     ],
   },
 });

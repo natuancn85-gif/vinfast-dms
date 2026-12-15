@@ -13,7 +13,8 @@
     "cua-hang": "node dist/cli/cua-hang.js",
     "tai-lieu-api": "tsc -p tsconfig.json && node dist/cli/tai-lieu-api.js",
     "kiem-nhat-ky": "node dist/cli/kiem-nhat-ky.js",
-    "dot-bien": "stryker run"
+    "dot-bien": "stryker run",
+    "kiem-gui-lai": "tsx src/test-kit/kiem-gui-lai.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

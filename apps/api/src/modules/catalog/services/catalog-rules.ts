@@ -4,7 +4,7 @@
  * TỰ ĐẶT (chờ file T03, 01): cách đoán loại hàng từ Ngành hàng DMS; giá mới nhất thắng, cùng thời điểm thì giá riêng
  * chi nhánh thắng giá chung; giá DMS chỉ thêm dòng mới khi DMS đổi giá (giá đặt tay mới hơn vẫn giữ tới lần DMS đổi giá sau).
  */
-import { moneyEq, type ItemKind, type Money } from '@vin/shared';
+import { Decimal, moneyEq, type ItemKind, type Money } from '@vin/shared';
 
 export interface PriceRow {
   branchId: string | null;
@@ -139,4 +139,13 @@ export function planDmsCatalog(rows: readonly DmsCatalogRow[], existing: Readonl
     if (r.price && !moneyEq(r.price, cur.lastDmsPrice)) plan.prices.push({ productCode: r.productCode, id: cur.id, price: r.price });
   }
   return plan;
+}
+
+/**
+ * W51 (đơn vị quy đổi): đổi số lượng theo đơn vị bán (thùng, hộp…) về đơn vị gốc: nhân chính xác với hệ số, KHÔNG làm tròn.
+ * Kết quả lẻ quá 3 chữ số thập phân (sổ kho giữ 3 chữ số) → null, nơi gọi báo lỗi thay vì làm tròn lén.
+ */
+export function toBaseQty(qty: Decimal.Value, factor: Decimal.Value): Decimal | null {
+  const base = new Decimal(qty).mul(factor);
+  return base.decimalPlaces() > 3 ? null : base;
 }

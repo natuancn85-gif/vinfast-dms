@@ -410,6 +410,12 @@ export async function markBatchSent(db: Db, engine: PostingEngine, p: { key: str
 export async function reopenBatch(db: Db, engine: PostingEngine, p: { key: string; branchId: string; batchId: string; userId: string; actor: string; reason: string; now: Date }) {
   return db.transaction(async (tx) => {
     const b = await lockBatch(tx, p.branchId, p.batchId);
+    // W51 vòng 8 (2.19): bấm lại cùng khóa sau khi đã mở lại (rớt mạng, bấm hai lần) → trả đợt như lần đầu, không báo lỗi.
+    // Nhận ra lần bấm cũ: chứng từ đảo mang đúng khóa này, hoặc đợt đang nháp với đúng lý do mở lại này (đợt chưa ghi nợ thì không có chứng từ đảo).
+    if (b.status === 'draft') {
+      const [mine] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.id, p.key));
+      if (mine || b.reopenReason === p.reason) return batchView(tx, p.branchId, b.id);
+    }
     if (!['built', 'sent', 'rejected'].includes(b.status)) throw new DomainError('CLAIM_BATCH_STATE', 'Chỉ mở lại đợt đã tạo hồ sơ, đã gửi hoặc bị từ chối.');
     if (b.sentDocId) await assertBatchUnpaid(tx, b);
     if (b.sentDocId) await engine.cancel({ id: p.key, docId: b.sentDocId, reason: `Mở lại đợt claim ${b.batchNo}: ${p.reason}`, by: p.userId }, tx);

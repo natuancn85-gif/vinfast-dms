@@ -13,6 +13,7 @@ import { branchWarehouse, issueLines, lockStocks, qtyIn, splitValue, warehouseOf
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveLevel, requireApproval } from '../../approvals/index.js';
 import { audit, sellerOf, snapshot } from '../../platform/index.js';
+import { saleMoneyLines, splitPaid } from './pos-rules.js';
 
 const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
 
@@ -133,9 +134,9 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     }
     priced.lines.forEach((_, i) => costs.push(lineCost.get(i)!));
 
-    const paid = p.dto.payments.reduce((s, x) => s.plus(money(x.amount)), new Decimal(0));
+    const pays = p.dto.payments.map((x) => ({ method: x.method, amount: money(x.amount) }));
+    const { paid, debt } = splitPaid(priced.total, pays);
     if (paid.gt(priced.total)) throw new DomainError('PAID_TOO_MUCH', `Thu ${paid.toFixed(0)}đ nhiều hơn tiền hàng ${priced.total.toFixed(0)}đ. Tiền thối không ghi vào phiếu.`);
-    const debt = priced.total.minus(paid);
     if (debt.gt(0) && !p.dto.customerId) throw new DomainError('DEBT_NEEDS_CUSTOMER', 'Khách nợ phải chọn khách hàng.');
     // Giảm giá quá ngưỡng hoặc cho khách nợ: quản lý duyệt (chống thu tiền thật rồi ghi giảm giá / ghi nợ để lấy tiền).
     // Kiểm tra 14/12 (QA lỗi 4): cho nợ thì khóa nợ của khách TRƯỚC khi đọc nợ cũ (cùng khóa với thu nợ / trả hàng): hai đơn nợ cùng khách
@@ -166,16 +167,15 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
     const totalCost = costs.reduce((s, c) => s.plus(c), new Decimal(0));
     const net = priced.lines.reduce((s, l) => s.plus(l.net), new Decimal(0));
     const vat = priced.lines.reduce((s, l) => s.plus(l.vat), new Decimal(0));
-    const moneyLines: MoneyLine[] = [];
-    for (const x of tillRows(p.dto.payments)) if (money(x.amount).gt(0)) moneyLines.push({ account: x.method, amount: money(x.amount), memo: 'Bán quầy' });
-    moneyLines.push(...(await depositLines(tx, { customerId: p.dto.customerId, rows: p.dto.payments, memo: 'Bán quầy: trừ tiền cọc' })));
-    if (debt.gt(0)) moneyLines.push({ account: 'ar_customer', partner: p.dto.customerId!, amount: debt, memo: 'Bán quầy khách nợ' });
-    if (net.gt(0)) moneyLines.push({ account: 'revenue_retail', amount: net.neg(), memo: 'Bán quầy' });
-    if (vat.gt(0)) moneyLines.push({ account: 'vat_output', amount: vat.neg(), memo: 'Bán quầy' });
-    if (totalCost.gt(0)) {
-      moneyLines.push({ account: 'cogs', amount: totalCost, memo: 'Giá vốn bán quầy' });
-      moneyLines.push({ account: 'inventory', amount: totalCost.neg(), memo: 'Giá vốn bán quầy' });
-    }
+    const moneyLines: MoneyLine[] = saleMoneyLines({
+      pays,
+      deposit: await depositLines(tx, { customerId: p.dto.customerId, rows: p.dto.payments, memo: 'Bán quầy: trừ tiền cọc' }),
+      debt,
+      customerId: p.dto.customerId,
+      net,
+      vat,
+      cost: totalCost,
+    });
 
     const doc = await engine.post({ id: p.id, docType: 'BL', branchId: p.branchId, createdBy: p.userId, stock, money: moneyLines, payload: { saleId: p.id } }, tx);
     const shiftId = await recordPayments(tx, {

@@ -12,6 +12,9 @@ export default {
     'src/modules/cash/services/cash-rules.ts',
     'src/modules/ledger/services/plan.ts',
     'src/modules/inventory/services/inventory-rules.ts',
+    // Vòng 8: chia tiền nhiều cách trả + dòng sổ tiền bán quầy; luật giá và quy đổi đơn vị.
+    'src/modules/pos/services/pos-rules.ts',
+    'src/modules/catalog/services/catalog-rules.ts',
     // Chỉ phần tính giá xe + so mẫu xe (dòng 1–56); phần ghép đơn DMS / cảnh báo phía sau là luật đối chiếu, không phải luật tiền.
     'src/modules/vehicle-sales/services/vehicle-sale-rules.ts:1-56',
   ],

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { money } from '@vin/shared';
-import { kindFromDms, pickPrice, planDmsCatalog, type ExistingItem, type PriceRow, priceDropRefWide } from '../services/catalog-rules.js';
+import { dropPct, kindFromDms, pickPrice, planDmsCatalog, priceDropRef, priceDropRefWide, toBaseQty, trackingOf, type ExistingItem, type PriceRow } from '../services/catalog-rules.js';
 
 const d = (s: string) => new Date(s);
 const row = (p: Partial<PriceRow> & { price: string; at: string }): PriceRow => ({
@@ -122,5 +122,78 @@ describe('Kiểm tra 13/12 vòng 9: mốc hạ giá của giá chung', () => {
       { branchId: 'b1', price: money('1000000'), effectiveFrom: old, createdAt: old, source: 'manual' as const },
     ];
     expect(priceDropRefWide(rows, now)!.toString()).toBe('1000000');
+  });
+});
+
+// W51 vòng 8 (7.8): test biên cho luật giá (kiểm thử đột biến chỉ ra các chỗ đổi dấu so sánh mà test cũ không bắt).
+describe('W51 vòng 8: biên của luật giá', () => {
+  const now = d('2026-12-15T00:00:00Z');
+  const day = 86_400_000;
+  const ago = (n: number) => new Date(now.getTime() - n * day);
+
+  it('pickPrice: giá hiệu lực đúng lúc xét thì dùng; cùng lúc hiệu lực, cùng phạm vi thì dòng tạo sau thắng', () => {
+    const a = row({ price: '100', at: now.toISOString() });
+    expect(pickPrice([a], now, null)).toBe(a);
+    expect(pickPrice([a], new Date(now.getTime() - 1), null)).toBeNull();
+    const old = { ...row({ price: '200', at: ago(1).toISOString() }), createdAt: ago(1) };
+    const fix = { ...row({ price: '300', at: ago(1).toISOString() }), createdAt: now };
+    expect(pickPrice([old, fix], now, null)).toBe(fix);
+    expect(pickPrice([fix, old], now, null)).toBe(fix);
+    // Giá chung mới hơn đè giá riêng cũ; giá riêng chi nhánh khác không lọt vào.
+    const own = row({ price: '400', at: ago(5).toISOString(), branchId: 'B1' });
+    const wide = row({ price: '500', at: ago(2).toISOString() });
+    expect(pickPrice([own, wide], now, 'B1')).toBe(wide);
+    expect(pickPrice([own], now, 'B2')).toBeNull();
+    expect(pickPrice([own], now, null)).toBeNull();
+  });
+
+  it('priceDropRef: lấy giá cao nhất trong đúng 30 ngày, cùng phạm vi, đã hiệu lực', () => {
+    const cur = { ...row({ price: '100', at: ago(1).toISOString() }), createdAt: ago(1) };
+    const in30 = { ...row({ price: '150', at: ago(40).toISOString() }), createdAt: ago(30) };
+    const out30 = { ...row({ price: '900', at: ago(60).toISOString() }), createdAt: new Date(ago(30).getTime() - 1) };
+    const future = { ...row({ price: '800', at: new Date(now.getTime() + 1).toISOString() }), createdAt: ago(1) };
+    const other = { ...row({ price: '700', at: ago(3).toISOString(), branchId: 'B2' }), createdAt: ago(3) };
+    expect(priceDropRef([cur, in30, out30, future, other], 'B1', now)!.toString()).toBe('150');
+    expect(priceDropRef([cur, in30, out30, future, other], 'B2', now)!.toString()).toBe('700');
+    expect(priceDropRef([cur], null, now)!.toString()).toBe('100');
+    expect(priceDropRef([], null, now)).toBeNull();
+    // Chưa có giá đang bán nhưng có giá vừa đặt (hiệu lực đúng lúc xét): vẫn làm mốc.
+    expect(priceDropRef([{ ...row({ price: '50', at: now.toISOString() }), createdAt: now }], null, now)!.toString()).toBe('50');
+    // Giá thấp hơn mốc không kéo mốc xuống.
+    const low = { ...row({ price: '10', at: ago(2).toISOString() }), createdAt: ago(2) };
+    expect(priceDropRef([in30, low], null, now)!.toString()).toBe('150');
+  });
+
+  it('priceDropRefWide: cao nhất giữa mốc chung và mốc từng chi nhánh có giá riêng', () => {
+    const wide = { ...row({ price: '100', at: ago(2).toISOString() }), createdAt: ago(2) };
+    const b1 = { ...row({ price: '300', at: ago(3).toISOString(), branchId: 'B1' }), createdAt: ago(3) };
+    const b2 = { ...row({ price: '200', at: ago(3).toISOString(), branchId: 'B2' }), createdAt: ago(3) };
+    expect(priceDropRefWide([wide, b1, b2], now)!.toString()).toBe('300');
+    expect(priceDropRefWide([wide], now)!.toString()).toBe('100');
+    expect(priceDropRefWide([b2], now)!.toString()).toBe('200');
+    expect(priceDropRefWide([], now)).toBeNull();
+    const high = { ...row({ price: '900', at: ago(2).toISOString() }), createdAt: ago(2) };
+    expect(priceDropRefWide([high, b1], now)!.toString()).toBe('900');
+  });
+
+  it('dropPct: không mốc, mốc 0, không hạ → 0; hạ thì ra đúng phần trăm', () => {
+    expect(dropPct(null, money('100'))).toBe(0);
+    expect(dropPct(money('0'), money('0'))).toBe(0);
+    expect(dropPct(money('100'), money('100'))).toBe(0);
+    expect(dropPct(money('100'), money('120'))).toBe(0);
+    expect(dropPct(money('200'), money('150'))).toBe(25);
+    expect(dropPct(money('100'), money('0'))).toBe(100);
+  });
+
+  it('trackingOf, kindFromDms: xe / pin theo số khung, công không tồn; phụ tùng của xe, của pin vẫn là phụ tùng', () => {
+    expect((['vehicle', 'battery', 'labor', 'part', 'accessory'] as const).map((k) => trackingOf(k))).toEqual(['serial', 'serial', 'none', 'qty', 'qty']);
+    expect([kindFromDms('Xe máy điện'), kindFromDms('XMĐ'), kindFromDms('Pin'), kindFromDms('Pin LFP'), kindFromDms('Bộ pin xe')]).toEqual(['vehicle', 'vehicle', 'battery', 'battery', 'battery']);
+    expect([kindFromDms('Phụ tùng xe máy điện'), kindFromDms('Phụ kiện pin'), kindFromDms('Phụ kiện'), kindFromDms('Ốp pinion'), kindFromDms(null), kindFromDms('')]).toEqual(['part', 'accessory', 'accessory', 'part', 'part', 'part']);
+  });
+
+  it('toBaseQty: nhân chính xác; lẻ đúng 3 chữ số còn nhận, 4 chữ số thì từ chối', () => {
+    expect(toBaseQty('2', '24')!.toString()).toBe('48');
+    expect(toBaseQty('0.5', '0.25')!.toString()).toBe('0.125');
+    expect(toBaseQty('0.5', '0.125')).toBeNull();
   });
 });
