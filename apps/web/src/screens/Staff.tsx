@@ -6,7 +6,7 @@ import { Lock } from 'lucide-react';
 import { accessHoursText, ACTION_COLS, ALL, cardKeys, dependentsOf, effectivePermissions, isPermission, OWNER_ONLY_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_TREE, PERMISSIONS, permLabel, withRequires, type PermCard, type PermGroup, type Permission } from '@vin/shared';
 import { Fragment, useMemo, useState } from 'react';
 import { CheckList, ChipPick, FilterGroup, ListLayout, SearchBar, matchText, usePager } from '../components/ListKit';
-import { Button, ErrorBox, Field, Input, Loading, Notice, Page } from '../components/ui';
+import { Button, ErrorBox, Input, Loading, Notice, Page } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { Link } from '../lib/router';

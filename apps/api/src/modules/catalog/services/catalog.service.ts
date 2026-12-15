@@ -124,7 +124,7 @@ export async function searchItems(
   const t = o.text?.trim();
   if (t) {
     const like = `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-    conds.push(or(ilike(items.productCode, like), ilike(items.name, like), sql`${t} = any(${items.barcodes})`)!);
+    conds.push(or(ilike(items.productCode, like), ilike(items.name, like), sql`${items.barcodes} @> array[${t}]::text[]`)!);
   }
   const rows = await q
     .select()

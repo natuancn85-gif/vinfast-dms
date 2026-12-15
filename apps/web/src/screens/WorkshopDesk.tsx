@@ -12,7 +12,7 @@ import { ScanInput } from '../components/ScanInput';
 import { setLeaveGuard } from '../lib/task-mode';
 import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
 import { UserRound } from 'lucide-react';
-import { Button, DataTable, ErrorBox, Field, Input, Notice, Page, Select, Textarea } from '../components/ui';
+import { Button, DataTable, ErrorBox, Input, Notice, Page, Select, Textarea } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { Link, navigate } from '../lib/router';

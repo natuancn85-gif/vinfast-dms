@@ -2,7 +2,7 @@
  * Khách để lại thông tin trên web (shop): nhận khách, gọi lại, hẹn, chốt (tạo khách trong PM rồi chốt đơn xe), hoặc mất khách.
  */
 import { useState } from 'react';
-import { Button, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
+import { Button, ErrorBox, Input, Loading, Notice, Page } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { navigate } from '../lib/router';

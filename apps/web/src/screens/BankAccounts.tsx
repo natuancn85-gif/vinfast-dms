@@ -3,7 +3,7 @@
  * tiền ra, còn lại theo phần mềm. Quản lý công ty thêm / sửa; tài khoản mặc định tự chọn sẵn khi thu chuyển khoản.
  */
 import { useState } from 'react';
-import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
+import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';

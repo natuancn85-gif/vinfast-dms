@@ -27,7 +27,7 @@ Mặc định theo Q6: **Mac mini tại cửa hàng** chạy Docker, sao lưu m�
 - Phục hồi thật (mất máy, hỏng ổ): cài lại theo mục 1 tới bước 4 (dừng `api`), rồi `pg_restore --clean --no-owner -d <CSDL> <file.dump>`, bật lại `api`.
 
 ## 3. Cập nhật phiên bản
-`git pull && docker compose -f docker-compose.prod.yml up -d --build`. Ảnh tự chạy migration khi bật (chỉ thêm, chạy lại không sao). Cập nhật sau giờ đóng cửa, sau khi sao lưu.
+`deploy/scripts/cap-nhat.sh` (sao lưu trước, tự lùi nếu bản mới không lên). Chi tiết, máy thử, theo dõi, xử lý sự cố: [van-hanh.md](van-hanh.md).
 
 ## 4. Chạy song song với KiotViet (1–2 tuần) rồi chuyển hẳn
 1. **Đầu kỳ** (màn **Quản lý → Chuyển từ KiotViet**, xem [chuyen-tu-kiotviet.md](chuyen-tu-kiotviet.md)): khóa sổ KiotViet cuối ngày, xuất file Hàng hóa và Khách hàng (để ngoài repo), nhập phụ tùng → khách → xe (file Kho Xe máy điện DMS) → tiền mặt, ngân hàng. Đặt **ngày bắt đầu dùng**.

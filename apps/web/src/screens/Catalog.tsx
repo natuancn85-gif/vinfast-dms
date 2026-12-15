@@ -3,7 +3,7 @@
  * đặt giá bán lẻ mới (thêm dòng, không sửa giá cũ; chung mọi chi nhánh hoặc riêng chi nhánh đang chọn), xem lịch sử giá.
  * Mã VinFast (xe, pin, phụ tùng) tự vào danh mục khi thả file DMS; ở đây chủ yếu đặt giá và thêm mã ngoài VinFast.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ITEM_KIND_LABEL, ITEM_KINDS, parseVnMoney, type ItemKind } from '@vin/shared';
 import { PasteTable, type PasteResult } from '../components/PasteTable';
 import { Button, DataTable, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';

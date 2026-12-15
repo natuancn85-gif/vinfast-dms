@@ -32,7 +32,7 @@ Trong repo: `docs/adr/`, `docs/viec/Txx.md` (bàn giao các việc trước), `d
 
 ## 3. Bản đồ code (cập nhật 08/12/2026, bản W39)
 
-> Code mới nhất trên GitHub nằm ở nhánh `w26-viet-lai` (W26 → W39). Nhánh `main` gần như trống.
+> W51: code mới nhất trên GitHub là nhánh `main` (đã gộp các đợt tới W50); nhánh `w26-viet-lai` là bản cũ.
 > Máy nhà của anh có thể mới hơn GitHub: trước khi sửa, hỏi anh hoặc so `git log -1` với máy anh.
 
 ### 3.1 Thư mục
@@ -118,6 +118,8 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | (W49 điện thoại) | Thanh dưới 5 nút (Tổng quan, Bán xe, Tìm xe/PT, Kho, Thêm) + bảng "Thêm" (≤760px); bảng, giỏ hàng tự nhãn cột; bộ lọc gập `FilterPane`; nút chuyển `ModeSwitch` (Bán xe / Phụ tùng / Bảo hành; Tìm xe / Tìm phụ tùng) | components/MobileNav.tsx, ModeSwitch.tsx, lib/table-labels.ts, ListKit.tsx | — |
 | (W49 PWA) | Cài lên điện thoại: khung mời cài (đăng nhập + trang đầu) | components/InstallApp.tsx; public/manifest.webmanifest, sw.js, icons/, apple-touch-icon.png | — |
 | (W49 bán 2 bước) | Điện thoại: chọn hàng (thanh dưới Lưu tạm / Thanh toán) → màn Thanh toán riêng (thẻ Tiền mặt / Chuyển khoản / Nhiều cách); Lưu tạm đơn trên máy | components/CheckoutSteps.tsx, lib/sale-drafts.ts; VehicleSales.tsx, WorkshopDesk.tsx | — |
+| (W51 in) | In hóa đơn 58 / 80 mm, A5, A4 `/print/:kind/:id` (kind = goods, vehicle, workshop); nút "In hóa đơn" ở Hóa đơn, đơn xe, lệnh xưởng | PrintInvoice.tsx (`PrintLink`) | `/reports/invoices/:kind/:id/print` (reports, print.service.ts) |
+| (W51 bảo mật) | Bật mã 2 bước (bắt buộc chủ, quản lý, kế toán), đặt PIN máy ghi nhớ; Đăng nhập 3 kiểu (PIN / mật khẩu / mã 2 bước) | Security.tsx (`TotpSetup`, `PinSetup`), Login.tsx | `/auth/totp/*`, `/auth/pin-login`, `/auth/refresh`, `/auth/devices` (platform) |
 | (W49 QR) | Mã QR chuyển khoản có sẵn số tiền (VietQR, tạo trên máy) dưới mỗi dòng chuyển khoản ở mọi màn thu tiền | components/VietQr.tsx, lib/vietqr.ts (bảng mã BIN ngân hàng), Payments.tsx | — |
 
 ### 3.3 Phiếu / form mở khung riêng (kiểu KiotViet, W38)
@@ -129,6 +131,7 @@ Khung dùng `Modal` + `KvGrid`/`KvCol`/`KvRow`/`KvSection` trong `components/Mod
 | Phiếu thu / phiếu chi (loại thu chi, trả NCC) | Cash.tsx `Voucher` (+ `CategoryPick`); dùng lại ở Money.tsx, Suppliers.tsx |
 | Thêm / sửa khách hàng | Customers.tsx `NewCustomer`, `Detail`; trong màn bán: components/CustomerPicker.tsx, VehicleSales.tsx `CustomerBox` |
 | Thêm hàng hóa (chọn kho, vị trí) | Catalog.tsx `NewItem` (dùng cả trong phiếu nhập hàng) |
+| Đơn vị quy đổi của hàng (W51) | Catalog.tsx `UnitsEditor` (trong `EditItem`) |
 | Thêm nhóm hàng | Products.tsx `NewGroup` |
 | Thêm / sửa bảng giá; Chương trình VinFast | Pricing.tsx `BookForm`, `Programs` |
 | Thêm / sửa nhà cung cấp | Suppliers.tsx `SupplierForm` (`SupplierPick` để chọn NCC trong phiếu nhập) |
@@ -216,6 +219,7 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 
 | Lệnh | Việc |
 | --- | --- |
+| `pnpm lint` | ESLint (W51, chạy trong CI) |
 | `pnpm install` | cài |
 | `pnpm db:up` | bật PostgreSQL + Redis (Docker) |
 | `pnpm db:migrate` · `pnpm --filter @vin/db seed` | migration · dữ liệu mẫu giả |
@@ -231,4 +235,4 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 ## 6. Git
 
 Nhánh `txx-ten-ngan` / `wNN-...`, PR nhỏ, tiêu đề / commit tiếng Việt có mã đợt (`W39: ...`). CI xanh mới gộp.
-Hiện mỗi đợt W26 → W39 commit nối tiếp trên nhánh `w26-viet-lai`; hỏi anh trước khi đẩy lên GitHub.
+Từ W51 làm nhánh mới từ `main`, mở PR nháp. Vận hành máy chủ (cập nhật, lùi bản, theo dõi): `docs/huong-dan/van-hanh.md`.

@@ -41,7 +41,6 @@ interface Daily {
 
 const today = () => vnDay(new Date());
 
-const firstOfMonth = () => today().slice(0, 8) + '01';
 
 const ACCOUNTS = [
   ['cash', 'Tiền mặt'],

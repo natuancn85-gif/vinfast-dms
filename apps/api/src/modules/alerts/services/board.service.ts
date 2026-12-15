@@ -3,7 +3,7 @@
  * "Việc của tôi" theo vai trò + việc được giao + hộp duyệt; số liệu cho báo sáng.
  * Cảnh báo vẫn do từng module mở / đóng qua `syncAlerts`; ở đây chỉ đọc và thêm thao tác của người.
  */
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { branchPermissions, agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, hasPermission, needsOwner, vnDay, type AlertArea } from '@vin/shared';

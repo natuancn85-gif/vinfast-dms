@@ -112,7 +112,6 @@ export function ScanInput({
       stopRef.current?.();
       stopRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cam]);
 
   return (

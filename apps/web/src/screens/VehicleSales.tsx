@@ -9,7 +9,7 @@ import { DocInput, DocLinks, uploadDoc } from '../components/Docs';
 import { CustomerForm, createCustomerOnce, emptyForm, type CccdScan, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { looksLikeCccdQr, readQrFromImage } from '../lib/qr';
 import { useWarehouses } from '../lib/warehouses';
-import { PhotoInput, uploadPhoto } from '../components/Photos';
+import { PhotoInput } from '../components/Photos';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
@@ -754,10 +754,22 @@ export function NewVehicleSale() {
   const snap = (): SaleSnap => ({ seller, cust, draft, adding, model, modelQ, color, carId, vin, vinQ, vfCode, battery, service, discount, extras, giftRows, docs, bookId, dueDate, inst, partsOnly, key });
   const itemCount = extras.reduce((a, r) => a + (Number(r.qty) || 0), 0) + (car ? 1 : 0);
   const hasCart = !!car || extras.length > 0 || giftRows.length > 0;
+  // W51 (tiêu chí 5.5): đơn đang nhập tự lưu trên máy (mỗi người, mỗi chi nhánh một bản), lỡ tải lại trang thì mở lại được.
+  const autoId = `tu-luu-${user?.id ?? ''}-${branch?.branchId ?? ''}`;
+  const [autoFound, setAutoFound] = useState<SaleDraft<SaleSnap> | null>(() => (listDrafts(branch?.branchId, user?.id) as SaleDraft<SaleSnap>[]).find((d) => d.id === autoId) ?? null);
+  useEffect(() => {
+    if (autoFound) return; // chưa trả lời "mở lại / bỏ" thì không ghi đè bản tự lưu cũ
+    const t = setTimeout(() => {
+      if (!hasCart) removeDraft(autoId, user?.id);
+      else saveDraft<SaleSnap>({ id: autoId, branchId: branch?.branchId ?? '', userId: user?.id, title: 'Đơn đang làm dở (tự lưu)', total: total.toString(), count: itemCount, data: snap() });
+    }, 800);
+    return () => clearTimeout(t);
+    // snap() đọc mọi ô của đơn: lưu lại khi giỏ, khách, giá, tiền thay đổi.
+  }, [hasCart, total, extras, giftRows, cust, draft, carId, vin, discount, bookId, seller, inst, docs, autoFound]);
   const saveTemp = () => {
     const name = cust?.name ?? (adding ? draft.name : '') ?? '';
     const what = car ? `${modelOf(car)} ${carInfo(car).color}`.trim() : extras.map((r) => r.item.name).slice(0, 2).join(', ');
-    saveDraft<SaleSnap>({ ...(draftId ? { id: draftId } : {}), branchId: branch?.branchId ?? '', userId: user?.id, title: what ? `${name || 'Khách lẻ'}: ${what}` : name || 'Khách lẻ', total: total.toString(), count: itemCount, data: snap() });
+    saveDraft<SaleSnap>({ ...(draftId && draftId !== autoId ? { id: draftId } : {}), branchId: branch?.branchId ?? '', userId: user?.id, title: what ? `${name || 'Khách lẻ'}: ${what}` : name || 'Khách lẻ', total: total.toString(), count: itemCount, data: snap() });
     reset();
     setDrafts(listDrafts(branch?.branchId, user?.id) as SaleDraft<SaleSnap>[]);
     setDone('Đã lưu tạm đơn. Mở lại ở nút "Đơn lưu tạm".');
@@ -953,6 +965,17 @@ export function NewVehicleSale() {
         </Notice>
       )}
       <AskApproval error={err} onApproved={(id) => void submit(id)} />
+      {autoFound && step === 'pick' && (
+        <Notice tone="warn">
+          Có đơn đang làm dở lúc {fmtDateTime(autoFound.at)} chưa xong (trang bị tải lại).{' '}
+          <Button kind="secondary" onClick={() => (openDraft(autoFound), setAutoFound(null))}>
+            Mở lại
+          </Button>{' '}
+          <Button kind="ghost" onClick={() => (removeDraft(autoId, user?.id), setAutoFound(null), setDrafts(listDrafts(branch?.branchId, user?.id) as SaleDraft<SaleSnap>[]))}>
+            Bỏ đơn này
+          </Button>
+        </Notice>
+      )}
       {drafts.length > 0 && step === 'pick' && (
         <button type="button" className="drafts-chip" onClick={() => setDraftsOpen(true)}>
           Đơn lưu tạm <span className="pick-bar__count">{drafts.length}</span>

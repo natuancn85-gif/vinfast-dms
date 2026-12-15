@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { copyText } from '../components/CopySheet';
 import { MoneyInput } from '../components/Payments';
 import { AskApproval } from '../components/AskApproval';
-import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
+import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, download } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';

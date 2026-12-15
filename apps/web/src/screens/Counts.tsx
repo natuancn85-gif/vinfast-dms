@@ -13,7 +13,7 @@ import { dropQueued, sendOrQueue } from '../lib/offline-queue';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/use-api';
-import { useWarehouses, whLabel } from '../lib/warehouses';
+import { useWarehouses } from '../lib/warehouses';
 
 interface Count {
   id: string;

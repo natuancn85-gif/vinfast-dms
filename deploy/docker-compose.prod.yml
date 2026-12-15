@@ -25,6 +25,10 @@ services:
       TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-}
       # Máy trung gian được tin khi đọc địa chỉ người gọi (mạng docker của Caddy). Chạy không qua Docker: để trống.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.}
+      # W51: chủ đại lý, quản lý, kế toán bắt buộc mã 2 bước (app Authenticator). Chỉ máy thử dữ liệu giả mới đặt 0.
+      REQUIRE_2FA: ${REQUIRE_2FA:-1}
+      # W51: bỏ máy không thao tác quá số phút này thì phải đăng nhập lại (mặc định 120). Phiên dài nhất 12 giờ.
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-120}
       PORT: 3100
     ports: ["${API_BIND:-127.0.0.1}:3100:3100"]
   web:

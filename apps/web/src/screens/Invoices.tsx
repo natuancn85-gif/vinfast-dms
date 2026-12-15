@@ -13,7 +13,7 @@ import { hasPermission } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Page, Select } from '../components/ui';
 import { useSession } from '../lib/session';
 import type { BankAccount } from '../components/Payments';
-import { api } from '../lib/api';
+
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import { useApi } from '../lib/use-api';

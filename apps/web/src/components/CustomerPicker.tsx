@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { maskPhone } from '../lib/format';
 import { ScanInput } from './ScanInput';
-import { Button, ErrorBox, Field, Input, Notice, Select } from './ui';
+import { Button, ErrorBox, Input, Notice } from './ui';
 import { KvRow, Modal } from './Modal';
 import { useApi } from '../lib/use-api';
 
