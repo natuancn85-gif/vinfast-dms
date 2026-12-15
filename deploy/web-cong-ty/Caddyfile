@@ -1,6 +1,7 @@
-# Web công ty (trang tĩnh) cho vinfastminhnguyen.com — W51, 15/12/2026.
-# Chỉ nghe trong máy (127.0.0.1:8090, http thường); HTTPS do Cloudflare Tunnel lo.
-# cai-dat.sh đặt WEB_CTY_ROOT (thư mục site) và WEB_CTY_PORT.
+# Web công ty (trang tĩnh) trên Mac mini: Caddy nghe 127.0.0.1:8090, Cloudflare Tunnel trỏ vinfastminhnguyen.com và www vào đây.
+# W51 (15/12/2026): trang thật (kho minhnguyen-vinfast, Astro) cần script module, style inline, Google Fonts, ảnh xe từ
+# static-cms-prod.vinfastauto.com, nên CSP nới hơn trang tạm. Form trên trang gửi khách vào vin-dms qua 2 lối công khai
+# /api/v1/shop/branches và /api/v1/shop/leads (chuyển sang Caddy của vin-dms ở 127.0.0.1:8080), cùng tên miền nên không cần CORS.
 {
 	admin off
 	auto_https off
@@ -10,13 +11,21 @@ http://:{$WEB_CTY_PORT:8090} {
 	encode zstd gzip
 	header {
 		X-Content-Type-Options nosniff
-		X-Frame-Options DENY
+		X-Frame-Options SAMEORIGIN
 		Referrer-Policy strict-origin-when-cross-origin
-		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src https://www.google.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self' https://zalo.me"
 		Strict-Transport-Security "max-age=15552000"
 		-Server
 	}
+	@vindms path /api/v1/shop/branches /api/v1/shop/leads
+	handle @vindms {
+		reverse_proxy {$VIN_DMS_WEB:127.0.0.1:8080}
+	}
 	root * {$WEB_CTY_ROOT}
-	try_files {path} {path}/ /index.html
+	try_files {path} {path}/ {path}.html
 	file_server
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
 }
