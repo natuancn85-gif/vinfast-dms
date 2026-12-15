@@ -9,7 +9,7 @@
 import { Printer, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { FilterPane } from '../components/ListKit';
-import { hasPermission } from '@vin/shared';
+import { Decimal, hasPermission } from '@vin/shared';
 import { Button, ErrorBox, Input, Loading, Page, Select } from '../components/ui';
 import { useSession } from '../lib/session';
 import type { BankAccount } from '../components/Payments';
@@ -225,7 +225,7 @@ export function Invoices() {
   const s = r.data?.summary;
   const sumCell = (c: Col) => (!s ? '' : c === 'gross' ? fmtMoney(s.gross) : c === 'disc' ? fmtMoney(s.discount) : c === 'total' ? fmtMoney(s.total) : c === 'paid' ? fmtMoney(s.paid) : c === 'due' ? fmtMoney(s.due) : '');
   const cell = (x: Inv, c: Col) => {
-    const due = Number(x.total) - Number(x.paid) - Number(x.financed ?? 0);
+    const due = new Decimal(x.total).minus(x.paid).minus(x.financed ?? 0);
     switch (c) {
       case 'no':
         return <strong>{x.no}</strong>;
@@ -259,7 +259,7 @@ export function Invoices() {
       case 'paid':
         return (
           <>
-            <span className={due > 0 && x.status !== 'cancelled' ? 'error' : ''}>{fmtMoney(x.paid)}</span>
+            <span className={due.gt(0) && x.status !== 'cancelled' ? 'error' : ''}>{fmtMoney(x.paid)}</span>
             {(x.cash !== '0' || x.bank !== '0') && (
               <div className="small muted">
                 {x.cash !== '0' ? `TM ${fmtMoney(x.cash)}` : ''}
@@ -270,7 +270,7 @@ export function Invoices() {
           </>
         );
       case 'due':
-        return due > 0 && x.status !== 'cancelled' ? <span className="error">{fmtMoney(String(due))}</span> : '';
+        return due.gt(0) && x.status !== 'cancelled' ? <span className="error">{fmtMoney(due.toFixed(0))}</span> : '';
       case 'seller':
         return x.seller ?? '';
       case 'creator':

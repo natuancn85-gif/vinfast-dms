@@ -3,7 +3,7 @@
  * Mọi khoản thu trên PM (bán quầy, xưởng T10, bán xe T08, thu nợ) vào ca đang mở của người thu (`recordPayments`).
  */
 import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
-import { alerts, bankAccounts, branches, cashCategories, cashShifts, customers, documents, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
+import { alerts, bankAccounts, branches, cashCategories, cashShifts, customers, decryptPii, documents, encryptPii, moneyLedger, payments, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { phone as phoneDigits } from '@vin/dms';
 import { CccdQrError, Decimal, formatDate, money, moneyToDb, parseCccdQr, toTwoLevelAddress, vnDay, vnToUtc, type CccdInfo, type CustomerIn } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
@@ -154,7 +154,7 @@ export async function findCustomers(q: Q, branchId: string, text: string, mineOn
             ? eq(customers.idNo, t)
             : // W16/W27: gõ một đoạn số (đầu, giữa hay đuôi SĐT, CCCD) cũng tìm được, như KiotViet.
               /^\d{4,11}$/.test(t) && phoneOk
-              ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'} or ${customers.idNo} like ${'%' + t + '%'})`
+              ? sql`(${customers.phone} like ${'%' + t + '%'} or ${customers.subPhone} like ${'%' + t + '%'})` // W51: CCCD mã hóa, chỉ tìm đủ 12 số
               : // W43 (người thử 09/12): thoát \ % _ — gõ một dấu \ làm máy chủ báo lỗi hệ thống.
                 sql`(${customers.name} ilike ${likeAny(t)} or ${customers.companyName} ilike ${likeAny(t)} or ${customers.code} ilike ${likeEsc(t)})`,
       ),
@@ -1409,9 +1409,10 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
   const like = `%${t.replace(/[\\%_]/g, (x) => '\\' + x)}%`;
   const conds = [sql`c.company_id = ${companyId}`];
   if (t)
-    conds.push(sql`(concat_ws(' ', c.code, c.name, ${o.phoneOk === false ? sql`null, null, null` : sql`c.phone, c.sub_phone, c.id_no`}, c.email, c.company_name, c.tax_code, c.area, c.address, c.province, c.ward, c.source, c.group_name, c.gender, c.note, c.facebook, u.full_name, u.username, ow.full_name, ow.username) ilike ${like}
-      ${o.phoneOk === false ? sql`or c.phone = ${digits} or c.phone = ${'0' + digits.replace(/^(84|0)/, '')} or c.id_no = ${digits}` : sql``}
-      ${o.phoneOk !== false && digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'} or c.id_no like ${'%' + digits + '%'}` : sql``}
+    conds.push(sql`(concat_ws(' ', c.code, c.name, ${o.phoneOk === false ? sql`null, null, null` : sql`c.phone, c.sub_phone`}, c.email, c.company_name, c.tax_code, c.area, c.address, c.province, c.ward, c.source, c.group_name, c.gender, c.note, c.facebook, u.full_name, u.username, ow.full_name, ow.username) ilike ${like}
+      ${o.phoneOk === false ? sql`or c.phone = ${digits} or c.phone = ${'0' + digits.replace(/^(84|0)/, '')}` : sql``}
+      ${digits.length === 12 ? sql`or c.id_no = ${encryptPii(digits)}` : sql``}
+      ${o.phoneOk !== false && digits.length >= 4 && digits.length === t.replace(/[\s.]/g, '').length ? sql`or c.phone like ${'%' + digits + '%'} or c.sub_phone like ${'%' + digits + '%'}` : sql``}
       or exists (select 1 from vehicle_sales v where v.customer_id = c.id and v.vin ilike ${like}))`);
   if (o.group) conds.push(sql`c.group_name = ${o.group}`);
   if (o.mineOnly) conds.push(sql`(c.owner_user_id is null or c.owner_user_id = ${o.mineOnly}::uuid)`);
@@ -1433,7 +1434,7 @@ export async function listCustomers(q: Q, branchId: string, o: { text?: string; 
     from customers c left join users u on u.id = c.created_by left join users ow on ow.id = c.owner_user_id
     where ${sql.join(conds, sql` and `)}
     order by c.created_at desc limit ${Math.min(o.limit ?? 100, 500)}`);
-  return rows.rows.map((r) => ({ id: r.id, code: r.code, name: r.name, phone: r.phone, groupName: r.group_name, province: r.province, source: r.source, createdAt: r.created_at, gender: r.gender, area: r.area, idNo: r.id_no, createdByName: r.created_by_name, ownerUserId: r.owner_user_id, ownerName: r.owner_name, vehicles: Number(r.vehicles), spent: new Decimal(r.spent ?? '0').toFixed(0), debt: new Decimal(r.debt ?? '0').toFixed(0) }));
+  return rows.rows.map((r) => ({ id: r.id, code: r.code, name: r.name, phone: r.phone, groupName: r.group_name, province: r.province, source: r.source, createdAt: r.created_at, gender: r.gender, area: r.area, idNo: r.id_no ? decryptPii(r.id_no) : null, createdByName: r.created_by_name, ownerUserId: r.owner_user_id, ownerName: r.owner_name, vehicles: Number(r.vehicles), spent: new Decimal(r.spent ?? '0').toFixed(0), debt: new Decimal(r.debt ?? '0').toFixed(0) }));
 }
 
 /** Lịch sử mua của một khách: xe, hàng quầy, sửa chữa (mới nhất trước). */

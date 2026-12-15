@@ -6,7 +6,7 @@
  * trạng thái, hình thức trả, tài khoản nhận, người bán, và từng ô: mã hóa đơn, khách, hàng, số khung / biển số, mã giao dịch.
  */
 import { sql, type SQL } from 'drizzle-orm';
-import type { Db } from '@vin/db';
+import { encryptPii, type Db } from '@vin/db';
 import { Decimal } from '@vin/shared';
 
 /** W29: nhóm trạng thái như KiotViet: Hoàn thành / Đang xử lý / Đã hủy. */
@@ -77,9 +77,11 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   add(sql`concat_ws(' ', i.no, ret.nos)`, p.no);
   const phoneOk = p.phoneOk !== false;
   const exact = (v: string) => v.trim().replace(/[.\s-]/g, '');
-  if (phoneOk) add(sql`concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.id_no, c.company_name)`, p.customer);
+  // W51: CCCD mã hóa khi lưu: chỉ tìm đúng đủ 12 số.
+  const idExact = (v: string | undefined) => (v && /^\d{12}$/.test(exact(v)) ? sql` or c.id_no = ${encryptPii(exact(v))}` : sql``);
+  if (phoneOk && p.customer?.trim()) conds.push(sql`(concat_ws(' ', c.code, c.name, c.phone, c.sub_phone, c.company_name) ilike ${like(p.customer)}${idExact(p.customer)})`);
   else if (p.customer?.trim())
-    conds.push(sql`(concat_ws(' ', c.code, c.name, c.company_name) ilike ${like(p.customer)} or c.phone = ${exact(p.customer)} or c.sub_phone = ${exact(p.customer)} or c.id_no = ${exact(p.customer)})`);
+    conds.push(sql`(concat_ws(' ', c.code, c.name, c.company_name) ilike ${like(p.customer)} or c.phone = ${exact(p.customer)} or c.sub_phone = ${exact(p.customer)}${idExact(p.customer)})`);
   add(sql`i.items`, p.product);
   add(sql`i.vehicle`, p.vehicle);
   add(sql`pay.refs`, p.bankRef);
@@ -87,8 +89,8 @@ export async function listInvoices(db: Db, p: InvoiceQuery) {
   if (q) {
     const digits = q.replace(/[.\s,đ₫]/g, '');
     // Mã KH (KH000123) chỉ khớp khi gõ có chữ: gõ đuôi số khung không lẫn sang mã khách.
-    conds.push(sql`((${/[a-z]/i.test(q)} and c.code ilike ${like(q)}) or concat_ws(' ', i.no, ret.nos, i.title, i.items, i.vehicle, i.note, c.name, ${phoneOk ? sql`c.phone, c.sub_phone, c.id_no,` : sql``} c.company_name, u.full_name, pay.refs, pay.accounts, i.total::text) ilike ${like(q)}
-      or (${digits} ~ '^[0-9]{4,}$' and (i.total::text like ${digits + '%'} or ${phoneOk ? sql`c.phone like ${'%' + digits + '%'}` : sql`c.phone = ${digits} or c.sub_phone = ${digits} or c.id_no = ${digits}`})))`);
+    conds.push(sql`((${/[a-z]/i.test(q)} and c.code ilike ${like(q)}) or concat_ws(' ', i.no, ret.nos, i.title, i.items, i.vehicle, i.note, c.name, ${phoneOk ? sql`c.phone, c.sub_phone,` : sql``} c.company_name, u.full_name, pay.refs, pay.accounts, i.total::text) ilike ${like(q)}
+      or (${digits} ~ '^[0-9]{4,}$' and (i.total::text like ${digits + '%'} or ${phoneOk ? sql`c.phone like ${'%' + digits + '%'}` : sql`c.phone = ${digits} or c.sub_phone = ${digits}`})${idExact(digits)}))`);
   }
   const ids = p.branchIds?.length ? p.branchIds : [p.branchId];
   const inB = (col: SQL) => sql`${col} in (${sql.join(ids.map((b) => sql`${b}::uuid`), sql`, `)})`;

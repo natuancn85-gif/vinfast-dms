@@ -4,6 +4,9 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 
+/** Tên trường tiền hay gặp (khớp toàn tên). */
+const MONEY = '/^(amount|balance|total|paid|price|listPrice|unitPrice|batteryPrice|debt|due|discount|vfDiscount|financed|cost|unitCost|value|vat|net|deposit|refund|customerTotal)$/';
+
 export default tseslint.config(
   { ignores: ['**/dist/**', '**/node_modules/**', 'packages/db/migrations/**', '**/*.cjs', 'apps/web/public/**', 'docs/**', 'scripts/**'] },
   js.configs.recommended,
@@ -20,6 +23,36 @@ export default tseslint.config(
       'no-console': ['error', { allow: ['error', 'warn', 'log'] }],
       // Mã dùng cách viết (a(), b()) cho nhiều lệnh ngắn: giữ nguyên.
       '@typescript-eslint/no-unused-expressions': 'off',
+    },
+  },
+  {
+    // W51 vòng 4 (tiêu chí 2.1 siết): tiền không cộng trừ nhân chia bằng Number, kể cả chỉ để hiển thị: dùng decimal.js (@vin/shared).
+    files: ['apps/**/src/**/*.{ts,tsx}', 'packages/*/src/**/*.ts'],
+    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: `BinaryExpression[operator=/^[-+*\\/]$/] > CallExpression[callee.name=/^(Number|parseFloat|parseInt)$/][arguments.0.property.name=${MONEY}]`,
+          message: 'Tiền tính bằng decimal.js (Decimal / money trong @vin/shared), không dùng Number.',
+        },
+      ],
+    },
+  },
+  {
+    // W51 vòng 4 (tiêu chí 4.8): module máy chủ chỉ dùng module khác qua index.ts của module đó.
+    files: ['apps/api/src/modules/**/*.ts'],
+    ignores: ['**/__tests__/**', '**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { regex: '^\\.\\./\\.\\./(?!\\.\\.|common/)[^/]+/(?!index\\.js$).+', message: 'Module khác: import qua modules/<tên>/index.ts.' },
+            { regex: '^\\.\\./\\.\\./\\.\\./modules/[^/]+/(?!index\\.js$).+', message: 'Module khác: import qua modules/<tên>/index.ts.' },
+          ],
+        },
+      ],
     },
   },
   {

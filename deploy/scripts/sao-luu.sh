@@ -35,8 +35,20 @@ ls -1t "$BACKUP_DIR/ngay"/*.dump | tail -n +15 | while read -r f; do rm -f "$f" 
 { ls -1t "$BACKUP_DIR/tuan"/*.dump 2>/dev/null || true; } | tail -n +9 | while read -r f; do rm -f "$f" "$f.sha256" "$f.info"; done
 
 if [ -n "${BACKUP_REMOTE:-}" ]; then
-  rclone copy "$file" "$BACKUP_REMOTE/ngay/" && rclone copy "$file.sha256" "$BACKUP_REMOTE/ngay/"
+  # W51 vòng 4 (tiêu chí 3.10): bản ra ngoài cửa hàng luôn mã hóa trước khi rời máy chủ.
+  #  - BACKUP_AGE_RECIPIENT (khuyên dùng): khóa công khai `age` (age-keygen); khóa bí mật anh giữ riêng, máy chủ không giải được.
+  #  - hoặc BACKUP_PASSFILE: file chứa mật khẩu dài (chmod 600), mã hóa AES-256 bằng openssl.
+  if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
+    out="$file.age"; age -r "$BACKUP_AGE_RECIPIENT" -o "$out" "$file"
+  elif [ -n "${BACKUP_PASSFILE:-}" ]; then
+    out="$file.enc"; openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$BACKUP_PASSFILE" -in "$file" -out "$out"
+  else
+    echo "LỖI: có BACKUP_REMOTE nhưng chưa đặt BACKUP_AGE_RECIPIENT hoặc BACKUP_PASSFILE: không gửi bản chưa mã hóa ra ngoài."; exit 1
+  fi
+  sha256sum "$out" > "$out.sha256" 2>/dev/null || shasum -a 256 "$out" > "$out.sha256"
+  rclone copy "$out" "$BACKUP_REMOTE/ngay/" && rclone copy "$out.sha256" "$BACKUP_REMOTE/ngay/"
   # Kiểm bản ngoài cửa hàng đã đủ (so cỡ, mã kiểm tra) chứ không chỉ "đã gửi".
-  rclone check "$BACKUP_DIR/ngay/" "$BACKUP_REMOTE/ngay/" --one-way --include "$(basename "$file")"
+  rclone check "$BACKUP_DIR/ngay/" "$BACKUP_REMOTE/ngay/" --one-way --include "$(basename "$out")"
+  rm -f "$out" "$out.sha256"
 fi
 echo "$(date '+%d/%m/%Y %H:%M') sao lưu xong: $file ($(du -h "$file" | cut -f1))"

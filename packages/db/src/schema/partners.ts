@@ -5,6 +5,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { encryptedText } from '../pii.js';
 import { branches, companies, created } from './core.js';
 import { users } from './ledger.js';
 
@@ -26,7 +27,7 @@ export const suppliers = pgTable(
     groupName: text('group_name'),
     companyName: text('company_name'),
     taxCode: text('tax_code'),
-    idNo: text('id_no'),
+    idNo: encryptedText('id_no'),
     note: text('note'),
     active: boolean('active').notNull().default(true),
     createdBranchId: uuid('created_branch_id').references(() => branches.id),

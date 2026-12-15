@@ -15,7 +15,7 @@ import { branchPermissions, branches, roles, staffProfiles, userBranchRoles, tru
 import { ALL, beyondActor, DEFAULT_ROLES, effectivePermissions, hasPermission, isLegacyPermission, isPermission, withRequires, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel, type Permission } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit, snapshot } from './audit.service.js';
-import { hashPassword, MIN_PASSWORD_LENGTH } from './password.js';
+import { hashPassword, passwordProblem } from './password.js';
 
 type Q = Db | Tx;
 export interface Actor {
@@ -248,7 +248,8 @@ export async function updateStaffProfile(db: Db, a: Actor, userId: string, p: St
 }
 
 export async function createStaff(db: Db, a: Actor, dto: { username: string; fullName: string; tempPassword: string; roles: Assign[]; profile?: StaffProfileIn }) {
-  if (dto.tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
+  const bad = passwordProblem(dto.tempPassword, dto.username);
+  if (bad) throw new DomainError('PASSWORD_WEAK', bad);
   return db.transaction(async (tx) => {
     const ctx = await actorCtx(tx, a, 'user.create');
     const want = dedupe(dto.roles);
@@ -330,7 +331,8 @@ export async function setStaffActive(db: Db, a: Actor, userId: string, active: b
 
 /** Đặt mật khẩu tạm mới (người quản lý tự gõ, nhân viên phải đổi khi đăng nhập). Máy đang đăng nhập bằng mật khẩu cũ bị đăng xuất. */
 export async function resetStaffPassword(db: Db, a: Actor, userId: string, tempPassword: string) {
-  if (tempPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu tạm cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
+  const bad = passwordProblem(tempPassword);
+  if (bad) throw new DomainError('PASSWORD_WEAK', bad);
   return db.transaction(async (tx) => {
     const ctx = await actorCtx(tx, a, 'user.update');
     const { u } = await targetOf(tx, ctx, a, userId, true);

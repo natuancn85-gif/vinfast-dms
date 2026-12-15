@@ -4,6 +4,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { encryptedText } from '../pii.js';
 import { branches, companies, created, money, ts, warehouses } from './core.js';
 import { documents, users } from './ledger.js';
 
@@ -21,7 +22,7 @@ export const customers = pgTable(
     taxCode: text('tax_code'),
     address: text('address'),
     /** Số CCCD 12 số (quét QR, T08). */
-    idNo: text('id_no'),
+    idNo: encryptedText('id_no'),
     birthDate: date('birth_date', { mode: 'string' }),
     gender: text('gender'),
     /** W25: trường tùy chọn (như app kiot-dvnn của anh): để trống vẫn lưu được. */

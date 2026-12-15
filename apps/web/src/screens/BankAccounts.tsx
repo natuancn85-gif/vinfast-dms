@@ -2,6 +2,7 @@
  * W26 — 5. Kế toán: tài khoản ngân hàng nhận tiền (nhiều tài khoản, như Sổ quỹ app kiot-dvnn). Mỗi tài khoản: tiền vào,
  * tiền ra, còn lại theo phần mềm. Quản lý công ty thêm / sửa; tài khoản mặc định tự chọn sẵn khi thu chuyển khoản.
  */
+import { Decimal } from '@vin/shared';
 import { useState } from 'react';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
@@ -103,7 +104,7 @@ export function BankAccounts() {
   const r = useApi<Acc[]>('/bank-accounts/summary');
   const [edit, setEdit] = useState<Acc | null | 'new'>(null);
   const manage = can('bank_account.update');
-  const total = (r.data ?? []).filter((a) => a.active).reduce((s, a) => s + Number(a.balance), 0);
+  const total = (r.data ?? []).filter((a) => a.active).reduce((s, a) => s.plus(a.balance), new Decimal(0));
   const branchName = (id: string | null) => (id ? (branches.find((b) => b.branchId === id)?.name ?? 'Chi nhánh khác') : 'Mọi chi nhánh');
   return (
     <Page title="Tài khoản ngân hàng" actions={manage && edit === null ? <Button onClick={() => setEdit('new')}>+ Thêm tài khoản</Button> : undefined}>
@@ -136,7 +137,7 @@ export function BankAccounts() {
               ))}
             <div className="kpi">
               <span className="kpi-label">Tổng các tài khoản</span>
-              <span className="kpi-num">{fmtMoney(String(total))}</span>
+              <span className="kpi-num">{fmtMoney(total.toFixed(0))}</span>
               <span className="kpi-sub">Tiền vào trừ tiền ra ghi trên phần mềm</span>
             </div>
           </div>

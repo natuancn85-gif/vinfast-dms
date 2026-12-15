@@ -3,6 +3,7 @@ import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import type { Db } from '@vin/db';
 import { ErrorFilter } from '../../common/domain-error.js';
 import { requestContextMiddleware } from '../../common/request-context.js';
+import { rateLimitMiddleware } from '../../common/rate-limit.js';
 import { IdempotencyLockInterceptor } from '../../common/idempotency-lock.interceptor.js';
 import { DB } from '../../db.provider.js';
 import { AuthController } from './controllers/auth.controller.js';
@@ -32,6 +33,7 @@ import { authSecret } from './services/token.js';
 export class PlatformModule implements NestModule {
   /** W41: mở ngữ cảnh yêu cầu (IP, trình duyệt; người dùng, chi nhánh do AuthGuard điền) cho Lịch sử thao tác. */
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(requestContextMiddleware).forRoutes('*');
+    // W51 vòng 4: giới hạn tần suất + header bảo mật cho mọi đường dẫn (tiêu chí 1.19, 1.27).
+    consumer.apply(rateLimitMiddleware, requestContextMiddleware).forRoutes('*');
   }
 }

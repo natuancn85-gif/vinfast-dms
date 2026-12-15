@@ -6,7 +6,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { currentRequest } from '../../../common/request-context.js';
 import { inAccessHours } from './access-hours.js';
 import { audit } from './audit.service.js';
-import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from './password.js';
+import { hashPassword, passwordProblem, verifyPassword } from './password.js';
 import { passwordStamp, sessionIdleMs, SESSION_MAX_MS, sha256, signMfaTicket, signToken, verifyMfaTicket } from './token.js';
 import { newTotpSecret, openSecret, otpauthUrl, sealSecret, verifyTotp } from './totp.js';
 import { LoginLimiter } from './login-limit.js';
@@ -262,7 +262,8 @@ export class AuthService {
     this.limiter.ok(key, ip);
     // Kiểm tra 13/12 (vòng 8, lỗi 3): mật khẩu mới phải khác mật khẩu cũ (không thì "đổi mật khẩu tạm" giữ nguyên mật khẩu quản lý đã gõ).
     if (newPw === oldPw) throw new DomainError('VALIDATION_FAILED', 'Mật khẩu mới phải khác mật khẩu đang dùng.');
-    if (newPw.length < MIN_PASSWORD_LENGTH) throw new DomainError('VALIDATION_FAILED', `Mật khẩu mới cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự`);
+    const bad = passwordProblem(newPw, u.username);
+    if (bad) throw new DomainError('PASSWORD_WEAK', bad);
     const passwordHash = await hashPassword(newPw);
     const sid = currentRequest()?.sessionId;
     await this.db.transaction(async (tx) => {
