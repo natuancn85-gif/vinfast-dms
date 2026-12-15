@@ -3,7 +3,7 @@
  * Chỉ bộ ghi sổ (apps/api modules/ledger) được ghi `documents`, `stock_ledger`, `money_ledger`.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, boolean, check, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, created, locations, money, ts, warehouses } from './core.js';
 
 // ================================================================ Người dùng, vai trò
@@ -47,7 +47,8 @@ export const userSessions = pgTable(
     /** W51 (tiêu chí 1.4): băm SHA-256 của mã làm mới (refresh token, nằm trong cookie HttpOnly). Đổi mới mỗi lần dùng. */
     refreshHash: text('refresh_hash'),
     /** W51: phiên mở bằng PIN trên thiết bị đã ghi nhớ. */
-    deviceId: uuid('device_id'),
+    // W51 vòng 7 (3.14): khóa ngoại tới máy ghi nhớ.
+    deviceId: uuid('device_id').references(() => trustedDevices.id),
   },
   (t) => [index('user_sessions_user_idx').on(t.userId, t.createdAt), uniqueIndex('user_sessions_refresh_uq').on(t.refreshHash)],
 );
@@ -149,7 +150,7 @@ export const documents = pgTable(
     createdBy: uuid('created_by').references(() => users.id),
     /** Lý do (bắt buộc với chứng từ đảo). */
     reason: text('reason'),
-    reversesId: uuid('reverses_id'),
+    reversesId: uuid('reverses_id').references((): AnyPgColumn => documents.id),
     payload: jsonb('payload'),
     createdAt: created(),
   },

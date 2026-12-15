@@ -3,7 +3,7 @@
 Sinh bằng `pnpm --filter @vin/api tai-lieu-api` từ mã controller. Mọi yêu cầu cần đăng nhập (Bearer) và `X-Branch-Id`, trừ dòng "công khai".
 Lệnh tạo chứng từ gửi kèm `Idempotency-Key`. Lỗi trả `{ code, message }` (câu tiếng Việt). Kiểu dữ liệu gửi lên: zod trong `packages/shared/src/dto.ts`.
 
-Tổng: 281 đường dẫn.
+Tổng: 285 đường dẫn.
 
 | Phương thức | Đường dẫn | Quyền | Dữ liệu gửi lên | Ghi chú | File |
 | --- | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ Tổng: 281 đường dẫn.
 | POST | `/api/v1/cash/bank/reconcile` | 'cashbook.reconcile' | bankReconcileDto | POST /api/v1/cash/bank/reconcile — dán sao kê ngân hàng, PM tự khớp theo số tiền + mã giao dịch. | cash/controllers/cash.controller.ts |
 | GET | `/api/v1/cash/customer-debts` | 'customer_debt.view' |  | GET /api/v1/cash/customer-debts — khách còn nợ chi nhánh. | cash/controllers/cash.controller.ts |
 | GET | `/api/v1/cash/book` | 'cashbook.view' |  | GET /api/v1/cash/book?account=cash/bank&from=&to= — sổ quỹ / sổ ngân hàng. | cash/controllers/cash.controller.ts |
-| GET | `/api/v1/catalog/items` | BRANCH_MEMBER |  | GET /api/v1/catalog/items?q=&kind=&all=1&limit= — tìm theo mã, tên, mã vạch; kèm giá bán lẻ hiện tại. | catalog/controllers/catalog.controller.ts |
+| GET | `/api/v1/catalog/items` | BRANCH_MEMBER |  |  | catalog/controllers/catalog.controller.ts |
 | GET | `/api/v1/catalog/items/lookup/:code` | BRANCH_MEMBER |  | GET /api/v1/catalog/items/lookup/:code — quét mã hàng hoặc mã vạch. | catalog/controllers/catalog.controller.ts |
 | POST | `/api/v1/catalog/items/prices/bulk` | 'pricebook.update' | bulkPriceDto | POST /api/v1/catalog/items/prices/bulk (Idempotency-Key) — dán bảng giá nhiều mã một lần; dòng nào lỗi thì không lưu dòng nào. | catalog/controllers/catalog.controller.ts |
 | POST | `/api/v1/catalog/items` | 'product.create' | createItemDto | POST /api/v1/catalog/items — thêm mã tay (hàng ngoài, công việc xưởng...). | catalog/controllers/catalog.controller.ts |
@@ -165,6 +165,9 @@ Tổng: 281 đường dẫn.
 | POST | `/api/v1/auth/logout` | chỉ cần đăng nhập |  | POST /api/v1/auth/logout — W41: phiên này hết hiệu lực, ghi Lịch sử thao tác. | platform/controllers/auth.controller.ts |
 | GET | `/api/v1/auth/me` | chỉ cần đăng nhập |  | GET /api/v1/auth/me — người dùng và chi nhánh, quyền. | platform/controllers/auth.controller.ts |
 | POST | `/api/v1/auth/change-password` | chỉ cần đăng nhập |  | POST /api/v1/auth/change-password | platform/controllers/auth.controller.ts |
+| GET | `/api/v1/health/live` | công khai |  | GET /api/v1/health/live — W51 vòng 7 (6.10): tiến trình còn chạy (không chạm CSDL). Docker dùng để biết có cần khởi động lại. | platform/controllers/health.controller.ts |
+| GET | `/api/v1/health/ready` | công khai |  | GET /api/v1/health/ready — W51 vòng 7 (6.10): sẵn sàng nhận khách: CSDL trả lời, đủ migration của bản mã này, không đang tắt. Chưa sẵn sàng → 503 kèm lý do tiếng Việt. | platform/controllers/health.controller.ts |
+| GET | `/api/v1/health/stats` | công khai |  | GET /api/v1/health/stats — W51 vòng 7 (6.11): tỉ lệ lỗi 5xx, p95 trong 5 phút và câu báo vượt ngưỡng (theo-doi.sh đọc). Chỉ từ chính máy chủ. | platform/controllers/health.controller.ts |
 | GET | `/api/v1/health` | công khai |  |  | platform/controllers/health.controller.ts |
 | GET | `/api/v1/health/metrics` | công khai |  | GET /api/v1/health/metrics — W51 vòng 4 (tiêu chí 6.5): chỉ số Prometheus; chỉ gọi được từ chính máy chủ (curl, giám sát). | platform/controllers/health.controller.ts |
 | GET | `/api/v1/settings/history/meta` | 'audit.view' |  | GET /api/v1/settings/history/meta — danh sách nhân viên, chi nhánh, tính năng, thao tác để lọc. | platform/controllers/settings.controller.ts |
@@ -220,6 +223,7 @@ Tổng: 281 đường dẫn.
 | POST | `/api/v1/reports/einvoice/export` | 'invoice.update_extra' | einvoiceExportDto | POST /api/v1/reports/einvoice/export — W51: file Excel cho phần mềm hóa đơn điện tử (mẫu chung mọi nhà cung cấp). | reports/controllers/reports.controller.ts |
 | POST | `/api/v1/reports/einvoice/import` | 'invoice.update_extra' |  | POST /api/v1/reports/einvoice/import (file) — W51: file phần mềm HĐĐT trả về (Mã tham chiếu + Số hóa đơn) → ghi số cho từng đơn. | reports/controllers/reports.controller.ts |
 | GET | `/api/v1/reports/vat-listing` | 'report.daily' |  | GET /api/v1/reports/vat-listing?from=&to=&format=xlsx — W51 vòng 4: bảng kê hóa đơn bán ra theo thuế suất (khai thuế). | reports/controllers/reports.controller.ts |
+| GET | `/api/v1/reports/month-close` | 'report.daily' |  | GET /api/v1/reports/month-close?month=YYYY-MM&format=xlsx — W51 vòng 7: đối chiếu cuối tháng (tồn kho, công nợ, quỹ, sổ cân, số khung). | reports/controllers/reports.controller.ts |
 | POST | `/api/v1/reports/self-check` | 'report.daily' |  | POST /api/v1/reports/self-check — W51 vòng 4: chạy tự đối soát sổ ngay (máy chủ cũng tự chạy mỗi 6 giờ). | reports/controllers/reports.controller.ts |
 | GET | `/api/v1/reports/invoices/sellers` | 'invoice.view' |  |  | reports/controllers/reports.controller.ts |
 | GET | `/api/v1/reports/morning` | 'report.morning' |  |  | reports/controllers/reports.controller.ts |

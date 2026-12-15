@@ -29,6 +29,7 @@ export interface SaleIn {
 }
 
 export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     // W51 (tiêu chí 2.13): dòng bán theo hộp / thùng đổi về đơn vị gốc trước mọi phép tính (tồn kho, giá, so lần bấm lại);
     // khách thuộc nhóm có bảng giá riêng thì tự dùng bảng đó khi người bán không chọn bảng giá.
@@ -315,6 +316,7 @@ export async function returnSale(
   engine: PostingEngine,
   p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: { lines: { productCode: string; qty: string }[]; method: 'cash' | 'bank' | 'deposit'; bankRef?: string; bankAccountId?: string; reason: string; approvalId?: string }; now: Date },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: (d, { eq: e }) => e(d.id, p.key) });
     // Kiểm tra 13/12 (vòng 7, lỗi 9): khóa trùng chỉ trả kết quả cũ khi đúng là phiếu trả hàng của chính đơn này.

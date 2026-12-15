@@ -19,7 +19,6 @@ describe.skipIf(!TEST_DB_URL)('W27: bán hàng gộp và màn Hóa đơn', () =>
   let wh = '';
   let showroom = '';
   let cust = '';
-  let companyId = '';
   const VIN = 'RPXW27AAA00000001';
   const VIN2 = 'RPXW27AAA00000002';
 
@@ -48,7 +47,6 @@ describe.skipIf(!TEST_DB_URL)('W27: bán hàng gộp và màn Hóa đơn', () =>
       const it = await pool.query(`insert into items (company_id, kind, product_code, name, dms_name, tracking, source) values ($1, 'vehicle', $2, $3, $3, 'serial', 'dms') returning id`, [company, code, name]);
       await pool.query(`insert into item_prices (item_id, kind, price, effective_from, source) values ($1, 'retail', '30000000', now() - interval '1 day', 'manual')`, [it.rows[0].id]);
     }
-    companyId = company;
     await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source, is_gift) values ($1, 'external', 'MU-QUA-26', 'Mũ quà giả', 'qty', 'manual', true)`, [company]);
     for (const [code, name, price] of [['PT-W27', 'Gương giả W27', '150000'], ['MU-QUA-26', 'Mũ quà giả', '100000']]) {
       const it = code === 'PT-W27' ? await pool.query(`insert into items (company_id, kind, product_code, name, tracking, source) values ($1, 'part', $2, $3, 'qty', 'manual') returning id`, [company, code, name]) : await pool.query(`select id from items where product_code = $1`, [code]);

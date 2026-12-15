@@ -14,13 +14,9 @@ export interface PayRow {
   bankAccountId?: string;
 }
 
-export interface BankAccount {
-  id: string;
-  bankName: string;
-  accountNo: string;
-  accountName: string;
-  isDefault: boolean;
-}
+import type { BankAccount } from '../lib/vietqr';
+
+export type { BankAccount };
 
 /** W26: tài khoản ngân hàng dùng được ở chi nhánh đang chọn (mặc định lên đầu). */
 export function useBankAccounts() {

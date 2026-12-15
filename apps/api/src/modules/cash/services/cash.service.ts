@@ -13,7 +13,7 @@ import { assertApproveDomain, assertApproveLevel, hasBranchPermission, releaseSe
 import { audit, snapshot } from '../../platform/index.js';
 import { companyOf } from '../../catalog/index.js';
 import { getSupplier, supplierDebt, supplierPartner } from '../../purchasing/index.js';
-import { usableBankAccounts } from './bank-accounts.service.js';
+import { companyOfBranch, getCustomer, likeAny, likeEsc, usableBankAccounts } from './cash-base.js';
 import { CASH_THRESHOLDS, expectedCash, SHIFT_START_ZERO, TILL_MODE } from './cash-rules.js';
 
 type Q = Db | Tx;
@@ -28,11 +28,6 @@ function normalizePhone(v: string): string {
 
 // ---------------------------------------------------------------- khách hàng
 
-export async function companyOfBranch(q: Q, branchId: string) {
-  const [b] = await q.select({ c: branches.companyId }).from(branches).where(eq(branches.id, branchId));
-  if (!b) throw new DomainError('BRANCH_UNKNOWN', 'Không tìm thấy chi nhánh.', 404);
-  return b.c;
-}
 
 const OPTIONAL_FIELDS = ['taxCode', 'address', 'idNo', 'birthDate', 'gender', 'subPhone', 'email', 'customerType', 'companyName', 'province', 'ward', 'source', 'note', 'groupName', 'area', 'ownerUserId', 'facebook'] as const;
 const blank = (v: string | undefined) => (v === undefined ? undefined : v.trim() === '' ? null : v.trim());
@@ -69,6 +64,7 @@ async function assertUnique(tx: Q, companyId: string, p: { phone?: string | null
 }
 
 /** Tạo khách: chỉ cần tên (bán xe cần thêm SĐT); các ô khác tùy chọn, để trống vẫn lưu (W25). */
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function createCustomer(db: Db, branchId: string, dto: CustomerIn, actor: string, userId: string | null = null, viewer?: CustomerViewer, key?: string) {
   const companyId = await companyOfBranch(db, branchId);
   const phone = phoneOf(dto.phone) ?? null;
@@ -127,9 +123,6 @@ export async function assertCustomerVisible(q: Q, id: string, mineOnly?: string)
   if (c?.owner && c.owner !== mineOnly) throw new DomainError('CUSTOMER_NOT_FOUND', 'Khách hàng này do nhân viên khác phụ trách.', 404);
 }
 
-/** Chữ người gõ dùng trong ILIKE: thoát \ % _ để không thành ký tự đặc biệt (và không lỗi khi kết thúc bằng \). */
-const likeEsc = (s: string) => s.replace(/[\\%_]/g, (x) => '\\' + x);
-export const likeAny = (s: string) => `%${likeEsc(s)}%`;
 
 /** `phoneOk` = có quyền xem SĐT. W43 (Gemini H1): không có quyền thì chỉ tìm được theo SĐT / CCCD đủ số — gõ một đoạn số
  * rồi thử dần sẽ dò ra số đang bị che. */
@@ -163,11 +156,6 @@ export async function findCustomers(q: Q, branchId: string, text: string, mineOn
     .limit(20);
 }
 
-export async function getCustomer(q: Q, branchId: string, id: string) {
-  const [c] = await q.select().from(customers).where(eq(customers.id, id));
-  if (!c || c.companyId !== (await companyOfBranch(q, branchId))) throw new DomainError('CUSTOMER_NOT_FOUND', 'Không tìm thấy khách hàng.', 404);
-  return c;
-}
 
 /** Khách còn nợ (tài khoản Khách hàng nợ, theo mã khách). */
 export async function customerDebt(q: Q, customerId: string): Promise<Decimal> {
@@ -481,6 +469,7 @@ const bankRefOf = (s: string | undefined) => s?.trim() || null;
 /** Dòng tiền là phần đảo của một phiếu cũ (hủy, sửa hình thức): mang lại mã giao dịch cũ, không kiểm trùng. */
 const isReversal = (r: PaymentIn) => r.source === 'cancel' || r.source === 'method_fix';
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function recordPayments(tx: Tx, p: { branchId: string; userId: string; docId: string; rows: PaymentIn[] }) {
   const rows = p.rows.filter((r) => !r.amount.isZero());
   if (!rows.length) return null;
@@ -833,6 +822,7 @@ export async function postVoucher(
     bankAccountId?: string;
   },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const old = await tx.query.documents.findFirst({ where: eq(documents.id, p.id) });
     // W43 (Gemini G5): khóa gửi trùng chỉ trả kết quả cũ khi đúng là phiếu thu / chi của chi nhánh này.
@@ -1142,6 +1132,7 @@ export async function cancelVoucher(db: Db, engine: PostingEngine, p: { key: str
  * ca ghi một dòng đảo và một dòng mới (két phải có thay đổi theo). Chỉ quản lý (thu ngân tự đổi là lách két).
  */
 export async function fixPaymentMethod(db: Db, engine: PostingEngine, p: { key: string; paymentId: string; branchId: string; userId: string; actor: string; method: 'cash' | 'bank'; bankRef?: string; reason: string }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     // W43 (Gemini G2): hủy phiếu, sửa hình thức, đối chiếu sao kê cùng một khóa theo chi nhánh: chạy cùng lúc thì lần lượt,
     // lần sau thấy kết quả lần trước (trước: hủy + sửa hình thức cùng lúc → tiền mặt rời két 2 lần; khớp sao kê dòng vừa sửa / hủy).
@@ -1390,5 +1381,5 @@ async function voucherCategory(q: Q, branchId: string, direction: 'in' | 'out', 
 }
 
 // W51 vòng 5 (tiêu chí 4.11): tách bớt cho file dưới 1.500 dòng; module khác vẫn import từ đây.
-export * from './bank-accounts.service.js';
-export * from './customer-list.service.js';
+
+export { companyOfBranch, getCustomer, likeAny, usableBankAccounts } from './cash-base.js';

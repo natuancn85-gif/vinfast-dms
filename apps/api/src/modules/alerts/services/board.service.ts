@@ -8,7 +8,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { branchPermissions, agentCommands, alertNotes, alerts, cashShifts, roles, stockCountLines, stockCounts, userBranchRoles, users, vehicleSales, type Db, type Tx } from '@vin/db';
 import { AGENT_APPROVE_PERMISSION, ALERT_AREAS, ALERT_CATALOG, alertDef, Decimal, hasPermission, needsOwner, vnDay, type AlertArea } from '@vin/shared';
 import { APPROVAL_DOMAIN_PERMISSION, hasBranchPermission, pendingApprovalRequests } from '../../approvals/index.js';
-import { countDiffValue } from '../../inventory/index.js';
+import { countDiffValueOf } from './count-value.port.js';
 import { DomainError } from '../../../common/domain-error.js';
 
 type Q = Db | Tx;
@@ -232,7 +232,7 @@ export async function approvalsInbox(q: Q, branchId: string, now: Date) {
     ...(await pendingApprovalRequests(q, branchId)).map(({ a, who }) => ({ kind: 'request' as const, approvalKind: a.kind, id: a.id, title: `${who} xin duyệt: ${a.summary}`, amount: a.amount, level: levelFor(a.kind, a.amount ? new Decimal(a.amount) : null), since: a.createdAt, action: `POST /approvals/requests/${a.id}/decision` })),
     ...(await Promise.all(
       counts.map(async ({ c, diffLines }) => {
-        const v = await countDiffValue(q, c);
+        const v = await countDiffValueOf(q, c);
         return { kind: 'count_diff' as const, id: c.id, title: `Kiểm kê lệch ${diffLines} dòng, ${v.toFixed(0)}đ theo giá vốn`, amount: v.toFixed(0), level: levelFor('count_diff', v), since: c.submittedAt ?? c.createdAt, action: `POST /inventory/counts/${c.id}/decision` };
       }),
     )),

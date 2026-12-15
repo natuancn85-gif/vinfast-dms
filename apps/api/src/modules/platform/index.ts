@@ -5,3 +5,4 @@ export { branchStaff, sellerOf } from './services/staff.service.js';
 export { hashPassword, verifyPassword } from './services/password.js';
 export { authSecret } from './services/token.js';
 export { assertSaleFields, maskPhone, maskPhones } from './services/field-perms.js';
+export { verifyAuditChain } from './services/audit-chain.js';

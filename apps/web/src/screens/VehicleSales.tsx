@@ -563,6 +563,7 @@ interface SaleSnap {
   key?: string;
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function NewVehicleSale() {
   const [q] = useState(() => queryOf(currentPath()));
   const { user, can, branch } = useSession();
@@ -805,6 +806,7 @@ export function NewVehicleSale() {
     setStep('pay');
   };
 
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   const submit = async (approvalId?: string) => {
     setBusy(true);
     setErr(null);
@@ -1366,4 +1368,3 @@ export function NewVehicleSale() {
 }
 
 // W51 vòng 5 (tiêu chí 4.11): chi tiết đơn xe, giao xe, chữ ký tách sang VehicleSaleDetail.tsx (file dưới 1.500 dòng).
-export { SignaturePad, VehicleSaleDetail } from './VehicleSaleDetail';

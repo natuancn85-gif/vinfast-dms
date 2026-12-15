@@ -7,7 +7,7 @@ import { itemUnits, items, priceBooks, type Db, type Tx } from '@vin/db';
 import { Decimal } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
-import { companyOf } from './catalog.service.js';
+import { companyOf } from './company.js';
 
 type Q = Db | Tx;
 

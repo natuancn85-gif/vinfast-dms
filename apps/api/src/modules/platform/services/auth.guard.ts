@@ -34,6 +34,7 @@ export class AuthGuard implements CanActivate {
     @Inject(AUTH_SECRET) private readonly secret: string,
   ) {}
 
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const targets = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;

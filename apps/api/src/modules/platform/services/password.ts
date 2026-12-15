@@ -4,9 +4,14 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } 
 const scrypt = (pw: string, salt: Buffer, len: number, opt: ScryptOptions) =>
   new Promise<Buffer>((ok, fail) => scryptCb(pw, salt, len, opt, (e, k) => (e ? fail(e) : ok(k))));
 
-const N = 16384;
+/**
+ * W51 vòng 7 (tiêu chí 1.32): tham số OWASP (N=2^15, r=8, p=3; ~170 ms mỗi lần, 32 MB). Băm cũ (N=16384, p=1) vẫn đăng nhập được
+ * và được băm lại theo tham số này ngay khi đăng nhập đúng (`needsRehash`). Muốn nâng tiếp: đổi ba số dưới, không cần làm gì thêm.
+ */
+const N = 32768;
 const R = 8;
-const P = 1;
+const P = 3;
+const MAXMEM = 64 * 1024 * 1024;
 
 /** W51 vòng 4 (tiêu chí 1.21, NIST 800-63B): tối thiểu 10 ký tự cho mật khẩu đặt mới (mật khẩu cũ vẫn đăng nhập được). */
 export const MIN_PASSWORD_LENGTH = 10;
@@ -39,7 +44,7 @@ export function passwordProblem(pw: string, username?: string | null): string | 
 
 export async function hashPassword(pw: string): Promise<string> {
   const salt = randomBytes(16);
-  const key = await scrypt(pw.normalize('NFC'), salt, 32, { N, r: R, p: P });
+  const key = await scrypt(pw.normalize('NFC'), salt, 32, { N, r: R, p: P, maxmem: MAXMEM });
   return `scrypt$${N}$${R}$${P}$${salt.toString('base64')}$${key.toString('base64')}`;
 }
 
@@ -47,6 +52,12 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
   const [alg, n, r, p, salt, hash] = stored.split('$');
   if (alg !== 'scrypt' || !salt || !hash) return false;
   const want = Buffer.from(hash, 'base64');
-  const got = await scrypt(pw.normalize('NFC'), Buffer.from(salt, 'base64'), want.length, { N: Number(n), r: Number(r), p: Number(p) });
+  const got = await scrypt(pw.normalize('NFC'), Buffer.from(salt, 'base64'), want.length, { N: Number(n), r: Number(r), p: Number(p), maxmem: MAXMEM });
   return got.length === want.length && timingSafeEqual(got, want);
+}
+
+/** Băm theo tham số cũ (yếu hơn hiện tại) → nên băm lại khi người dùng vừa gõ đúng mật khẩu. */
+export function needsRehash(stored: string): boolean {
+  const [alg, n, r, p] = stored.split('$');
+  return alg !== 'scrypt' || Number(n) < N || Number(r) !== R || Number(p) < P;
 }

@@ -224,6 +224,7 @@ export function Invoices() {
   const visible = COLS.filter(([c]) => show(c));
   const s = r.data?.summary;
   const sumCell = (c: Col) => (!s ? '' : c === 'gross' ? fmtMoney(s.gross) : c === 'disc' ? fmtMoney(s.discount) : c === 'total' ? fmtMoney(s.total) : c === 'paid' ? fmtMoney(s.paid) : c === 'due' ? fmtMoney(s.due) : '');
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   const cell = (x: Inv, c: Col) => {
     const due = new Decimal(x.total).minus(x.paid).minus(x.financed ?? 0);
     switch (c) {

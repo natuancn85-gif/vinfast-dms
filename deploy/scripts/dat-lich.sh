@@ -2,7 +2,7 @@
 # W51 (tiêu chí 3.2, 6.3): đặt lịch chạy tự động trên máy chủ (cron của người dùng đang chạy lệnh), chạy lại không bị trùng dòng.
 #   deploy/scripts/dat-lich.sh          # đặt lịch
 #   deploy/scripts/dat-lich.sh --xem    # xem lịch đang có
-# Lịch: sao lưu 23:30 mỗi đêm; thử phục hồi 02:00 Chủ nhật; theo dõi 5 phút một lần. Nhật ký: /var/log/vin-dms-*.log (hoặc ~/vin-dms-log/).
+# Lịch: sao lưu 23:30 mỗi đêm; bản cơ sở PITR 01:00 Chủ nhật (W51 vòng 7); thử phục hồi 02:00 Chủ nhật; theo dõi 5 phút một lần. Nhật ký: /var/log/vin-dms-*.log (hoặc ~/vin-dms-log/).
 # Mac mini: cron chạy được nếu cấp "Full Disk Access" cho /usr/sbin/cron (Cài đặt hệ thống → Quyền riêng tư).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,6 +14,7 @@ grep -qE '^(ADMIN_URL|PG_CONTAINER)=.+' "$here/../.env" || echo "Nhắc: đặt 
 grep -q '^ALERT_URL=.\+' "$here/../.env" || echo "Nhắc: đặt ALERT_URL để nhận tin khi sao lưu / máy chủ lỗi."
 new="$(cat <<CRON
 30 23 * * * $here/sao-luu.sh >> $logdir/vin-dms-sao-luu.log 2>&1 $mark
+0 1 * * 0 $here/sao-luu-co-so.sh >> $logdir/vin-dms-co-so.log 2>&1 $mark
 0 2 * * 0 $here/kiem-tra-sao-luu.sh >> $logdir/vin-dms-kiem-tra-sao-luu.log 2>&1 $mark
 */5 * * * * $here/theo-doi.sh >> $logdir/vin-dms-theo-doi.log 2>&1 $mark
 CRON

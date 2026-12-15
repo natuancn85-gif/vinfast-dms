@@ -133,6 +133,11 @@ export function Einvoice() {
             Bảng kê bán ra theo thuế suất
           </Button>
         )}
+        {can('report.daily') && (
+          <Button kind="ghost" onClick={() => void download('/reports/month-close', `doi-chieu-${from.slice(0, 7)}.xlsx`, { month: from.slice(0, 7), format: 'xlsx' }).catch((e) => setErr(e as ApiError))}>
+            Đối chiếu cuối tháng
+          </Button>
+        )}
         <label className="btn btn-secondary">
           <Upload size={18} strokeWidth={1.75} aria-hidden /> Nhập số hóa đơn
           <input type="file" accept=".xlsx" hidden aria-label="File hóa đơn đã phát hành" onChange={(e) => void importFile(e.target.files?.[0])} />

@@ -78,7 +78,6 @@ describe.skipIf(!TEST_DB_URL)('W40: sửa theo kiểm toán Gemini vòng 4', () 
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
-  const acct = async (a: string) => (await pool.query(`select coalesce(sum(amount),0)::text s from money_ledger where account = $1`, [a])).rows[0].s as string;
 
   it('1. Báo cuối ngày: nộp tiền mặt vào ngân hàng không tính là chi tiền mặt / thu chuyển khoản', async () => {
     expect((await call('quanly', 'POST', '/cash/vouchers', { kind: 'other_in', method: 'cash', amount: '700000', note: 'bỏ tiền vào két' }, randomUUID())).status).toBe(201);

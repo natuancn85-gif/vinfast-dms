@@ -231,6 +231,9 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 | `pnpm dev:api` | chạy API (cổng 3100) |
 | `pnpm dev:web` | chạy web (cổng 5173, /api chuyển sang 3100) |
 | `pnpm --filter @vin/api tai-lieu-api` | sinh lại `docs/api.md` (W51; test so khớp, thêm đường dẫn mà quên chạy thì CI đỏ) |
+| `pnpm vong-import` | dò vòng import (madge, W51 vòng 7; CI chạy) |
+| `pnpm --filter @vin/api dot-bien` | kiểm thử đột biến luật lõi (Stryker, ≥70%, không cần CSDL) |
+| `pnpm --filter @vin/api kiem-nhat-ky` | kiểm chuỗi băm nhật ký thao tác (máy chủ thật) |
 | `pnpm db:migrate:prod` | migration trên máy chủ (bộ migrator drizzle-orm) |
 | `pnpm --filter @vin/api cua-hang ...` · `nguoi-dung ...` | tạo công ty / chi nhánh / kho thật · tạo tài khoản (máy chủ thật) |
 | `E2E_USER=.. E2E_PASS=.. node apps/web/e2e/chay-het.cjs` | chạy hết kịch bản trình duyệt trên dữ liệu giả (cần API + web chạy) |
@@ -240,4 +243,5 @@ reports (tổng quan, hóa đơn, cuối ngày, báo sáng) · opening (đầu k
 Nhánh `txx-ten-ngan` / `wNN-...`, PR nhỏ, tiêu đề / commit tiếng Việt có mã đợt (`W39: ...`). CI xanh mới gộp.
 Từ W51 làm nhánh mới từ `main`, mở PR nháp. Vận hành máy chủ (cập nhật, lùi bản, theo dõi, RPO/RTO, phục hồi): `docs/huong-dan/van-hanh.md`.
 Bảo mật: `docs/bao-mat/mo-hinh-rui-ro.md`, dữ liệu cá nhân (NĐ 13/2023) `docs/bao-mat/du-lieu-ca-nhan.md`. Cập nhật máy chủ thì ghi `CHANGELOG.md`.
+W51 vòng 7: máy chủ có `/health/live`, `/health/ready` (Docker dùng); phục hồi về thời điểm `deploy/scripts/phuc-hoi-thoi-diem.sh`; thêm màn mới thì ghi lại mẫu `apps/web/src/__tests__/mau/man-hinh.json` (test `w51-man-hinh` đòi đủ màn).
 W51 vòng 4: màn ít dùng tải riêng (`lazyScreen` trong App.tsx); màn mới hay dùng (bán, kho, thu ngân) import thường.

@@ -16,6 +16,8 @@ ARG APP_VERSION=dev
 ENV NODE_ENV=production PORT=3100 APP_VERSION=$APP_VERSION
 USER node
 EXPOSE 3100
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD node -e "fetch('http://localhost:3100/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+# W51 vòng 7 (6.10): sẵn sàng = CSDL trả lời + đủ migration + không đang tắt (/health/live chỉ hỏi tiến trình).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD node -e "fetch('http://localhost:3100/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # Chạy migration rồi bật API (migration chạy lại không sao).
-CMD ["sh", "-c", "node packages/db/dist/migrate.js && node apps/api/dist/main.js"]
+# W51 vòng 7 (6.9): `exec` để node nhận thẳng SIGTERM của docker stop (sh không chuyển tín hiệu) → tắt êm.
+CMD ["sh", "-c", "node packages/db/dist/migrate.js && exec node apps/api/dist/main.js"]

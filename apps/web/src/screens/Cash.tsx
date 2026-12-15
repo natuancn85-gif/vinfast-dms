@@ -10,7 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney } from '../lib/format';
 import { useSession } from '../lib/session';
 import { KvCol, KvGrid, KvRow, Modal } from '../components/Modal';
-import { SupplierPick } from './Suppliers';
+import { SupplierPick } from '../components/SupplierForm';
 import { useApi } from '../lib/use-api';
 
 interface Shift {
@@ -110,6 +110,7 @@ function CategoryPick({ direction, kind, value, onChange }: { direction: 'in' | 
   );
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function Voucher({
   onDone,
   onClose,

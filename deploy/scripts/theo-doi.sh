@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Theo dõi máy chủ (W51, kiểm tra tiêu chí 6.3). Chạy 5 phút một lần bằng cron / launchd:
 #   */5 * * * * /duong-dan/vin-dms/deploy/scripts/theo-doi.sh >> /var/log/vin-dms-theo-doi.log 2>&1
-# Kiểm: API trả lời /health (có CSDL), ổ đĩa còn chỗ, bản sao lưu mới nhất không quá 26 giờ.
+# Kiểm: API sẵn sàng (/health/ready: CSDL, đủ migration), ổ đĩa còn chỗ, bản sao lưu mới nhất không quá 26 giờ,
+# W51 vòng 7 (6.11): tỉ lệ lỗi 5xx và p95 trong 5 phút không vượt ngưỡng (/health/stats; ngưỡng ALERT_MAX_ERROR_RATE, ALERT_MAX_P95_MS của api).
 # Có lỗi thì gửi tin tới ALERT_URL (vd. https://ntfy.sh/<kênh-riêng-của-anh>, cài app ntfy trên điện thoại để nhận).
 # Mỗi lỗi chỉ báo một lần mỗi giờ; hết lỗi thì báo "đã ổn".
-# Biến (đọc từ deploy/.env): HEALTH_URL, ALERT_URL, BACKUP_DIR, DISK_MIN_GB.
+# Biến (đọc từ deploy/.env): HEALTH_URL, ALERT_URL, BACKUP_DIR, DISK_MIN_GB, API_CONTAINER (mặc định deploy-api-1),
+# STATS_URL (chỉ khi chạy API ngoài Docker: hỏi thẳng, vd. http://127.0.0.1:3100/api/v1/health/stats).
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$here/../.env" ] && set -a && . "$here/../.env" && set +a
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3100/api/v1/health}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3100/api/v1/health/ready}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/vin-dms}"
 DISK_MIN_GB="${DISK_MIN_GB:-10}"
 STATE="${STATE_DIR:-/tmp}/vin-dms-theo-doi.state"
@@ -16,6 +18,17 @@ problems=()
 
 body="$(curl -fsS -m 10 "$HEALTH_URL" 2>/dev/null)" || problems+=("Phần mềm không trả lời ($HEALTH_URL). Xem: docker compose -f docker-compose.prod.yml ps")
 if [ -n "${body:-}" ] && ! grep -q '"ok":true' <<<"$body"; then problems+=("Phần mềm trả lời lạ: $body"); fi
+
+# /health/stats chỉ trả lời yêu cầu từ chính máy chứa api: hỏi từ trong máy chứa (hoặc STATS_URL khi chạy ngoài Docker).
+if [ -n "${STATS_URL:-}" ]; then
+  stats="$(curl -fsS -m 10 "$STATS_URL" 2>/dev/null)"
+else
+  stats="$(docker exec "${API_CONTAINER:-deploy-api-1}" node -e "fetch('http://localhost:3100/api/v1/health/stats').then(r=>r.text()).then(t=>console.log(t))" 2>/dev/null)"
+fi
+if [ -n "${stats:-}" ] && grep -q '"ok":false' <<<"$stats"; then
+  # Câu báo nằm trong "problems":["...","..."]: tách từng câu.
+  while IFS= read -r p; do [ -n "$p" ] && problems+=("$p"); done < <(sed -n 's/.*"problems":\[\(.*\)\].*/\1/p' <<<"$stats" | awk -F'","' '{for (i = 1; i <= NF; i++) { gsub(/^"|"$/, "", $i); print $i }}')
+fi
 
 free_gb="$(df -Pk "$BACKUP_DIR" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')"
 if [ -n "$free_gb" ] && [ "$free_gb" -lt "$DISK_MIN_GB" ]; then problems+=("Ổ đĩa còn ${free_gb} GB (dưới ${DISK_MIN_GB} GB)."); fi

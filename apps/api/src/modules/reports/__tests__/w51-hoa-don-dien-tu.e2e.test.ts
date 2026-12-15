@@ -72,7 +72,11 @@ describe.skipIf(!TEST_DB_URL)('W51: hóa đơn điện tử qua file', () => {
       docType: 'OB',
       branchId: env.hb.branchId,
       createdBy: null,
-      money: [],
+      // Tồn đầu kỳ ghi cả giá trị vào sổ tiền (như màn Chuyển từ KiotViet), để đối chiếu cuối tháng khớp.
+      money: [
+        { account: 'inventory', amount: new Decimal(3_000_000) },
+        { account: 'opening_balance', amount: new Decimal(-3_000_000) },
+      ],
       stock: [
         { warehouseId: wh, itemKind: 'part', productCode: 'PT-IN1', qty: new Decimal(20), value: new Decimal(2_000_000) },
         { warehouseId: wh, itemKind: 'part', productCode: 'PT-IN2', qty: new Decimal(20), value: new Decimal(1_000_000) },
@@ -241,6 +245,23 @@ describe.skipIf(!TEST_DB_URL)('W51: hóa đơn điện tử qua file', () => {
     expect((await pool.query(`select count(*)::int n from alerts where code = 'SELF_DOC_UNBALANCED' and resolved_at is null`)).rows[0].n).toBe(1);
     await pool.query(`insert into money_ledger (doc_id, line_no, branch_id, account, amount, txn_time) values ($1, 901, $2, 'cash', -7, now())`, [doc.id, doc.branch_id]);
     expect((await call('quanly', 'POST', '/reports/self-check')).body.closed).toBe(1);
+  });
+
+  it('vòng 7 (2.20): đối chiếu cuối tháng khớp trên sổ thật; dòng tồn kho ghi lệch thì báo đúng mục, có file Excel', async () => {
+    const month = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7);
+    const r = await call('quanly', 'GET', `/reports/month-close?month=${month}`);
+    expect(r.status).toBe(200);
+    expect(r.body.checks.filter((c: { ok: boolean }) => !c.ok)).toEqual([]);
+    expect(r.body.checks.find((c: { key: string }) => c.key === 'inventory').left).not.toBe('0');
+    const doc = (await pool.query(`select id, branch_id from documents where doc_type = 'BL' and branch_id = $1 limit 1`, [env.hb.branchId])).rows[0];
+    await pool.query(`insert into money_ledger (doc_id, line_no, branch_id, account, amount, txn_time) values ($1, 950, $2, 'inventory', 1000, now()), ($1, 951, $2, 'dealer_expense', -1000, now())`, [doc.id, doc.branch_id]);
+    const bad = await call('quanly', 'GET', `/reports/month-close?month=${month}`);
+    expect(bad.body.ok).toBe(false);
+    expect(bad.body.checks.filter((c: { ok: boolean }) => !c.ok).map((c: { key: string; diff: string }) => [c.key, c.diff])).toEqual([['inventory', '-1000']]);
+    await pool.query(`insert into money_ledger (doc_id, line_no, branch_id, account, amount, txn_time) values ($1, 952, $2, 'inventory', -1000, now()), ($1, 953, $2, 'dealer_expense', 1000, now())`, [doc.id, doc.branch_id]);
+    const x = await fetch(`${base}/reports/month-close?month=${month}&format=xlsx`, { headers: { authorization: `Bearer ${tokens.quanly}`, 'x-branch-id': env.hb.branchId } });
+    expect(x.headers.get('content-type')).toContain('spreadsheetml');
+    expect((await call('quanly', 'GET', '/reports/month-close?month=2026-13')).body.code).toBe('VALIDATION_FAILED');
   });
 
   it('chi nhánh khác không thấy, không ghi được số cho đơn chi nhánh này; file thiếu cột báo rõ', async () => {

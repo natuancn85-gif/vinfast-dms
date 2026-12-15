@@ -6,7 +6,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { currentRequest } from '../../../common/request-context.js';
 import { inAccessHours } from './access-hours.js';
 import { audit } from './audit.service.js';
-import { hashPassword, passwordProblem, verifyPassword } from './password.js';
+import { hashPassword, needsRehash, passwordProblem, verifyPassword } from './password.js';
 import { passwordStamp, sessionIdleMs, SESSION_MAX_MS, sha256, signMfaTicket, signToken, verifyMfaTicket } from './token.js';
 import { newTotpSecret, openSecret, otpauthUrl, sealSecret, verifyTotp } from './totp.js';
 import { LoginLimiter } from './login-limit.js';
@@ -52,12 +52,29 @@ export class AuthService {
       throw new DomainError('AUTH_FAILED', 'Sai tên đăng nhập hoặc mật khẩu', 401);
     }
     this.limiter.ok(name, ip);
+    const user = await this.upgradeHash(u, password);
     // W41: ngoài khung giờ được phép thì không đăng nhập được (chủ đại lý không bị giới hạn).
-    if (u.accessHours?.length && !(await this.isOwner(u.id)) && !inAccessHours(u.accessHours, new Date()))
+    if (user.accessHours?.length && !(await this.isOwner(user.id)) && !inAccessHours(user.accessHours, new Date()))
       throw new DomainError('OUTSIDE_ACCESS_HOURS', 'Ngoài khung giờ được phép làm việc của tài khoản này. Liên hệ quản lý nếu cần.', 403);
     // W51: có xác thực 2 bước → chưa mở phiên, trả vé tạm 5 phút chờ mã 6 số.
-    if (u.totpEnabledAt && u.totpSecret) return { mfaRequired: true as const, ticket: signMfaTicket({ sub: u.id, pv: passwordStamp(u.passwordHash) }, this.secret) };
-    return this.issue(u, ip, 'login');
+    if (user.totpEnabledAt && user.totpSecret) return { mfaRequired: true as const, ticket: signMfaTicket({ sub: user.id, pv: passwordStamp(user.passwordHash) }, this.secret) };
+    return this.issue(user, ip, 'login');
+  }
+
+  /**
+   * W51 vòng 7 (tiêu chí 1.32): mật khẩu đúng nhưng băm theo tham số cũ → băm lại theo tham số mới. Mật khẩu không đổi nên
+   * máy đã ghi nhớ (PIN) giữ nguyên (dời dấu mật khẩu theo); phiên khác tự lấy mã mới qua /auth/refresh ở lần gọi sau.
+   */
+  private async upgradeHash(u: UserRow, password: string): Promise<UserRow> {
+    if (!needsRehash(u.passwordHash)) return u;
+    const fresh = await hashPassword(password);
+    await this.db.transaction(async (tx) => {
+      const [x] = await tx.update(users).set({ passwordHash: fresh }).where(and(eq(users.id, u.id), eq(users.passwordHash, u.passwordHash))).returning({ id: users.id });
+      if (!x) return;
+      await tx.update(trustedDevices).set({ passwordStamp: passwordStamp(fresh) }).where(and(eq(trustedDevices.userId, u.id), eq(trustedDevices.passwordStamp, passwordStamp(u.passwordHash))));
+      await audit(tx, { actor: u.username, userId: u.id, action: 'password_rehash', entity: 'users', entityId: u.id });
+    });
+    return { ...u, passwordHash: fresh };
   }
 
   /** W51 vòng 5 (tiêu chí 1.24): báo chủ khi tài khoản bị khóa tạm (một cảnh báo mỗi giờ mỗi người). */
@@ -225,6 +242,8 @@ export class AuthService {
       }
       throw new DomainError('PIN_WRONG', `PIN không đúng (còn ${PIN_MAX_FAILS - n} lần thử).`, 401);
     }
+    // W51 vòng 7 (1.32): PIN băm theo tham số cũ thì băm lại.
+    if (needsRehash(d.pinHash)) await this.db.update(trustedDevices).set({ pinHash: await hashPassword(pin) }).where(eq(trustedDevices.id, d.id));
     if (u.accessHours?.length && !(await this.isOwner(u.id)) && !inAccessHours(u.accessHours, new Date()))
       throw new DomainError('OUTSIDE_ACCESS_HOURS', 'Ngoài khung giờ được phép làm việc của tài khoản này. Liên hệ quản lý nếu cần.', 403);
     await this.db.update(trustedDevices).set({ failedPins: 0, lastUsedAt: new Date() }).where(eq(trustedDevices.id, d.id));

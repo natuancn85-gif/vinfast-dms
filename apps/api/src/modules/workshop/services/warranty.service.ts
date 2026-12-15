@@ -206,6 +206,7 @@ export async function setExcluded(db: Db, branchId: string, productCode: string,
  * Đại lý chịu: giá vốn tương ứng chuyển sang chi phí đại lý. Giá vốn chia theo tỉ lệ số tiền / tổng yêu cầu.
  */
 export async function decideWarranty(db: Db, engine: PostingEngine, p: { key: string; branchId: string; userId: string; actor: string; dto: { roId: string; dmsWcNo: string; bearer: 'customer' | 'dealer'; amount: string; note?: string }; now: Date }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const [old] = await tx.select().from(wtyDecisions).where(eq(wtyDecisions.id, p.key));
     // Kiểm tra 13/12 (vòng 8, lỗi 5): khóa trùng của lệnh / chi nhánh khác thì không trả quyết định đó ra.

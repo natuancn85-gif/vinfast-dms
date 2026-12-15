@@ -20,6 +20,7 @@ export class CatalogController {
   ) {}
 
   /** GET /api/v1/catalog/items?q=&kind=&all=1&limit= — tìm theo mã, tên, mã vạch; kèm giá bán lẻ hiện tại. */
+  // eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   @Get()
   @Can(BRANCH_MEMBER)
   async list(@Req() req: Req, @Query('q') q?: string, @Query('kind') kind?: string, @Query('all') all?: string, @Query('limit') limit?: string, @Query('gift') gift?: string, @Query('kinds') kinds?: string, @Query('onHand') onHand?: string, @Query('priceBookId') priceBookId?: string) {

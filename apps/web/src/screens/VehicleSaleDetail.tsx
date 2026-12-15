@@ -156,6 +156,7 @@ function ChangeInstallment({ sale, busy, run }: { sale: VehicleSale; busy: boole
   );
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function VehicleSaleDetail({ id }: { id: string }) {
   const { can } = useSession();
   const r = useApi<VehicleSale>(`/vehicle-sales/${id}`);

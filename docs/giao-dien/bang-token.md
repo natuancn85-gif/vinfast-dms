@@ -12,13 +12,13 @@ màn hình chỉ dùng biến, không gõ mã màu rời.
 | `--elevated` nổi | `#FFFFFF` + bóng nhẹ | `#2C2C2E` | khung phiếu, ô xổ, menu xổ |
 | `--fill` vùng lõm | `rgba(118,118,128,.12)` | `rgba(118,118,128,.24)` | ô nhập, nút chọn đoạn, vùng trong thẻ |
 | `--text` chữ chính | `#000000` | `#FFFFFF` | tiêu đề, giá trị |
-| `--text-2` chữ phụ | `#6C6C70` | `rgba(235,235,245,.64)` | nhãn, dòng phụ |
+| `--text-2` chữ phụ | `#636366` | `rgba(235,235,245,.64)` | nhãn, dòng phụ |
 | `--text-3` chữ mờ | `#8A8A8E` | `rgba(235,235,245,.38)` | gợi ý trong ô, chú thích không quan trọng |
 | `--separator` đường chia | `rgba(60,60,67,.18)` | `rgba(84,84,88,.6)` | đường kẻ dòng |
-| `--accent` **màu nhấn** | `#1464F4` | `#4D8DFF` | nút chính, mục đang chọn, link |
-| `--positive` | `#1A7F37` | `#3FB950` | đã thu, đã giao, ổn |
-| `--negative` | `#D1242F` | `#FF6B6B` | lỗi, còn nợ, hủy |
-| `--warning` | `#9A6700` | `#E3A008` | chờ, cảnh báo |
+| `--accent` **màu nhấn** | `#0F56D6` | `#4D8DFF` | nút chính, mục đang chọn, link |
+| `--positive` | `#167031` | `#3FB950` | đã thu, đã giao, ổn |
+| `--negative` | `#B8202A` | `#FF6B6B` | lỗi, còn nợ, hủy |
+| `--warning` | `#7F5600` | `#E3A008` | chờ, cảnh báo |
 
 **Màu nhấn: xanh VinFast `#1464F4`**: cẩm nang dặn bán hàng thì dùng màu thương hiệu cửa hàng, đây là đại lý VinFast.
 Chữ trắng trên nền nhấn: 5,05:1 (đạt AA).
@@ -93,3 +93,5 @@ Lời anh thắng cẩm nang ở chỗ khác nhau. Đã đổi (cuối `styles.c
 - Ô tròn / ô vuông đang tick: chữ xanh đậm.
 - Số chính màu xanh: doanh thu (Tổng quan), Khách cần trả / Thành tiền (Bán xe), Còn xe (Tìm xe).
 - Nền `#ECEFF4` đậm hơn, thẻ có bóng rất nhẹ cho nổi khối; đầu bảng nền xanh rất nhạt; icon danh sách nền xanh đặc.
+
+> W51 vòng 7 (tiêu chí 5.10): năm màu trên được làm đậm hơn để chữ trên nền nhạt đạt tương phản WCAG AA ≥ 4,5:1 (axe quét mọi màn trong CI).

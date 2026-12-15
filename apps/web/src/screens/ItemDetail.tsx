@@ -10,7 +10,7 @@ import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { useApi } from '../lib/use-api';
 import { useSession } from '../lib/session';
 import { EditItem } from './Catalog';
-import type { ProductRow } from './Products';
+import type { ProductRow } from './Catalog';
 
 interface CardRow {
   docNo: string;

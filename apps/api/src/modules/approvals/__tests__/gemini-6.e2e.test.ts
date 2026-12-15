@@ -20,8 +20,6 @@ describe.skipIf(!TEST_DB_URL)('W14: sửa theo kiểm toán Gemini lần 6', () 
   let company = '';
   let cust = '';
   const VIN_A = 'RLLW14TEST0000001';
-  const VIN_STUB = 'RLLW14STUB0000001';
-  const start = new Date(Date.now() - 60_000);
 
   beforeAll(async () => {
     env = await freshDb();
@@ -97,8 +95,6 @@ describe.skipIf(!TEST_DB_URL)('W14: sửa theo kiểm toán Gemini lần 6', () 
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
   const expectedOf = async (user: string) => (await call('quanly', 'GET', '/cash/shifts')).body.find((s: any) => s.cashier === user && s.status === 'open')?.expectedCash;
-  const payBank = (ref: string, customerId?: string, branch = env.hb.branchId, user = 'thungan') =>
-    call(user, 'POST', '/pos/sales', { warehouseId: wh, customerId, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'bank', amount: '100000', ref }] }, randomUUID(), branch);
 
 
   const payOf = async (docNo: string) => (await pool.query(`select p.id from payments p join documents d on d.id = p.doc_id where d.doc_no = $1`, [docNo])).rows[0].id;

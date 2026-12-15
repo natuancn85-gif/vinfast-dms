@@ -29,6 +29,13 @@ import { DetectError, parseDmsFile, screenByCode, SCREENS, XlsxUnsafeError, type
 import { moneyToDb, parseVersionName } from '@vin/shared';
 import type { DmsEventBus } from '../../../common/dms-events.js';
 
+/**
+ * Một dòng file DMS đã chuẩn hóa (packages/dms). Cột và kiểu theo từng màn hình trong Từ điển trường, ghi thẳng vào bảng dms_*.
+ * W51 vòng 7 (4.13): chỗ duy nhất trong mã chạy thật được dùng any, có lý do.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- kiểu cột theo màn hình DMS, đã kiểm ở bộ chuẩn hóa
+type DmsRow = Record<string, any>;
+
 export interface ImportSummary {
   batchId: string;
   /** Đã thả file này trước đó → không nhập lại. */
@@ -155,6 +162,7 @@ export class DmsImportService {
       if (dealers.length > 1) throw new DmsImportError('DMS_FILE_MULTI_DEALER', `File có nhiều Mã đại lý (${dealers.join(', ')}). Trên DMS lọc theo từng đại lý rồi xuất từng file.`);
     }
 
+    // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
     return this.db.transaction(async (tx) => {
       // W40 (Gemini vòng 6): hai người / hai tab thả cùng file cùng lúc → người sau chờ, thấy file đã nhận (không ghi hai lần).
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'dms-file:' + sha}))`);
@@ -289,7 +297,7 @@ export class DmsImportService {
 
   // ---------------------------------------------------------------- bản sao DMS
 
-  private async upsertDeliveryLines(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
+  private async upsertDeliveryLines(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: DmsRow[]) {
     const uk = lineKeys();
     for (const r of rows) {
       const v = {
@@ -318,7 +326,7 @@ export class DmsImportService {
     }
   }
 
-  private async upsertSalesOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
+  private async upsertSalesOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: DmsRow[]) {
     for (const r of rows) {
       const v = {
         dmsSoCode: r.dmsSoCode,
@@ -345,7 +353,7 @@ export class DmsImportService {
     }
   }
 
-  private async upsertWorkOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
+  private async upsertWorkOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: DmsRow[]) {
     for (const r of rows) {
       const v = {
         dmsRoNo: r.dmsRoNo,
@@ -365,7 +373,7 @@ export class DmsImportService {
     }
   }
 
-  private async upsertWorkOrderLines(c: { tx: Tx; batchId: string }, rows: Record<string, any>[]) {
+  private async upsertWorkOrderLines(c: { tx: Tx; batchId: string }, rows: DmsRow[]) {
     const uk = lineKeys();
     for (const r of rows) {
       const v = {
@@ -388,7 +396,7 @@ export class DmsImportService {
   }
 
   // ---------------------------------------------------------------- file thứ Hai: tiền VinFast còn nợ
-  private async upsertMoneyClaims(screen: string, c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
+  private async upsertMoneyClaims(screen: string, c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: DmsRow[]) {
     const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
     for (const r of rows) {
       if (screen === 'warranty_claims') {
@@ -455,7 +463,7 @@ export class DmsImportService {
   }
 
   /** T12B: Danh sách đơn hàng claim — cập nhật theo Mã đơn hàng. */
-  private async upsertClaimOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
+  private async upsertClaimOrders(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: DmsRow[]) {
     for (const r of rows) {
       const v = {
         dmsSoCode: r.dmsSoCode as string,
@@ -478,7 +486,7 @@ export class DmsImportService {
    * File tuần phụ tùng là danh sách đầy đủ của chi nhánh: cập nhật theo mã, mã không còn trong file thì bỏ khỏi bản sao
    * (bản sao DMS, không phải chứng từ). Mã lặp trong file: lấy dòng cuối.
    */
-  private async replacePartsSnapshot(screen: string, c: { tx: Tx; batchId: string; branchId: string }, rows: Record<string, any>[]) {
+  private async replacePartsSnapshot(screen: string, c: { tx: Tx; batchId: string; branchId: string }, rows: DmsRow[]) {
     const common = { branchId: c.branchId, lastBatchId: c.batchId, updatedAt: this.clock() };
     const byCode = new Map(screen === 'warehouse_scooters' ? [] : rows.map((r) => [r.productCode as string, r]));
     for (const r of byCode.values()) {
@@ -550,7 +558,7 @@ export class DmsImportService {
     await c.tx.delete(t).where(and(eq(t.branchId, c.branchId), ne(t.lastBatchId, c.batchId)));
   }
 
-  private async upsertPoso(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: Record<string, any>[]) {
+  private async upsertPoso(c: { tx: Tx; batchId: string; branchId: string | null; soft?: boolean }, rows: DmsRow[]) {
     const uk = lineKeys();
     for (const r of rows) {
       const v = {

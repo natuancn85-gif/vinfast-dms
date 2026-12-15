@@ -1,25 +1,17 @@
 /** W26 tài khoản ngân hàng (tách từ cash.service.ts ở W51 vòng 5, tiêu chí 4.11). */
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { bankAccounts, payments, type Db, type Tx } from '@vin/db';
 import { Decimal } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 
-import { assertBankRefFree, companyOfBranch } from './cash.service.js';
+import { companyOfBranch, usableBankAccounts } from './cash-base.js';
+import { assertBankRefFree } from './cash.service.js';
 
 type Q = Db | Tx;
 
 // ---------------------------------------------------------------- W26: tài khoản ngân hàng
 
-/** Tài khoản ngân hàng đang dùng được ở chi nhánh (của chi nhánh hoặc dùng chung). */
-export async function usableBankAccounts(q: Q, branchId: string) {
-  const companyId = await companyOfBranch(q, branchId);
-  return q
-    .select()
-    .from(bankAccounts)
-    .where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.active, true), sql`(${bankAccounts.branchId} is null or ${bankAccounts.branchId} = ${branchId})`))
-    .orderBy(desc(bankAccounts.isDefault), asc(bankAccounts.bankName));
-}
 
 /**
  * W40 (Gemini vòng 6–7): tiền chuyển khoản với VinFast (chứng từ TV) cũng ghi một dòng thu/chi (không thuộc ca) để có số dư từng

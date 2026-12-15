@@ -106,6 +106,7 @@ function periodIndex(p: string | null): number | null {
   return m ? Number(m[2]) * 12 + Number(m[1]) - 1 : null;
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function buildReceivables(input: { dc: DcRow[]; wc: WcRow[]; wcs: WcsRow[]; gsm: GsmRow[] }, now: Date) {
   const items: ReceivableItem[] = [];
   const alerts: ReceivableAlert[] = [];

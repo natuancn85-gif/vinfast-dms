@@ -8,7 +8,14 @@ services:
       POSTGRES_USER: vin
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?đặt POSTGRES_PASSWORD trong .env}
       POSTGRES_DB: vin_dms
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # W51 vòng 7 (3.13): kho WAL liên tục + bản cơ sở cho phục hồi tới từng phút (scripts/sao-luu-co-so.sh, phuc-hoi-thoi-diem.sh).
+      - ${BACKUP_DIR:-/var/backups/vin-dms}/wal:/wal
+      - ${BACKUP_DIR:-/var/backups/vin-dms}/co-so:/co-so
+    # Chép từng đoạn WAL ra /wal ngay khi đầy, chậm nhất 5 phút một lần (mất tối đa 5 phút dữ liệu: RPO ≤ 5 phút).
+    entrypoint: ["bash", "-c", "mkdir -p /wal /co-so && chown postgres:postgres /wal /co-so && exec docker-entrypoint.sh \"$$@\"", "--"]
+    command: ["postgres", "-c", "wal_level=replica", "-c", "archive_mode=on", "-c", "archive_timeout=300", "-c", "archive_command=test ! -f /wal/%f && cp %p /wal/%f"]
     healthcheck: { test: ["CMD", "pg_isready", "-U", "vin"], interval: 10s, retries: 10 }
     # Không mở cổng CSDL ra mạng cửa hàng.
   api:
@@ -30,22 +37,36 @@ services:
       # W51: bỏ máy không thao tác quá số phút này thì phải đăng nhập lại (mặc định 120). Phiên dài nhất 12 giờ.
       SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-120}
       # W51 vòng 4: khóa mã hóa CCCD (trống = dùng AUTH_SECRET; đặt một lần, không đổi), giới hạn tần suất, tự đối soát, dọn phiên, nhật ký JSON.
-      DATA_KEY: ${DATA_KEY:-}
+      # W51 vòng 7 (1.29): bắt buộc (máy đang chạy từ trước: đặt bằng đúng AUTH_SECRET cũ). Thiếu / yếu thì api không chạy.
+      DATA_KEY: "${DATA_KEY:?đặt DATA_KEY trong .env (openssl rand -hex 32, máy cũ dùng đúng AUTH_SECRET)}"
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-600}
       SELF_CHECK_HOURS: ${SELF_CHECK_HOURS:-6}
       HOUSEKEEPING_HOURS: ${HOUSEKEEPING_HOURS:-24}
       TRUSTED_DEVICE_DAYS: ${TRUSTED_DEVICE_DAYS:-90}
       LOG_REQUESTS: ${LOG_REQUESTS:-1}
       APP_VERSION: ${APP_VERSION:-dev}
+      # W51 vòng 7 (6.11): ngưỡng cảnh báo (theo-doi.sh đọc /health/stats): tỉ lệ lỗi 5xx, p95 (ms) trong 5 phút.
+      ALERT_MAX_ERROR_RATE: ${ALERT_MAX_ERROR_RATE:-0.05}
+      ALERT_MAX_P95_MS: ${ALERT_MAX_P95_MS:-2000}
       PORT: 3100
     ports: ["${API_BIND:-127.0.0.1}:3100:3100"]
+    # W51 vòng 7 (6.9, 6.10): cho 30 giây làm xong yêu cầu đang chạy khi tắt; web chỉ bật khi api sẵn sàng.
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3100/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
   web:
     # Giao diện web + cổng vào /api (W1). Mở trình duyệt: http://<IP máy chủ> hoặc tên miền trong SITE_ADDRESS.
     build: { context: .., dockerfile: deploy/Dockerfile.web, args: { APP_VERSION: "${APP_VERSION:-dev}" } }
     restart: unless-stopped
-    depends_on: [api]
+    depends_on: { api: { condition: service_healthy } }
+    # Caddy còn sống (cổng quản trị chỉ trong máy chứa).
+    healthcheck: { test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"], interval: 30s, timeout: 5s, retries: 3 }
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?đặt SITE_ADDRESS trong .env: tên miền hoặc IP máy chủ (HTTPS)}
+      SITE_ADDRESS: "${SITE_ADDRESS:?đặt SITE_ADDRESS trong .env: tên miền hoặc IP máy chủ (HTTPS)}"
     ports: ["${WEB_BIND:-0.0.0.0}:80:80", "${WEB_BIND:-0.0.0.0}:443:443"]
     volumes: [caddydata:/data]
 volumes:

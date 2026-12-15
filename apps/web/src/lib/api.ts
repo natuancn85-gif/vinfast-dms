@@ -119,6 +119,7 @@ export function apiUrl(path: string, query?: ApiOptions['query']): string {
   return `/api/v1${path.startsWith('/') ? path : `/${path}`}${qs ? `?${qs}` : ''}`;
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? 'POST' : 'GET');
   const ask = !opts.noConfirm && import.meta.env.MODE !== 'test' ? confirmText(method, path.split('?')[0]!) : null;

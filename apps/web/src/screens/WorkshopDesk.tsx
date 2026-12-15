@@ -92,6 +92,7 @@ function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
 }
 
 /** `initialKind` từ menu (W43: Sửa chữa / Bảo hành riêng): đã chọn rồi thì quét xe còn bảo hành KHÔNG tự đổi sang Bảo hành. */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
   const [kind, setKind] = useState<Kind>(initialKind ?? 'repair');
   const [rec, setRec] = useState<Reception | null>(null);

@@ -20,8 +20,6 @@ describe.skipIf(!TEST_DB_URL)('W22: sửa theo kiểm toán Gemini lần 14', ()
   let company = '';
   let cust = '';
   const VIN_A = 'RLLW16TEST0000001';
-  const VIN_STUB = 'RLLW16STUB0000001';
-  const start = new Date(Date.now() - 60_000);
 
   beforeAll(async () => {
     env = await freshDb();
@@ -101,17 +99,12 @@ describe.skipIf(!TEST_DB_URL)('W22: sửa theo kiểm toán Gemini lần 14', ()
     });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
-  const expectedOf = async (user: string) => (await call('quanly', 'GET', '/cash/shifts')).body.find((s: any) => s.cashier === user && s.status === 'open')?.expectedCash;
-  const payBank = (ref: string, customerId?: string, branch = env.hb.branchId, user = 'thungan') =>
-    call(user, 'POST', '/pos/sales', { warehouseId: wh, customerId, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'bank', amount: '100000', ref }] }, randomUUID(), branch);
 
 
 
 
-  const uid = async (u: string) => (await pool.query(`select id from users where username = $1`, [u])).rows[0].id;
 
 
-  const payOf = async (docNo: string) => (await pool.query(`select p.id from payments p join documents d on d.id = p.doc_id where d.doc_no = $1`, [docNo])).rows[0].id;
 
   it('1. Lệnh xưởng: giảm số lượng mà giữ nguyên tiền giảm → phải duyệt (không lách duyệt giảm giá)', async () => {
     const ro = await call('covan', 'POST', '/workshop/repair-orders', { vin: 'RLLW22RO000000001', customerId: cust, lines: [{ lineType: 'labor', productCode: 'CV-BAODUONG', qty: '10', discount: '500000' }] }, randomUUID());

@@ -5,35 +5,15 @@
  */
 import { sql } from 'drizzle-orm';
 import { boolean, customType, date, index, integer, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { branches, companies, created, money, ts } from './core.js';
+import { branches, created, money, ts } from './core.js';
 import { dmsImportBatches } from './dms.js';
 import { documents, users } from './ledger.js';
 import { vehicleSales } from './vehicle-sales.js';
+import { claimPolicies } from './claim-policies.js';
+
+export { claimPolicies };
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
-
-/** Chính sách hỗ trợ bán xe (DC) theo thông báo VinFast. Áp theo ngày xuất hóa đơn. */
-export const claimPolicies = pgTable(
-  'claim_policies',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    companyId: uuid('company_id')
-      .notNull()
-      .references(() => companies.id),
-    code: text('code').notNull(),
-    name: text('name').notNull(),
-    /** Đầu mã sản phẩm / mẫu xe; trống = mọi mẫu. */
-    modelPrefix: text('model_prefix'),
-    amount: money('amount').notNull(),
-    validFrom: date('valid_from', { mode: 'string' }).notNull(),
-    validTo: date('valid_to', { mode: 'string' }),
-    needsThanks: boolean('needs_thanks').notNull().default(true),
-    note: text('note'),
-    createdBy: uuid('created_by').references(() => users.id),
-    createdAt: created(),
-  },
-  (t) => [uniqueIndex('claim_policies_code_uq').on(t.companyId, t.code)],
-);
 
 /** Danh sách đơn hàng claim (DMS, thứ Hai). Mỗi đơn một dòng, cập nhật theo Mã đơn hàng. */
 export const dmsClaimOrders = pgTable(

@@ -20,7 +20,8 @@ import { TransferEditor, Transfers } from './screens/Transfers';
 import { Cash } from './screens/Cash';
 import { OnlineLeads } from './screens/OnlineLeads';
 import { Pos } from './screens/Pos';
-import { NewVehicleSale, VehicleSaleDetail, VehicleSales } from './screens/VehicleSales';
+import { NewVehicleSale, VehicleSales } from './screens/VehicleSales';
+import { VehicleSaleDetail } from './screens/VehicleSaleDetail';
 import { FindCar } from './screens/FindCar';
 import { FindPart } from './screens/FindPart';
 import { RepairOrder, Workshop, WorkshopJobs } from './screens/Workshop';
@@ -48,7 +49,7 @@ import { StockIssueNew, StockIssues } from './screens/StockIssues';
  * W51 vòng 4 (tiêu chí 5.9): màn ít dùng (cài đặt, nhân viên, claim, công nợ VinFast, in, trợ lý…) tải riêng khi mở,
  * để lần đầu mở app trên điện thoại nhẹ hơn. Màn bán hàng, kho, thu ngân vẫn nằm trong gói chính (mở ngay, chạy được khi mạng chập chờn).
  */
-function lazyScreen<M extends Record<string, any>, K extends keyof M & string>(load: () => Promise<M>, name: K): M[K] {
+function lazyScreen<M extends Record<string, unknown>, K extends keyof M & string>(load: () => Promise<M>, name: K): M[K] {
   return lazy(() => load().then((m) => ({ default: m[name] as ComponentType<unknown> }))) as unknown as M[K];
 }
 const Staff = lazyScreen(() => import('./screens/Staff'), 'Staff');
@@ -394,7 +395,7 @@ export function App() {
           <button type="button" className="icon-btn nav-toggle" aria-label="Mở menu" aria-expanded={navOpen} onClick={() => setNavOpen((o) => !o)}>
             {navOpen ? <X size={22} strokeWidth={1.75} aria-hidden /> : <MenuIcon size={22} strokeWidth={1.75} aria-hidden />}
           </button>
-          <Link to="/" className="w-brand" onClick={() => setNavOpen(false)}>
+          <Link to="/" className="w-brand" aria-label={`${vi.common.appName}: trang đầu`} onClick={() => setNavOpen(false)}>
             <span className="w-logo-mark" aria-hidden>
               V
             </span>

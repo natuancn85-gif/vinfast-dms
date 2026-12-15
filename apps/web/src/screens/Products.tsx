@@ -12,22 +12,12 @@ import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
 import { SearchBar, FilterPane } from '../components/ListKit';
 import { useApi } from '../lib/use-api';
 import { useWarehouses } from '../lib/warehouses';
-import { NewItem, type CatalogRow } from './Catalog';
+import { NewItem, type ProductRow } from './Catalog';
+
+export type { ProductRow } from './Catalog';
 import { ItemDetail } from './ItemDetail';
 import { KvRow, Modal } from '../components/Modal';
 
-export interface ProductRow extends CatalogRow {
-  dmsName: string | null;
-  createdAt: string;
-  onHand: string;
-  cost: string | null;
-  byWarehouse: Record<string, number>;
-  tracking: string;
-  /** W30: giá ở các bảng giá được hỏi (id bảng → giá). */
-  bookPrices?: Record<string, string>;
-  /** W31: giá nhập cuối. */
-  lastCost?: string | null;
-}
 interface Filters {
   groups: { name: string; n: number }[];
   brands: string[];
@@ -367,6 +357,7 @@ export function Products() {
                         </td>
                       </tr>
                     )}
+                    {/* eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md) */}
                     {r.data.rows.map((it) => {
                       const low = it.minStock != null && Number(it.onHand) < Number(it.minStock);
                       return [

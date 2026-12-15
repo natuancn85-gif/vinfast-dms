@@ -33,8 +33,8 @@ export default tseslint.config(
   {
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
     rules: {
-      // Dữ liệu ngoài (JSON, test) có lúc phải dùng any; vẫn cảnh báo để giảm dần.
-      '@typescript-eslint/no-explicit-any': 'off',
+      // W51 vòng 7 (tiêu chí 4.13): any là lỗi ở mã chạy thật; test được dùng (khối dưới).
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' }],
       '@typescript-eslint/no-non-null-assertion': 'off',
       'no-empty': ['error', { allowEmptyCatch: true }],
@@ -75,9 +75,21 @@ export default tseslint.config(
     },
   },
   {
-    // Test chép khung dựng sẵn: biến thừa chỉ cảnh báo.
-    files: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
-    rules: { '@typescript-eslint/no-unused-vars': 'warn' },
+    // Test đọc JSON trả về của API: được dùng any. W51 vòng 7: biến thừa trong test cũng là lỗi (lint 0 cảnh báo).
+    files: ['**/__tests__/**', '**/*.test.{ts,tsx}', 'apps/api/src/test-kit/**', 'apps/api/src/thu-tai/**'],
+    rules: { '@typescript-eslint/no-explicit-any': 'off' },
+  },
+  {
+    // W51 vòng 7 (tiêu chí 4.14): giới hạn độ phức tạp cho mã chạy thật. Chỗ cũ vượt ngưỡng có dòng
+    // "eslint-disable-next-line ... nợ kỹ thuật" và nằm trong docs/no-ky-thuat.md; mã mới không được vượt.
+    files: ['apps/**/src/**/*.{ts,tsx}', 'packages/*/src/**/*.ts'],
+    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}', 'apps/api/src/test-kit/**', 'apps/api/src/thu-tai/**'],
+    rules: {
+      complexity: ['error', 30],
+      'max-depth': ['error', 5],
+      'max-params': ['error', 6],
+      'max-lines': ['error', { max: 1500, skipBlankLines: true, skipComments: true }],
+    },
   },
   {
     files: ['apps/web/src/**/*.{ts,tsx}'],

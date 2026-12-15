@@ -189,6 +189,7 @@ function exportCsv(rows: ProductRow[], cols: { id: string; name: string }[], pri
  * Bảng: Mã hàng, Tên hàng, Giá vốn, Giá nhập cuối, mỗi bảng giá đã chọn một cột; dòng tìm trên cột (Tìm mã hàng, Tìm tên hàng).
  * Gõ giá vào ô rồi rời ô (hoặc Enter) là lưu ngay, hiện "Cập nhật dữ liệu thành công".
  */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 function PriceBooks() {
   const { can } = useSession();
   const books = useApi<PriceBook[]>('/catalog/price-books');

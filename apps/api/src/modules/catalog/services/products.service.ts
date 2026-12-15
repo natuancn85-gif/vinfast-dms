@@ -37,6 +37,7 @@ export interface ProductQuery {
 
 const like = (s: string) => `%${s.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`;
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function listProducts(db: Db, p: ProductQuery) {
   const companyId = await companyOf(db, p.branchId);
   const scope = p.warehouseId ? sql`w.id = ${p.warehouseId}::uuid and w.branch_id = ${p.branchId}` : sql`w.branch_id = ${p.branchId} and w.kind <> 'in_transit'`;

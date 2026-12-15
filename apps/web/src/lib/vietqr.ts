@@ -90,3 +90,12 @@ export function vietQrPayload(o: { bin: string; accountNo: string; amount: strin
     '6304';
   return body + crc16(body);
 }
+
+/** Tài khoản ngân hàng nhận tiền (W51 vòng 7: chuyển từ Payments.tsx để VietQr không vòng import). */
+export interface BankAccount {
+  id: string;
+  bankName: string;
+  accountNo: string;
+  accountName: string;
+  isDefault: boolean;
+}

@@ -64,7 +64,6 @@ describe.skipIf(!TEST_DB_URL)('W40: thử tải — giá trị tồn khi chuyể
       body: JSON.stringify({ fromWarehouseId: env.hb.mainWarehouseId, toBranchId: env.kb.branchId, lines: [{ productCode: 'PT-TT-1', qty: '3' }] }),
     });
     expect(r.status).toBe(201);
-    const t = (await r.json()) as { id: string };
     for (const x of await both()) expect(x.so_tien).toBe(x.so_kho);
     const kb = (await both()).find((x) => x.id === env.kb.branchId)!;
     expect(kb.so_tien).toBe('300000');

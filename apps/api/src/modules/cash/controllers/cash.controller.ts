@@ -9,7 +9,9 @@ import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import { AuthService, maskPhones, type CurrentUser } from '../../platform/index.js';
-import { assertCustomerVisible, handoverShift, handoverShifts, listHandovers, setHandoverMethod, shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, anonymizeCustomer, customerCard, listBankAccounts, saveBankAccount, usableBankAccounts, listCustomers, customerHistory, customerGroups, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { assertCustomerVisible, handoverShift, handoverShifts, listHandovers, setHandoverMethod, shiftPayments, listCashCategories, createCashCategory, approveShift, bankUnreconciled, cancelVoucher, cashBook, closeShift, fixPaymentMethod, reconcileBank, customerDebts, createCustomer, updateCustomer, customerCard, usableBankAccounts, findCustomers, myOpenShift, openShift, postVoucher, reopenShift, scanCccd, shiftsOfDay } from '../services/cash.service.js';
+import { listBankAccounts, saveBankAccount } from '../services/bank-accounts.service.js';
+import { anonymizeCustomer, customerGroups, customerHistory, listCustomers } from '../services/customer-list.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 const cccdDto = z.object({ qr: z.string().trim().min(10).max(500) });

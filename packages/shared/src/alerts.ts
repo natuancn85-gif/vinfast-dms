@@ -48,6 +48,7 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   SELF_SERIAL_BAD: A('stock', 'red', ['warehouse', 'manager'], 'Sổ kho: một số khung nhập / xuất lệch', 'Mở thẻ kho số khung này, tìm chứng từ ghi trùng hoặc thiếu; báo người kỹ thuật.'),
   SELF_STOCK_NEGATIVE: A('stock', 'red', ['warehouse', 'manager'], 'Sổ kho: tồn âm', 'Kiểm phiếu nhập / xuất gần nhất của mã này; báo người kỹ thuật.'),
   SELF_DOC_UNBALANCED: A('cash', 'red', ['manager'], 'Sổ tiền: chứng từ không cân Nợ / Có', 'Báo người kỹ thuật ngay, không sửa tay CSDL.'),
+  SELF_AUDIT_CHAIN: A('other', 'red', ['owner'], 'Nhật ký thao tác bị sửa / xóa ngoài phần mềm', 'Chuỗi băm nhật ký đứt: có người sửa CSDL trực tiếp. Không sửa thêm; chụp lại, báo người kỹ thuật, đối chiếu bản sao lưu.'),
   // Nhận hàng
   DO_NOT_RECEIVED: A('receiving', 'yellow', ['warehouse'], 'DO VinFast đã giao, chưa nhận trên PM', 'Nhận hàng trên PM.'),
   DO_NOT_CONFIRMED_DMS: A('receiving', 'yellow', ['warehouse', 'dms_clerk'], 'Đã nhận trên PM, chưa xác nhận trên DMS', 'Xác nhận nhận hàng trên app DMS.'),

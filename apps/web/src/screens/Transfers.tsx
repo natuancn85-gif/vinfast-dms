@@ -542,6 +542,7 @@ interface EdLine {
 }
 
 /** Màn tạo / sửa phiếu chuyển (ảnh 2 anh gửi): tìm hàng trên cùng, bảng hàng, cột bên phải: mã phiếu, trạng thái, tổng SL, chuyển tới, ghi chú, Lưu tạm / Hoàn thành. */
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function TransferEditor({ id }: { id?: string }) {
   const { branch, user, can } = useSession();
   const w = useWarehouses();

@@ -46,6 +46,7 @@ export interface InvoiceQuery {
 
 const like = (s: string) => `%${s.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`;
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function listInvoices(db: Db, p: InvoiceQuery) {
   const conds: SQL[] = [sql`true`];
   const add = (col: SQL, v?: string) => {

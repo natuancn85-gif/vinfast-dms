@@ -6,17 +6,15 @@ import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
 import { unitsOf } from './units.service.js';
+import { companyOf } from './company.js';
 import { dropPct, pickPrice, priceDropRef, priceDropRefWide, PRICE_DROP_OWNER_PCT, trackingOf, type PriceRow } from './catalog-rules.js';
+
+export { companyOf };
 
 type Q = Db | Tx;
 export type PriceKind = 'retail' | 'wholesale';
 
 /** Danh mục dùng chung cả công ty: tìm công ty của chi nhánh đang chọn. */
-export async function companyOf(q: Q, branchId: string): Promise<string> {
-  const [b] = await q.select({ companyId: branches.companyId }).from(branches).where(eq(branches.id, branchId));
-  if (!b) throw new DomainError('BRANCH_UNKNOWN', 'Không tìm thấy chi nhánh đang chọn.', 404);
-  return b.companyId;
-}
 
 export async function priceRows(q: Q, itemIds: string[], kind: PriceKind) {
   if (!itemIds.length) return new Map<string, (PriceRow & { id: string })[]>();
@@ -248,6 +246,7 @@ export async function createItem(db: Db, branchId: string, dto: CreateItem, acto
   });
 }
 
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export async function updateItem(db: Db, branchId: string, id: string, dto: UpdateItem, actor: string, now: Date, userId: string | null = null) {
   return db.transaction(async (tx) => {
     const companyId = await companyOf(tx, branchId);
@@ -335,6 +334,7 @@ async function assertCompanyPrice(tx: Q, companyId: string, userId: string | nul
 }
 
 /** Hạ giá quá 10% (so với giá cao nhất 30 ngày, cùng phạm vi) chỉ chủ đại lý (W13, chống hạ giá để né duyệt giảm giá). */
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 async function assertPriceDrops(tx: Tx, branchId: string, kind: PriceKind, branchOnly: boolean, lines: { id: string; productCode: string; price: Money }[], userId: string | null, now: Date) {
   if (!userId || !lines.length) return;
   const all = await priceRows(tx, lines.map((l) => l.id), kind);
@@ -352,6 +352,7 @@ async function assertPriceDrops(tx: Tx, branchId: string, kind: PriceKind, branc
   );
 }
 
+// eslint-disable-next-line max-params -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 async function insertPrice(
   tx: Tx,
   branchId: string,

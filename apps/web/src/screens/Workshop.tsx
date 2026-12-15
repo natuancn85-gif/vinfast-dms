@@ -613,6 +613,7 @@ function RoCopySheet({ id, stage }: { id: string; stage: 'open' | 'return' }) {
   );
 }
 
+// eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
 export function RepairOrder({ id }: { id: string }) {
   const { can } = useSession();
   const r = useApi<RoView>(`/workshop/repair-orders/${id}`);

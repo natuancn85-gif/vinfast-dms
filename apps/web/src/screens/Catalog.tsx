@@ -40,6 +40,20 @@ export interface CatalogRow {
   note?: string | null;
 }
 
+/** Dòng danh sách Hàng hóa (W51 vòng 7: chuyển từ Products.tsx để ItemDetail không vòng import). */
+export interface ProductRow extends CatalogRow {
+  dmsName: string | null;
+  createdAt: string;
+  onHand: string;
+  cost: string | null;
+  byWarehouse: Record<string, number>;
+  tracking: string;
+  /** W30: giá ở các bảng giá được hỏi (id bảng → giá). */
+  bookPrices?: Record<string, string>;
+  /** W31: giá nhập cuối. */
+  lastCost?: string | null;
+}
+
 /** W28: thông tin thêm như KiotViet: nhóm hàng, thương hiệu, vị trí, nhà cung cấp, định mức tồn, mã vạch, ghi chú. */
 export interface Extra {
   groupName: string;

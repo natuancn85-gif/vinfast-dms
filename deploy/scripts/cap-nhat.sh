@@ -11,7 +11,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(cd "$here/.." && pwd)"
 repo="$(cd "$deploy/.." && pwd)"
 dc() { docker compose -f "$deploy/docker-compose.prod.yml" --project-directory "$deploy" "$@"; }
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3100/api/v1/health}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3100/api/v1/health/ready}"
 mark="$deploy/.ban-truoc"
 
 wait_ok() {

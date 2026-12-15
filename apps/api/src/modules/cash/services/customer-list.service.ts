@@ -6,7 +6,7 @@ import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { companyOf } from '../../catalog/index.js';
 
-import { companyOfBranch, getCustomer, likeAny } from './cash.service.js';
+import { companyOfBranch, getCustomer, likeAny } from './cash-base.js';
 
 type Q = Db | Tx;
 

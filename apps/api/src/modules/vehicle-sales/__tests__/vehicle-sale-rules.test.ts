@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Decimal } from '@vin/shared';
-import { compareSaleDms, matchDmsOrders, priceVehicle, vehicleSaleAlerts } from '../services/vehicle-sale-rules.js';
+import { compareSaleDms, matchDmsOrders, priceVehicle, sameModel, vehicleSaleAlerts } from '../services/vehicle-sale-rules.js';
 
 const D = (n: number) => new Decimal(n);
 const t = (s: string) => new Date(s);
@@ -49,5 +49,27 @@ describe('bán xe: luật', () => {
       now,
     });
     expect(a.map((x) => `${x.code}:${x.refId ?? x.dmsRef}`).sort()).toEqual(['DEPOSIT_DUE:s1', 'DMS_SALE_NOT_IN_APP:SO7', 'MAX_ADJ_NOT_APPROVED:s2', 'PAID_NOT_DELIVERED:s2', 'SALE_NOT_IN_DMS:s1']);
+  });
+});
+
+describe('W51 vòng 7 (7.8): giá xe sát ranh giới', () => {
+  const D = (n: number | string) => new Decimal(n);
+  const base = { listPrice: D(30_000_000), batteryPrice: D(0), discount: D(0), vatRate: 10 };
+  it('giảm VinFast âm, hoặc lớn hơn giá xe: lỗi đúng câu; bằng giá xe thì được', () => {
+    expect(() => priceVehicle({ ...base, vfDiscount: D(-1) })).toThrow('Giảm giá chương trình VinFast lớn hơn giá xe.');
+    expect(() => priceVehicle({ ...base, vfDiscount: D(30_000_001) })).toThrow('Giảm giá chương trình VinFast lớn hơn giá xe.');
+    expect(priceVehicle({ ...base, vfDiscount: D(30_000_000) }).total.toFixed(0)).toBe('0');
+  });
+  it('ưu đãi cửa hàng âm hoặc cộng giảm VinFast vượt tổng: lỗi đúng câu; vừa bằng thì được', () => {
+    expect(() => priceVehicle({ ...base, discount: D(-1) })).toThrow('Ưu đãi không hợp lệ.');
+    expect(() => priceVehicle({ ...base, discount: D(20_000_001), vfDiscount: D(10_000_000) })).toThrow('Ưu đãi không hợp lệ.');
+    expect(priceVehicle({ ...base, batteryPrice: D(5_000_000), discount: D(25_000_000), vfDiscount: D(10_000_000) }).total.toFixed(0)).toBe('0');
+  });
+  it('mẫu xe: so không phân biệt hoa thường, bỏ dấu cách; rỗng không khớp', () => {
+    expect(sameModel('Feliz 2025', 'FELIZ-2025 S')).toBe(true);
+    expect(sameModel('EVO200', 'evo 200')).toBe(true);
+    expect(sameModel('Feliz', 'Evo')).toBe(false);
+    expect(sameModel('', 'Evo')).toBe(false);
+    expect(sameModel('Evo', null)).toBe(false);
   });
 });

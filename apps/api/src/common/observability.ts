@@ -31,6 +31,52 @@ interface Stat {
 const stats = new Map<string, Stat>();
 const started = Date.now();
 
+/** W51 vòng 7 (tiêu chí 6.11): mẫu gần đây (thời điểm, mã trạng thái, ms) để tính tỉ lệ lỗi và p95 trong cửa sổ trượt. */
+const RECENT_MAX = 5000;
+const recent: { at: number; status: number; ms: number }[] = [];
+
+export function recordSample(status: number, ms: number, at = Date.now()) {
+  recent.push({ at, status, ms });
+  if (recent.length > RECENT_MAX) recent.splice(0, recent.length - RECENT_MAX);
+}
+
+/** Số yêu cầu, lỗi 5xx, tỉ lệ lỗi, p95 (ms) trong `minutes` phút gần nhất. */
+export function windowStats(minutes = 5, now = Date.now()) {
+  const from = now - minutes * 60_000;
+  const xs = recent.filter((r) => r.at >= from);
+  const errors = xs.filter((r) => r.status >= 500).length;
+  const sorted = xs.map((r) => r.ms).sort((a, b) => a - b);
+  const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]! : 0;
+  return { minutes, count: xs.length, errors, errorRate: xs.length ? errors / xs.length : 0, p95Ms: Math.round(p95) };
+}
+
+export interface Thresholds {
+  /** Tỉ lệ lỗi 5xx tối đa (0..1), mặc định 0,05. */
+  maxErrorRate: number;
+  /** p95 tối đa (ms), mặc định 2000. */
+  maxP95Ms: number;
+  /** Ít yêu cầu hơn số này thì không kết luận (tránh báo nhầm lúc vắng khách). */
+  minCount: number;
+}
+
+export function thresholdsFromEnv(env: Record<string, string | undefined> = process.env): Thresholds {
+  const num = (v: string | undefined, d: number) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
+  return { maxErrorRate: num(env.ALERT_MAX_ERROR_RATE, 0.05), maxP95Ms: num(env.ALERT_MAX_P95_MS, 2000), minCount: num(env.ALERT_MIN_REQUESTS, 20) };
+}
+
+/** Câu báo (tiếng Việt) khi vượt ngưỡng; rỗng = ổn. */
+export function thresholdProblems(w: ReturnType<typeof windowStats>, t: Thresholds): string[] {
+  if (w.count < t.minCount) return [];
+  const out: string[] = [];
+  if (w.errorRate > t.maxErrorRate) out.push(`Lỗi máy chủ ${(w.errorRate * 100).toFixed(1)}% yêu cầu trong ${w.minutes} phút (${w.errors}/${w.count}, ngưỡng ${(t.maxErrorRate * 100).toFixed(1)}%).`);
+  if (w.p95Ms > t.maxP95Ms) out.push(`Phần mềm chậm: 95% yêu cầu trong ${w.minutes} phút xong dưới ${w.p95Ms} ms (ngưỡng ${t.maxP95Ms} ms).`);
+  return out;
+}
+
+export function resetSamplesForTest() {
+  recent.length = 0;
+}
+
 /** Đường dẫn gọn: bỏ mã (uuid, số) để gộp cùng một API. */
 export function routeKey(method: string, url: string) {
   const path = url.split('?')[0]!.replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, '/:id').replace(/\/\d+(?=\/|$)/g, '/:n');
@@ -55,6 +101,8 @@ export function observabilityMiddleware(req: Req, res: Res, next: () => void) {
     s.sumMs += ms;
     BUCKETS.forEach((b, i) => ms <= b && s.buckets[i]!++);
     stats.set(key, s);
+    // /health tự gọi mỗi 30 giây: không tính vào cửa sổ cảnh báo.
+    if (!key.includes('/health')) recordSample(res.statusCode, ms);
     if (process.env.LOG_REQUESTS !== '0') {
       const ctx = requestContext.getStore();
       console.log(JSON.stringify({ t: new Date().toISOString(), id, route: key, status: res.statusCode, ms: Math.round(ms), user: ctx?.username, branch: ctx?.branchId }));

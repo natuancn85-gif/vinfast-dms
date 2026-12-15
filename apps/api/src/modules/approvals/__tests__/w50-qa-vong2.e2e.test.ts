@@ -18,7 +18,6 @@ describe.skipIf(!TEST_DB_URL)('QA 14/12 vòng 2: phạm vi bảng chép DMS, b�
   const tokens: Record<string, string> = {};
   const ids: Record<string, string> = {};
   let wh = '';
-  let accA = '';
   let accB = '';
   let customerId = '';
 
@@ -45,7 +44,7 @@ describe.skipIf(!TEST_DB_URL)('QA 14/12 vòng 2: phạm vi bảng chép DMS, b�
     await new PostingEngine(env.db).post({ id: randomUUID(), docType: 'OB', branchId: env.hb.branchId, createdBy: null, money: [], stock: [{ warehouseId: wh, itemKind: 'part', productCode: 'PT-QA', qty: new Decimal(20), value: new Decimal(20_000_000) }, { warehouseId: wh, itemKind: 'part', productCode: 'PT-QA2', qty: new Decimal(20), value: new Decimal(20_000_000) }] });
     // Hai tài khoản ngân hàng: A mặc định, B khách chuyển vào.
     await pool.query(`update bank_accounts set is_default = false where company_id = $1`, [company]);
-    accA = (await pool.query(`insert into bank_accounts (company_id, bank_name, account_no, account_name, is_default) values ($1, 'Vietcombank', '0000000001', 'CUA HANG GIA', true) returning id`, [company])).rows[0].id;
+    await pool.query(`insert into bank_accounts (company_id, bank_name, account_no, account_name, is_default) values ($1, 'Vietcombank', '0000000001', 'CUA HANG GIA', true) returning id`, [company]);
     accB = (await pool.query(`insert into bank_accounts (company_id, bank_name, account_no, account_name, is_default) values ($1, 'BIDV', '0000000002', 'CUA HANG GIA', false) returning id`, [company])).rows[0].id;
     const { AppModule } = await import('../../../app.module.js');
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();

@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { bankBin, vietQrPayload } from '../lib/vietqr';
-import type { BankAccount } from './Payments';
+import type { BankAccount } from '../lib/vietqr';
 
 const dots = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 

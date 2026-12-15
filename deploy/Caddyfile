@@ -12,7 +12,8 @@
 		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
 		# Kiểm tra 13/12 (vòng 1, lỗi 10): chỉ chạy mã của chính trang này (đoạn mã lạ chèn vào không đọc được phiên đăng nhập);
 		# trình duyệt đã vào bằng HTTPS thì lần sau luôn dùng HTTPS (mạng trong cửa hàng chạy http thì dòng này không có tác dụng).
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		# W51 vòng 7 (1.31): không 'unsafe-inline' cho cả script lẫn style; vite preview (CI trình duyệt) dùng đúng chuỗi này (test so khớp).
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		Strict-Transport-Security "max-age=15552000"
 		-Server
 	}

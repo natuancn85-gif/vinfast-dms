@@ -67,6 +67,8 @@ async function main() {
   let pending = 0;
   page.on('request', (r) => r.url().includes('/api/') && pending++);
   page.on('requestfailed', () => (pending = Math.max(0, pending - 1)));
+  // W51 vòng 7 (1.31): trang chạy dưới CSP chặt (vite preview đặt đúng chuỗi của Caddyfile): bị chặn gì cũng là lỗi.
+  page.on('console', (m) => m.type() === 'error' && /Content Security Policy/i.test(m.text()) && add(`CSP ${where}: ${m.text().slice(0, 200)}`, ''));
   page.on('pageerror', (e) => add(`LỖI TRANG ${where}: ${String(e.message).slice(0, 160)}`, e.stack?.split('\n').slice(0, 4).join(' | ')));
   page.on('response', (r) => {
     pending = Math.max(0, pending - 1);
@@ -129,6 +131,27 @@ async function main() {
     }
     return false;
   };
+  // W51 vòng 7 (5.10): AXE=1 thì chạy axe-core trên mỗi màn (sau khi tải xong), lỗi mức nghiêm trọng (critical, serious) tính là lỗi.
+  // Nạp axe bằng evaluate (không phải thẻ <script> chèn thêm) nên trang vẫn chạy đúng CSP chặt.
+  const axeSrc = process.env.AXE ? readFileSync(require.resolve('axe-core/axe.min.js', { paths: [join(ROOT, 'apps/web')] }), 'utf8') : '';
+  let axeScreens = 0;
+  const axeScan = async (label) => {
+    if (!axeSrc) return;
+    if (!(await page.evaluate(() => 'axe' in window))) await page.evaluate(axeSrc);
+    const run = () => page.evaluate(async () => {
+      const r = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, resultTypes: ['violations'] });
+      return r.violations.filter((x) => x.impact === 'critical' || x.impact === 'serious').map((x) => ({ id: x.id, impact: x.impact, help: x.help, n: x.nodes.length, el: x.nodes[0]?.target?.join(' ') ?? '' }));
+    });
+    // Màu đang chuyển dần (hiệu ứng 0,2 giây) có thể đo nhầm: thấy lỗi thì chờ hiệu ứng xong, đo lại, chỉ tính lỗi còn ở lần sau.
+    let v = await run();
+    if (v.length) {
+      await page.waitForTimeout(800);
+      const again = await run();
+      v = v.filter((x) => again.some((y) => y.id === x.id && y.el === x.el));
+    }
+    axeScreens++;
+    for (const x of v) add(`TIẾP CẬN (${x.impact}) ${x.id} ở ${label}: ${x.help}`, `${x.n} chỗ, vd. ${x.el}`);
+  };
   await page.goto(`${WEB}/#/`);
   await settle();
   let n = 0;
@@ -146,6 +169,7 @@ async function main() {
       continue;
     }
     await go(p);
+    await axeScan(p);
     // Bấm thử: tab, dòng bảng, nút mở phiếu (+ Thêm …), mục lọc.
     const targets = await page.$$eval('main button, main tbody tr, main [role=tab], main a[href^="#/"]', (els, skip) => {
       const re = new RegExp(skip, 'i');
@@ -194,7 +218,7 @@ async function main() {
   await pool.end();
   const out = process.env.BAO_CAO || 'w43-bam-het.txt';
   writeFileSync(out, loi.size ? [...loi].map(([k, v], i) => `${i + 1}. ${k}${v ? `\n     ${v}` : ''}`).join('\n') + '\n' : 'Không có lỗi.\n');
-  console.log(`\n${loi.size} lỗi → ${out}`);
+  console.log(`\n${loi.size} lỗi → ${out}${axeSrc ? ` (axe đã quét ${axeScreens} màn)` : ''}`);
   // W51 vòng 5 (tiêu chí 7.5): CI đặt STRICT=1, có lỗi thì đỏ (in luôn báo cáo vào log).
   if (process.env.STRICT && loi.size) {
     console.log(readFileSync(out, 'utf8'));

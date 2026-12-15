@@ -176,11 +176,14 @@ export function PrintInvoice({ kind, id }: { kind: string; id: string }) {
   const [paper, setPaper] = useState<Paper>(readPaper);
   useEffect(() => {
     localStorage.setItem(PAPER_KEY, paper);
-    const style = document.createElement('style');
-    style.dataset.print = 'paper';
-    style.textContent = `@page { size: ${PAGE_CSS[paper]}; margin: ${paper === '58' || paper === '80' ? '2mm' : '10mm'}; }`;
-    document.head.appendChild(style);
-    return () => style.remove();
+    // W51 vòng 7 (1.31): CSP cấm thẻ <style> chèn thêm; khổ giấy đặt bằng bảng kiểu dựng trong mã (CSSOM), CSP cho phép.
+    if (typeof CSSStyleSheet === 'undefined' || !('adoptedStyleSheets' in document)) return;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`@page { size: ${PAGE_CSS[paper]}; margin: ${paper === '58' || paper === '80' ? '2mm' : '10mm'}; }`);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== sheet);
+    };
   }, [paper]);
   return (
     <Page title="In hóa đơn">

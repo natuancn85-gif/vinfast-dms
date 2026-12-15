@@ -14,7 +14,7 @@ import { useSession } from '../lib/session';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { Link } from '../lib/router';
 import { useApi } from '../lib/use-api';
-import { SupplierPick } from './Suppliers';
+import { SupplierPick } from '../components/SupplierForm';
 import { Decimal } from '@vin/shared';
 import { ItemSearch, specOf } from '../components/ItemSearch';
 import type { ProductRow } from './Products';

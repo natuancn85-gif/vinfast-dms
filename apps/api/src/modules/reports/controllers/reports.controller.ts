@@ -6,6 +6,7 @@ import { parseBody } from '../../../common/parse-body.js';
 import { exportEinvoices, importEinvoiceNumbers, pendingEinvoices } from '../services/einvoice.service.js';
 import { vatListing, vatListingXlsx } from '../services/vat-listing.service.js';
 import { selfCheck } from '../services/self-check.service.js';
+import { monthClose, monthCloseXlsx } from '../services/month-close.service.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { dashboard } from '../services/dashboard.service.js';
 import { Can } from '../../../common/can.decorator.js';
@@ -155,6 +156,17 @@ export class ReportsController {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="bang-ke-ban-ra-${from}-${to}.xlsx"`);
     return new StreamableFile(await vatListingXlsx(this.db, { branchId: req.branchId, from: start, to: end, label: `${from} đến ${to}` }));
+  }
+
+  /** GET /api/v1/reports/month-close?month=YYYY-MM&format=xlsx — W51 vòng 7: đối chiếu cuối tháng (tồn kho, công nợ, quỹ, sổ cân, số khung). */
+  @Get('month-close')
+  @Can('report.daily')
+  async monthClose(@Req() req: { branchId: string }, @Res({ passthrough: true }) res: { setHeader: (k: string, v: string) => void }, @Query('month') month = '', @Query('format') format?: string) {
+    if (format !== 'xlsx') return monthClose(this.db, { branchId: req.branchId, month });
+    const buf = await monthCloseXlsx(this.db, { branchId: req.branchId, month });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="doi-chieu-${month}.xlsx"`);
+    return new StreamableFile(buf);
   }
 
   /** POST /api/v1/reports/self-check — W51 vòng 4: chạy tự đối soát sổ ngay (máy chủ cũng tự chạy mỗi 6 giờ). */

@@ -18,10 +18,7 @@ describe.skipIf(!TEST_DB_URL)('W17: sửa theo kiểm toán Gemini lần 9', () 
   const tokens: Record<string, string> = {};
   let wh = '';
   let company = '';
-  let cust = '';
   const VIN_A = 'RLLW16TEST0000001';
-  const VIN_STUB = 'RLLW16STUB0000001';
-  const start = new Date(Date.now() - 60_000);
 
   beforeAll(async () => {
     env = await freshDb();
@@ -86,7 +83,7 @@ describe.skipIf(!TEST_DB_URL)('W17: sửa theo kiểm toán Gemini lần 9', () 
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
     for (const u of ['thungan', 'quanly', 'chu']) await call(u, 'POST', '/cash/shifts', { openingCash: '10000000' }, randomUUID());
-    cust = (await call('thungan', 'POST', '/customers', { name: 'Khách giả', phone: '0912345678' })).body.id;
+    await call('thungan', 'POST', '/customers', { name: 'Khách giả', phone: '0912345678' });
   });
   afterAll(async () => {
     await app?.close();
@@ -102,8 +99,6 @@ describe.skipIf(!TEST_DB_URL)('W17: sửa theo kiểm toán Gemini lần 9', () 
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
   };
   const expectedOf = async (user: string) => (await call('quanly', 'GET', '/cash/shifts')).body.find((s: any) => s.cashier === user && s.status === 'open')?.expectedCash;
-  const payBank = (ref: string, customerId?: string, branch = env.hb.branchId, user = 'thungan') =>
-    call(user, 'POST', '/pos/sales', { warehouseId: wh, customerId, lines: [{ productCode: 'PT-B', qty: '1' }], payments: [{ method: 'bank', amount: '100000', ref }] }, randomUUID(), branch);
 
 
 

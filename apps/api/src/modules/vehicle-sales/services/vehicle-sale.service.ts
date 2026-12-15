@@ -180,6 +180,7 @@ const pendingApproval = (s: Sale) => s.needsApproval && !s.approvedBy;
 
 /** Chốt đơn khi khách ngồi tại bàn: giá theo Ngày lấy giá, ưu đãi vượt ngưỡng chờ duyệt, thu cọc (nếu có), ghép số khung (nếu xe có sẵn). */
 export async function createVehicleSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: VehicleSaleIn; now: Date }) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const old = await tx.query.vehicleSales.findFirst({ where: eq(vehicleSales.id, p.id) });
     if (old) {
@@ -471,6 +472,7 @@ export async function deliverVehicleSale(
   engine: PostingEngine,
   p: { key: string; saleId: string; branchId: string; userId: string; actor: string; canApprove: boolean; approvalId?: string; handover: { checklist: string[]; photos: string[]; signature: string }; now: Date },
 ) {
+  // eslint-disable-next-line complexity -- nợ kỹ thuật W51 (docs/no-ky-thuat.md)
   return db.transaction(async (tx) => {
     const s = await lockSale(tx, p.branchId, p.saleId);
     if (s.status === 'delivered' && s.deliveryDocId === p.key) return { sale: s, duplicate: true };

@@ -18,10 +18,7 @@ describe.skipIf(!TEST_DB_URL)('W13: sửa theo kiểm toán Gemini lần 5', () 
   const tokens: Record<string, string> = {};
   let wh = '';
   let company = '';
-  let cust = '';
   const VIN_A = 'RLLW13TEST0000001';
-  const VIN_STUB = 'RLLW13STUB0000001';
-  const start = new Date(Date.now() - 60_000);
 
   beforeAll(async () => {
     env = await freshDb();
@@ -77,7 +74,7 @@ describe.skipIf(!TEST_DB_URL)('W13: sửa theo kiểm toán Gemini lần 5', () 
       tokens[n] = ((await r.json()) as { token: string }).token;
     }
     for (const u of ['thungan', 'quanly', 'chu']) await call(u, 'POST', '/cash/shifts', { openingCash: '10000000' }, randomUUID());
-    cust = (await call('thungan', 'POST', '/customers', { name: 'Khách giả', phone: '0912345678' })).body.id;
+    await call('thungan', 'POST', '/customers', { name: 'Khách giả', phone: '0912345678' });
   });
   afterAll(async () => {
     await app?.close();

@@ -16,7 +16,8 @@
     "serve:web": "pnpm --filter @vin/shared build && pnpm --filter @vin/web build && pnpm --filter @vin/web preview",
     "dev:api": "pnpm --filter \"./packages/**\" build && pnpm --filter @vin/api build && pnpm --filter @vin/api start",
     "db:migrate:prod": "pnpm --filter @vin/db migrate",
-    "lint": "eslint ."
+    "lint": "eslint . --max-warnings 0 --report-unused-disable-directives-severity error",
+    "vong-import": "madge --circular --extensions ts,tsx --ts-config apps/api/tsconfig.json apps/api/src packages/shared/src packages/db/src packages/dms/src && madge --circular --extensions ts,tsx --ts-config apps/web/tsconfig.json apps/web/src"
   },
   "engines": {
     "node": ">=22"
@@ -35,6 +36,7 @@
     "eslint-plugin-regexp": "^3.3.3",
     "eslint-plugin-security": "^3.0.1",
     "globals": "^17.15.0",
+    "madge": "^8.0.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0"
   }

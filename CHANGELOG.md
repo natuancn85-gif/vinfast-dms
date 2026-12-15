@@ -13,7 +13,9 @@ Chi tiết từng đợt: `docs/viec/Wxx.md`.
 ### Đổi
 - Luôn HTTPS (`SITE_ADDRESS` bắt buộc). Mật khẩu tối thiểu 10 ký tự. Số CCCD lưu mã hóa.
 - Bản sao lưu ra ngoài cửa hàng phải mã hóa (đặt `BACKUP_AGE_RECIPIENT` hoặc `BACKUP_PASSFILE`).
+- Vòng 7: chặn chạy khi cấu hình yếu (khóa, mật khẩu CSDL, `DATA_KEY`, 2 bước); CSP chặt (không `unsafe-inline`); Docker kiểm `/health/ready`, tắt êm 30 giây; khóa ngoại thêm (migration 0047, tự kiểm, không chặn nếu dữ liệu cũ lệch); nhật ký thao tác nối chuỗi băm (migration 0046); WAL lưu liên tục cho phục hồi về thời điểm.
 ### Cần làm khi cập nhật
+- Vòng 7: `DATA_KEY` nay bắt buộc; mật khẩu CSDL ≥ 12 ký tự; sau cập nhật chạy `pnpm --filter @vin/api kiem-nhat-ky` một lần, rồi `deploy/scripts/sao-luu-co-so.sh` (bản gốc đầu tiên cho phục hồi về thời điểm).
 - Thêm vào `deploy/.env`: `SITE_ADDRESS`, `DATA_KEY` (một lần, không đổi), khóa sao lưu. Xem `deploy/.env.prod.example`.
 - Chủ đại lý, quản lý, kế toán quét mã 2 bước lần đầu đăng nhập.
 - Chạy `deploy/scripts/dat-lich.sh` để đặt lịch sao lưu, thử phục hồi, theo dõi.

@@ -13,3 +13,8 @@ packages/dms/tsconfig.tsbuildinfo
 gemini/
 deploy/chung-chi-cua-hang.crt
 deploy/.ban-truoc
+
+# Kiểm thử đột biến (W51 vòng 7)
+.stryker-tmp/
+apps/api/reports/
+w43-bam-het.txt

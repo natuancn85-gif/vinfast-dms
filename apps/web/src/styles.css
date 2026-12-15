@@ -14,17 +14,17 @@
   --fill: rgba(118, 118, 128, 0.12);
   --fill-2: rgba(118, 118, 128, 0.08);
   --text: #000000;
-  --text-2: #6c6c70;
+  --text-2: #636366;
   --text-3: #8a8a8e;
   --separator: rgba(60, 60, 67, 0.18);
   --input-line: rgba(60, 60, 67, 0.29);
-  --accent: #1464f4;
+  --accent: #0f56d6;
   --accent-ink: #ffffff;
-  --accent-hover: #0f56d6;
+  --accent-hover: #0b47b3;
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
-  --positive: #1a7f37;
-  --negative: #d1242f;
-  --warning: #9a6700;
+  --positive: #167031;
+  --negative: #b8202a;
+  --warning: #7f5600;
   --positive-soft: color-mix(in srgb, var(--positive) 12%, transparent);
   --negative-soft: color-mix(in srgb, var(--negative) 10%, transparent);
   --warning-soft: color-mix(in srgb, #f2a50c 16%, transparent);
@@ -110,6 +110,8 @@ h3 { font-size: var(--fs-body); margin: 0 0 var(--s-2); }
 b, strong, th, dt { font-weight: var(--fw-semibold); }
 p { margin: 0 0 var(--s-2); }
 a { color: var(--accent); text-decoration: none; }
+/* W51 vòng 7 (5.10, axe link-in-text-block): liên kết nằm giữa câu chữ phải gạch chân (không chỉ khác màu). */
+:where(p, li, .small, .muted, .hint) a:not(.btn) { text-decoration: underline; }
 a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-small); }
 ::placeholder { color: var(--text-3); opacity: 1; }
@@ -265,7 +267,7 @@ a.glist-row:hover .glist-title { color: var(--accent); }
 .btn-primary { min-height: 48px; padding: 0 var(--s-5); background: var(--accent); color: var(--accent-ink); }
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn-secondary { background: var(--accent-soft); color: var(--accent); }
-.btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-hover); }
 .btn-ghost { background: transparent; color: var(--accent); padding: 0 var(--s-3); }
 .btn-ghost:hover:not(:disabled) { background: var(--fill-2); }
 /* Nguy hiểm: chữ đỏ, không khung (cẩm nang mục 7). */
@@ -281,7 +283,8 @@ a.glist-row:hover .glist-title { color: var(--accent); }
 .chip { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 36px; padding: 0 var(--s-3); border: 0; border-radius: var(--r-pill); background: var(--fill); color: var(--text); font: inherit; cursor: pointer; transition: background-color 150ms var(--ease); }
 .chip:hover { background: color-mix(in srgb, var(--text) 14%, transparent); }
 .chip.on { background: var(--accent); color: var(--accent-ink); }
-.chip.chip-empty { color: var(--text-3); }
+.chip.chip-empty { color: var(--text-2); }
+.chip.on.chip-empty { color: var(--accent-ink); opacity: 0.85; }
 .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--fill); }
 .seg__btn { min-height: 40px; padding: 0 var(--s-4); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
 .seg__btn.on { background: var(--card); color: var(--accent); font-weight: var(--fw-semibold); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); }
@@ -748,7 +751,7 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .topbar .branch-select { max-width: 64vw; }
   .w-body { padding-bottom: calc(var(--m-tabs-h) + var(--s-5) + env(safe-area-inset-bottom)); }
   .m-tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; height: calc(var(--m-tabs-h) + env(safe-area-inset-bottom)); padding: 0 var(--s-1) env(safe-area-inset-bottom); background: var(--accent); box-shadow: 0 -4px 16px color-mix(in srgb, var(--accent) 25%, transparent); }
-  .m-tab { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; background: transparent; color: rgba(255, 255, 255, 0.78); font: inherit; font-size: 11px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .m-tab { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; background: transparent; color: rgba(255, 255, 255, 0.9); font: inherit; font-size: 11px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
   .m-tab.on { color: #fff; font-weight: var(--fw-semibold); }
   .m-tab.on::before { content: ''; position: absolute; top: 0; left: 26%; right: 26%; height: 3px; border-radius: 0 0 3px 3px; background: #fff; }
   .m-tab:active { background: rgba(255, 255, 255, 0.12); }
