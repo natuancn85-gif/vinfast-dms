@@ -1,8 +1,9 @@
 # Cổng vào duy nhất của cửa hàng (W1): web + /api.
-# SITE_ADDRESS: ":80" = mạng trong cửa hàng (http://<IP máy chủ>);
-#               tên miền thật (vd. pm.cuahang.vn) = Caddy tự lấy chứng chỉ HTTPS.
-# Camera quét mã trên điện thoại cần HTTPS (hoặc localhost): dùng tên miền, hoặc ":443" kèm "tls internal" rồi cài chứng chỉ lên máy.
-{$SITE_ADDRESS::80} {
+# W51 (tiêu chí 1.15): mặc định LUÔN HTTPS, http tự chuyển sang https.
+# SITE_ADDRESS: tên miền thật (vd. pm.cuahang.vn) = Caddy tự lấy chứng chỉ công khai;
+#               IP máy chủ trong cửa hàng (vd. 192.168.1.10) = Caddy tự cấp chứng chỉ nội bộ (cài chứng chỉ gốc lên máy,
+#               điện thoại một lần: deploy/scripts/lay-chung-chi.sh). ":80" (http thường) chỉ dùng trên máy thử.
+{$SITE_ADDRESS} {
 	encode zstd gzip
 	header {
 		X-Content-Type-Options nosniff

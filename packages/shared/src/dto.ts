@@ -649,3 +649,9 @@ export const cashCategoryDto = z.object({ direction: z.enum(['in', 'out']), name
 
 /** W45: hủy phiếu nhập hàng / phiếu xuất (đảo chứng từ), bắt buộc ghi lý do. */
 export const cancelStockDocDto = z.object({ reason: z.string().trim().min(3, 'Ghi lý do hủy (ít nhất 3 chữ)').max(300) });
+
+/** W51 (tiêu chí 2.11): chọn đơn để xuất file cho phần mềm hóa đơn điện tử. */
+export const einvoiceExportDto = z.object({
+  items: z.array(z.object({ kind: z.enum(['goods', 'workshop']), id: z.string().uuid() })).min(1).max(500),
+});
+export type EinvoiceExportIn = z.infer<typeof einvoiceExportDto>;

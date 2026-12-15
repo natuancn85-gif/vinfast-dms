@@ -44,6 +44,7 @@ import { Customers } from './screens/Customers';
 import { PinSetup, TotpSetup } from './screens/Security';
 import { PrintInvoice } from './screens/PrintInvoice';
 import { Invoices } from './screens/Invoices';
+import { Einvoice } from './screens/Einvoice';
 import { BankAccounts } from './screens/BankAccounts';
 import { Login } from './screens/Login';
 import { InstallApp } from './components/InstallApp';
@@ -64,6 +65,7 @@ export const ROUTES: {
   { pattern: '/', render: () => <Home /> },
   { pattern: '/dashboard', perm: 'dashboard.view', render: () => <Dashboard /> },
   { pattern: '/invoices', perm: 'invoice.view', render: () => <Invoices /> },
+  { pattern: '/invoices/einvoice', perm: 'invoice.update_extra', render: () => <Einvoice /> },
   { pattern: '/print/:kind/:id', perm: 'invoice.view', render: (p) => <PrintInvoice kind={p.kind!} id={p.id!} /> },
   { pattern: '/customers', perm: 'customer.view', render: () => <Customers /> },
   { pattern: '/staff', perm: 'user.view', render: () => <Staff /> },
@@ -249,7 +251,7 @@ function activeItem(path: string) {
   // "/sales/vehicles/<id>" là chi tiết đơn, không phải "Bán xe" mới.
   // Chi tiết đơn xe, danh sách cũ, bán quầy cũ: thuộc mục Hóa đơn / Bán hàng.
   if (path.startsWith('/sales/vehicles') && !path.startsWith('/sales/vehicles/new')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
-  if (path.startsWith('/print/')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
+  if (path.startsWith('/print/') || path.startsWith('/invoices/')) return ALL_ITEMS.find((i) => i.path === '/invoices') ?? best;
   // W29: lệnh sửa chữa, thợ, xuất phụ tùng, bảo hành cũ: thuộc mục "Sửa chữa, bảo hành".
   if (path.startsWith('/workshop/new')) return ALL_ITEMS.find((i) => i.path === '/workshop/new') ?? best;
   if (/^\/(workshop|warranty)(\/|$)/.test(path)) return ALL_ITEMS.find((i) => i.path === '/workshop') ?? best;

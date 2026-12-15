@@ -37,7 +37,7 @@ services:
     restart: unless-stopped
     depends_on: [api]
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      SITE_ADDRESS: ${SITE_ADDRESS:?đặt SITE_ADDRESS trong .env: tên miền hoặc IP máy chủ (HTTPS)}
     ports: ["${WEB_BIND:-0.0.0.0}:80:80", "${WEB_BIND:-0.0.0.0}:443:443"]
     volumes: [caddydata:/data]
 volumes:

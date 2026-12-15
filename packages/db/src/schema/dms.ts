@@ -180,6 +180,8 @@ export const repairOrders = pgTable(
     note: text('note'),
     /** Phần khách trả (dòng Phân loại TT = Khách hàng). */
     customerTotal: money('customer_total'),
+    /** W51 (tiêu chí 2.11): số hóa đơn điện tử phần khách trả (nhập lại từ file phần mềm hóa đơn điện tử). */
+    invoiceNo: text('invoice_no'),
     paid: money('paid'),
     debt: money('debt'),
     closeDocId: uuid('close_doc_id'),

@@ -20,10 +20,11 @@ Mặc định theo Q6: **Mac mini tại cửa hàng** chạy Docker, sao lưu m�
 10. Chạy thử trên **máy thử có dữ liệu giả** (không phải máy chủ thật): `node apps/web/e2e/chay-het.cjs` (xem đầu file).
 
 ## 2. Sao lưu
+- **Đặt lịch một lệnh**: `deploy/scripts/dat-lich.sh` (sao lưu 23:30, thử phục hồi 02:00 Chủ nhật, theo dõi 5 phút; xem lại: `--xem`).
 - `deploy/scripts/sao-luu.sh`: mỗi đêm 23:30 (cron hoặc launchd). Giữ 14 bản ngày + 8 bản Chủ nhật, kiểm bản vừa sao không hỏng, có mã kiểm tra (sha256).
   Trên máy chủ Docker: đặt `PG_CONTAINER=<tên container postgres>` để chạy pg_dump trong container.
 - Ra ngoài cửa hàng: cấu hình `rclone` (Google Drive / ổ mạng của anh), đặt `BACKUP_REMOTE`. Bản sao có dữ liệu khách: chỉ để nơi chỉ anh có quyền.
-- `deploy/scripts/kiem-tra-sao-luu.sh`: mỗi tuần thử phục hồi bản mới nhất vào CSDL tạm, in số chứng từ và giờ chứng từ cuối. Không đụng CSDL thật.
+- `deploy/scripts/kiem-tra-sao-luu.sh`: mỗi tuần thử phục hồi bản mới nhất vào CSDL tạm, so đủ từng dòng sổ với lúc sao lưu, kiểm sổ tiền cân, in thời gian phục hồi; lỗi thì gửi tin `ALERT_URL`. Không đụng CSDL thật.
 - Phục hồi thật (mất máy, hỏng ổ): cài lại theo mục 1 tới bước 4 (dừng `api`), rồi `pg_restore --clean --no-owner -d <CSDL> <file.dump>`, bật lại `api`.
 
 ## 3. Cập nhật phiên bản

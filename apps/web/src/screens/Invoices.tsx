@@ -137,7 +137,7 @@ function Checks<T extends string>({ value, onChange, opts }: { value: T[]; onCha
 }
 
 export function Invoices() {
-  const { branch, branches } = useSession();
+  const { branch, branches, can } = useSession();
   const myBranches = branches.filter((b) => hasPermission(b.permissions, 'invoice.view'));
   const [brs, setBrs] = useState<string[]>([]);
   const [timeMode, setTimeMode] = useState<'preset' | 'custom'>('preset');
@@ -412,6 +412,11 @@ export function Invoices() {
             <Link to="/sales/vehicles/new" className="btn btn-primary">
               + Hóa đơn
             </Link>
+            {can('invoice.update_extra') && (
+              <Link to="/invoices/einvoice" className="btn btn-ghost">
+                Hóa đơn điện tử
+              </Link>
+            )}
             <Button kind="ghost" onClick={() => setPickCols((x) => !x)}>
               Chọn cột
             </Button>

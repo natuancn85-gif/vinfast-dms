@@ -9,6 +9,11 @@ import { Button, ErrorBox, Field, Input } from '../components/ui';
 import { listDevices, type RememberedDevice } from '../lib/devices';
 import { useSession } from '../lib/session';
 
+/** W51 (tiêu chí 1.15): trang mở bằng http thường (không phải máy mình) thì cảnh báo trước khi gõ mật khẩu. */
+export function plainHttp(loc: Pick<Location, 'protocol' | 'hostname'> = window.location) {
+  return loc.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(loc.hostname);
+}
+
 export function Login() {
   const { login, loginTotp, pinLogin } = useSession();
   const [devices, setDevices] = useState<RememberedDevice[]>(listDevices);
@@ -64,6 +69,11 @@ export function Login() {
         V
       </span>
       <h1>{vi.common.appName}</h1>
+      {plainHttp() && (
+        <p className="error" role="alert">
+          Kết nối chưa mã hóa (http): người cùng mạng có thể đọc được mật khẩu. Báo người kỹ thuật bật HTTPS (docs/huong-dan/van-hanh.md mục 6).
+        </p>
+      )}
       {mode === 'pin' && dev && (
         <>
           <p className="muted">Đăng nhập nhanh bằng PIN trên máy này.</p>

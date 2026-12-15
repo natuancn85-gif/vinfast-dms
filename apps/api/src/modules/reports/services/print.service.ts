@@ -243,7 +243,7 @@ export async function printInvoice(db: Db, p: { branchId: string; kind: PrintKin
     paidTotal: s0(D(o.paid)),
     financed: '0',
     due: s0(Decimal.max(total.minus(D(o.paid)), 0)),
-    invoiceNo: null,
+    invoiceNo: o.invoiceNo,
     note: o.note,
   };
 }

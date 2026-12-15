@@ -11,3 +11,5 @@ packages/dms/tsconfig.tsbuildinfo
 
 # File gộp mã gửi Gemini kiểm toán (W40), không đưa lên kho
 gemini/
+deploy/chung-chi-cua-hang.crt
+deploy/.ban-truoc

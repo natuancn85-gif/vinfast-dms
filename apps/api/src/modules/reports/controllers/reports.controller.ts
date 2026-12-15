@@ -1,6 +1,9 @@
-import { Controller, Get, Inject, Param, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Inject, Param, Post, Query, Req, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Db } from '@vin/db';
-import { hasPermission, vnDay } from '@vin/shared';
+import { einvoiceExportDto, hasPermission, vnDay, vnToUtc } from '@vin/shared';
+import { parseBody } from '../../../common/parse-body.js';
+import { exportEinvoices, importEinvoiceNumbers, pendingEinvoices } from '../services/einvoice.service.js';
 import { AuthService, type CurrentUser } from '../../platform/index.js';
 import { dashboard } from '../services/dashboard.service.js';
 import { Can } from '../../../common/can.decorator.js';
@@ -96,6 +99,42 @@ export class ReportsController {
     const mineOnly = (await this.auth.dataScope(req.user.id, req.branchId)).othersTrans ? undefined : req.user.id;
     const phoneOk = await this.auth.can(req.user.id, req.branchId, 'customer.phone');
     return printInvoice(this.db, { branchId: req.branchId, kind: kind as PrintKind, id, mineOnly, phoneOk });
+  }
+
+  /** GET /api/v1/reports/einvoice/pending?from=&to=&all=1 — W51: đơn chưa có số hóa đơn điện tử (mặc định 7 ngày gần nhất). */
+  @Get('einvoice/pending')
+  @Can('invoice.update_extra')
+  einvoicePending(@Req() req: { branchId: string }, @Query('from') from?: string, @Query('to') to?: string, @Query('all') all?: string) {
+    const day = (s: string | undefined, fallback: Date) => {
+      if (!s) return fallback;
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      if (!m) throw new DomainError('VALIDATION_FAILED', 'Ngày dạng năm-tháng-ngày.');
+      return vnToUtc(+m[1]!, +m[2]!, +m[3]!);
+    };
+    const [y, mo, d] = vnDay(new Date()).split('-').map(Number) as [number, number, number];
+    const end = day(to, vnToUtc(y, mo, d));
+    return pendingEinvoices(this.db, { branchId: req.branchId, from: day(from, new Date(end.getTime() - 6 * 86400_000)), to: new Date(end.getTime() + 86400_000), all: all === '1' });
+  }
+
+  /** POST /api/v1/reports/einvoice/export — W51: file Excel cho phần mềm hóa đơn điện tử (mẫu chung mọi nhà cung cấp). */
+  @Post('einvoice/export')
+  @Can('invoice.update_extra')
+  async einvoiceExport(@Req() req: { branchId: string; user: CurrentUser }, @Res({ passthrough: true }) res: { setHeader: (k: string, v: string) => void }, @Body() body: unknown) {
+    const { items } = parseBody(einvoiceExportDto, body);
+    const buf = await exportEinvoices(this.db, { branchId: req.branchId, items, actor: req.user.username });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="hoa-don-dien-tu-${vnDay(new Date())}.xlsx"`);
+    return new StreamableFile(buf);
+  }
+
+  /** POST /api/v1/reports/einvoice/import (file) — W51: file phần mềm HĐĐT trả về (Mã tham chiếu + Số hóa đơn) → ghi số cho từng đơn. */
+  @Post('einvoice/import')
+  @Can('invoice.update_extra')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async einvoiceImport(@Req() req: { branchId: string; user: CurrentUser }, @UploadedFile() file: Express.Multer.File | undefined) {
+    if (!file) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Chưa chọn file' });
+    const canManage = await this.auth.can(req.user.id, req.branchId, 'invoice.cancel');
+    return importEinvoiceNumbers(this.db, { branchId: req.branchId, buf: new Uint8Array(file.buffer), canManage, actor: req.user.username });
   }
 
   @Get('invoices/sellers')
