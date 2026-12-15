@@ -8,6 +8,7 @@ import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi as v } from 'vitest';
 import { App } from '../App';
 import { SessionProvider } from '../lib/session';
+import { store } from '../lib/api';
 
 afterEach(() => {
   cleanup();
@@ -39,7 +40,7 @@ describe('W51: tiếp cận (axe)', () => {
   });
 
   it('trang đầu sau đăng nhập (menu, thanh dưới điện thoại) không có lỗi tiếp cận nghiêm trọng', async () => {
-    localStorage.setItem('vin.token', 't');
+    store.token = 't';
     const ME = { user: { id: 'u1', username: 'quanly' }, branches: [{ branchId: 'b1', dealerCode: 'N64703', name: 'Chi nhánh A', permissions: ['*'] }] };
     v.stubGlobal('fetch', async (url: string) => (url.endsWith('/auth/me') ? json(ME) : json([])));
     const { container } = app();

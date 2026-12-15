@@ -18,6 +18,7 @@ const { join } = require('node:path');
 const ROOT = join(__dirname, '../../..');
 const WEB = process.env.WEB_URL || 'http://localhost:4174';
 const API = `${WEB}/api/v1`;
+const { addSession, loginCookie } = require('./phien.cjs');
 const PASS = 'matkhau-gia-42ui';
 const GUARD_MSG = 'Bạn không có quyền làm việc này ở chi nhánh này';
 const NOT_ALLOWED = 'chưa có quyền làm việc này';
@@ -105,7 +106,7 @@ async function main() {
       lots.push({ name, perms: withRequires(ps) });
 
   const loi = new Set();
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ headless: true, ...(process.env.PW_CHANNEL !== '' ? { channel: process.env.PW_CHANNEL || 'chrome' } : {}) });
   let done = 0;
 
   async function worker(w) {
@@ -113,16 +114,13 @@ async function main() {
     const username = `nv_ui${w}_${tag}`;
     const nu = await asOwner('POST', '/staff/users', { username, fullName: `NV thử giao diện ${w} (giả)`, tempPassword: PASS, roles: [{ branchId: branch, roleId: role.id }] });
     await q(`update users set must_change_password = false where id = $1`, [nu.id]);
-    const tok = await login(username);
     while (lots.length) {
       const lot = lots.shift();
       await asOwner('PUT', `/staff/roles/${role.id}`, { name: `ui${w} ${tag}`, permissions: lot.perms });
       const eff = effectivePermissions(lot.perms);
       const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-      await ctx.addInitScript(([t, b]) => {
-        localStorage.setItem('vin.token', t);
-        localStorage.setItem('vin.branch', b);
-      }, [tok, branch]);
+      await addSession(ctx, WEB, (await loginCookie(API, username, PASS)).refresh);
+      await ctx.addInitScript((b) => localStorage.setItem('vin.branch', b), branch);
       const page = await ctx.newPage();
       let pending = 0;
       let cur = '';

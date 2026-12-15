@@ -25,16 +25,24 @@ export class ApiError extends Error {
   }
 }
 
-const TOKEN_KEY = 'vin.token';
 const BRANCH_KEY = 'vin.branch';
+/**
+ * W51 vòng 5 (tiêu chí 1.20): token 15 phút chỉ giữ trong bộ nhớ của trang, không ghi localStorage (mã độc chèn vào trang không lấy
+ * được token để dùng nơi khác sau khi đóng trang). Tải lại trang / mở tab mới: lấy token mới bằng cookie làm mới HttpOnly.
+ */
+let memToken: string | null = null;
+try {
+  localStorage.removeItem('vin.token'); // bản cũ (trước vòng 5) có ghi ở đây: xóa đi
+} catch {
+  /* trình duyệt chặn bộ nhớ */
+}
 
 export const store = {
   get token() {
-    return localStorage.getItem(TOKEN_KEY);
+    return memToken;
   },
   set token(v: string | null) {
-    if (v) localStorage.setItem(TOKEN_KEY, v);
-    else localStorage.removeItem(TOKEN_KEY);
+    memToken = v || null;
   },
   get branchId() {
     return localStorage.getItem(BRANCH_KEY);
@@ -53,8 +61,8 @@ export const onUnauthorized = new EventTarget();
  * (trang không đọc được). Nhiều lệnh cùng hết hạn một lúc chỉ làm mới một lần.
  */
 let refreshing: Promise<boolean> | null = null;
-export function refreshToken(): Promise<boolean> {
-  refreshing ??= fetch('/api/v1/auth/refresh', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+const refreshOnce = () =>
+  fetch('/api/v1/auth/refresh', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } })
     .then(async (r) => {
       if (!r.ok) return false;
       const j = (await r.json()) as { token?: string };
@@ -62,7 +70,11 @@ export function refreshToken(): Promise<boolean> {
       store.token = j.token;
       return true;
     })
-    .catch(() => false)
+    .catch(() => false);
+export function refreshToken(): Promise<boolean> {
+  // Hai tab cùng làm mới một lúc bằng cùng cookie: tab chậm bị từ chối, thử lại một lần với cookie mới tab kia vừa nhận.
+  refreshing ??= refreshOnce()
+    .then(async (ok) => ok || (await new Promise((r) => setTimeout(r, 400)), await refreshOnce()))
     .finally(() => setTimeout(() => (refreshing = null), 0));
   return refreshing;
 }

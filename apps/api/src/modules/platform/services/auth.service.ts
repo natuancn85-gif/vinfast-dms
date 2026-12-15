@@ -10,6 +10,7 @@ import { hashPassword, passwordProblem, verifyPassword } from './password.js';
 import { passwordStamp, sessionIdleMs, SESSION_MAX_MS, sha256, signMfaTicket, signToken, verifyMfaTicket } from './token.js';
 import { newTotpSecret, openSecret, otpauthUrl, sealSecret, verifyTotp } from './totp.js';
 import { LoginLimiter } from './login-limit.js';
+import { deviceLabel, isNewDevice, securityAlert } from './security-alerts.js';
 
 export interface CurrentUser {
   id: string;
@@ -47,6 +48,7 @@ export class AuthService {
     const passOk = await verifyPassword(password, u?.passwordHash ?? (await dummyHash()));
     if (!u || !u.active || !passOk) {
       this.limiter.fail(name, ip, !!u);
+      if (u && this.limiter.waitMinutes(name, ip) > 0) await this.lockedAlert(u.id, u.username, ip, 'mật khẩu');
       throw new DomainError('AUTH_FAILED', 'Sai tên đăng nhập hoặc mật khẩu', 401);
     }
     this.limiter.ok(name, ip);
@@ -58,13 +60,21 @@ export class AuthService {
     return this.issue(u, ip, 'login');
   }
 
+  /** W51 vòng 5 (tiêu chí 1.24): báo chủ khi tài khoản bị khóa tạm (một cảnh báo mỗi giờ mỗi người). */
+  private async lockedAlert(userId: string, username: string, ip: string, what: string) {
+    const hour = new Date().toISOString().slice(0, 13);
+    await securityAlert(this.db, { code: 'SEC_LOGIN_LOCKED', userId, refId: `${userId}|${hour}`, message: `${username} bị khóa đăng nhập 15 phút vì sai ${what} nhiều lần (địa chỉ ${ip}).` });
+  }
+
   /** Mở phiên: token ngắn hạn + mã làm mới (chỉ lưu băm). */
   private async issue(u: UserRow, ip: string, action: string, deviceId?: string): Promise<LoginResult> {
     const ua = currentRequest()?.userAgent ?? null;
     const refresh = randomBytes(32).toString('base64url');
+    const fresh = await isNewDevice(this.db, u.id, ua);
     const sid = await this.db.transaction(async (tx) => {
       const [sess] = await tx.insert(userSessions).values({ userId: u.id, ip, userAgent: ua, refreshHash: sha256(refresh), deviceId: deviceId ?? null }).returning({ id: userSessions.id });
       await audit(tx, { actor: u.username, action, entity: 'users', entityId: u.id, userId: u.id, ip, ...(deviceId ? { after: { deviceId } } : {}) });
+      if (fresh) await securityAlert(tx, { code: 'SEC_NEW_DEVICE', userId: u.id, refId: sess!.id, message: `${u.username} đăng nhập từ máy lạ (${deviceLabel(ua)}, địa chỉ ${ip}).` });
       return sess!.id;
     });
     return {
@@ -99,6 +109,7 @@ export class AuthService {
     const step = verifyTotp(openSecret(u.totpSecret, this.secret), code, Date.now(), u.totpLastStep);
     if (step === null) {
       this.limiter.fail(key, ip, false);
+      if (this.limiter.waitMinutes(key, ip) > 0) await this.lockedAlert(u.id, u.username, ip, 'mã 2 bước');
       throw new DomainError('TOTP_WRONG', 'Mã 6 số không đúng hoặc đã dùng. Xem mã mới trên app Authenticator.', 401);
     }
     // Chặn dùng lại cùng một mã (hai máy gửi cùng lúc: chỉ một máy được).

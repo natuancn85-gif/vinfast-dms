@@ -29,6 +29,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /repo --config /repo/.gitleaks.toml --redact --no-banner
+  browser:
+    # W51 vòng 5 (tiêu chí 7.5): bản build thật + API + CSDL dữ liệu giả; trình duyệt mở mọi màn, bấm tab / dòng / nút mở phiếu,
+    # có màn trắng, màn văng lỗi hay lỗi máy chủ 500 thì đỏ (apps/web/e2e/w43-bam-het.cjs).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: vin, POSTGRES_PASSWORD: vin, POSTGRES_DB: vin_e2e }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://vin:vin@localhost:5432/vin_e2e
+      AUTH_SECRET: ci-chi-de-thu-khong-dung-that-0123456789abcdef
+      REQUIRE_2FA: '0'
+      LOG_REQUESTS: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - run: pnpm db:migrate && pnpm --filter @vin/db seed
+      - run: npm install --prefix /tmp/pw playwright-core@1.63.0
+      - name: Bật API và web
+        run: |
+          nohup node apps/api/dist/main.js > /tmp/api.log 2>&1 &
+          (cd apps/web && nohup npx vite preview --port 4174 --strictPort > /tmp/web.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:4174/api/v1/health && break; sleep 1; done
+      - name: Bấm hết các màn
+        run: |
+          export BRANCH_ID=$(psql "$DATABASE_URL" -Atc "select id from branches where dms_dealer_code = 'N64703'")
+          WEB_URL=http://localhost:4174 PW=/tmp/pw/node_modules/playwright-core PW_CHANNEL=chrome STRICT=1 BAO_CAO=/tmp/w43.txt node apps/web/e2e/w43-bam-het.cjs
+      - if: failure()
+        run: tail -n 80 /tmp/api.log /tmp/web.log || true
   docker:
     runs-on: ubuntu-latest
     steps:

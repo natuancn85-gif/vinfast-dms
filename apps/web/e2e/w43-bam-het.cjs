@@ -11,6 +11,7 @@ const { join } = require('node:path');
 const ROOT = join(__dirname, '../../..');
 const WEB = process.env.WEB_URL || 'http://localhost:4174';
 const API = `${WEB}/api/v1`;
+const { addSession, loginCookie } = require('./phien.cjs');
 const PASS = 'matkhau-gia-43';
 const MAX_CLICKS = Number(process.env.MAX_CLICKS || 25);
 const { chromium } = require(process.env.PW || 'playwright');
@@ -38,7 +39,7 @@ async function main() {
   const owner = (await q(`select id from roles where code = $1`, [process.env.VAI_TRO || 'owner']))[0].id;
   const u = await q(`insert into users (username, full_name, password_hash, must_change_password) values ($1, 'Chủ bấm thử (giả)', $2, false) returning id`, [`chu_bam_${tag}`, await hashPassword(PASS)]);
   await q(`insert into user_branch_roles values ($1, $2, $3)`, [u[0].id, branch, owner]);
-  const tok = (await (await fetch(`${API}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: `chu_bam_${tag}`, password: PASS }) })).json()).token;
+  const sess = await loginCookie(API, `chu_bam_${tag}`, PASS);
 
   const app = readFileSync(join(ROOT, 'apps/web/src/App.tsx'), 'utf8');
   const menu = readFileSync(join(ROOT, 'apps/web/src/menu.ts'), 'utf8');
@@ -53,13 +54,13 @@ async function main() {
 
   const loi = new Map();
   const add = (k, v) => loi.has(k) || loi.set(k, v);
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ headless: true, ...(process.env.PW_CHANNEL !== '' ? { channel: process.env.PW_CHANNEL || 'chrome' } : {}) });
   const ctx = await browser.newContext(process.env.DIEN_THOAI ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1400, height: 900 } });
-  await ctx.addInitScript(([t, b]) => {
-    localStorage.setItem('vin.token', t);
+  await addSession(ctx, WEB, sess.refresh);
+  await ctx.addInitScript((b) => {
     localStorage.setItem('vin.branch', b);
     window.print = () => undefined;
-  }, [tok, branch]);
+  }, branch);
   const page = await ctx.newPage();
   page.on('dialog', (d) => d.dismiss().catch(() => undefined));
   let where = '';
@@ -69,6 +70,8 @@ async function main() {
   page.on('pageerror', (e) => add(`LỖI TRANG ${where}: ${String(e.message).slice(0, 160)}`, e.stack?.split('\n').slice(0, 4).join(' | ')));
   page.on('response', (r) => {
     pending = Math.max(0, pending - 1);
+    // Trợ lý AI tắt (không có khóa dịch vụ) trả 503: đúng thiết kế, không tính lỗi.
+    if (r.status() === 503 && r.url().includes('/api/v1/agent/ask')) return;
     if (r.url().includes('/api/v1/') && r.status() >= 500) add(`LỖI MÁY CHỦ ${r.status()} ${where}: ${r.request().method()} ${r.url().split('/api/v1')[1].split('?')[0]}`, '');
   });
   const settle = async () => {
@@ -192,6 +195,11 @@ async function main() {
   const out = process.env.BAO_CAO || 'w43-bam-het.txt';
   writeFileSync(out, loi.size ? [...loi].map(([k, v], i) => `${i + 1}. ${k}${v ? `\n     ${v}` : ''}`).join('\n') + '\n' : 'Không có lỗi.\n');
   console.log(`\n${loi.size} lỗi → ${out}`);
+  // W51 vòng 5 (tiêu chí 7.5): CI đặt STRICT=1, có lỗi thì đỏ (in luôn báo cáo vào log).
+  if (process.env.STRICT && loi.size) {
+    console.log(readFileSync(out, 'utf8'));
+    process.exit(1);
+  }
 }
 main().catch((e) => {
   console.error(e);

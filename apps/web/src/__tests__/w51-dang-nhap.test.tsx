@@ -64,7 +64,7 @@ describe('W51: đăng nhập', () => {
   });
 
   it('quản lý chưa bật 2 bước → màn bật 2 bước trước mọi việc', async () => {
-    localStorage.setItem('vin.token', 't');
+    store.token = 't';
     v.stubGlobal('fetch', async (url: string) => (url.endsWith('/auth/me') ? json({ ...ME, mustSetupTotp: true }) : json({}, 404)));
     app();
     expect(await screen.findByText('Bật xác thực 2 bước', { selector: 'h1' })).toBeTruthy();

@@ -67,6 +67,10 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   LEAD_NOT_CONTACTED: A('sales', 'red', ['sales', 'manager'], 'Khách để lại thông tin trên web chưa được gọi', 'Gọi khách ngay.'),
   PAID_NOT_DELIVERED: A('sales', 'yellow', ['sales'], 'Khách trả đủ chưa giao xe', 'Hẹn giao xe.'),
   // Tiền
+  // W51 vòng 5 (tiêu chí 1.24): sự kiện an ninh, báo chủ đại lý.
+  SEC_NEW_DEVICE: A('other', 'yellow', ['owner'], 'Đăng nhập từ máy lạ', 'Hỏi nhân viên có đúng là họ không. Không phải: Nhân viên → đăng xuất mọi thiết bị, đặt lại mật khẩu.', true),
+  SEC_LOGIN_LOCKED: A('other', 'red', ['owner'], 'Tài khoản bị khóa tạm vì sai nhiều lần', 'Hỏi nhân viên có quên mật khẩu không. Không phải họ: có người đoán mật khẩu, đổi mật khẩu và xem Lịch sử thao tác.', true),
+  SEC_ROLE_CHANGED: A('other', 'yellow', ['owner'], 'Quyền nhân viên vừa thay đổi', 'Xem Lịch sử thao tác: ai đổi, đổi gì. Không đúng ý anh thì sửa lại vai trò.', true),
   SHIFT_CASH_DIFF: A('cash', 'red', ['manager'], 'Kết ca lệch tiền mặt', 'Quản lý duyệt ca.'),
   PAYMENT_FIXED_TO_BANK: A('cash', 'red', ['owner', 'accountant'], 'Tiền mặt sửa thành chuyển khoản', 'Tiền mặt rời két theo phiếu sửa hình thức: dán sao kê, thấy đúng khoản chuyển với mã này thì bấm Đã xử lý (ghi lý do).', true),
   BANK_REF_SPLIT: A('cash', 'yellow', ['manager', 'accountant'], 'Một mã chuyển khoản cho nhiều phiếu', 'Dán sao kê / xem tài khoản: tổng các phiếu cùng mã phải đúng số tiền khách chuyển. Khớp thì bấm Đã xử lý.', true),

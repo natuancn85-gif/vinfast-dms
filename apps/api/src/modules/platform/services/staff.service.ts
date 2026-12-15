@@ -10,6 +10,7 @@
  *  7. Chỉ sửa vai trò ở chi nhánh mình có quyền quản lý người dùng; vai trò ở chi nhánh khác giữ nguyên.
  *  8. Mọi thay đổi ghi nhật ký (trước, sau).
  */
+import { securityAlert } from './security-alerts.js';
 import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { branchPermissions, branches, roles, staffProfiles, userBranchRoles, trustedDevices, userSessions, users, type Db, type Tx } from '@vin/db';
 import { ALL, beyondActor, DEFAULT_ROLES, effectivePermissions, hasPermission, isLegacyPermission, isPermission, withRequires, missingRequires, OWNER_ONLY_PERMISSIONS, permLabel, type Permission } from '@vin/shared';
@@ -310,6 +311,7 @@ export async function setStaffRoles(db: Db, a: Actor, userId: string, dto: { rol
     await tx.delete(userBranchRoles).where(and(eq(userBranchRoles.userId, u.id), inArray(userBranchRoles.branchId, ctx.scope)));
     for (const x of want) await tx.insert(userBranchRoles).values({ userId: u.id, branchId: x.branchId, roleId: x.roleId, extraPermissions: x.extra ?? [] });
     await assertOwnersLeft(tx, ctx.scope);
+    await securityAlert(tx, { code: 'SEC_ROLE_CHANGED', userId: u.id, refId: `staff|${u.id}|${Date.now()}`, message: `${a.username} đổi vai trò / quyền của ${u.username}.` });
     await audit(tx, { actor: a.username, action: 'staff_roles', entity: 'users', entityId: u.id, before: { roles: before }, after: { roles: [...keepOutside, ...want] } });
     return { ok: true };
   });
@@ -409,6 +411,8 @@ export async function updateRole(db: Db, a: Actor, roleId: string, dto: { name: 
     if (dup) throw new DomainError('ROLE_NAME_TAKEN', `Đã có vai trò «${dto.name}».`, 409);
     const description = dto.description === undefined ? r.description : dto.description || null;
     await tx.update(roles).set({ name: dto.name, description, permissions: perms }).where(eq(roles.id, r.id));
+    if ([...r.permissions].sort().join() !== [...perms].sort().join())
+      await securityAlert(tx, { code: 'SEC_ROLE_CHANGED', refId: `role|${r.id}|${Date.now()}`, message: `${a.username} sửa quyền của vai trò «${dto.name}».` });
     await audit(tx, { actor: a.username, action: 'role_update', entity: 'roles', entityId: r.id, before: { name: r.name, description: r.description, permissions: r.permissions }, after: { name: dto.name, description, permissions: perms } });
     return { ok: true };
   });
