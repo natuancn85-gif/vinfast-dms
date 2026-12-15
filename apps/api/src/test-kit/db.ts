@@ -9,6 +9,8 @@ import { seed } from '@vin/db/seed';
 export const TEST_DB_URL = process.env.TEST_DATABASE_URL;
 
 export async function freshDb(url = TEST_DB_URL) {
+  // W51: test cũ đăng nhập quản lý không qua bước 2; test riêng của 2 bước tự bật lại (REQUIRE_2FA=1).
+  process.env.REQUIRE_2FA ??= '0';
   const pool = new pg.Pool({ connectionString: url });
   await pool.query('drop schema public cascade; create schema public;');
   const dir = join(import.meta.dirname, '../../../../packages/db/migrations');

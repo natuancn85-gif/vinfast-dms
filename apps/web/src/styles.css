@@ -971,3 +971,4 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .receipt { position: absolute; left: 0; top: 0; box-shadow: none; padding: 0; }
   .no-print { display: none !important; }
 }
+.totp-qr { width: 220px; height: 220px; background: #fff; padding: var(--s-2); }

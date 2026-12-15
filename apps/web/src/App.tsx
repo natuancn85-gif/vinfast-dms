@@ -41,6 +41,7 @@ import { ShopListings } from './screens/ShopListings';
 import { Home } from './screens/Home';
 import { Dashboard } from './screens/Dashboard';
 import { Customers } from './screens/Customers';
+import { PinSetup, TotpSetup } from './screens/Security';
 import { PrintInvoice } from './screens/PrintInvoice';
 import { Invoices } from './screens/Invoices';
 import { BankAccounts } from './screens/BankAccounts';
@@ -368,6 +369,8 @@ export function App() {
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;
+  if (s.mustSetupTotp) return <TotpSetup forced />;
+  if (s.offerPin) return <PinSetup onDone={s.pinOffered} />;
   if (!s.branch) return <BranchPicker />;
   return (
     <div className={`shell w-app w-app--top${isTaskPath(path) ? ' w-app--task' : ''}`}>

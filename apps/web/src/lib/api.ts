@@ -48,6 +48,25 @@ export const store = {
 /** Khi API trả 401 (hết phiên): màn hình gốc nghe để quay về đăng nhập. */
 export const onUnauthorized = new EventTarget();
 
+/**
+ * W51 (tiêu chí 1.4): token đăng nhập sống 15 phút; hết hạn thì lấy token mới bằng mã làm mới trong cookie HttpOnly
+ * (trang không đọc được). Nhiều lệnh cùng hết hạn một lúc chỉ làm mới một lần.
+ */
+let refreshing: Promise<boolean> | null = null;
+export function refreshToken(): Promise<boolean> {
+  refreshing ??= fetch('/api/v1/auth/refresh', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    .then(async (r) => {
+      if (!r.ok) return false;
+      const j = (await r.json()) as { token?: string };
+      if (!j.token) return false;
+      store.token = j.token;
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => setTimeout(() => (refreshing = null), 0));
+  return refreshing;
+}
+
 export interface ApiOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -61,6 +80,8 @@ export interface ApiOptions {
   branchId?: string;
   /** W43: không hỏi lại (màn đã tự hỏi, hoặc hàng đợi gửi lại). */
   noConfirm?: boolean;
+  /** W51: đã làm mới token một lần cho lệnh này. */
+  retried?: boolean;
 }
 
 /**
@@ -108,6 +129,10 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError('NETWORK', 'Mất kết nối tới máy chủ. Kiểm tra mạng rồi thử lại.', 0);
+  }
+  if (res.status === 401 && token && !opts.retried && !path.startsWith('/auth/')) {
+    // Token hết hạn: làm mới rồi gửi lại đúng lệnh đó (cùng Idempotency-Key, không ra chứng từ thứ hai).
+    if (await refreshToken()) return api<T>(path, { ...opts, noConfirm: true, retried: true });
   }
   if (res.status === 401 && token) onUnauthorized.dispatchEvent(new Event('401'));
   if (!res.ok) {

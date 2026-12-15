@@ -21,6 +21,12 @@ export type AlertDto = z.infer<typeof alertDto>;
 
 export const loginDto = z.object({ username: z.string().min(1).max(100), password: z.string().min(1).max(200) });
 export const changePasswordDto = z.object({ oldPassword: z.string().min(1).max(200), newPassword: z.string().min(1).max(200) });
+/** W51: bước 2 của đăng nhập (mã 6 số từ app Authenticator). */
+export const loginTotpDto = z.object({ ticket: z.string().min(10).max(1000), code: z.string().trim().regex(/^\d{6}$/, 'Mã gồm 6 chữ số') });
+export const totpCodeDto = z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Mã gồm 6 chữ số') });
+/** W51: PIN 4–6 số cho máy đã ghi nhớ. */
+export const pinDto = z.object({ pin: z.string().regex(/^\d{4,6}$/, 'PIN gồm 4 đến 6 chữ số') });
+export const pinLoginDto = z.object({ deviceId: z.string().uuid(), deviceSecret: z.string().min(20).max(200), pin: z.string().regex(/^\d{4,6}$/, 'PIN gồm 4 đến 6 chữ số') });
 
 // ---------------------------------------------------------------- T03 danh mục, bảng giá
 export const ITEM_KINDS = ['vehicle', 'battery', 'part', 'accessory', 'external', 'labor'] as const;

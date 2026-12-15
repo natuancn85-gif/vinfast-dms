@@ -295,6 +295,13 @@
       "when": 1797294367788,
       "tag": "0041_w51_quy_doi_nhom_khach",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797294702761,
+      "tag": "0042_w51_dang_nhap_nhanh_2_buoc",
+      "breakpoints": true
     }
   ]
 }
