@@ -18,6 +18,8 @@ export interface PriceBookIn {
   validFrom?: string | null;
   validTo?: string | null;
   branchIds?: string[];
+  /** W51: nhóm khách tự dùng bảng này. */
+  customerGroups?: string[];
   note?: string | null;
   /** Chỉ khi tạo: lấy giá chung của mọi mã đang bán, cộng / trừ % (làm tròn nghìn đồng). */
   copyPct?: number;
@@ -74,7 +76,7 @@ async function assertBranches(db: Db, companyId: string, ids: string[]) {
 export async function listPriceBooks(db: Db, branchId: string) {
   const companyId = await companyOf(db, branchId);
   const r = await db.execute<Record<string, unknown>>(sql`
-    select b.id, b.name, b.active, b.valid_from, b.valid_to, b.branch_ids, b.note, b.created_at,
+    select b.id, b.name, b.active, b.valid_from, b.valid_to, b.branch_ids, b.customer_groups, b.note, b.created_at,
       (select count(*)::int from price_book_items i where i.book_id = b.id) items,
       (select string_agg(x.name, ', ' order by x.name) from branches x where x.id = any(b.branch_ids)) branch_names
     from price_books b where b.company_id = ${companyId} order by b.name`);
@@ -91,6 +93,7 @@ export async function listPriceBooks(db: Db, branchId: string) {
       validFrom: from,
       validTo: to,
       branchIds: ids,
+      customerGroups: (b.customer_groups as string[] | null) ?? [],
       branchNames: (b.branch_names as string | null) ?? 'Mọi chi nhánh',
       note: b.note as string | null,
       items: b.items as number,
@@ -111,7 +114,7 @@ export async function createPriceBook(db: Db, branchId: string, dto: PriceBookIn
     await assertBookScope(tx, userId, targets);
     const [b] = await tx
       .insert(priceBooks)
-      .values({ companyId, name: dto.name, active: dto.active ?? true, validFrom: dto.validFrom ?? null, validTo: dto.validTo ?? null, branchIds: dto.branchIds ?? [], note: dto.note ?? null, createdBy: userId })
+      .values({ companyId, name: dto.name, active: dto.active ?? true, validFrom: dto.validFrom ?? null, validTo: dto.validTo ?? null, branchIds: dto.branchIds ?? [], customerGroups: dto.customerGroups ?? [], note: dto.note ?? null, createdBy: userId })
       .returning();
     let copied = 0;
     if (dto.copyPct !== undefined) {
@@ -159,7 +162,7 @@ export async function updatePriceBook(db: Db, branchId: string, id: string, dto:
       const [dup] = await tx.select({ id: priceBooks.id }).from(priceBooks).where(and(eq(priceBooks.companyId, companyId), eq(priceBooks.name, dto.name)));
       if (dup) throw new DomainError('PRICE_BOOK_NAME_TAKEN', `Đã có bảng giá "${dto.name}".`, 409);
     }
-    const set = Object.fromEntries(Object.entries({ name: dto.name, active: dto.active, validFrom: dto.validFrom, validTo: dto.validTo, branchIds: dto.branchIds, note: dto.note }).filter(([, v]) => v !== undefined));
+    const set = Object.fromEntries(Object.entries({ name: dto.name, active: dto.active, validFrom: dto.validFrom, validTo: dto.validTo, branchIds: dto.branchIds, customerGroups: dto.customerGroups, note: dto.note }).filter(([, v]) => v !== undefined));
     const [b] = await tx.update(priceBooks).set(set).where(eq(priceBooks.id, id)).returning();
     await audit(tx, { actor, action: 'update', entity: 'price_books', entityId: id, before: old, after: set });
     return b!;

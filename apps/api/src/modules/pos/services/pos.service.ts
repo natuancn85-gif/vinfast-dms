@@ -8,7 +8,7 @@ import { alerts, customers, documents, items, moneyLedger, payments, retailSaleL
 import { Decimal, money, vnToUtc } from '@vin/shared';
 import { DomainError } from '../../../common/domain-error.js';
 import { CASH_THRESHOLDS, companyOfBranch, customerCard, customerDebt, depositLines, priceSale, recordPayments, refKey, sameBankRefs, splitVat, tillRows, type PaymentIn } from '../../cash/index.js';
-import { pricesAt } from '../../catalog/index.js';
+import { bookForGroup, pricesAt, toBaseUnits } from '../../catalog/index.js';
 import { branchWarehouse, issueLines, lockStocks, qtyIn, splitValue, warehouseOf } from '../../inventory/index.js';
 import type { MoneyLine, PostingEngine, StockLine } from '../../ledger/index.js';
 import { assertApproveLevel, requireApproval } from '../../approvals/index.js';
@@ -19,7 +19,7 @@ const RETAIL_KINDS = new Set(['part', 'accessory', 'external']);
 export interface SaleIn {
   warehouseId: string;
   customerId?: string;
-  lines: { productCode: string; qty: string; discount?: string }[];
+  lines: { productCode: string; qty: string; discount?: string; unit?: string }[];
   payments: { method: 'cash' | 'bank' | 'deposit'; amount: string; ref?: string; bankAccountId?: string }[];
   invoiceRequested?: boolean;
   approvalId?: string;
@@ -30,6 +30,15 @@ export interface SaleIn {
 
 export async function createSale(db: Db, engine: PostingEngine, p: { id: string; branchId: string; userId: string; actor: string; canApprove: boolean; dto: SaleIn; now: Date }) {
   return db.transaction(async (tx) => {
+    // W51 (tiêu chí 2.13): dòng bán theo hộp / thùng đổi về đơn vị gốc trước mọi phép tính (tồn kho, giá, so lần bấm lại);
+    // khách thuộc nhóm có bảng giá riêng thì tự dùng bảng đó khi người bán không chọn bảng giá.
+    const conv = await toBaseUnits(tx, await companyOfBranch(tx, p.branchId), p.dto.lines);
+    let bookId = p.dto.priceBookId;
+    if (!bookId && p.dto.customerId) {
+      const [c] = await tx.select({ g: customers.groupName }).from(customers).where(eq(customers.id, p.dto.customerId));
+      bookId = (await bookForGroup(tx, p.branchId, c?.g, p.now)) ?? undefined;
+    }
+    p = { ...p, dto: { ...p.dto, lines: conv.map((c) => c.line), priceBookId: bookId } };
     const old = await tx.query.retailSales.findFirst({ where: eq(retailSales.id, p.id) });
     if (old) {
       if (old.branchId !== p.branchId) throw new DomainError('IDEMPOTENCY_CONFLICT', 'Khóa gửi trùng đã dùng cho phiếu khác', 409); // vòng 6, lỗi 8
@@ -204,6 +213,8 @@ export async function createSale(db: Db, engine: PostingEngine, p: { id: string;
         amount: l.amount.toFixed(0),
         vatRate: l.vatRate,
         cost: costs[i]!.toFixed(0),
+        unit: conv[i]!.unit?.unit ?? null,
+        unitQty: conv[i]!.unit?.qty ?? null,
       })),
     );
     if (over.length) await audit(tx, { actor: p.actor, action: 'discount_over_limit', entity: 'retail_sales', entityId: p.id, after: { codes: over.map((l) => l.productCode) } });

@@ -283,7 +283,23 @@ interface ExtraRow {
   item: CatalogItem;
   qty: string;
   discount: string;
+  /** W51: bán theo đơn vị quy đổi (hộp, thùng…); trống = đơn vị gốc. */
+  unit?: string;
 }
+/** W51: số lượng theo đơn vị gốc = số lượng × số quy đổi (tính bằng phần nghìn, không làm tròn), như máy chủ. */
+export const baseQtyOf = (qty: string, factor: string | undefined): string => {
+  if (!factor) return qty;
+  const milli = (v: string) => {
+    const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec((v || '').trim());
+    return m ? BigInt(m[1]!) * 1000n + BigInt(((m[2] ?? '') + '000').slice(0, 3)) : 0n;
+  };
+  const x = milli(qty) * milli(factor); // phần triệu
+  if (x % 1000n !== 0n) return '0';
+  const t = x / 1000n;
+  const frac = (t % 1000n).toString().padStart(3, '0').replace(/0+$/, '');
+  return `${t / 1000n}${frac ? '.' + frac : ''}`;
+};
+const factorOf = (r: ExtraRow) => (r.unit ? r.item.units?.find((u) => u.unit === r.unit)?.factor : undefined);
 /** W40 (Gemini vòng 13): giá × số lượng (cho phép 3 chữ số lẻ), làm tròn nửa lên như máy chủ — không làm tròn số lượng trước. */
 const grossOf = (price: string | null, qty: string): bigint => {
   const m = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec((qty || '').trim());
@@ -292,7 +308,7 @@ const grossOf = (price: string | null, qty: string): bigint => {
   return (BigInt(price ?? '0') * milli + 500n) / 1000n;
 };
 const lineAmount = (r: ExtraRow) => {
-  const gross = grossOf(r.item.retailPrice, r.qty);
+  const gross = grossOf(r.item.retailPrice, baseQtyOf(r.qty, factorOf(r)));
   const d = BigInt(r.discount || '0');
   return gross > d ? gross - d : 0n;
 };
@@ -410,7 +426,6 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
     if (!pendingQr) return;
     clearQr();
     void fromQr(pendingQr);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingQr]);
   if (cust)
     return (
@@ -588,7 +603,7 @@ export function NewVehicleSale() {
   const [discount, setDiscount] = useState('');
   const [extras, setExtras] = useState<ExtraRow[]>([]);
   // W30: bảng giá áp cho hàng bán (giá chung khi để trống).
-  const books = useApi<{ id: string; name: string; usable: boolean }[]>('/catalog/price-books');
+  const books = useApi<{ id: string; name: string; usable: boolean; customerGroups?: string[] }[]>('/catalog/price-books');
   const [bookId, setBookId] = useState('');
   /** Giá hiện hành của các dòng đã chọn (theo bảng giá `id`, trống = giá chung). */
   const freshRows = (rows: ExtraRow[], id: string) =>
@@ -604,6 +619,13 @@ export function NewVehicleSale() {
     // Đổi bảng giá: lấy lại giá cho các dòng đã chọn.
     setExtras(await freshRows(extras, id));
   };
+  // W51 (tiêu chí 2.13): khách thuộc nhóm có bảng giá riêng → tự chọn bảng đó (máy chủ cũng tự áp khi không chọn bảng).
+  const custGroup = cust?.groupName ?? '';
+  useEffect(() => {
+    if (!custGroup || bookId) return;
+    const b = books.data?.find((x) => x.usable && x.customerGroups?.includes(custGroup));
+    if (b) void pickBook(b.id);
+  }, [custGroup, books.data]);
   const [giftRows, setGiftRows] = useState<ExtraRow[]>([]);
   const [docs, setDocs] = useState<{ ref: string; name: string }[]>([]);
   const [dueDate, setDueDate] = useState('');
@@ -652,7 +674,6 @@ export function NewVehicleSale() {
     presetVin.current = true;
     if (stock.data.some((x) => x.vin === v)) pickVin(v);
     else setVinQ(v);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, cars.data, stock.data]);
 
   const pickModel = (text: string) => {
@@ -805,7 +826,7 @@ export function NewVehicleSale() {
             payments: pays,
             installment: installmentBody(inst),
             extras: [
-              ...extras.map((r) => ({ kind: 'accessory', productCode: r.item.productCode, qty: r.qty, discount: r.discount || undefined })),
+              ...extras.map((r) => ({ kind: 'accessory', productCode: r.item.productCode, qty: baseQtyOf(r.qty, factorOf(r)), discount: r.discount || undefined })),
               ...giftRows.map((r) => ({ kind: 'gift', productCode: r.item.productCode, qty: r.qty })),
             ],
             attachments: docs,
@@ -822,12 +843,12 @@ export function NewVehicleSale() {
       // Bán đồ: giảm giá cửa hàng chia lần lượt vào các dòng (hóa đơn bán đồ giảm theo dòng).
       let rest = BigInt(discount || '0');
       const lines = extras.map((r) => {
-        const g = grossOf(r.item.retailPrice, r.qty);
+        const g = grossOf(r.item.retailPrice, baseQtyOf(r.qty, factorOf(r)));
         const own = BigInt(r.discount || '0');
         const extra = rest > g - own ? (g - own > 0n ? g - own : 0n) : rest;
         rest -= extra;
         const d = own + extra;
-        return { productCode: r.item.productCode, qty: r.qty, ...(d > 0n ? { discount: d.toString() } : {}) };
+        return { productCode: r.item.productCode, qty: r.qty, ...(d > 0n ? { discount: d.toString() } : {}), ...(r.unit ? { unit: r.unit } : {}) };
       });
       const sold = await api<{ sale?: { id: string } }>('/pos/sales', { body: { warehouseId: w.main!.id, customerId: c?.id, lines, payments: pays, priceBookId: bookId || undefined, sellerId: seller || undefined, approvalId }, idempotencyKey: key });
       setLastSale(sold?.sale?.id ?? null);
@@ -862,6 +883,16 @@ export function NewVehicleSale() {
                 <div className="small muted">
                   {r.item.productCode} · {r.item.onHand === undefined && r.item.inStock !== undefined ? (r.item.inStock ? 'còn hàng' : 'hết hàng') : `tồn ${fmtQty(r.item.onHand ?? '0')}`}
                 </div>
+                {!gift && selling === 'goods' && !!r.item.units?.length && (
+                  <select aria-label={`Đơn vị ${r.item.productCode}`} value={r.unit ?? ''} onChange={(e) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, unit: e.target.value || undefined } : x)))}>
+                    <option value="">{r.item.uom || 'Đơn vị gốc'}</option>
+                    {r.item.units.map((u) => (
+                      <option key={u.unit} value={u.unit}>
+                        {u.unit} ({fmtQty(u.factor)} {r.item.uom || 'đơn vị'})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </td>
               <td className="num">
                 <div className="qty-step">
@@ -874,7 +905,7 @@ export function NewVehicleSale() {
                   </button>
                 </div>
               </td>
-              {!gift && <td className="num">{r.item.retailPrice ? fmtMoney(r.item.retailPrice) : <span className="error">chưa có giá</span>}</td>}
+              {!gift && <td className="num">{r.item.retailPrice ? fmtMoney(grossOf(r.item.retailPrice, factorOf(r) ?? '1').toString()) : <span className="error">chưa có giá</span>}</td>}
               {!gift && (
                 <td className="num" style={{ width: 120 }}>
                   <MoneyInput label={`Giảm ${r.item.productCode}`} value={r.discount} disabled={!can('pos.edit_discount')} title={can('pos.edit_discount') ? '' : 'Vai trò của bạn không được giảm giá'} onChange={(v) => set((rs) => rs.map((x) => (x.item.id === r.item.id ? { ...x, discount: v } : x)))} />

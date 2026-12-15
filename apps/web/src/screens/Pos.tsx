@@ -33,6 +33,9 @@ export interface CatalogItem {
   onHand?: string;
   /** W42: vai trò không được xem số tồn: máy chủ chỉ báo còn / hết hàng. */
   inStock?: boolean;
+  /** W51: đơn vị gốc và đơn vị quy đổi (hộp, thùng…). */
+  uom?: string | null;
+  units?: { unit: string; factor: string; barcode: string | null }[];
 }
 interface Line {
   item: CatalogItem;

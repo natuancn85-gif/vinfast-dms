@@ -5,6 +5,7 @@ import { Decimal, money, moneyFromDb, moneyToDb, type CreateItem, type ItemKind,
 import { DomainError } from '../../../common/domain-error.js';
 import { audit } from '../../platform/index.js';
 import { hasBranchPermission } from '../../approvals/index.js';
+import { unitsOf } from './units.service.js';
 import { dropPct, pickPrice, priceDropRef, priceDropRefWide, PRICE_DROP_OWNER_PCT, trackingOf, type PriceRow } from './catalog-rules.js';
 
 type Q = Db | Tx;
@@ -80,10 +81,13 @@ export interface ItemView {
   active: boolean;
   /** Giá bán lẻ hiện tại ở chi nhánh đang chọn (chuỗi đồng), trống = chưa có giá. */
   retailPrice: string | null;
+  /** W51: đơn vị quy đổi (hộp, thùng…). */
+  units: { unit: string; factor: string; barcode: string | null }[];
 }
 
 async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: string, now: Date, bookId?: string): Promise<ItemView[]> {
   const prices = await pricesAt(q, rows.map((r) => r.id), { branchId, at: now, bookId });
+  const units = await unitsOf(q, rows.map((r) => r.id));
   return rows.map((r) => ({
     id: r.id,
     groupName: r.groupName,
@@ -101,6 +105,7 @@ async function withPrices(q: Q, rows: (typeof items.$inferSelect)[], branchId: s
     source: r.source,
     active: r.active,
     retailPrice: moneyToDb(prices.get(r.id)),
+    units: units.get(r.id) ?? [],
   }));
 }
 

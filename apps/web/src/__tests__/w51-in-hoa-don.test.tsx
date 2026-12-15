@@ -55,3 +55,13 @@ describe('W51: in hóa đơn', () => {
     expect(screen.getByText('ĐÃ HỦY')).toBeTruthy();
   });
 });
+
+describe('W51: đơn vị quy đổi trên giỏ hàng', async () => {
+  const { baseQtyOf } = await import('../screens/VehicleSales');
+  it('số lượng gốc = số lượng × số quy đổi, không làm tròn', () => {
+    expect(baseQtyOf('2', '12')).toBe('24');
+    expect(baseQtyOf('1.5', '12')).toBe('18');
+    expect(baseQtyOf('3', undefined)).toBe('3');
+    expect(baseQtyOf('0.5', '2.5')).toBe('1.25');
+  });
+});

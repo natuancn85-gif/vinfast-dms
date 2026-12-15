@@ -198,6 +198,9 @@ export const retailSaleLines = pgTable(
     cost: money('cost').notNull(),
     /** Số lượng khách đã trả lại (phiếu TH). */
     returnedQty: numeric('returned_qty', { precision: 18, scale: 3 }).notNull().default('0'),
+    /** W51: bán theo đơn vị quy đổi (hộp, thùng…): tên đơn vị và số lượng theo đơn vị đó. `qty` luôn là đơn vị gốc. */
+    unit: text('unit'),
+    unitQty: numeric('unit_qty', { precision: 18, scale: 3 }),
   },
   (t) => [index('retail_sale_lines_sale_idx').on(t.saleId)],
 );

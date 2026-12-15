@@ -125,7 +125,19 @@ export async function printInvoice(db: Db, p: { branchId: string; kind: PrintKin
     const [s] = await db.select().from(retailSales).where(and(eq(retailSales.id, p.id), eq(retailSales.branchId, p.branchId)));
     if (!s || (p.mineOnly && s.createdBy !== p.mineOnly && s.sellerId !== p.mineOnly)) throw notFound();
     const ls = await db.select().from(retailSaleLines).where(eq(retailSaleLines.saleId, s.id));
-    const lines: PrintLine[] = ls.map((l) => ({ code: l.productCode, name: l.name, qty: D(l.qty).toString(), unitPrice: s0(D(l.listPrice)), discount: s0(D(l.discount)), amount: s0(D(l.amount)), vatRate: l.vatRate }));
+    // W51: dòng bán theo hộp / thùng in theo đơn vị đó (số lượng và đơn giá theo đơn vị quy đổi; thành tiền không đổi).
+    const lines: PrintLine[] = ls.map((l) => {
+      const f = l.unit && l.unitQty && !D(l.unitQty).isZero() ? D(l.qty).div(l.unitQty) : null;
+      return {
+        code: l.productCode,
+        name: f ? `${l.name} (${l.unit})` : l.name,
+        qty: f ? D(l.unitQty).toString() : D(l.qty).toString(),
+        unitPrice: s0(f ? D(l.listPrice).mul(f) : D(l.listPrice)),
+        discount: s0(D(l.discount)),
+        amount: s0(D(l.amount)),
+        vatRate: l.vatRate,
+      };
+    });
     const [doc] = s.docId ? await db.execute<{ doc_no: string }>(sqlDocNo(s.docId)).then((r) => r.rows) : [];
     const paid = await paysOf(db, s.id);
     return {

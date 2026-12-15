@@ -263,15 +263,22 @@ export const priceBookDto = z.object({
   validTo: ymdStr.nullable().optional(),
   branchIds: z.array(z.string().uuid()).max(50).optional(),
   note: z.string().trim().max(300).nullable().optional(),
+  /** W51: nhóm khách tự dùng bảng giá này khi bán. */
+  customerGroups: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   copyPct: z.number().min(-90).max(500).optional(),
 });
 export const priceBookPricesDto = z.object({
   lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), price: z.union([moneyStr9, z.literal(''), z.null()]) })).min(1).max(2000),
 });
+/** W51: đơn vị quy đổi của mã hàng. */
+export const itemUnitsDto = z.object({
+  units: z.array(z.object({ unit: z.string().trim().min(1).max(20), factor: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số quy đổi là số, tối đa 3 chữ số lẻ'), barcode: z.string().trim().max(60).nullable().optional() })).max(10),
+});
 export const createSaleDto = z.object({
   warehouseId: z.string().uuid(),
   customerId: z.string().uuid().optional(),
-  lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9, discount: moneyStr9.optional() })).min(1).max(200),
+  /** W51: `unit` = bán theo đơn vị quy đổi (hộp, thùng…); trống = đơn vị gốc. */
+  lines: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr9, discount: moneyStr9.optional(), unit: z.string().trim().max(20).optional() })).min(1).max(200),
   payments: z.array(payLineDto).max(5).default([]),
   invoiceRequested: z.boolean().optional(),
   approvalId,
