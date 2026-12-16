@@ -327,7 +327,7 @@ function checkEffectiveFrom(iso: string | undefined, now: Date) {
 /** Giá chung mọi chi nhánh (W10): người đặt phải có quyền đặt giá ở mọi chi nhánh của công ty. */
 async function assertCompanyPrice(tx: Q, companyId: string, userId: string | null) {
   if (!userId) return;
-  const all = await tx.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId));
+  const all = await tx.select({ id: branches.id, name: branches.name }).from(branches).where(and(eq(branches.companyId, companyId), eq(branches.active, true)));
   const missing = [];
   for (const b of all) if (!(await hasBranchPermission(tx, userId, b.id, 'pricebook.update'))) missing.push(b.name);
   if (missing.length) throw new DomainError('PRICE_COMPANY_FORBIDDEN', `Bạn không có quyền đặt giá ở ${missing.join(', ')}: chọn "chỉ chi nhánh này" hoặc nhờ chủ đại lý đặt giá chung.`, 403);

@@ -56,6 +56,7 @@ const Staff = lazyScreen(() => import('./screens/Staff'), 'Staff');
 const StaffRoles = lazyScreen(() => import('./screens/Staff'), 'StaffRoles');
 const BookLock = lazyScreen(() => import('./screens/Settings'), 'BookLock');
 const History = lazyScreen(() => import('./screens/Settings'), 'History');
+const Branches = lazyScreen(() => import('./screens/Branches'), 'Branches');
 const CommissionReport = lazyScreen(() => import('./screens/Commissions'), 'CommissionReport');
 const Commissions = lazyScreen(() => import('./screens/Commissions'), 'Commissions');
 const Agent = lazyScreen(() => import('./screens/Agent'), 'Agent');
@@ -88,6 +89,7 @@ export const ROUTES: {
   { pattern: '/staff/log', perm: 'audit.view', render: () => <History /> },
   { pattern: '/settings/history', perm: 'audit.view', render: () => <History /> },
   { pattern: '/settings/book-lock', perm: 'book_lock.view', render: () => <BookLock /> },
+  { pattern: '/settings/branches', perm: 'branch.update', render: () => <Branches /> },
   { pattern: '/commissions', perm: 'commission.view', render: () => <Commissions /> },
   { pattern: '/commissions/report', perm: 'report.commission', render: () => <CommissionReport /> },
   { pattern: '/customers/:id', perm: 'customer.view', render: (p) => <Customers openId={p.id} /> },

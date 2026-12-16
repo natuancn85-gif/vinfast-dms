@@ -137,7 +137,7 @@ export const PERMISSIONS = {
   'user.view': 'Người dùng: xem danh sách, vai trò, thiết bị',
   'user.create': 'Người dùng: tạo mới, thêm vai trò',
   'user.update': 'Người dùng: sửa, phân quyền, khóa, đặt mật khẩu tạm, sửa vai trò',
-  'branch.update': 'Chi nhánh, kho: thêm, sửa',
+  'branch.update': 'Chi nhánh, kho: thêm, sửa, ngừng hoạt động chi nhánh',
   'opening.manage': 'Chuyển từ KiotViet (đầu kỳ)',
   'book_lock.view': 'Khóa sổ: xem',
   'book_lock.update': 'Khóa sổ: đặt, bỏ khóa sổ',

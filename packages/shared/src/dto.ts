@@ -625,6 +625,15 @@ export const staffScopeDto = z.object({
 });
 export type StaffScopeIn = z.infer<typeof staffScopeDto>;
 export const sessionRevokeDto = z.object({ sessionId: z.string().uuid().optional() });
+/** W51 (anh dặn): tạo / sửa chi nhánh trong app (trước chỉ tạo bằng lệnh cua-hang khi cài). Mã đại lý giống lệnh cua-hang. */
+export const branchDto = z.object({
+  dealerCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4,12}$/, 'Mã đại lý DMS 4–12 chữ, số (VD N64703)'),
+  name: z.string().trim().min(2, 'Tên chi nhánh ít nhất 2 ký tự').max(120),
+  hasWorkshop: z.boolean(),
+  cashHandoverMethod: z.enum(['cash', 'bank']).optional(),
+});
+export type BranchIn = z.infer<typeof branchDto>;
+export const branchActiveDto = z.object({ active: z.boolean() });
 export const bookLockDto = z.object({ lockedUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), reason: z.string().trim().max(300).optional() });
 
 // ---------------------------------------------------------------- W39 nhà cung cấp, loại thu chi (theo cấu trúc KiotViet)

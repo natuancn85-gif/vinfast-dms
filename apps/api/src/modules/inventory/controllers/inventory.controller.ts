@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { branches, type Db } from '@vin/db';
 import { BRANCH_MEMBER, cancelStockDocDto, createWarehouseDto, countEntryDto, createCountDto, createTransferDto, decideCountDto, hasPermission, stockIssueDto } from '@vin/shared';
@@ -112,7 +112,7 @@ export class InventoryController {
   @Can('product.view', 'stock.view')
   async partsStock(@Req() req: Req) {
     const companyId = await companyOf(this.db, req.branchId);
-    const list = await this.db.select({ branchId: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId)).orderBy(branches.name);
+    const list = await this.db.select({ branchId: branches.id, name: branches.name }).from(branches).where(and(eq(branches.companyId, companyId), eq(branches.active, true))).orderBy(branches.name);
     return { branches: list, items: await partsStockAll(this.db, companyId) };
   }
 

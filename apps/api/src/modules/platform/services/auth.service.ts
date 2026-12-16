@@ -346,7 +346,7 @@ export class AuthService {
     const rows = await this.db
       .select({ branchId: branches.id, dealerCode: branches.dmsDealerCode, name: branches.name, perms: branchPermissions })
       .from(userBranchRoles)
-      .innerJoin(branches, eq(branches.id, userBranchRoles.branchId))
+      .innerJoin(branches, and(eq(branches.id, userBranchRoles.branchId), eq(branches.active, true)))
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
       .where(eq(userBranchRoles.userId, userId));
     const m = new Map<string, { branchId: string; dealerCode: string; name: string; permissions: string[] }>();
@@ -363,6 +363,8 @@ export class AuthService {
       .select({ perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+      // W51: chi nhánh đã ngừng hoạt động thì không ai làm việc ở đó được.
+      .innerJoin(branches, and(eq(branches.id, userBranchRoles.branchId), eq(branches.active, true)))
       .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
     return rows.some((r) => hasPermission(r.perms, permission));
   }
@@ -373,6 +375,8 @@ export class AuthService {
       .select({ perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+      // W51: chi nhánh đã ngừng hoạt động thì không ai làm việc ở đó được.
+      .innerJoin(branches, and(eq(branches.id, userBranchRoles.branchId), eq(branches.active, true)))
       .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
     return [...new Set(rows.flatMap((r) => r.perms))];
   }
@@ -383,6 +387,8 @@ export class AuthService {
       .select({ perms: branchPermissions })
       .from(userBranchRoles)
       .innerJoin(roles, eq(roles.id, userBranchRoles.roleId))
+      // W51: chi nhánh đã ngừng hoạt động thì không ai làm việc ở đó được.
+      .innerJoin(branches, and(eq(branches.id, userBranchRoles.branchId), eq(branches.active, true)))
       .where(and(eq(userBranchRoles.userId, userId), eq(userBranchRoles.branchId, branchId)));
     return rows.some((r) => perms.some((p) => hasPermission(r.perms, p)));
   }

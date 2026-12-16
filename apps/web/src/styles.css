@@ -261,6 +261,10 @@ a.glist-row:hover .glist-title { color: var(--accent); }
 .glist-sub { color: var(--text-2); font-size: var(--fs-caption); }
 .glist-value { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .glist-chev { color: var(--text-3); flex: none; }
+/* W51: dòng danh sách bấm được (nút, không phải link): bỏ nền, viền nút mặc định. */
+button.glist-row { width: 100%; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
+button.glist-row:hover .glist-title { color: var(--accent); }
+.glist-row.is-off { opacity: 0.6; }
 
 /* ───────── 5. Nút ───────── */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); min-height: 44px; padding: 0 var(--s-4); border: 0; border-radius: var(--r-pill); font: inherit; font-weight: var(--fw-semibold); cursor: pointer; white-space: nowrap; text-decoration: none; transition: background-color 150ms var(--ease), opacity 150ms var(--ease); }

@@ -43,6 +43,8 @@ export const branches = pgTable('branches', {
   dmsAlertsFrom: ts('dms_alerts_from'),
   /** W40: tiền mặt cuối ca nộp kế toán vào 'cash' (quỹ tiền mặt) hay 'bank' (nộp ngân hàng). */
   cashHandoverMethod: text('cash_handover_method').notNull().default('cash'),
+  /** W51 (anh dặn: tạo / ngừng chi nhánh trong app): false = ngừng hoạt động, không ai chọn được để làm việc; dữ liệu cũ giữ nguyên. */
+  active: boolean('active').notNull().default(true),
   createdAt: created(),
 });
 

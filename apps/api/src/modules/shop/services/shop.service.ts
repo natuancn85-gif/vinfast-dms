@@ -35,7 +35,7 @@ const UNKNOWN_SOURCES = new Set(['unknown', '?', '']);
 // ---------------------------------------------------------------- công khai
 
 export async function publicBranches(q: Q) {
-  return q.select({ id: branches.id, name: branches.name }).from(branches).orderBy(asc(branches.name));
+  return q.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.active, true)).orderBy(asc(branches.name));
 }
 
 /** Xe đăng web ở chi nhánh: giá bán lẻ hiện hành, còn xe (chưa ghép đơn) hay đặt trước. */
@@ -77,7 +77,7 @@ export async function submitLead(db: Db, p: { dto: { branchId: string; kind: 'co
   const ph = phoneDigits(p.dto.phone);
   // W40 (Gemini vòng 16): nhận cả số máy bàn 11 số (02x...), như khách hàng ở quầy.
   if (!ph || !/^(0\d{9}|02\d{9})$/.test(ph)) throw new DomainError('SHOP_PHONE_INVALID', 'Số điện thoại chưa đúng (di động 10 số hoặc máy bàn 11 số, bắt đầu bằng 0).');
-  const [b] = await db.select({ id: branches.id }).from(branches).where(eq(branches.id, p.dto.branchId));
+  const [b] = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.id, p.dto.branchId), eq(branches.active, true)));
   if (!b) throw new DomainError('BRANCH_UNKNOWN', 'Không tìm thấy cửa hàng.', 404);
   const sourceHash = createHash('sha256').update(`lead:${p.source}`).digest('hex').slice(0, 32);
   return db.transaction(async (tx) => {

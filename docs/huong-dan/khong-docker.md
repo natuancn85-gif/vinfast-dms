@@ -34,7 +34,7 @@ Làm bằng **tài khoản quản trị máy** (tài khoản đã cài Homebrew)
    **Nạp lại dữ liệu từ máy cũ**: sau bước này sửa `AUTH_SECRET`, `DATA_KEY` trong `.env` cho đúng bằng máy cũ, rồi phục hồi bản sao lưu (mục 4).
 5. Cloudflare Tunnel: trỏ tên miền con vào `http://127.0.0.1:8080` (mẫu nhiều tên miền con: `deploy/khong-docker/cloudflared/config.example.yml`). Web công ty tĩnh: `deploy/web-cong-ty/cai-dat.sh` (127.0.0.1:8090).
 6. Tạo công ty, chi nhánh, tài khoản (người dùng tự gõ mật khẩu tạm), thêm `sudo -u vindms -H` phía trước nếu app có người dùng riêng:
-   `deploy/khong-docker/chay-lenh.sh cua-hang <MST> "<Tên công ty>" "N64703:Hòa Bình:co-xuong"` và `deploy/khong-docker/chay-lenh.sh nguoi-dung`.
+   `deploy/khong-docker/chay-lenh.sh cua-hang <MST> "<Tên công ty>" "N64703:Hòa Bình:co-xuong"` và `deploy/khong-docker/chay-lenh.sh nguoi-dung`. Chi nhánh thêm sau thì tạo trong app: Cài đặt → Chi nhánh (W51).
 7. Đặt lịch: `deploy/scripts/dat-lich.sh` (mục 3).
 
 Máy: đặt múi giờ Việt Nam, tắt ngủ, bật "khởi động lại sau mất điện". FileVault bật thì sau mất điện máy chờ gõ mật khẩu, dịch vụ chưa chạy. Các bước tối 15/12: [cai-mac-mini-toi-nay.md](cai-mac-mini-toi-nay.md). Dùng chung tài khoản của anh thì dịch vụ chỉ chạy khi tài khoản đó đăng nhập: bật tự đăng nhập. App có người dùng riêng thì dịch vụ bật ngay khi máy khởi động.
