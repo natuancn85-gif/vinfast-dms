@@ -39,6 +39,7 @@ import { Login } from './screens/Login';
 import { InstallApp } from './components/InstallApp';
 import { MobileNav } from './components/MobileNav';
 import { startTableLabels } from './lib/table-labels';
+import { useStickyTop } from './components/StickyKit';
 import { NotAllowed, NotFound, Placeholder } from './screens/Placeholder';
 import { Products } from './screens/Products';
 import { Pricing, VfPrograms } from './screens/Pricing';
@@ -384,6 +385,8 @@ export function App() {
   useEffect(() => {
     if (!isTaskPath(path)) setHomePath(path);
   }, [path]);
+  // W52: ô thêm hàng, tiêu đề bảng dính ngay dưới thanh trên (đo chiều cao thanh trên).
+  useStickyTop(!s.loading && !!s.user && !!s.branch && !s.mustChangePassword && !s.mustSetupTotp && !s.offerPin);
   if (s.loading) return <p className="center muted">{vi.common.loading}</p>;
   if (!s.user) return <Login />;
   if (s.mustChangePassword) return <ChangePassword forced />;

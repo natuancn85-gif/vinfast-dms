@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CancelDoc } from '../components/CancelDoc';
 import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
+import { DocBar } from '../components/StickyKit';
 import { Button, Empty, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, ApiError, newKey } from '../lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
@@ -86,8 +87,9 @@ const TABS: [Tab, string][] = [
 
 /** Phần trên của phiếu nhập: quay lại, tiêu đề, loại phiếu, ô tìm/quét. */
 function Head({ tab, setTab, children }: { tab: Tab; setTab: (t: Tab) => void; children?: React.ReactNode }) {
+  // W52: ô tìm / quét / thêm hàng dính trên cùng khi kéo danh sách dài xuống.
   return (
-    <>
+    <DocBar>
       <div className="row">
         {/* W49: điện thoại đã có nút X + tiêu đề ở trên: ẩn bản trùng (m-dup). */}
         <Link to="/receiving" aria-label="Quay lại danh sách" className="m-dup">
@@ -103,7 +105,7 @@ function Head({ tab, setTab, children }: { tab: Tab; setTab: (t: Tab) => void; c
         </div>
       </div>
       {children}
-    </>
+    </DocBar>
   );
 }
 
@@ -262,7 +264,7 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         </Head>
         {adding && <NewItem kinds={['vehicle']} onCancel={() => setAdding(false)} onSaved={(it) => (setAdding(false), pick({ ...(it as ProductRow), onHand: '0', byWarehouse: {} } as ProductRow))} />}
         {err && <Notice tone="warn">{err}</Notice>}
-        <div className="inv-table">
+        <div className="inv-table doc-lines">
           <table className="table">
             <thead>
               <tr>
@@ -456,7 +458,7 @@ function Parts({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         {dos.loading && !dos.data && <Loading />}
         {dos.data && !todo.length && <Empty>Không có DO phụ tùng nào đang chờ nhận. Thả file Đơn giao hàng ở "Việc DMS hôm nay" để cập nhật.</Empty>}
         {d && (
-          <div className="inv-table">
+          <div className="inv-table doc-lines">
             <table className="table">
               <thead>
                 <tr>
@@ -608,7 +610,7 @@ function Manual({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         </Head>
         {addingItem && <NewItem onCancel={() => setAddingItem(false)} onSaved={(it) => (setAddingItem(false), add({ ...(it as ProductRow), onHand: '0', byWarehouse: {}, lastCost: null } as ProductRow))} />}
         <ErrorBox error={err} />
-        <div className="inv-table">
+        <div className="inv-table doc-lines">
           <table className="table">
             <thead>
               <tr>

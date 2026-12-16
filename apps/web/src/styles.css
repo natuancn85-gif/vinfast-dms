@@ -376,7 +376,7 @@ tr.row-warn td { background: var(--warning-soft); }
 .inv-layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: var(--s-4); align-items: start; }
 .inv-layout > div { min-width: 0; }
 @media (max-width: 1000px) { .inv-layout { grid-template-columns: minmax(0, 1fr); } .inv-layout > aside { order: 2; } }
-.inv-filter { display: flex; flex-direction: column; gap: var(--s-5); position: sticky; top: 128px; padding: var(--s-4); }
+.inv-filter { display: flex; flex-direction: column; gap: var(--s-5); position: sticky; top: calc(var(--top-h, 116px) + var(--s-3)); padding: var(--s-4); }
 .inv-filter h3 { margin: 0 0 var(--s-2); font-size: var(--fs-caption); font-weight: var(--fw-regular); color: var(--text-2); }
 .fg-head { display: flex; justify-content: space-between; align-items: center; }
 .radio-list { display: flex; flex-direction: column; gap: var(--s-1); }
@@ -484,7 +484,7 @@ a.kpi:hover { text-decoration: none; }
 .sale-grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--s-4); align-items: start; }
 .sale-main { display: flex; flex-direction: column; gap: var(--s-3); }
 .sale-main .card h2 { margin: 0 0 var(--s-3); }
-.sale-pay { position: sticky; top: 120px; display: flex; flex-direction: column; gap: var(--s-3); max-height: calc(100vh - 136px); overflow-y: auto; }
+.sale-pay { position: sticky; top: calc(var(--top-h, 116px) + var(--s-1)); display: flex; flex-direction: column; gap: var(--s-3); max-height: calc(100vh - var(--top-h, 116px) - var(--s-5)); overflow-y: auto; }
 @media (max-width: 1100px) { .sale-grid { grid-template-columns: minmax(0, 1fr); } .sale-pay { position: static; max-height: none; } }
 .car-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
 @media (max-width: 760px) { .car-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -497,7 +497,10 @@ a.kpi:hover { text-decoration: none; }
 .search-drop li { padding: 0; }
 .search-drop li.muted { padding: var(--s-2) var(--s-3); }
 .search-drop button { width: 100%; display: grid; grid-template-columns: 1fr auto auto; grid-template-areas: 'name qty price' 'code qty price'; gap: 0 var(--s-4); align-items: center; text-align: left; min-height: 44px; padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r-small); background: none; cursor: pointer; font: inherit; color: var(--text); }
-.search-drop button:hover { background: var(--fill-2); }
+.search-drop button:hover, .search-drop li.sd-on > button { background: var(--fill-2); }
+/* W52: ô chọn có gõ tìm (SuggestPick), dòng "+ Thêm mới" cuối gợi ý. */
+.suggest-pick { flex: 1; min-width: 0; }
+.search-drop .sd-extra { color: var(--accent); font-weight: var(--fw-semibold); }
 .sd-name { grid-area: name; }
 .sd-code { grid-area: code; font-size: var(--fs-caption); color: var(--text-2); }
 .sd-qty { grid-area: qty; font-size: var(--fs-caption); color: var(--positive); }
@@ -563,7 +566,7 @@ a.kpi:hover { text-decoration: none; }
 /* ───────── 13. Kho: chuyển hàng, nhập hàng, chi tiết hàng ───────── */
 .tf-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--s-4); align-items: start; }
 @media (max-width: 1100px) { .tf-grid { grid-template-columns: minmax(0, 1fr); } }
-.tf-side { position: sticky; top: 120px; }
+.tf-side { position: sticky; top: calc(var(--top-h, 116px) + var(--s-1)); }
 .tf-dl { display: grid; grid-template-columns: auto 1fr; gap: var(--s-2) var(--s-3); margin: 0; }
 .tf-dl dt { color: var(--text-2); font-weight: var(--fw-regular); }
 .tf-dl dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
@@ -979,5 +982,41 @@ label:has(> input[type='radio']:checked), label:has(> input[type='checkbox']:che
   .receipt, .receipt * { visibility: visible; }
   .receipt { position: absolute; left: 0; top: 0; box-shadow: none; padding: 0; }
   .no-print { display: none !important; }
+}
+/* ───────── W52 (anh dặn 16/12): kéo xuống không mất ô thêm hàng, tiêu đề cột ─────────
+   --top-h: chiều cao thanh trên (đo trong App.tsx); --doc-bar-h: chiều cao ô thêm hàng (DocBar tự đo, ghi lên khung cha).
+   Phiếu nhiều dòng (tf-grid): cả khung phiếu đứng yên vừa màn hình, ô thêm hàng ở trên, bảng dòng hàng (.doc-lines) cuộn bên trong,
+   tiêu đề cột đứng yên. Phiếu trong màn bán / lệnh xưởng (.doc-page-lines): ô tìm dính dưới thanh trên, tiêu đề cột dính ngay dưới ô tìm.
+   Danh sách: cột phải (ô tìm, bảng, chuyển trang) đứng yên vừa màn hình, bảng cuộn bên trong, tiêu đề cột đứng yên. */
+.doc-bar { position: sticky; top: var(--top-h, 116px); z-index: 25; display: flex; flex-direction: column; gap: var(--s-3); margin: calc(-1 * var(--s-5)) calc(-1 * var(--s-5)) 0; padding: var(--s-5) var(--s-5) var(--s-3); border-radius: var(--r-card) var(--r-card) 0 0; background: var(--card); }
+.doc-bar > h2 { margin: 0; }
+.doc-bar--plain { margin: 0 calc(-1 * var(--page-x)); padding: var(--s-2) var(--page-x) var(--s-3); border-radius: 0; background: var(--bg); }
+/* Bảng có overflow: hidden (để bo góc) thì tiêu đề cột không dính được: đổi sang clip (vẫn bo góc). */
+.doc-lines > table, .doc-page-lines > table, .inv-layout .inv-table > table { overflow: clip; }
+.doc-lines > table > thead th, .doc-page-lines > table > thead th, .inv-layout .inv-table > table > thead th { position: sticky; top: 0; z-index: 2; background: var(--head-fill, var(--card)); }
+.doc-page-lines > table > thead th { top: calc(var(--top-h, 116px) + var(--doc-bar-h, 0px)); }
+.doc-lines { max-height: max(300px, calc(100vh - var(--top-h, 116px) - var(--doc-bar-h, 120px) - var(--s-6))); overflow: auto; }
+.inv-layout .inv-table { max-height: max(320px, calc(100vh - var(--top-h, 116px) - 140px)); overflow: auto; }
+@media (min-width: 1101px) {
+  .tf-grid > .card:has(> .doc-lines) { position: sticky; top: calc(var(--top-h, 116px) + var(--s-1)); max-height: calc(100vh - var(--top-h, 116px) - var(--s-5)); }
+  .tf-grid > .card:has(> .doc-lines) > * { flex: none; }
+  .tf-grid > .card:has(> .doc-lines) > .doc-lines { flex: 0 1 auto; min-height: 160px; max-height: none; }
+}
+@media (min-width: 1001px) {
+  .inv-layout > div:has(> .inv-table) { position: sticky; top: calc(var(--top-h, 116px) + var(--s-3)); display: flex; flex-direction: column; max-height: calc(100vh - var(--top-h, 116px) - var(--s-5)); }
+  .inv-layout > div:has(> .inv-table) > * { flex: none; }
+  .inv-layout > div:has(> .inv-table) > .inv-table { flex: 0 1 auto; min-height: 200px; max-height: none; }
+}
+@media (max-width: 760px) {
+  /* Điện thoại: cả trang một khung cuộn, tiêu đề trang dính trên cùng: ô thêm hàng dính ngay dưới; bảng không cuộn riêng. */
+  .doc-bar { top: var(--page-head-h, 0px); margin: calc(-1 * var(--s-4)) calc(-1 * var(--s-4)) 0; padding: var(--s-4) var(--s-4) var(--s-3); }
+  .doc-bar--plain { margin: 0 calc(-1 * var(--page-x)); padding: var(--s-2) var(--page-x) var(--s-3); }
+  .doc-page-lines > table > thead th { top: calc(var(--page-head-h, 0px) + var(--doc-bar-h, 0px)); }
+  .sale-main .doc-bar > h2 { font-size: 16px; }
+  .doc-lines, .inv-layout .inv-table { max-height: none; overflow-y: visible; }
+}
+@media print {
+  .doc-bar, .tf-grid > .card, .inv-layout > div, .doc-lines > table > thead th, .doc-page-lines > table > thead th, .inv-layout .inv-table > table > thead th { position: static; }
+  .doc-lines, .inv-layout .inv-table, .tf-grid > .card, .inv-layout > div { max-height: none; overflow: visible; }
 }
 .totp-qr { width: 220px; height: 220px; background: #fff; padding: var(--s-2); }

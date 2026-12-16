@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { Queued } from '../components/QueueResult';
 import { ScanInput } from '../components/ScanInput';
+import { DocBar } from '../components/StickyKit';
 import { Button, DataTable, Empty, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtQty } from '../lib/format';
@@ -343,8 +344,9 @@ export function CountSession({ id }: { id: string }) {
       </p>
       {editable && c.kind === 'vehicle_scan' && (
         <>
+          <DocBar className="doc-bar--plain">
           <ScanInput mode="vin" label="Quét số khung" onScan={onVehicle} autoFocus />
-          <p>
+          <p style={{ margin: 0 }}>
             {c.blind ? (
               <>
                 Đã quét <strong>{seen.length}</strong> xe <span className="small muted">(kiểm mù: không hiện số trên sổ)</span>
@@ -355,6 +357,7 @@ export function CountSession({ id }: { id: string }) {
               </>
             )}
           </p>
+          </DocBar>
           <ul className="scan-list">
             {vehicles
               .filter((l) => l.expected !== '0')
@@ -377,6 +380,7 @@ export function CountSession({ id }: { id: string }) {
       )}
       {editable && c.kind === 'cycle' && (
         <>
+          <DocBar className="doc-bar--plain">
           {c.locationIds.length > 0 && (
             <div className="chips">
               {c.locationIds.map((lid) => (
@@ -387,6 +391,7 @@ export function CountSession({ id }: { id: string }) {
             </div>
           )}
           <ScanInput mode="code" label="Quét mã phụ tùng (mỗi lần quét +1)" onScan={onPart} autoFocus />
+          </DocBar>
           {partKeys.length ? (
             <ul className="scan-list">
               {partKeys.map((k) => {

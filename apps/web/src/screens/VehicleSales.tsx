@@ -11,6 +11,8 @@ import { useWarehouses } from '../lib/warehouses';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
+import { DocBar } from '../components/StickyKit';
+import { useSuggestKeys } from '../components/Suggest';
 import { CarColor, colorOf } from '../components/CarColor';
 import { Button, DataTable, ErrorBox, Field, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
@@ -334,17 +336,19 @@ export function StockSearch({ label, placeholder, kinds, gift, onHand, onlyInSto
       clearTimeout(t);
     };
   }, [q, open, kinds, gift, onHand, onlyInStock, bookId]);
+  const choose = (x: CatalogItem) => (onPick(x), setQ(''), setOpen(false));
+  const keys = useSuggestKeys(found, open && !disabled, choose, () => setOpen(false));
   return (
     <div className="search-box">
-      <Input aria-label={label} placeholder={placeholder} value={q} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />
+      <Input aria-label={label} placeholder={placeholder} value={q} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} onKeyDown={keys.onKeyDown} />
       {open && !disabled && (
         <ul className="search-drop" role="listbox">
           {found.length === 0 && <li className="muted small">{err ? err.message : q ? 'Không thấy mã nào' : onlyInStock ? 'Kho không còn hàng' : 'Chưa có hàng trong danh mục'}</li>}
-          {found.map((x) => {
+          {found.map((x, i) => {
             const n = x.onHand === undefined && x.inStock !== undefined ? Number(x.inStock) : Number(x.onHand ?? '0');
             return (
-              <li key={x.id}>
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onPick(x), setQ(''), setOpen(false))}>
+              <li key={x.id} {...keys.itemProps(i)}>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(x)}>
                   <span className="sd-name">{x.name}</span>
                   <span className="sd-code">
                     {x.productCode}
@@ -425,6 +429,8 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
     clearQr();
     void fromQr(pendingQr);
   }, [pendingQr]);
+  const pickCust = (c: Customer) => (setCust(c), setQ(''), setOpen(false));
+  const custKeys = useSuggestKeys(found, open && q.trim().length >= 2, pickCust, () => setOpen(false));
   if (cust)
     return (
       <div className="stack">
@@ -455,13 +461,13 @@ export function CustomerBox({ cust, setCust, draft, setDraft, adding, setAdding,
       {!adding && (
         <div className="row">
           <div className="search-box" style={{ flex: 1, minWidth: 220 }}>
-            <Input aria-label="Tìm khách" placeholder="Tìm khách cũ: tên, số điện thoại, CCCD" value={q} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />
+            <Input aria-label="Tìm khách" placeholder="Tìm khách cũ: tên, số điện thoại, CCCD" value={q} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} onKeyDown={custKeys.onKeyDown} />
             {open && q.trim().length >= 2 && (
               <ul className="search-drop">
                 {found.length === 0 && <li className="muted small">Không thấy khách: bấm "+ Thêm khách mới"</li>}
-                {found.map((c) => (
-                  <li key={c.id}>
-                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (setCust(c), setQ(''), setOpen(false))}>
+                {found.map((c, i) => (
+                  <li key={c.id} {...custKeys.itemProps(i)}>
+                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pickCust(c)}>
                       <span className="sd-name">{c.name}</span>
                       <span className="sd-code">
                         {c.phone ?? ''}
@@ -1121,22 +1127,24 @@ export function NewVehicleSale() {
           )}
 
           <section className="card stack">
-            <h2>{car ? 'Hàng bán kèm' : 'Hàng bán'}</h2>
-            {!!books.data?.some((b) => b.usable) && (
-              <label className="row small">
-                Bảng giá
-                <select aria-label="Bảng giá" value={bookId} disabled={!can('pos.edit_price')} title={can('pos.edit_price') ? '' : 'Vai trò của bạn không được đổi bảng giá'} onChange={(e) => void pickBook(e.target.value)}>
-                  <option value="">Bảng giá chung</option>
-                  {books.data.filter((b) => b.usable).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <StockSearch label="Tìm hàng bán" placeholder="Tìm phụ tùng, phụ kiện, mũ, áo mưa…" kinds="part,accessory,external" onHand="sale" bookId={bookId || undefined} onPick={addTo(setExtras)} />
-            {rowsEditor(extras, setExtras, false)}
+            <DocBar>
+              <h2>{car ? 'Hàng bán kèm' : 'Hàng bán'}</h2>
+              {!!books.data?.some((b) => b.usable) && (
+                <label className="row small">
+                  Bảng giá
+                  <select aria-label="Bảng giá" value={bookId} disabled={!can('pos.edit_price')} title={can('pos.edit_price') ? '' : 'Vai trò của bạn không được đổi bảng giá'} onChange={(e) => void pickBook(e.target.value)}>
+                    <option value="">Bảng giá chung</option>
+                    {books.data.filter((b) => b.usable).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <StockSearch label="Tìm hàng bán" placeholder="Tìm phụ tùng, phụ kiện, mũ, áo mưa…" kinds="part,accessory,external" onHand="sale" bookId={bookId || undefined} onPick={addTo(setExtras)} />
+            </DocBar>
+            <div className="doc-page-lines">{rowsEditor(extras, setExtras, false)}</div>
           </section>
 
           {!partsOnly && (

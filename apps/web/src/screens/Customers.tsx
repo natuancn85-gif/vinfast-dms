@@ -4,7 +4,7 @@
  */
 import { scrollToTop } from '../lib/scroll';
 import { useEffect, useState } from 'react';
-import { CustomerForm, OwnerPick, customerBody, emptyForm, type Customer } from '../components/CustomerPicker';
+import { AREAS, CustomerForm, OwnerPick, customerBody, emptyForm, type Customer } from '../components/CustomerPicker';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDate, fmtMoney } from '../lib/format';
@@ -306,7 +306,13 @@ export function Customers({ openId }: { openId?: string } = {}) {
           </div>
           <div>
             <h3>Khu vực</h3>
-            <Input aria-label="Lọc khu vực" placeholder="Gõ khu vực" value={area} onChange={(e) => setArea(e.target.value)} />
+            {/* W52: gõ là gợi ý khu vực (danh sách có sẵn + khu vực của khách đang có). */}
+            <Input aria-label="Lọc khu vực" list="loc-khu-vuc" placeholder="Gõ khu vực" value={area} onChange={(e) => setArea(e.target.value)} />
+            <datalist id="loc-khu-vuc">
+              {[...new Set([...AREAS, ...(list.data ?? []).map((x) => x.area ?? '').filter(Boolean)])].slice(0, 60).map((x) => (
+                <option key={x} value={x} />
+              ))}
+            </datalist>
           </div>
           <div>
             <h3>Ngày tạo</h3>

@@ -9,6 +9,8 @@ import { AskApproval } from '../components/AskApproval';
 import { createCustomerOnce, emptyForm, type Customer, type CustomerDraft } from '../components/CustomerPicker';
 import { MoneyInput, missingRef, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
 import { ScanInput } from '../components/ScanInput';
+import { DocBar } from '../components/StickyKit';
+import { useSuggestKeys } from '../components/Suggest';
 import { setLeaveGuard } from '../lib/task-mode';
 import { Fold, PayHead, PayItem, PickBar, useCheckoutStep } from '../components/CheckoutSteps';
 import { UserRound } from 'lucide-react';
@@ -70,15 +72,17 @@ function LaborSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
       clearTimeout(t);
     };
   }, [q, open]);
+  const choose = (x: CatalogItem) => (onPick(x), setQ(''), setOpen(false));
+  const keys = useSuggestKeys(found, open, choose, () => setOpen(false));
   return (
     <div className="search-box">
-      <Input aria-label="Tìm công việc" placeholder="Tìm công việc: thay dầu, bảo dưỡng, kiểm tra điện…" value={q} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />
+      <Input aria-label="Tìm công việc" placeholder="Tìm công việc: thay dầu, bảo dưỡng, kiểm tra điện…" value={q} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} onKeyDown={keys.onKeyDown} />
       {open && (
         <ul className="search-drop" role="listbox">
           {found.length === 0 && <li className="muted small">{q ? 'Không thấy công việc nào' : 'Chưa có công việc trong danh mục'}</li>}
-          {found.map((x) => (
-            <li key={x.id}>
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onPick(x), setQ(''), setOpen(false))}>
+          {found.map((x, i) => (
+            <li key={x.id} {...keys.itemProps(i)}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(x)}>
                 <span className="sd-name">{x.name}</span>
                 <span className="sd-code">{x.productCode}</span>
                 <span className="sd-price">{x.retailPrice ? fmtMoney(x.retailPrice) : 'gõ giá'}</span>
@@ -301,12 +305,15 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
           </Fold>
 
           <section className="card stack">
-            <h2>Phụ tùng, công việc</h2>
-            <div className="car-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-              <StockSearch label="Tìm phụ tùng" placeholder="Tìm phụ tùng trong Kho phụ tùng: mã, tên" kinds="part,accessory,battery" onHand="main" onPick={add('part')} />
-              <LaborSearch onPick={add('labor')} />
-            </div>
+            <DocBar>
+              <h2>Phụ tùng, công việc</h2>
+              <div className="car-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                <StockSearch label="Tìm phụ tùng" placeholder="Tìm phụ tùng trong Kho phụ tùng: mã, tên" kinds="part,accessory,battery" onHand="main" onPick={add('part')} />
+                <LaborSearch onPick={add('labor')} />
+              </div>
+            </DocBar>
             {lines.length > 0 && (
+              <div className="doc-page-lines">
               <table className="table">
                 <thead>
                   <tr>
@@ -361,6 +368,7 @@ export function WorkshopDesk({ initialKind }: { initialKind?: Kind } = {}) {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
             <p className="small muted">Phụ tùng xuất từ Kho phụ tùng của chi nhánh khi bấm lưu. {kind === 'warranty' ? 'Bảo hành: dòng "Bảo hành" khách không trả, VinFast trả (làm claim ở mục Claim VinFast).' : ''}</p>
           </section>
