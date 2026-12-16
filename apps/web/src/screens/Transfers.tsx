@@ -13,6 +13,7 @@ import { DocInput, DocLinks } from '../components/Docs';
 import { Queued } from '../components/QueueResult';
 import { ItemSearch, specOf } from '../components/ItemSearch';
 import { ScanInput } from '../components/ScanInput';
+import { DocBar } from '../components/StickyKit';
 import { Button, ErrorBox, Input, Loading, Notice, Page, Select, Textarea } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
@@ -672,12 +673,15 @@ export function TransferEditor({ id }: { id?: string }) {
     <Page title="Chuyển chi nhánh">
       <div className="tf-grid">
         <div className="card stack">
-          <div className="row">
-            <Link to="/transfers">←</Link>
-            <strong>Chuyển chi nhánh</strong>
-            <ItemSearch label="Tìm hàng chuyển" placeholder={`Tìm hàng trong ${fromW?.name ?? 'kho'}: mã, tên, mã vạch, nhóm, loại xe, màu, vị trí…`} warehouseId={fromWh || undefined} inStock disabled={!fromWh} onPick={add} />
-          </div>
-          {kind === 'showroom' && <ScanInput mode="code" continuous label="Quét / gõ số khung xe chuyển" onScan={addSerial} />}
+          <DocBar>
+            <div className="row">
+              <Link to="/transfers">←</Link>
+              <strong>Chuyển chi nhánh</strong>
+              <ItemSearch label="Tìm hàng chuyển" placeholder={`Tìm hàng trong ${fromW?.name ?? 'kho'}: mã, tên, mã vạch, nhóm, loại xe, màu, vị trí…`} warehouseId={fromWh || undefined} inStock disabled={!fromWh} onPick={add} />
+            </div>
+            {kind === 'showroom' && <ScanInput mode="code" continuous label="Quét / gõ số khung xe chuyển" onScan={addSerial} />}
+          </DocBar>
+          <div className="inv-table doc-lines">
           <table className="table">
             <thead>
               <tr>
@@ -741,6 +745,7 @@ export function TransferEditor({ id }: { id?: string }) {
               })}
             </tbody>
           </table>
+          </div>
           {over.length > 0 && <Notice tone="warn">Chuyển nhiều hơn tồn: {over.map((l) => l.productCode).join(', ')}.</Notice>}
           <p className="small muted">Thông tin hàng (tên, ĐVT, vị trí, thông số) dùng chung mọi chi nhánh. Phiếu chỉ trừ số lượng ở chi nhánh chuyển và cộng ở chi nhánh nhận khi bên nhận bấm nhận.</p>
         </div>

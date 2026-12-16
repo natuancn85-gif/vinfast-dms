@@ -5,6 +5,7 @@ import { KvCol, KvGrid, KvRow, KvSection, Modal } from './Modal';
 import { api } from '../lib/api';
 import { fmtMoney } from '../lib/format';
 import { useApi } from '../lib/use-api';
+import { SuggestPick } from './Suggest';
 
 export interface Supplier {
   id: string;
@@ -138,24 +139,16 @@ export function SupplierPick({ value, onChange, allowNew }: { value: string; onC
   const list = (r.data ?? []).filter((s) => s.active || s.id === value);
   return (
     <span className="kv-inline">
-      <select
-        className="input"
-        aria-label="Chọn nhà cung cấp"
+      {/* W52 (anh dặn): gõ mã, tên, SĐT, MST là gợi ý ngay (thay ô chọn thả xuống dài). */}
+      <SuggestPick
+        label="Chọn nhà cung cấp"
+        placeholder="Gõ tên, mã, SĐT nhà cung cấp…"
+        loading={r.loading}
         value={value}
-        onChange={(e) => {
-          if (e.target.value === '+') return setAdding(true);
-          onChange(e.target.value, list.find((s) => s.id === e.target.value) ?? null);
-        }}
-      >
-        <option value="">{r.loading ? 'Đang tải…' : 'Chọn nhà cung cấp'}</option>
-        {list.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.code} · {s.name}
-            {Number(s.debt) > 0 ? ` · nợ ${fmtMoney(s.debt)}` : ''}
-          </option>
-        ))}
-        {allowNew && <option value="+">+ Thêm nhà cung cấp mới…</option>}
-      </select>
+        options={list.map((s) => ({ value: s.id, label: s.name, sub: [s.code, s.phone, Number(s.debt) > 0 ? `nợ ${fmtMoney(s.debt)}` : ''].filter(Boolean).join(' · '), keywords: [s.taxCode, s.companyName, s.groupName].filter(Boolean).join(' ') }))}
+        onChange={(id) => onChange(id, list.find((s) => s.id === id) ?? null)}
+        extra={allowNew ? { label: '+ Thêm nhà cung cấp mới…', onPick: () => setAdding(true) } : undefined}
+      />
       {adding && (
         <SupplierForm
           sup={null}

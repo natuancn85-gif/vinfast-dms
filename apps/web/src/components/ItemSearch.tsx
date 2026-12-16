@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { fmtMoney, fmtQty } from '../lib/format';
 import type { ProductRow } from '../screens/Products';
+import { useSuggestKeys } from './Suggest';
 import { Input } from './ui';
 
 /** Thông số ngắn của mã hàng: nhóm · loại xe · màu · thương hiệu. */
@@ -59,15 +60,18 @@ export function ItemSearch({
       clearTimeout(t);
     };
   }, [q, open, warehouseId, anyItem, inStock, kinds, disabled]);
+  const choose = (p: ProductRow) => (onPick(p), setQ(''), setOpen(false));
+  // W52: ↑ ↓ chọn dòng gợi ý, Enter lấy, Esc đóng.
+  const keys = useSuggestKeys(found, open && !disabled, choose, () => setOpen(false));
   return (
     <div className="search-box" style={{ flex: 1 }}>
-      <Input aria-label={label} placeholder={placeholder} value={q} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} />
+      <Input aria-label={label} placeholder={placeholder} value={q} disabled={disabled} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => (setQ(e.target.value), setOpen(true))} onKeyDown={keys.onKeyDown} />
       {open && !disabled && (
         <ul className="search-drop item-drop" role="listbox">
           {found.length === 0 && <li className="muted small">{err ?? (q ? 'Không thấy hàng nào khớp' : inStock ? 'Kho không còn hàng' : 'Chưa có hàng')}</li>}
-          {found.map((p) => (
-            <li key={p.id}>
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onPick(p), setQ(''), setOpen(false))}>
+          {found.map((p, i) => (
+            <li key={p.id} {...keys.itemProps(i)}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(p)}>
                 <span className="sd-name">{p.name}</span>
                 <span className="sd-code">
                   {p.productCode}

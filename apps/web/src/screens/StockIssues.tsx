@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { DocInput, DocLinks } from '../components/Docs';
 import { ScanInput } from '../components/ScanInput';
+import { DocBar } from '../components/StickyKit';
 import { Button, ErrorBox, Input, Loading, Notice, Page } from '../components/ui';
 import { api } from '../lib/api';
 import { fmtDateTime, fmtMoney, fmtQty } from '../lib/format';
@@ -218,25 +219,28 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
       {kind === 'scrap' && <Notice>Xuất hủy làm hàng mất khỏi kho (hỏng, vỡ, mất). Chỉ quản lý, chủ cửa hàng lưu được. Nhớ chụp ảnh hàng hỏng tải lên làm chứng từ.</Notice>}
       <div className="tf-grid">
         <div className="card stack">
-          <div className="row">
-            <Link to={PATH[kind]} aria-label="Quay lại danh sách">
-              ←
-            </Link>
-            <strong>{TITLE[kind]}</strong>
-            <ItemSearch
-              label="Tìm hàng xuất"
-              placeholder="Tìm hàng còn trong kho: mã, tên, mã vạch, nhóm, loại xe, vị trí…"
-              warehouseId={wh}
-              inStock
-              disabled={!wh}
-              onPick={(it) => {
-                setErr(null);
-                if (it.tracking === 'serial') return setErr(new Error(`${it.productCode} theo số khung / serial: quét số ở ô bên dưới.`));
-                setLines((ls) => (ls.some((l) => 'productCode' in l && l.productCode === it.productCode) ? ls : [...ls, { productCode: it.productCode, name: it.name, uom: it.uom, spec: specOf(it), location: it.location ?? null, qty: '1', max: it.onHand }]));
-              }}
-            />
-          </div>
-          <ScanInput mode="code" continuous={false} label="Hoặc quét / gõ số khung, serial pin" onScan={(s) => setLines((ls) => (ls.some((l) => 'serial' in l && l.serial === s) ? ls : [...ls, { serial: s }]))} />
+          <DocBar>
+            <div className="row">
+              <Link to={PATH[kind]} aria-label="Quay lại danh sách">
+                ←
+              </Link>
+              <strong>{TITLE[kind]}</strong>
+              <ItemSearch
+                label="Tìm hàng xuất"
+                placeholder="Tìm hàng còn trong kho: mã, tên, mã vạch, nhóm, loại xe, vị trí…"
+                warehouseId={wh}
+                inStock
+                disabled={!wh}
+                onPick={(it) => {
+                  setErr(null);
+                  if (it.tracking === 'serial') return setErr(new Error(`${it.productCode} theo số khung / serial: quét số ở ô bên dưới.`));
+                  setLines((ls) => (ls.some((l) => 'productCode' in l && l.productCode === it.productCode) ? ls : [...ls, { productCode: it.productCode, name: it.name, uom: it.uom, spec: specOf(it), location: it.location ?? null, qty: '1', max: it.onHand }]));
+                }}
+              />
+            </div>
+            <ScanInput mode="code" continuous={false} label="Hoặc quét / gõ số khung, serial pin" onScan={(s) => setLines((ls) => (ls.some((l) => 'serial' in l && l.serial === s) ? ls : [...ls, { serial: s }]))} />
+          </DocBar>
+          <div className="inv-table doc-lines">
           <table className="table issue-lines">
             <thead>
               <tr>
@@ -285,6 +289,7 @@ export function StockIssueNew({ kind }: { kind: Kind }) {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
         <aside className="card stack tf-side">
           <div className="small muted">{branch?.name}</div>

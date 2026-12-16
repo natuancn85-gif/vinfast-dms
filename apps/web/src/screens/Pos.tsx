@@ -3,7 +3,7 @@
  * Giá lấy từ bảng giá hiện hành (máy chủ tính lại khi chốt, màn hình chỉ xem trước).
  */
 import { X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CustomerPicker, type Customer } from '../components/CustomerPicker';
 import { AskApproval } from '../components/AskApproval';
 import { missingRef, MoneyInput, PaymentsInput, sumMoney, type PayRow } from '../components/Payments';
@@ -132,6 +132,17 @@ function ItemSearch({ onPick }: { onPick: (it: CatalogItem) => void }) {
       setErr(e as Error);
     }
   };
+  // W52 (anh dặn): gõ là gợi ý hàng ngay, không cần bấm Tìm.
+  useEffect(() => {
+    const t = q.trim();
+    if (!t) return setList(null);
+    let live = true;
+    const h = setTimeout(() => void api<CatalogItem[]>('/catalog/items', { query: { q: t } }).then((r) => live && (setList(r), setErr(null)), (e: Error) => live && setErr(e)), 250);
+    return () => {
+      live = false;
+      clearTimeout(h);
+    };
+  }, [q]);
   return (
     <div className="stack">
       <div className="row">

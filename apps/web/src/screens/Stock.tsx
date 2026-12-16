@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { CheckList, FilterGroup, ListLayout, SearchBar, TimeFilter, inTime, matchText, timeDefault, usePager } from '../components/ListKit';
 import { ItemSearch, specOf } from '../components/ItemSearch';
 import { ScanInput } from '../components/ScanInput';
+import { DocBar } from '../components/StickyKit';
 import { Link, navigate } from '../lib/router';
 import { Button, DataTable, ErrorBox, Input, Loading, Notice, Page, Select } from '../components/ui';
 import { api, download } from '../lib/api';
@@ -337,18 +338,20 @@ export function PurchasingNew() {
     <Page title="Đặt phụ tùng">
       <div className="tf-grid">
         <div className="card stack">
-          <div className="row">
-            <Link to="/purchasing" aria-label="Quay lại danh sách">
-              ←
-            </Link>
-            <strong>Đặt phụ tùng</strong>
-            <ItemSearch label="Tìm hàng đặt" placeholder="Tìm theo mã, tên, mã vạch, nhóm, loại xe, màu, vị trí…" kinds="part,accessory,battery" onPick={add} />
-            <Button kind="secondary" disabled={!s.data?.length} onClick={fromSuggest}>
-              Lấy gợi ý DMS{s.data?.length ? ` (${s.data.filter((g) => g.qty > 0).length})` : ''}
-            </Button>
-          </div>
+          <DocBar>
+            <div className="row">
+              <Link to="/purchasing" aria-label="Quay lại danh sách">
+                ←
+              </Link>
+              <strong>Đặt phụ tùng</strong>
+              <ItemSearch label="Tìm hàng đặt" placeholder="Tìm theo mã, tên, mã vạch, nhóm, loại xe, màu, vị trí…" kinds="part,accessory,battery" onPick={add} />
+              <Button kind="secondary" disabled={!s.data?.length} onClick={fromSuggest}>
+                Lấy gợi ý DMS{s.data?.length ? ` (${s.data.filter((g) => g.qty > 0).length})` : ''}
+              </Button>
+            </div>
+          </DocBar>
           <ErrorBox error={s.error} />
-          <div className="inv-table">
+          <div className="inv-table doc-lines">
             <table className="table">
               <thead>
                 <tr>

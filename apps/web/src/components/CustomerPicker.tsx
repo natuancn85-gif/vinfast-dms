@@ -49,7 +49,7 @@ export const emptyForm = (p: Partial<Form> = {}): Form => ({ name: '', phone: ''
 const formOf = (c: Customer): Form => emptyForm(Object.fromEntries((['name', 'phone', ...EXTRA_KEYS] as FormKey[]).map((k) => [k, (c as unknown as Record<string, string | null>)[k] ?? ''])));
 /** Nguồn khách: gợi ý chọn nhanh, gõ khác cũng được. */
 /** W29: khu vực gợi ý (gõ khác cũng được). */
-const AREAS = ['TP Hòa Bình', 'Kim Bôi', 'Lương Sơn', 'Cao Phong', 'Tân Lạc', 'Lạc Sơn', 'Lạc Thủy', 'Yên Thủy', 'Đà Bắc', 'Mai Châu'];
+export const AREAS = ['TP Hòa Bình', 'Kim Bôi', 'Lương Sơn', 'Cao Phong', 'Tân Lạc', 'Lạc Sơn', 'Lạc Thủy', 'Yên Thủy', 'Đà Bắc', 'Mai Châu'];
 const SOURCES = ['Khách đi ngang', 'Người quen giới thiệu', 'Facebook', 'Zalo', 'TikTok', 'Web cửa hàng', 'Khách cũ'];
 
 /**
@@ -162,6 +162,17 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
   const [warn, setWarn] = useState<string | null>(null);
   const [err, setErr] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
+  // W52 (anh dặn): gõ từ 2 ký tự là gợi ý khách ngay, không cần bấm Tìm.
+  useEffect(() => {
+    const t = q.trim();
+    if (value || t.length < 2) return;
+    let live = true;
+    const h = setTimeout(() => void api<Customer[]>('/customers', { query: { q: t } }).then((r) => live && setFound(r), () => undefined), 300);
+    return () => {
+      live = false;
+      clearTimeout(h);
+    };
+  }, [q, value]);
 
   const saveEdit = async () => {
     if (!value || !edit) return;
@@ -259,7 +270,7 @@ export function CustomerPicker({ value, onChange, requireIdCard, requirePhone, s
     <div className="card stack">
       {!searchOnly && <ScanInput mode="raw" continuous={false} label="Quét QR trên CCCD gắn chip" onScan={scanned} />}
       <div className="row">
-        <Input placeholder="Hoặc tìm: SĐT, tên, số CCCD" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), void search())} style={{ flex: 1 }} />
+        <Input aria-label="Tìm khách" placeholder="Hoặc tìm: SĐT, tên, số CCCD (gõ là gợi ý)" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), void search())} style={{ flex: 1 }} />
         <Button kind="secondary" onClick={search} disabled={q.trim().length < 2}>
           Tìm
         </Button>
