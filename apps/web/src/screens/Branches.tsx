@@ -59,7 +59,7 @@ export function Branches() {
           <ul className="glist" aria-label="Danh sách chi nhánh">
             {rows.map((b) => (
               <li key={b.id}>
-                <button type="button" className={`glist-row${b.active ? '' : ' is-off'}`} onClick={() => setEdit(b)} aria-label={`Sửa chi nhánh ${b.name}`}>
+                <button type="button" className={`glist-row${b.active ? '' : ' is-off'}`} onClick={() => setEdit(b)}>
                   <span className="glist-icon" aria-hidden>
                     {b.hasWorkshop ? <Wrench size={18} strokeWidth={1.75} /> : <Building2 size={18} strokeWidth={1.75} />}
                   </span>

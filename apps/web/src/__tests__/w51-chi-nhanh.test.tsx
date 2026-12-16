@@ -57,10 +57,10 @@ describe('W51 chi nhánh', () => {
     const calls = fakeApi();
     render(<Branches />);
     await wait();
-    fireEvent.click(screen.getByRole('button', { name: 'Sửa chi nhánh Hòa Bình (giả)' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Hòa Bình \(giả\)/ }));
     expect((screen.getByRole('button', { name: 'Ngừng hoạt động' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ qua' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sửa chi nhánh Kim Bôi (giả)' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Kim Bôi \(giả\)/ }));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Ngừng hoạt động' })));
     await wait();
     expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ url: expect.stringContaining('/settings/branches/b2/active'), body: { active: false } });
