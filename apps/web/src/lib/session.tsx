@@ -40,6 +40,8 @@ interface Session {
   selectBranch: (id: string) => void;
   /** W21: máy chủ trả token mới khi đổi mật khẩu (token cũ hết hiệu lực). */
   passwordChanged: (token?: string) => void;
+  /** W51: tải lại danh sách chi nhánh (sau khi thêm, ngừng, mở lại chi nhánh ở Cài đặt → Chi nhánh). */
+  reloadBranches: () => Promise<void>;
 }
 
 const Ctx = createContext<Session | null>(null);
@@ -147,6 +149,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       passwordChanged: (token?: string) => {
         if (token) store.token = token;
         setMustChange(false);
+      },
+      reloadBranches: async () => {
+        const me = await api<{ branches: BranchAccess[] }>('/auth/me');
+        setBranches(me.branches);
       },
     };
   }, [loading, user, branches, branchId, mustChange, mustTotp, offerPin, logout, loadMe]);

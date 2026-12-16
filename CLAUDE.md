@@ -112,6 +112,7 @@ Menu ngang (thanh xanh) lấy từ `menu.ts`; mỗi đường dẫn khai ở `RO
 | | Bảng hoa hồng `/commissions`, Doanh số `/commissions/report` | Commissions.tsx | `/commissions` (commissions) |
 | Cài đặt (W41–W43) | Quản lý người dùng `/staff` (mỗi chi nhánh một vai trò + quyền riêng W43, phạm vi dữ liệu, khung giờ, thiết bị), Vai trò `/staff/roles` (cây quyền: thẻ chức năng × Xem/Tạo/Sửa/Hủy/Khác, sao chép) | Staff.tsx (`RoleGrid`, `ScopeBox`, `Devices`, `RoleEditor`, `PermTicks`) | `/staff/users/:id/scope`, `/staff/users/:id/sessions` (platform) |
 | | Lịch sử thao tác `/settings/history`, Khóa sổ `/settings/book-lock` | Settings.tsx (`History`, `BookLock`) | `/settings/history`, `/settings/book-lock` (platform) |
+| | Chi nhánh `/settings/branches` (W51: thêm, sửa, ngừng hoạt động) | Branches.tsx (`BranchForm`) | `/settings/branches` (platform) |
 | Quản lý | Trợ lý `/agent` | Agent.tsx | `/agent` (agent) |
 | | Chuyển từ KiotViet `/opening` | Opening.tsx | `/opening` (opening) |
 | Khác | Trang đầu `/`, Đăng nhập, Đổi mật khẩu, Chọn chi nhánh, Hàng đợi `/queue` | Home, Login, ChangePassword, BranchPicker, Queue | `/auth` (platform) |

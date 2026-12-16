@@ -1,0 +1,1 @@
+ALTER TABLE "branches" ADD COLUMN "active" boolean DEFAULT true NOT NULL;

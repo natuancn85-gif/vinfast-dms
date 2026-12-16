@@ -8,6 +8,7 @@ import { observabilityMiddleware } from '../../common/observability.js';
 import { IdempotencyLockInterceptor } from '../../common/idempotency-lock.interceptor.js';
 import { DB } from '../../db.provider.js';
 import { AuthController } from './controllers/auth.controller.js';
+import { BranchesController } from './controllers/branches.controller.js';
 import { HealthController } from './controllers/health.controller.js';
 import { SettingsController } from './controllers/settings.controller.js';
 import { StaffController } from './controllers/staff.controller.js';
@@ -20,7 +21,7 @@ import { housekeeping } from './services/housekeeping.js';
 /** Nền tảng: đăng nhập, phân quyền theo chi nhánh, lỗi `{ code, message }`. */
 @Global()
 @Module({
-  controllers: [AuthController, HealthController, StaffController, SettingsController],
+  controllers: [AuthController, HealthController, StaffController, SettingsController, BranchesController],
   providers: [
     { provide: AUTH_SECRET, useFactory: authSecret },
     { provide: AuthService, inject: [DB, AUTH_SECRET], useFactory: (db: Db, s: string) => new AuthService(db, s) },

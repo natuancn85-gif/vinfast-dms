@@ -129,6 +129,8 @@ export const MENU: MenuGroup[] = [
       { path: '/staff', label: 'Quản lý người dùng', perm: 'user.view', ready: true },
       { path: '/staff/roles', label: 'Vai trò, phân quyền', perm: 'user.view', ready: true },
       { path: '/settings/history', label: 'Lịch sử thao tác', perm: 'audit.view', ready: true },
+      // W51 (anh dặn): thêm, sửa, ngừng chi nhánh trong app.
+      { path: '/settings/branches', label: 'Chi nhánh', perm: 'branch.update', ready: true },
       { path: '/settings/book-lock', label: 'Khóa sổ', perm: 'book_lock.view', ready: true },
     ],
   },

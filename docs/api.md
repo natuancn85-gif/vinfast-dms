@@ -3,7 +3,7 @@
 Sinh bằng `pnpm --filter @vin/api tai-lieu-api` từ mã controller. Mọi yêu cầu cần đăng nhập (Bearer) và `X-Branch-Id`, trừ dòng "công khai".
 Lệnh tạo chứng từ gửi kèm `Idempotency-Key`. Lỗi trả `{ code, message }` (câu tiếng Việt). Kiểu dữ liệu gửi lên: zod trong `packages/shared/src/dto.ts`.
 
-Tổng: 285 đường dẫn.
+Tổng: 289 đường dẫn.
 
 | Phương thức | Đường dẫn | Quyền | Dữ liệu gửi lên | Ghi chú | File |
 | --- | --- | --- | --- | --- | --- |
@@ -165,6 +165,10 @@ Tổng: 285 đường dẫn.
 | POST | `/api/v1/auth/logout` | chỉ cần đăng nhập |  | POST /api/v1/auth/logout — W41: phiên này hết hiệu lực, ghi Lịch sử thao tác. | platform/controllers/auth.controller.ts |
 | GET | `/api/v1/auth/me` | chỉ cần đăng nhập |  | GET /api/v1/auth/me — người dùng và chi nhánh, quyền. | platform/controllers/auth.controller.ts |
 | POST | `/api/v1/auth/change-password` | chỉ cần đăng nhập |  | POST /api/v1/auth/change-password | platform/controllers/auth.controller.ts |
+| GET | `/api/v1/settings/branches` | 'branch.update' |  | GET /api/v1/settings/branches — mọi chi nhánh của công ty, kể cả đã ngừng. | platform/controllers/branches.controller.ts |
+| POST | `/api/v1/settings/branches` | 'branch.update' | branchDto | POST /api/v1/settings/branches { dealerCode, name, hasWorkshop, cashHandoverMethod? } | platform/controllers/branches.controller.ts |
+| PUT | `/api/v1/settings/branches/:id` | 'branch.update' | branchDto | PUT /api/v1/settings/branches/:id { dealerCode, name, hasWorkshop, cashHandoverMethod? } | platform/controllers/branches.controller.ts |
+| PUT | `/api/v1/settings/branches/:id/active` | 'branch.update' | branchActiveDto | PUT /api/v1/settings/branches/:id/active { active } — ngừng hoạt động / mở lại. | platform/controllers/branches.controller.ts |
 | GET | `/api/v1/health/live` | công khai |  | GET /api/v1/health/live — W51 vòng 7 (6.10): tiến trình còn chạy (không chạm CSDL). Docker dùng để biết có cần khởi động lại. | platform/controllers/health.controller.ts |
 | GET | `/api/v1/health/ready` | công khai |  | GET /api/v1/health/ready — W51 vòng 7 (6.10): sẵn sàng nhận khách: CSDL trả lời, đủ migration của bản mã này, không đang tắt. Chưa sẵn sàng → 503 kèm lý do tiếng Việt. | platform/controllers/health.controller.ts |
 | GET | `/api/v1/health/stats` | công khai |  | GET /api/v1/health/stats — W51 vòng 7 (6.11): tỉ lệ lỗi 5xx, p95 trong 5 phút và câu báo vượt ngưỡng (theo-doi.sh đọc). Chỉ từ chính máy chủ. | platform/controllers/health.controller.ts |

@@ -154,7 +154,7 @@ export async function sellableVehicles(q: Q, branchId: string, productCode?: str
  */
 export async function sellableVehiclesAcross(q: Q, branchId: string, which: string) {
   const companyId = await companyOfBranch(q, branchId);
-  const list = await q.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.companyId, companyId)).orderBy(branches.name);
+  const list = await q.select({ id: branches.id, name: branches.name }).from(branches).where(and(eq(branches.companyId, companyId), eq(branches.active, true))).orderBy(branches.name);
   const pick = which === 'all' ? list : list.filter((b) => b.id === which);
   if (!pick.length) throw new DomainError('BRANCH_NOT_FOUND', 'Không có chi nhánh này trong cửa hàng.', 404);
   const out = [];
