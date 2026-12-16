@@ -55,7 +55,9 @@ interface PendingDo {
   lines: DoLineView[];
 }
 
-const STATUS: Record<ScannedVehicle['status'], string> = { on_do: 'Có trên DO', stub: 'Chưa có trên file DMS: nhận tạm', in_stock: 'Đã ở trong kho' };
+const STATUS: Record<ScannedVehicle['status'], string> = { on_do: 'Có trên DO', stub: 'Chưa có trên file DMS: nhập tay', in_stock: 'Đã ở trong kho' };
+/** W52: giá nhập dạng số đồng (bỏ phần lẻ của giá trên DO). */
+const costDigits = (x: string | null | undefined) => (x && Number(x) > 0 ? new Decimal(x).toFixed(0) : '');
 
 /** W26: xe nhập vào Kho xe, phụ tùng / pin / phụ kiện vào Kho phụ tùng; quà, hàng ngoài chọn kho (có Kho quà tặng). */
 export function WarehousePick({ value, onChange, prefer = 'main', verb = 'Nhập vào' }: { value: string; onChange: (v: string) => void; prefer?: 'main' | 'showroom' | 'gift'; verb?: string }) {
@@ -122,6 +124,8 @@ interface VehLine extends ScannedVehicle {
   warn?: string;
   /** Số khung không nhận được (sai, trùng, đã trong kho…). */
   bad?: boolean;
+  /** W52 (anh dặn 16/12/2026): giá nhập gõ tay (số đồng). Có giá trên DO thì điền sẵn, sửa được. Trống = nhận tạm. */
+  cost: string;
 }
 const lineKey = () => crypto.randomUUID();
 const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
@@ -159,17 +163,30 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
     const v = await lookup(vin);
     if (typeof v === 'string') return setErr(v);
     if (v.status === 'stub' && !v.productCode) return setErr(`${vin} chưa có trên file DMS. Tìm dòng xe ở ô trên, chọn, rồi gõ số khung vào dòng đó để nhận tạm.`);
-    setList((l) => [...l, { ...v, key: lineKey() }]);
+    setList((l) => [...l, { ...v, key: lineKey(), cost: costDigits(v.unitCost) || sameCost(l, v.productCode) }]);
   };
 
-  /** Chọn dòng xe: thêm một dòng chờ gõ số khung. */
+  /** W52: giá đã gõ ở một xe cùng dòng trên phiếu (để khỏi gõ lại từng xe). */
+  const sameCost = (l: VehLine[], code: string | null) => (code ? (l.find((x) => x.productCode === code && x.cost)?.cost ?? '') : '');
+
+  /** Chọn dòng xe: thêm một dòng chờ gõ số khung. Giá nhập điền sẵn: giá xe cùng dòng trên phiếu, không có thì giá nhập lần trước. */
   const pick = (p: ProductRow) => {
     setErr(null);
     setDone(null);
     const k = lineKey();
     focusKey.current = k;
-    setList((l) => [...l, { key: k, draft: true, vin: '', status: 'stub', dmsDoNo: null, productCode: p.productCode, productName: p.name, uom: p.uom, spec: specOf(p), unitCost: null, engineNo: null, batterySerials: [] }]);
+    setList((l) => [
+      ...l,
+      { key: k, draft: true, vin: '', status: 'stub', dmsDoNo: null, productCode: p.productCode, productName: p.name, uom: p.uom, spec: specOf(p), unitCost: null, engineNo: null, batterySerials: [], cost: sameCost(l, p.productCode) || costDigits(p.lastCost) },
+    ]);
   };
+
+  /** W52: gõ giá một xe → các xe cùng dòng chưa có giá điền theo. */
+  const setCost = (k: string, cost: string) =>
+    setList((l) => {
+      const me = l.find((x) => x.key === k);
+      return l.map((x) => (x.key === k ? { ...x, cost } : me?.productCode && x.productCode === me.productCode && !x.cost && cost ? { ...x, cost } : x));
+    });
 
   const set = (k: string, patch: Partial<VehLine>) => setList((l) => l.map((x) => (x.key === k ? { ...x, ...patch } : x)));
 
@@ -191,6 +208,8 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       // Xe chưa có trên DMS: giữ số máy, pin anh gõ tay.
       engineNo: v.engineNo ?? line.engineNo,
       batterySerials: v.batterySerials.length ? v.batterySerials : line.batterySerials,
+      // W52: giá đã gõ giữ nguyên; chưa gõ mà DO có giá thì điền giá DO.
+      cost: line.cost || costDigits(v.unitCost),
       draft: false,
       bad: false,
       warn: other ? `DMS ghi xe này là ${v.productCode}, đã đổi theo DMS.` : undefined,
@@ -207,7 +226,7 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         key,
         label: `Nhận ${ok.length} xe`,
         branchId: branch!.branchId,
-        body: { warehouseId: wh, vehicles: ok.map((v) => ({ vin: v.vin, engineNo: v.engineNo || undefined, batterySerial: v.batterySerials[0] || undefined, productCode: v.productCode ?? undefined })) },
+        body: { warehouseId: wh, vehicles: ok.map((v) => ({ vin: v.vin, engineNo: v.engineNo || undefined, batterySerial: v.batterySerials[0] || undefined, productCode: v.productCode ?? undefined, unitCost: v.cost || undefined })) },
       });
       if (r.queued) setQueued(true);
       else setDone(`Đã nhận ${ok.length} xe.`);
@@ -221,7 +240,9 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   };
   const ready = list.filter((v) => !v.draft && !v.bad && VIN_RE.test(v.vin));
   const pending = list.filter((v) => v.draft || v.bad || !VIN_RE.test(v.vin));
-  const total = ready.reduce((s, v) => s.plus(v.unitCost ?? 0), new Decimal(0));
+  const total = ready.reduce((s, v) => s.plus(v.cost || 0), new Decimal(0));
+  // Xe có trên DO mà ô giá trống (người không được xem giá nhập): máy chủ lấy giá trên DO.
+  const noCost = ready.filter((v) => !v.cost && v.status !== 'on_do').length;
   const dos = [...new Set(list.map((v) => v.dmsDoNo).filter(Boolean))];
 
   return (
@@ -236,7 +257,7 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
             <ScanInput mode="vin" label="Quét số khung" onScan={scan} />
           </div>
           <p className="small muted" style={{ margin: 0 }}>
-            Xe có trên file DMS: quét số khung là đủ. Xe mới chưa có trên DMS: tìm dòng xe, chọn, rồi gõ số khung, số máy, số pin của từng xe.
+            Tìm dòng xe, chọn, rồi gõ số khung, số máy, số pin và giá nhập của từng xe (gõ giá một xe, các xe cùng dòng tự điền theo). Xe có trên file DMS thì quét số khung là tự điền.
           </p>
         </Head>
         {adding && <NewItem kinds={['vehicle']} onCancel={() => setAdding(false)} onSaved={(it) => (setAdding(false), pick({ ...(it as ProductRow), onHand: '0', byWarehouse: {} } as ProductRow))} />}
@@ -308,11 +329,23 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
                       )}
                     </td>
                     <td>{v.dmsDoNo ?? ''}</td>
-                    <td className="num">{v.unitCost ? fmtMoney(v.unitCost) : ''}</td>
-                    <td className="small">{v.draft ? 'Chờ gõ số khung' : STATUS[v.status]}</td>
+                    <td className="num">
+                      <Input
+                        aria-label={`Giá nhập dòng ${i + 1}`}
+                        inputMode="numeric"
+                        placeholder="Giá nhập"
+                        value={v.cost}
+                        onChange={(e) => setCost(v.key, e.target.value.replace(/\D/g, ''))}
+                        onPaste={moneyPaste((x) => setCost(v.key, x))}
+                        style={{ width: 130, textAlign: 'right' }}
+                      />
+                      {v.cost && <div className="small muted">{fmtMoney(v.cost)}</div>}
+                      {v.unitCost && costDigits(v.unitCost) !== v.cost && <div className="small warn-text">DO: {fmtMoney(v.unitCost)}</div>}
+                    </td>
+                    <td className="small">{v.draft ? 'Chờ gõ số khung' : !v.cost && v.status !== 'on_do' ? 'Chưa có giá: nhận tạm' : STATUS[v.status]}</td>
                     <td className="nowrap">
                       {v.productCode && (
-                        <button type="button" className="link-btn" title="Thêm một xe cùng dòng" onClick={() => pick({ productCode: v.productCode!, name: v.productName ?? '', uom: v.uom ?? null, model: null, color: null } as ProductRow)}>
+                        <button type="button" className="link-btn" title="Thêm một xe cùng dòng" onClick={() => pick({ productCode: v.productCode!, name: v.productName ?? '', uom: v.uom ?? null, model: null, color: null, lastCost: v.cost || null } as ProductRow)}>
                           +1
                         </button>
                       )}
@@ -344,6 +377,7 @@ function Vehicles({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
           <dd>{fmtMoney(total.toFixed(0))}</dd>
         </dl>
         {pending.length > 0 && <Notice tone="warn">Còn {pending.length} dòng chưa có số khung đúng.</Notice>}
+        {noCost > 0 && <Notice tone="warn">{noCost} xe chưa có giá nhập: vẫn nhận vào kho (nhận tạm) nhưng chưa giao cho khách được tới khi gõ giá ở phiếu nhập.</Notice>}
         {done && <Notice tone="ok">{done}</Notice>}
         {queued && <Queued />}
         <div className="m-actbar">
@@ -680,7 +714,7 @@ interface ReceiptRow {
   value: string;
   cancelledAt?: string | null;
   cancelReason?: string | null;
-  lines: { productCode: string; name: string | null; uom?: string | null; spec?: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+  lines: { id?: string; productCode: string; name: string | null; uom?: string | null; spec?: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
 }
 const RKIND = [
   ['do_vehicle', 'Xe theo DO'],
@@ -688,6 +722,36 @@ const RKIND = [
   ['manual', 'Hàng ngoài'],
 ] as const;
 const RKIND_LABEL = Object.fromEntries(RKIND) as Record<ReceiptRow['kind'], string>;
+
+/** W52 (anh dặn 16/12/2026): xe "nhận tạm" gõ giá nhập ngay ở phiếu, không chờ file DO. */
+export function StubCost({ lineId, serial, onDone }: { lineId: string; serial: string; onDone: () => void }) {
+  const [v, setV] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // Một khóa cho mỗi giá gõ: bấm lại (rớt mạng) không ghi hai lần; đổi giá thì khóa mới.
+  const [key, setKey] = useState(newKey);
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/receiving/lines/${lineId}/cost`, { body: { unitCost: v }, idempotencyKey: key });
+      onDone();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+      <Input aria-label={`Giá nhập xe ${serial}`} inputMode="numeric" placeholder="Gõ giá nhập" value={v} onChange={(e) => (setV(e.target.value.replace(/\D/g, '')), setKey(newKey()))} onPaste={moneyPaste((x) => (setV(x), setKey(newKey())))} style={{ width: 120, textAlign: 'right' }} />
+      <Button kind="secondary" busy={busy} disabled={!/^[1-9]\d*$/.test(v)} onClick={save}>
+        Lưu giá
+      </Button>
+      {err && <div className="small warn-text">{err}</div>}
+    </div>
+  );
+}
 
 /** W31: danh sách phiếu nhập hàng như KiotViet: lọc loại, kho, thời gian, nhà cung cấp, người nhập; dòng tổng; nút "+ Nhập hàng". */
 export function Receiving() {
@@ -826,7 +890,7 @@ export function Receiving() {
                                 </td>
                                 <td className="num">{l.qtyExpected ? fmtQty(l.qtyExpected) : ''}</td>
                                 <td className="num">{fmtQty(l.qty)}</td>
-                                <td className="num">{fmtMoney(l.unitCost)}</td>
+                                <td className="num">{l.stub && l.id && !x.cancelledAt && can('receipt.create') ? <StubCost lineId={l.id} serial={l.serial ?? ''} onDone={r.reload} /> : fmtMoney(l.unitCost)}</td>
                                 <td className="num">{fmtMoney(l.value)}</td>
                               </tr>
                             ))}

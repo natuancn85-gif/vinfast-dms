@@ -53,7 +53,9 @@ export const ALERT_CATALOG: Record<string, AlertDef> = {
   DO_NOT_RECEIVED: A('receiving', 'yellow', ['warehouse'], 'DO VinFast đã giao, chưa nhận trên PM', 'Nhận hàng trên PM.'),
   DO_NOT_CONFIRMED_DMS: A('receiving', 'yellow', ['warehouse', 'dms_clerk'], 'Đã nhận trên PM, chưa xác nhận trên DMS', 'Xác nhận nhận hàng trên app DMS.'),
   RECEIPT_QTY_DIFF: A('receiving', 'red', ['warehouse', 'manager'], 'Nhận hàng lệch số lượng DO', 'Báo VinFast; kiểm lại thùng.'),
-  VEH_STUB_PENDING: A('receiving', 'yellow', ['warehouse', 'accountant'], 'Xe nhận tạm chưa có giá vốn', 'Thả file DO để bổ sung giá vốn.'),
+  VEH_STUB_PENDING: A('receiving', 'yellow', ['warehouse', 'accountant'], 'Xe nhận tạm chưa có giá vốn', 'Mở phiếu nhập, gõ giá nhập cho xe (hoặc thả file DO có giá).'),
+  // W52 (anh dặn 16/12/2026): giá nhập xe gõ tay; file DO về chỉ để đối chiếu, lệch thì báo.
+  VEH_COST_DIFF: A('receiving', 'red', ['warehouse', 'accountant', 'manager'], 'Giá nhập xe khác giá trên DO VinFast', 'Kiểm lại giá: gõ sai trên PM thì hủy phiếu nhập, nhập lại đúng giá; VinFast ghi sai thì báo VinFast.'),
   // Đặt phụ tùng
   PO_SHORT_CONFIRMED: A('purchasing', 'yellow', ['warehouse'], 'VinFast xác nhận thiếu so với đặt', 'Đặt bù hoặc báo khách chờ.'),
   PO_NOT_CONFIRMED: A('purchasing', 'yellow', ['warehouse'], 'Đơn đặt chưa được VinFast xác nhận', 'Kiểm đơn trên DMS.'),

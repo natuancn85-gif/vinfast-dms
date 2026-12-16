@@ -477,12 +477,13 @@ export async function deliverVehicleSale(
     const s = await lockSale(tx, p.branchId, p.saleId);
     if (s.status === 'delivered' && s.deliveryDocId === p.key) return { sale: s, duplicate: true };
     if (s.status !== 'vin_matched' || !s.vin) throw new DomainError('VEHICLE_SALE_NO_VIN', s.status === 'ordered' ? 'Chưa ghép số khung.' : 'Đơn đã giao hoặc đã hủy.');
-    // Xe nhận tạm (quét lúc mất mạng / chưa có trên đơn giao hàng DMS) chưa có giá vốn: không giao cho tới khi file DMS về (W10).
+    // Xe nhận tạm (quét lúc mất mạng / chưa có trên đơn giao hàng DMS) chưa có giá vốn: không giao cho tới khi có giá (W10).
+    // W52 (anh dặn 16/12/2026): không phải chờ file DMS, gõ giá nhập ở phiếu nhập là giao được.
     const [stub] = await tx
       .select({ id: receiptLines.id })
       .from(receiptLines)
       .where(and(eq(receiptLines.serial, s.vin), eq(receiptLines.stub, true), eq(receiptLines.voided, false), isNull(receiptLines.stubResolvedAt)));
-    if (stub) throw new DomainError('VIN_STUB_PENDING', `Xe ${s.vin} đang "nhận tạm": chưa có trên đơn giao hàng DMS (chưa có giá vốn). Thả file đơn giao hàng DMS rồi giao xe.`);
+    if (stub) throw new DomainError('VIN_STUB_PENDING', `Xe ${s.vin} đang "nhận tạm", chưa có giá nhập. Vào Mua hàng → Nhập hàng, mở phiếu nhập xe này, gõ giá nhập rồi giao xe.`);
     if (pendingApproval(s)) throw new DomainError('VEHICLE_SALE_NEEDS_APPROVAL', 'Ưu đãi vượt ngưỡng chưa được quản lý duyệt.', 403);
     const total = new Decimal(s.total);
     const paid = new Decimal(s.paid);

@@ -54,14 +54,18 @@ function moneyLines(total: Decimal, account: 'ap_vf' | 'ap_supplier', partner: s
 export async function syncReceivingAlerts(tx: Tx, branchId: string, now: Date) {
   const [b] = await tx.select().from(branches).where(eq(branches.id, branchId));
   const since = new Date(now.getTime() - 90 * 86_400_000);
-  const doLines = await tx.select().from(dmsDeliveryOrderLines).where(and(eq(dmsDeliveryOrderLines.branchId, branchId), or(isNull(dmsDeliveryOrderLines.pgiAt), gte(dmsDeliveryOrderLines.pgiAt, since))));
+  const doLines = await tx
+    .select()
+    .from(dmsDeliveryOrderLines)
+    .where(and(eq(dmsDeliveryOrderLines.branchId, branchId), or(isNull(dmsDeliveryOrderLines.pgiAt), gte(dmsDeliveryOrderLines.pgiAt, since))))
+    .orderBy(desc(dmsDeliveryOrderLines.updatedAt));
   const got = await tx
     .select({ l: receiptLines, at: receipts.createdAt })
     .from(receiptLines)
     .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
     .where(and(eq(receipts.branchId, branchId), eq(receiptLines.voided, false), or(gte(receipts.createdAt, since), and(eq(receiptLines.stub, true), isNull(receiptLines.stubResolvedAt)))));
   const alerts = receivingAlerts({
-    doLines: doLines.map((d) => ({ dmsDoNo: d.dmsDoNo, lineKey: d.lineKey, productCode: d.productCode, vin: d.vin, qtyDelivered: d.qtyDelivered, pgiAt: d.pgiAt, receivedAt: d.receivedAt })),
+    doLines: doLines.map((d) => ({ dmsDoNo: d.dmsDoNo, lineKey: d.lineKey, productCode: d.productCode, vin: d.vin, qtyDelivered: d.qtyDelivered, pgiAt: d.pgiAt, receivedAt: d.receivedAt, wholesalePrice: d.wholesalePrice, cancelled: isCancelledDo(d.dmsStatus) })),
     received: got.map(({ l, at }) => ({
       receiptId: l.receiptId,
       receiptAt: at,
@@ -73,6 +77,7 @@ export async function syncReceivingAlerts(tx: Tx, branchId: string, now: Date) {
       qtyReceived: new Decimal(l.qtyReceived),
       stub: l.stub,
       stubResolvedAt: l.stubResolvedAt,
+      unitCost: l.unitCost,
     })),
     alertsFrom: b!.dmsAlertsFrom,
     now,
@@ -117,6 +122,8 @@ export interface VehicleIn {
   batterySerial?: string;
   /** Xe chưa có trên file DMS: mã sản phẩm theo tem xe (để vào đúng mã). */
   productCode?: string;
+  /** W52: giá nhập gõ tay (đồng). Trống = lấy giá sỉ trên DO; không có cả hai thì "nhận tạm". */
+  unitCost?: string;
 }
 
 /**
@@ -183,7 +190,9 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
         const k = (await itemKindsOf(tx, await companyOf(tx, p.branchId), [productCode])).get(productCode);
         if (k !== 'vehicle') throw new DomainError('VEH_CODE_UNKNOWN', `Mã ${productCode} không phải mã xe trong Hàng hóa. Chọn dòng xe có sẵn hoặc thêm mã xe mới.`);
       }
-      const cost = s.status === 'on_do' && s.unitCost ? money(s.unitCost) : new Decimal(0);
+      // W52 (anh dặn 16/12/2026): giá gõ tay được ưu tiên; file DO chỉ để đối chiếu (lệch thì báo VEH_COST_DIFF).
+      const typed = v.unitCost ? money(v.unitCost) : null;
+      const cost = typed && typed.gt(0) ? typed : s.status === 'on_do' && s.unitCost ? money(s.unitCost) : new Decimal(0);
       const [d] = s.dmsDoNo ? await tx.select({ lineKey: dmsDeliveryOrderLines.lineKey }).from(dmsDeliveryOrderLines).where(and(eq(dmsDeliveryOrderLines.dmsDoNo, s.dmsDoNo), eq(dmsDeliveryOrderLines.vin, s.vin))) : [];
       stock.push({ warehouseId: p.warehouseId, itemKind: 'vehicle', productCode, serial: s.vin, qty: new Decimal(1), value: cost });
       lines.push({
@@ -198,7 +207,8 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
         unitCost: cost.toFixed(0),
         value: cost.toFixed(0),
         // W40 (Gemini vòng 8): xe có trên DO mà DO chưa có giá sỉ → nhận tạm như xe chưa có DO (chặn giao, tự bổ sung giá vốn khi file DO có giá).
-        stub: s.status === 'stub' || cost.isZero(),
+        // W52: xe chưa có trên DMS mà đã gõ giá nhập thì KHÔNG còn "nhận tạm" (giao được ngay); chỉ xe chưa có giá mới nhận tạm.
+        stub: cost.isZero(),
         engineNoScanned: eng ?? null,
         batteryScanned: bat ?? null,
       });
@@ -213,6 +223,32 @@ export async function receiveVehicles(db: Db, engine: PostingEngine, p: { id: st
     await syncReceivingAlerts(tx, p.branchId, p.now);
     return { receipt: { ...r!, docId: doc.doc.id }, duplicate: false, docNo: doc.doc.docNo, dmsDoNos: [...dos] };
   });
+}
+
+/**
+ * Bổ sung giá vốn một xe nhận tạm: chứng từ GRV (Nợ hàng tồn / Có phải trả VinFast), dòng phiếu nhập hết "nhận tạm".
+ * Dùng cho file DO về có giá (tự động) và W52: người nhập gõ giá tay.
+ */
+async function postStubCost(
+  tx: Tx,
+  engine: PostingEngine,
+  p: { id?: string; branchId: string; line: typeof receiptLines.$inferSelect; at: { warehouseId: string; productCode: string; value: Decimal }; productCode: string; cost: Decimal; dmsDoNo: string | null; doLineKey: string | null; userId: string | null; now: Date; memo: string },
+) {
+  const { line: l, at, cost } = p;
+  const stock: StockLine[] = [
+    { warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: at.productCode, serial: l.serial, qty: new Decimal(-1), value: at.value.neg() },
+    { warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: p.productCode, serial: l.serial, qty: new Decimal(1), value: at.value.plus(cost) },
+  ];
+  // W43 (Gemini vòng 2): xe nhận tạm đã chuyển sang chi nhánh khác → giá trị hàng tồn ghi ở chi nhánh đang giữ xe
+  // (cùng chi nhánh với dòng sổ kho), nợ VinFast vẫn ở chi nhánh nhận xe.
+  const wh = await warehouseOf(tx, at.warehouseId);
+  const mLines = moneyLines(cost, 'ap_vf', VF, p.dmsDoNo, p.memo).map((m) => (m.account === 'inventory' && wh && wh.branchId !== p.branchId ? { ...m, branchId: wh.branchId } : m));
+  const r = await engine.post({ id: p.id ?? randomUUID(), docType: 'GRV', branchId: p.branchId, createdBy: p.userId, stock, money: mLines, payload: { receiptLineId: l.id } }, tx);
+  await tx
+    .update(receiptLines)
+    .set({ dmsDoNo: p.dmsDoNo ?? l.dmsDoNo, doLineKey: p.doLineKey ?? l.doLineKey, qtyExpected: p.dmsDoNo ? '1' : l.qtyExpected, unitCost: cost.toFixed(0), value: cost.toFixed(0), stubResolvedAt: p.now, stubDocId: r.doc.id })
+    .where(eq(receiptLines.id, l.id));
+  return r.doc;
 }
 
 /** File DO mới có số khung của xe nhận tạm → bổ sung giá vốn và phải trả VinFast (chứng từ GRV). */
@@ -230,24 +266,38 @@ export async function resolveStubs(tx: Tx, engine: PostingEngine, branchId: stri
     if (!at) continue; // đã bán trước khi có file: để kế toán xử lý (vẫn báo VEH_STUB_PENDING)
     // W40 (Gemini vòng 4): dòng DO chưa có giá sỉ thì CHƯA chốt (vẫn "nhận tạm", chặn giao xe) — chờ file DO có giá, không chốt giá vốn 0đ.
     if (!d.wholesalePrice || money(d.wholesalePrice).lte(0)) continue;
-    const cost = money(d.wholesalePrice);
-    const docId = randomUUID();
-    const stock: StockLine[] = [
-      { warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: at.productCode, serial: l.serial, qty: new Decimal(-1), value: at.value.neg() },
-      { warehouseId: at.warehouseId, itemKind: 'vehicle', productCode: d.productCode, serial: l.serial, qty: new Decimal(1), value: at.value.plus(cost) },
-    ];
-    // W43 (Gemini vòng 2): xe nhận tạm đã chuyển sang chi nhánh khác → giá trị hàng tồn ghi ở chi nhánh đang giữ xe
-    // (cùng chi nhánh với dòng sổ kho), nợ VinFast vẫn ở chi nhánh nhận xe.
-    const wh = await warehouseOf(tx, at.warehouseId);
-    const mLines = moneyLines(cost, 'ap_vf', VF, d.dmsDoNo, `Bổ sung giá vốn xe ${l.serial}`).map((m) => (m.account === 'inventory' && wh && wh.branchId !== branchId ? { ...m, branchId: wh.branchId } : m));
-    const r = await engine.post({ id: docId, docType: 'GRV', branchId, createdBy: null, stock, money: mLines, payload: { receiptLineId: l.id } }, tx);
-    await tx
-      .update(receiptLines)
-      .set({ dmsDoNo: d.dmsDoNo, doLineKey: d.lineKey, qtyExpected: '1', unitCost: cost.toFixed(0), value: cost.toFixed(0), stubResolvedAt: now, stubDocId: r.doc.id })
-      .where(eq(receiptLines.id, l.id));
+    await postStubCost(tx, engine, { branchId, line: l, at, productCode: d.productCode, cost: money(d.wholesalePrice), dmsDoNo: d.dmsDoNo, doLineKey: d.lineKey, userId: null, now, memo: `Bổ sung giá vốn xe ${l.serial}` });
     fixed++;
   }
   return fixed;
+}
+
+/** W52 (anh dặn 16/12/2026: không phải chờ file DMS): gõ giá nhập cho một xe đang "nhận tạm". File DO về sau chỉ đối chiếu (VEH_COST_DIFF). */
+export async function setStubCost(db: Db, engine: PostingEngine, p: { key: string; lineId: string; branchId: string; unitCost: string; userId: string; actor: string; now: Date }) {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ l: receiptLines, branchId: receipts.branchId, cancelledAt: receipts.cancelledAt })
+      .from(receiptLines)
+      .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
+      .where(eq(receiptLines.id, p.lineId))
+      .for('update');
+    if (!row || row.branchId !== p.branchId || !row.l.serial) throw new DomainError('NOT_FOUND', 'Không tìm thấy xe trên phiếu nhập.', 404);
+    const l = row.l;
+    // Bấm lại cùng khóa (rớt mạng): trả kết quả cũ, không ghi hai lần.
+    if (l.stubDocId === p.key) {
+      const [d] = await tx.select({ docNo: documents.docNo }).from(documents).where(eq(documents.id, p.key));
+      return { lineId: l.id, serial: l.serial, unitCost: l.unitCost, docNo: d?.docNo ?? null, duplicate: true };
+    }
+    if (row.cancelledAt || l.voided) throw new DomainError('RECEIPT_CANCELLED', 'Phiếu nhập đã hủy.', 409);
+    if (!l.stub || l.stubResolvedAt) throw new DomainError('VEH_COST_ALREADY_SET', `Xe ${l.serial} đã có giá nhập ${moneyFromDb(l.unitCost)?.toFixed(0) ?? 0}đ. Sai giá thì hủy phiếu nhập rồi nhập lại.`, 409);
+    const at = await whereIsSerial(tx, l.serial!);
+    if (!at) throw new DomainError('RECEIPT_GOODS_MOVED', `Xe ${l.serial} không còn trong kho (đã bán / xuất): báo kế toán xử lý giá vốn.`, 409);
+    const cost = money(p.unitCost);
+    const doc = await postStubCost(tx, engine, { id: p.key, branchId: p.branchId, line: l, at, productCode: at.productCode, cost, dmsDoNo: null, doLineKey: null, userId: p.userId, now: p.now, memo: `Giá nhập xe ${l.serial} (gõ tay)` });
+    await audit(tx, { actor: p.actor, action: 'set_cost', entity: 'receipt_lines', entityId: l.id, after: { serial: l.serial, unitCost: cost.toFixed(0), docNo: doc.docNo } });
+    await syncReceivingAlerts(tx, p.branchId, p.now);
+    return { lineId: l.id, serial: l.serial, unitCost: cost.toFixed(0), docNo: doc.docNo, duplicate: false };
+  });
 }
 
 // ---------------------------------------------------------------- phụ tùng, pin, phụ kiện theo DO
@@ -520,15 +570,15 @@ export async function listReceipts(db: Db, branchId: string) {
     dos: string | null;
     qty: string;
     value: string;
-    lines: { productCode: string; name: string | null; uom: string | null; spec: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
+    lines: { id: string; productCode: string; name: string | null; uom: string | null; spec: string | null; serial: string | null; qtyExpected: string | null; qty: string; unitCost: string; value: string; stub: boolean }[];
     cancelled_at: string | null;
     cancel_reason: string | null;
   }>(sql`
     select r.id, d.doc_no, r.kind, r.created_at, r.cancelled_at, r.cancel_reason, w.name warehouse, r.supplier, r.note, u.full_name who,
       string_agg(distinct l.dms_do_no, ', ') dos, coalesce(sum(l.qty_received), 0)::text qty, coalesce(sum(l.value), 0)::text "value",
-      coalesce(json_agg(json_build_object('productCode', l.product_code, 'name', i.name, 'serial', l.serial, 'qtyExpected', l.qty_expected::text,
+      coalesce(json_agg(json_build_object('id', l.id, 'productCode', l.product_code, 'name', i.name, 'serial', l.serial, 'qtyExpected', l.qty_expected::text,
         'uom', i.uom, 'spec', nullif(concat_ws(' · ', i.group_name, i.model, i.color, i.brand), ''),
-        'qty', l.qty_received::text, 'unitCost', l.unit_cost::text, 'value', l.value::text, 'stub', l.stub) order by l.product_code, l.serial) filter (where l.id is not null), '[]') lines
+        'qty', l.qty_received::text, 'unitCost', l.unit_cost::text, 'value', l.value::text, 'stub', l.stub and l.stub_resolved_at is null and not l.voided) order by l.product_code, l.serial) filter (where l.id is not null), '[]') lines
     from receipts r join warehouses w on w.id = r.warehouse_id
     left join documents d on d.id = r.doc_id left join users u on u.id = r.created_by
     left join receipt_lines l on l.receipt_id = r.id left join branches b on b.id = r.branch_id left join items i on i.product_code = l.product_code and i.company_id = b.company_id

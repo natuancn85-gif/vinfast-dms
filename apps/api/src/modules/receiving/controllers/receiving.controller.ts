@@ -1,13 +1,13 @@
 import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
 import type { Db } from '@vin/db';
-import { cancelStockDocDto, receiveDoDto, receiveManualDto, receiveVehiclesDto } from '@vin/shared';
+import { cancelStockDocDto, receiveDoDto, receiveManualDto, receiveVehiclesDto, setStubCostDto } from '@vin/shared';
 import { Can } from '../../../common/can.decorator.js';
 import { idempotencyKey } from '../../../common/idempotency.js';
 import { parseBody } from '../../../common/parse-body.js';
 import { DB } from '../../../db.provider.js';
 import { POSTING_ENGINE, type PostingEngine } from '../../ledger/index.js';
 import type { CurrentUser } from '../../platform/index.js';
-import { cancelReceipt, listReceipts, pendingDos, receiveDo, receiveManual, receiveVehicles, scanVehicle } from '../services/receiving.service.js';
+import { cancelReceipt, listReceipts, pendingDos, receiveDo, receiveManual, receiveVehicles, scanVehicle, setStubCost } from '../services/receiving.service.js';
 
 type Req = { user: CurrentUser; branchId: string; headers: Record<string, string | string[] | undefined> };
 
@@ -47,6 +47,14 @@ export class ReceivingController {
   cancel(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const b = parseBody(cancelStockDocDto, body);
     return cancelReceipt(this.db, this.engine, { key: idempotencyKey(req.headers), receiptId: id, branchId: req.branchId, reason: b.reason, userId: req.user.id, actor: req.user.username, now: new Date() });
+  }
+
+  /** POST /api/v1/receiving/lines/:id/cost (Idempotency-Key) — W52: gõ giá nhập cho xe đang "nhận tạm" (không chờ file DO). */
+  @Post('lines/:id/cost')
+  @Can('receipt.create')
+  setCost(@Req() req: Req, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const b = parseBody(setStubCostDto, body);
+    return setStubCost(this.db, this.engine, { key: idempotencyKey(req.headers), lineId: id, branchId: req.branchId, unitCost: b.unitCost, userId: req.user.id, actor: req.user.username, now: new Date() });
   }
 
   /** GET /api/v1/receiving/dos — đơn giao hàng phụ tùng, pin, phụ kiện đang về. */
