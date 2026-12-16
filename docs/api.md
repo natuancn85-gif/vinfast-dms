@@ -3,7 +3,7 @@
 Sinh bằng `pnpm --filter @vin/api tai-lieu-api` từ mã controller. Mọi yêu cầu cần đăng nhập (Bearer) và `X-Branch-Id`, trừ dòng "công khai".
 Lệnh tạo chứng từ gửi kèm `Idempotency-Key`. Lỗi trả `{ code, message }` (câu tiếng Việt). Kiểu dữ liệu gửi lên: zod trong `packages/shared/src/dto.ts`.
 
-Tổng: 289 đường dẫn.
+Tổng: 290 đường dẫn.
 
 | Phương thức | Đường dẫn | Quyền | Dữ liệu gửi lên | Ghi chú | File |
 | --- | --- | --- | --- | --- | --- |
@@ -216,6 +216,7 @@ Tổng: 289 đường dẫn.
 | POST | `/api/v1/receiving/vehicles` | 'receipt.create' | receiveVehiclesDto | POST /api/v1/receiving/vehicles (Idempotency-Key) — Nhận các xe vừa quét. | receiving/controllers/receiving.controller.ts |
 | GET | `/api/v1/receiving/receipts` | 'receipt.view' |  | GET /api/v1/receiving/receipts — W31: danh sách phiếu nhập hàng (mới trước). | receiving/controllers/receiving.controller.ts |
 | POST | `/api/v1/receiving/receipts/:id/cancel` | 'receipt.cancel' | cancelStockDocDto | POST /api/v1/receiving/receipts/:id/cancel (Idempotency-Key) — W45: hủy phiếu nhập (đảo chứng từ GRN). | receiving/controllers/receiving.controller.ts |
+| POST | `/api/v1/receiving/lines/:id/cost` | 'receipt.create' | setStubCostDto | POST /api/v1/receiving/lines/:id/cost (Idempotency-Key) — W52: gõ giá nhập cho xe đang "nhận tạm" (không chờ file DO). | receiving/controllers/receiving.controller.ts |
 | GET | `/api/v1/receiving/dos` | 'receipt.view' |  | GET /api/v1/receiving/dos — đơn giao hàng phụ tùng, pin, phụ kiện đang về. | receiving/controllers/receiving.controller.ts |
 | POST | `/api/v1/receiving/dos/:doNo` | 'receipt.create' | receiveDoDto | POST /api/v1/receiving/dos/:doNo (Idempotency-Key) — Nhận đủ, hoặc chỉ gửi dòng lệch. | receiving/controllers/receiving.controller.ts |
 | POST | `/api/v1/receiving/manual` | 'receipt.create' | receiveManualDto | POST /api/v1/receiving/manual (Idempotency-Key) — nhập hàng ngoài VinFast. | receiving/controllers/receiving.controller.ts |

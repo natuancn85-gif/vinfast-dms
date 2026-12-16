@@ -6,7 +6,7 @@
 import { Decimal, type AlertDto as Alert } from '@vin/shared';
 
 export const RECEIVING_THRESHOLDS = { notReceivedDays: 2, notConfirmedDays: 1, diffDays: 30 };
-export const RECEIVING_ALERTS = ['DO_NOT_RECEIVED', 'DO_NOT_CONFIRMED_DMS', 'RECEIPT_QTY_DIFF', 'VEH_STUB_PENDING'] as const;
+export const RECEIVING_ALERTS = ['DO_NOT_RECEIVED', 'DO_NOT_CONFIRMED_DMS', 'RECEIPT_QTY_DIFF', 'VEH_STUB_PENDING', 'VEH_COST_DIFF'] as const;
 const DAY = 86_400_000;
 
 /** Số khung xe máy điện: 17 ký tự, không có I, O, Q. */
@@ -20,6 +20,10 @@ export interface DoLine {
   qtyDelivered: number;
   pgiAt: Date | null;
   receivedAt: Date | null;
+  /** W52: giá sỉ trên DO (để đối chiếu giá nhập xe gõ tay). */
+  wholesalePrice?: string | null;
+  /** W52: dòng DO đã hủy trên DMS (không đối chiếu). */
+  cancelled?: boolean;
 }
 export interface ReceivedLine {
   receiptId: string;
@@ -32,6 +36,8 @@ export interface ReceivedLine {
   qtyReceived: Decimal;
   stub: boolean;
   stubResolvedAt: Date | null;
+  /** W52: giá nhập đã ghi trên phiếu (đối chiếu với giá DO). */
+  unitCost?: string | null;
 }
 
 /** Dòng phiếu nhận đủ/lệch cho một DO phụ tùng: dòng không sửa = nhận đủ; dòng sửa khác số giao phải có lý do. */
@@ -115,8 +121,28 @@ export function receivingAlerts(p: { doLines: readonly DoLine[]; received: reado
   }
   for (const r of p.received) {
     if (r.stub && !r.stubResolvedAt) {
-      out.push({ code: 'VEH_STUB_PENDING', dmsRef: r.serial!, message: `Xe ${r.serial} nhận tạm, chưa có trên file đơn giao hàng DMS (chưa có giá vốn).` });
+      out.push({ code: 'VEH_STUB_PENDING', dmsRef: r.serial!, message: `Xe ${r.serial} nhận tạm, chưa có giá nhập. Mở phiếu nhập, gõ giá nhập cho xe (hoặc thả file DO có giá).` });
     }
+  }
+  out.push(...costDiffAlerts(p.doLines, p.received));
+  return out;
+}
+
+/** W52 (anh dặn 16/12/2026): xe nhập với giá gõ tay; file DO về có giá khác thì báo để kiểm (PM không tự sửa giá). */
+export function costDiffAlerts(doLines: readonly DoLine[], received: readonly ReceivedLine[]): Alert[] {
+  const out: Alert[] = [];
+  const doPrice = new Map<string, Decimal>();
+  for (const l of doLines) if (l.vin && !l.cancelled && l.wholesalePrice && new Decimal(l.wholesalePrice).gt(0) && !doPrice.has(l.vin)) doPrice.set(l.vin, new Decimal(l.wholesalePrice));
+  for (const r of received) {
+    if (!r.serial || (r.stub && !r.stubResolvedAt) || !r.unitCost) continue;
+    const want = doPrice.get(r.serial);
+    if (want && !want.eq(r.unitCost))
+      out.push({
+        code: 'VEH_COST_DIFF',
+        refId: r.receiptId,
+        dmsRef: r.serial,
+        message: `Xe ${r.serial}: giá nhập trên PM ${new Decimal(r.unitCost).toFixed(0)}đ, trên DO VinFast ${want.toFixed(0)}đ. Kiểm lại bên nào sai.`,
+      });
   }
   return out;
 }

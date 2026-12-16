@@ -155,7 +155,16 @@ const qtyStr5 = z.string().regex(/^\d{1,9}(\.\d{1,3})?$/, 'Số lượng là s�
 export const receiveVehiclesDto = z.object({
   warehouseId: z.string().uuid(),
   vehicles: z
-    .array(z.object({ vin: z.string().trim().min(5).max(40), engineNo: z.string().trim().max(40).optional(), batterySerial: z.string().trim().max(40).optional(), productCode: z.string().trim().max(60).optional() }))
+    .array(
+      z.object({
+        vin: z.string().trim().min(5).max(40),
+        engineNo: z.string().trim().max(40).optional(),
+        batterySerial: z.string().trim().max(40).optional(),
+        productCode: z.string().trim().max(60).optional(),
+        // W52 (anh dặn 16/12/2026: mọi việc nhập tay được, file DMS chỉ để đối chiếu): giá nhập gõ tay từng xe. Trống = lấy giá trên DO (nếu có).
+        unitCost: z.string().regex(/^\d{1,15}$/, 'Giá nhập là số đồng, không dấu chấm, không số lẻ').optional(),
+      }),
+    )
     .min(1)
     .max(100),
 });
@@ -164,6 +173,8 @@ export const receiveDoDto = z.object({
   /** Chỉ dòng lệch. Trống = Nhận đủ. */
   edits: z.array(z.object({ productCode: z.string().trim().min(1).max(60), qty: qtyStr5, reason: z.string().trim().max(300).optional() })).max(500).default([]),
 });
+/** W52: gõ giá nhập cho xe đã nhận tạm (chưa có giá vốn), không cần chờ file DO. */
+export const setStubCostDto = z.object({ unitCost: z.string().regex(/^[1-9]\d{0,14}$/, 'Giá nhập là số đồng lớn hơn 0, không dấu chấm, không số lẻ') });
 export const receiveManualDto = z.object({
   warehouseId: z.string().uuid(),
   supplier: z.string().trim().min(1).max(200),
